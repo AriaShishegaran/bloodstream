@@ -1,0 +1,92 @@
+/// What a phone and a television say to each other: JSON in a frame of protobuf, with its length before it. Bloodstream's engine speaks
+/// the same from the other side.
+namespace bloodstream.tools.television
+
+/// What a message is about: who talks with whom, whether they are still there, the television itself, and the film on it.
+pub const LINK: str = "urn:x-cast:com.google.cast.tp.connection"
+pub const PULSE: str = "urn:x-cast:com.google.cast.tp.heartbeat"
+pub const SET: str = "urn:x-cast:com.google.cast.receiver"
+pub const FILM: str = "urn:x-cast:com.google.cast.media"
+
+@derive(Eq, Show)
+pub struct Message { pub from: str, pub to: str, pub about: str, pub says: str }
+
+/// What is at the front of the bytes that came.
+@derive(Eq, Show)
+pub enum Taken { Nothing, One(Message), Nonsense }
+
+/// A television hangs up on whoever sends more than this in one message.
+priv const LONGEST: u64 = 65_536
+
+/// The bytes of a message on the line.
+pub fn Message.framed(m: Message) -> Vec<u8> {
+    // The version of the protocol, and further down that JSON follows and no bytes: both are 0.
+    let body = std.bytes.Bytes.from_vec([0x08, 0])
+    for (field, words) in [(2u8, m.from.clone()), (3, m.to.clone()), (4, m.about.clone())] { push_words(mut body, field, words) }
+    body.push_bytes([0x28, 0])
+    push_words(mut body, 6, m.says)
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(body.len().to_u32())
+    out.push_bytes(body)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn push_words(mut out: std.bytes.Bytes, field: u8, words: str) {
+    out.push_byte(field << 3 | 2)
+    let n = words.len()
+    while n > 127 { out.push_byte((n % 128).to_u8() | 128); n /= 128 }
+    out.push_byte(n.to_u8())
+    out.push_str(words)
+}
+
+/// Takes the first message out of `came`, once all of it is there.
+pub fn take_message(mut came: std.bytes.Bytes) -> Taken {
+    let (said, end) = {
+        let v = came.view_of()
+        if v.len() < 4 { return .Nothing }
+        let size = v[0].to_u64() << 24 | v[1].to_u64() << 16 | v[2].to_u64() << 8 | v[3].to_u64()
+        if size == 0 || size > LONGEST { return .Nonsense }
+        if v.len() < size + 4 { return .Nothing }
+        (message_in(v[4..size + 4]), size + 4)
+    }
+    let after = came.view_of()[end..].to_vec()
+    came = std.bytes.Bytes.from_vec(move after)
+    match said { .Some(m) => .One(m), .None => .Nonsense }
+}
+
+priv fn message_in(v: [u8]) -> Option<Message> {
+    let m = Message { from: "", to: "", about: "", says: "" }
+    let at: u64 = 0
+    while at < v.len() {
+        let tag = number_at(v, mut at)?
+        match tag % 8 {
+            0 => { let _ = number_at(v, mut at)? }
+            2 => {
+                let n = number_at(v, mut at)?
+                if n > v.len() - at { return .None }
+                let words = std.text.from_utf8_lossy(v[at..at + n])
+                at += n
+                match tag / 8 { 2 => m.from = words, 3 => m.to = words, 4 => m.about = words, 6 => m.says = words, _ => {} }
+            }
+            _ => return .None
+        }
+    }
+    .Some(m)
+}
+
+/// A number that takes as many bytes as it needs, seven bits in each.
+priv fn number_at(v: [u8], mut at: u64) -> Option<u64> {
+    let (out, shift): (u64, u64) = (0, 0)
+    while at < v.len() && shift < 63 {
+        let b = v[at]
+        at += 1
+        out = out | (b % 128).to_u64() << shift
+        if b < 128 { return .Some(out) }
+        shift += 7
+    }
+    .None
+}
+
+/// A piece of JSON from its members, each a name and what is there already as JSON.
+pub fn object(members: Vec<(str, str)>) -> str { "{${std.text.join([member(m) for m in members], ",")}}" }
+priv fn member(m: (str, str)) -> str { "${std.json.encode(m.0)}:${m.1}" }
