@@ -33,7 +33,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let program: str = provide { std.os.Libc } { (try std.os.self_path()).ok() ?? "" }
     if program.is_empty() { std.sys.Stdio.eprintln("Bloodstream cannot find itself on the disk."); return 1 }
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    provide { std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac, MainLoop, Ignition.Itself(program, tmp) } {
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac, MainLoop, Ignition.Itself(program, tmp) } {
         run_bloodstream(places, move rehearsal)
     }
 }

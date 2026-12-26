@@ -1,0 +1,38 @@
+/// The real notifications of macOS, about an object that stands in for a window. Nothing is opened.
+namespace bloodstream.window
+
+test "the news of macOS says where the window is, and how often it arrived" {
+    provide { mackit.base.Native, AppKit } {
+        let pool = mackit.base.Cf.push()
+        let object = mackit.base.Cf.new(mackit.base.Runtime.c_object())
+        let other = mackit.base.Cf.new(mackit.base.Runtime.c_object())
+        let w = watch_over(.Some(object))
+        let center = AppKit.center(AppKit.c_center())
+        let steps: [(str, Stand, u64); 6] = [
+            ("NSWindowWillEnterFullScreenNotification", .Entering, 0), ("NSWindowDidEnterFullScreenNotification", .Whole, 1)
+            ("NSWindowWillExitFullScreenNotification", .Leaving, 1), ("BloodUiWindowDidFailToExitFullScreenNotification", .Whole, 2)
+            ("NSWindowDidExitFullScreenNotification", .Window, 3), ("BloodUiWindowDidFailToEnterFullScreenNotification", .Window, 4)
+        ]
+        for (name, stand, arrivals) in steps {
+            AppKit.post(center, mackit.base.pooled(name), object)
+            // Another window of the same app is none of ours.
+            AppKit.post(center, mackit.base.pooled("NSWindowWillEnterFullScreenNotification"), other)
+            assert "$name ${w.news()}" == "$name ${News { stand, arrivals }}"
+        }
+        w.close()
+        // Nobody listens any more, so this must not reach memory that was given back.
+        AppKit.post(center, mackit.base.pooled("NSWindowWillEnterFullScreenNotification"), object)
+        mackit.base.Cf.release(object)
+        mackit.base.Cf.release(other)
+        mackit.base.Cf.pop(pool)
+    }
+}
+
+test "without a window there is nothing to know and nothing to hide" {
+    provide { mackit.base.Native, AppKit } {
+        let w = watch_over(.None)
+        assert w.news() == News {} && w.lights() is .None
+        w.hide_pointer()
+        w.close()
+    }
+}

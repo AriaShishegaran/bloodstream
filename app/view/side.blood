@@ -1,8 +1,12 @@
 /// The column beside every page: the search, the sections, and the settings at the bottom.
 namespace bloodstream
 
-/// The window's traffic lights lie over this much of the top of the column.
-priv const LIGHTS: f32 = 52.0
+/// The logo is this far from the window's three lights, which lie over the top of the column, and this far from the edge when they are
+/// not there: then it stands over the other symbols.
+priv const FROM_LIGHTS: f32 = 13.0
+priv const FROM_EDGE: f32 = 22.0
+/// How far below the window's top their middle usually is.
+priv const MIDDLE: f32 = 26.0
 priv const ITEM: f32 = 36.0
 priv const FIELD: f32 = 34.0
 priv const INSET: f32 = 12.0
@@ -10,13 +14,14 @@ priv const INSET: f32 = 12.0
 pub fn draw_side(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
     let marked = a.marked()
-    let pad = ui.Insets { left: INSET, top: LIGHTS, right: INSET, bottom: 12.0 }
+    let (left, middle) = match a.lights { .Some(l) => (l.end + FROM_LIGHTS, l.middle), .None => (FROM_EDGE, MIDDLE) }
+    let pad = ui.Insets { left: INSET, top: 0.0, right: INSET, bottom: 12.0 }
     v.col("side", ui.Box { w: .Fixed { pt: SIDEBAR }, h: .Fill, gap: 2.0, pad, style: v.style(ui.Style { bg: .Some(ink.side) }) }) { mut v =>
-        v.row("name", ui.Box { h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            symbol(mut v, "drop", .Drop, ink.bright)
-            v.text("text", "Bloodstream", v.style(ui.Style { color: .Some(ink.text), font: font(15.0, ui.FACE_BOLD) }))
+        // The app's icon in small, light at its left and red dots toward its tip, in line with the lights.
+        v.row("top", ui.Box { h: .Fixed { pt: middle * 2.0 }, align: .Center, pad: ui.Insets { left: left - INSET, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("logo", ui.Box { w: .Hug, h: .Hug }) { mut v => symbol(mut v, "light", .LogoLight, ink.text); symbol(mut v, "red", .LogoRed, ink.bright) }
         }
-        v.spacer("above search", .Fill, .Fixed { pt: 12.0 })
+        v.spacer("above search", .Fill, .Fixed { pt: 6.0 })
         search_field(mut v, a, marked == .Some(.Search))
         v.spacer("below search", .Fill, .Fixed { pt: 14.0 })
         for (s, symbol, label) in [(Section.Home, Mark.Home, "Home"), (.Films, .Films, "Films"), (.Shows, .Shows, "Shows"), (.Library, .Library, "Library")] {

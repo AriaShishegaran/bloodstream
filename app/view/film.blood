@@ -262,10 +262,10 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     if next { v.key(.Char { ch: 'n' }, plain, .NextEpisode) }
 }
 
-/// A menu closes first, then full screen, and then the film.
+/// A menu closes first, then full screen, and then the film. A window that filled the screen before the film began stays as it was.
 priv fn escape(a: App, w: Watching) -> Msg {
     if w.menu != .Closed { return .OpenMenu(w.menu) }
-    if a.full { .Full } else { .CloseFilm }
+    if a.full_for_film { .Full } else { .CloseFilm }
 }
 
 /// Subtitles off, or on again: in the person's language when there are such, or else the first there are.

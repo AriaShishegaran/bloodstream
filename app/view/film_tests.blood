@@ -64,7 +64,7 @@ test "keys play and pause, jump, turn it down, go quiet and go full screen" {
     press(mut w, mut a, .Char { ch: 'm' })
     assert a.muted
     press(mut w, mut a, .Char { ch: 'f' })
-    assert a.full && last_order(a) == .Some(.Fullscreen)
+    assert a.full
 }
 
 test "C turns subtitles off, and on again in the person's language" {
@@ -76,16 +76,60 @@ test "C turns subtitles off, and on again in the person's language" {
     assert a.watch[0].captions == .Inside(3)
 }
 
-test "Escape closes the menu, then full screen, then the film" {
+test "Escape closes the menu, then leaves full screen, and then closes the film" {
     let a = film_at("captions")
-    a.full = true
     let w = film_scene(a)
+    a.hear(.Full)
     press(mut w, mut a, .Escape)
     assert a.watch[0].menu == .Closed && a.full
     press(mut w, mut a, .Escape)
     assert !a.full && a.is_watching()
     press(mut w, mut a, .Escape)
     assert !a.is_watching()
+}
+
+test "a window that filled the screen before the film stays as it is, and one that did it for the film goes back with it" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let (title, video) = (a.watch[0].title.clone(), a.watch[0].video.clone())
+    a.close_film()
+    a.fill_screen(true)
+    a.watch_video(title, video)
+    a.watch[0].stage = .Playing
+    later(mut w, mut a, 1)
+    press(mut w, mut a, .Escape)
+    assert !a.is_watching() && a.full
+    // Now with F, and the way back is the button.
+    a.fill_screen(false)
+    a.watch_video(title, video)
+    a.hear(.Full)
+    // The next episode is still the same evening.
+    a.watch_video(title, video)
+    assert a.full
+    a.hear(.CloseFilm)
+    assert !a.is_watching() && !a.full
+}
+
+test "the pointer goes with the controls, and only then" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    assert !a.hides_pointer()
+    later(mut w, mut a, 3_000_000_000)
+    assert a.hides_pointer()
+    // Not while the bar is held, while it stands still, or over a menu.
+    a.watch[0].held = true
+    assert !a.hides_pointer()
+    a.watch[0].held = false
+    a.hear(.PlayPause)
+    assert a.watch[0].paused && !a.hides_pointer()
+    a.hear(.PlayPause)
+    act(mut w, mut a, .Move { x: 500.0, y: 300.0 })
+    assert !a.hides_pointer()
+    later(mut w, mut a, 3_000_000_000)
+    a.watch[0].menu = .Captions
+    assert !a.hides_pointer()
+    a.close_film()
+    assert !a.hides_pointer()
 }
 
 test "dragging the bar shows where it goes, and jumps once when let go" {

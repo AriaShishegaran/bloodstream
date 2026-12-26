@@ -1,0 +1,17 @@
+/// What macOS knows about the app's window and the ui does not say: whether it fills the screen, where its three lights are, and
+/// how to put the pointer away.
+Package {
+    name: "bloodstream.window"
+    caps: []
+    deps: [
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "NSCursor", "NSNotificationCenter", "blood_mac_nswindow", "bloodstream_window_*", "bounds", "convertRect:toView:", "defaultCenter", "frame"
+            "isKeyWindow", "name", "postNotificationName:object:", "removeObserver:", "setHiddenUntilMouseMoves:", "standardWindowButton:", "styleMask"
+        ]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}

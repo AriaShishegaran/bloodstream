@@ -1,0 +1,60 @@
+/// Going to full screen and back. macOS takes most of a second for it and hears no second wish in the meantime, and the green button
+/// goes there without asking the app. So what the person wants and where the window is are two things, and this brings them together.
+namespace bloodstream.window
+
+/// Where the window is, as macOS says.
+@derive(Copy, Eq, Show)
+pub enum Stand { Window, Entering, Whole, Leaving }
+
+/// The news of macOS: where the window is, and how many times it has arrived somewhere, or given up on the way.
+@derive(Copy, Eq, Show)
+pub struct News { pub stand: Stand = .Window, pub arrivals: u64 = 0 }
+
+/// What is known of the way there and back.
+@derive(Copy, Eq, Show)
+pub struct Journey {
+    /// Whether the window filled the screen when it last stood still.
+    priv whole: bool = false
+    priv arrivals: u64 = 0
+    /// Somebody set it moving, and it has not arrived.
+    priv asked: bool = false
+}
+
+/// For a window that is where `news` says.
+pub fn Journey.from(news: News) -> Journey { Journey { whole: news.stand is .Entering | .Whole, arrivals: news.arrivals } }
+
+/// What to do now.
+@derive(Copy, Eq, Show)
+pub struct Step {
+    /// What the person wants, which the green button can change too.
+    pub wanted: bool
+    /// Ask macOS to go to the other side.
+    pub ask: bool = false
+}
+
+/// After every turn, with what the person wants and the news. One wish is carried out at a time. One that came on the way waits until
+/// the window has arrived.
+pub fn Journey.step(mut j: Journey, wanted: bool, news: News) -> Step {
+    if news.stand is .Entering | .Leaving {
+        if j.asked { return Step { wanted } }
+        // Nobody asked for it here, so it was the green button, or the menu.
+        j.asked = true
+        return Step { wanted: news.stand is .Entering }
+    }
+    let whole = news.stand is .Whole
+    if news.arrivals != j.arrivals {
+        j.arrivals = news.arrivals
+        let stayed = whole == j.whole
+        j.whole = whole
+        // It arrived without having been seen on its way, or macOS would not let it go. Either way it is where it is.
+        let settled = stayed || !j.asked
+        j.asked = false
+        if settled { return Step { wanted: whole } }
+    }
+    if j.asked || wanted == whole { return Step { wanted } }
+    j.asked = true
+    Step { wanted, ask: true }
+}
+
+/// macOS did not even begin.
+pub fn Journey.refused(mut j: Journey) -> bool { j.asked = false; j.whole }

@@ -188,7 +188,12 @@ pub struct App {
     pub watch: Vec<Watching> = []
     pub volume: f64 = 1.0
     pub muted: bool = false
+    /// The person wants the window to fill the screen, and wanted that for the film that plays: then it goes back with the film. macOS
+    /// follows as fast as it can: see `Journey` in `window`.
     pub full: bool = false
+    pub full_for_film: bool = false
+    /// The window's three lights. They are not there when it fills the screen.
+    pub lights: Option<bloodstream.window.Lights> = .Some(bloodstream.window.Lights { end: 79.0, middle: 26.0 })
     pub pictures: Pictures = Pictures {}
     pub notice: str = ""
     pub notice_until: u64 = 0
@@ -220,7 +225,6 @@ pub enum Order {
     Look(f64)
     Volume
     Close
-    Fullscreen
     Quit
 }
 

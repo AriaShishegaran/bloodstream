@@ -258,7 +258,7 @@ priv fn App.finish(mut a: App) {
     a.watch[0].length = 0.0
     a.library.mark_seen(title, seen)
     a.save_library()
-    if next is .Some(video) { a.watch_video(title, video) } else { a.stop_watching() }
+    if next is .Some(video) { a.watch_video(title, video) } else { a.close_film() }
 }
 
 /// The episode after the one that plays, if it is out.
@@ -269,13 +269,24 @@ pub fn App.next_episode(a: App) -> Option<str> {
     .Some(d.episodes[i].id.clone())
 }
 
+/// The person wants the window to fill the screen, or not any more.
+pub fn App.fill_screen(mut a: App, on: bool) { a.full = on; a.full_for_film = on && a.is_watching() }
+
+/// Closes the film for good, with no other after it. A window that filled the screen for it goes back.
+pub fn App.close_film(mut a: App) {
+    a.stop_watching()
+    if a.full_for_film { a.fill_screen(false) }
+}
+
+/// Whether the pointer is in the way: a film plays, and nothing lies over it.
+pub fn App.hides_pointer(a: App) -> bool { a.is_watching() && a.watch[0].stage is .Playing && a.controls() is .Gone && !a.watch[0].held }
+
 /// Closes the film, and keeps the place.
 pub fn App.stop_watching(mut a: App) {
     if !a.is_watching() { return }
     if a.watch[0].stage is .Playing | .Casting { a.note_place() }
     if a.watch[0].stage is .Casting { a.jobs.push(.CastOrder { action: "stop", value: 0.0 }) }
     a.orders.push(.Close)
-    if a.full { a.full = false; a.orders.push(.Fullscreen) }
     let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
     if !hash.is_empty() { a.jobs.push(.Rest { hash, room: a.settings.room.to_u64() * 1_000_000_000 }) }
     a.watch.clear()

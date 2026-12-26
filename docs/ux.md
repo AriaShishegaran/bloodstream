@@ -35,7 +35,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Settings.** One page. A few choices show side by side, many of them once they are asked for.
 
-**The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them.
+**The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them. The pointer goes with them. Full screen belongs to the film: F takes the window there, Escape brings it back before it closes the film, the next episode stays there, and closing the film brings the window back too. A window that was in full screen before the film stays as it was.
 
 **Skipping.** It feels like one thing or it feels broken, so: the old sound stops with the press, the bar is where it was put from then on, and sound and picture of the new place begin together. Every press counts, however quick, from where the last one goes. While the bar is held the picture follows it, and taking the pointer away goes back. A part that is not here yet begins as soon as two seconds of it are.
 
