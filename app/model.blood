@@ -134,6 +134,9 @@ pub struct Watching {
     pub devices: Vec<bloodstream.engine.Device> = []
     pub looking: bool = false
     pub casting: Option<bloodstream.engine.Casting> = .None
+    /// The television that has it, or gets it once it opens. `followed` when it went there by itself, after the one before it.
+    pub there: Option<bloodstream.engine.Device> = .None
+    pub followed: bool = false
     /// So many times in a row nobody answered for the television.
     pub misses: u32 = 0
     /// When the pointer last moved. The controls go away some time after that.

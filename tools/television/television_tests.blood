@@ -66,6 +66,9 @@ test "a film is launched, loaded, played, paused, moved and stopped" {
     t.tick(20_200)
     t.tick(30_000)
     assert t.film[0].state is .Finished && t.film[0].status(1.0, false).contains("\"FINISHED\"")
+    let _ = kinds(mut t, 1)
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"GET_STATUS\",\"requestId\":13}"))
+    assert t.out.len() == 1 && t.out[0].1.says.contains("\"status\":[]")
     t.hear(1, asks("receiver-0", SET, "{\"type\":\"STOP\",\"requestId\":11,\"sessionId\":\"session-1\"}"))
     assert t.runs is .Nothing && t.film.is_empty()
 }
@@ -123,6 +126,23 @@ test "the ways to make it hard" {
     assert x.film[0].state is .Loading
     x.tick(32_000)
     assert x.film[0].state is .Failed
+}
+
+test "a new film takes the place of the one before, and another app that of both" {
+    let t = with_film(Ways { taken: true }, "http://127.0.0.1/a.m3u8", 0.0)
+    t.fetched(0, 8.0, false)
+    t.tick(1100)
+    t.out = []
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"LOAD\",\"requestId\":3,\"media\":{\"contentId\":\"http://127.0.0.1/b.m3u8\"}}"))
+    // The number of the old one stands in the message that says so.
+    assert t.out.len() == 2 && t.out[0].1.says.contains("\"INTERRUPTED\"") && t.out[0].1.says.contains("\"mediaSessionId\":1,") && t.film[0].number == 2
+    t.tick(4100)
+    assert t.runs is .Other && t.film.is_empty()
+    // It has a film too, and answers whoever takes it for ours.
+    t.out = []
+    t.hear(1, asks("session-of-another", LINK, "{\"type\":\"CONNECT\"}"))
+    t.hear(1, asks("session-of-another", FILM, "{\"type\":\"GET_STATUS\",\"requestId\":13}"))
+    assert t.out.len() == 1 && t.out[0].1.says.contains("\"currentTime\":1234")
 }
 
 test "a list is read with its parts, its opening and its end" {

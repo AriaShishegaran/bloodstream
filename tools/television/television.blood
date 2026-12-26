@@ -1,11 +1,12 @@
 /// A Chromecast that is not there, on this Mac alone:
 ///
-///     television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up]
+///     television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up] [taken]
 ///
 /// It takes a film from whoever sends one to 127.0.0.1, fetches it as a television does, and says what came, how large and how fast.
 /// `times` has the film pass so many times faster. `busy` has another app on it that takes three seconds to close, `launch-error` refuses
-/// the first film app, `load-failed` gives up on every film, `never-fetches` is one behind a firewall, and `hangs-up` is gone five seconds
-/// into the film. It ends by itself, after two minutes when nothing else was asked for, and with 0 only when a film played.
+/// the first film app, `load-failed` gives up on every film, and `never-fetches` is one behind a firewall. `hangs-up` is gone five seconds
+/// into the film, and with `taken` somebody starts another app three seconds into it. It ends by itself, after two minutes when nothing
+/// else was asked for, and with 0 only when a film played.
 namespace bloodstream.tools.television
 
 /// So many talk with it at once. Bloodstream's engine opens a line for every question.
@@ -21,10 +22,11 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "load-failed" => ways.load_fails = true
             "never-fetches" => ways.never_fetches = true
             "hangs-up" => ways.hangs_up = true
+            "taken" => ways.taken = true
             "port" => port = n.to_u16()
             "for" => seconds = std.num.clamp(n, 1, 3600)
             "times" => speed = std.num.clamp(n, 1, 100).to_f64()
-            _ => { std.sys.Stdio.eprintln("usage: television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up]"); return 2 }
+            _ => { std.sys.Stdio.eprintln("usage: television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up] [taken]"); return 2 }
         }
     }
     provide { std.tasks.PoolTasks, std.os.Libc } {
