@@ -41,6 +41,9 @@ pub struct Screen {
     pub first_picture_at: u64 = 0
     /// How many pictures of films were shown, to know that new ones come.
     pub pictures: u64 = 0
+    /// When the film was last sent elsewhere, or 0 once it is there, and how long each time took from that to a picture of the place.
+    pub sent_at: u64 = 0
+    pub jumps: Vec<u64> = []
     /// The size the window had when it was last asked whether it fills the screen.
     priv measured_w: f32 = 0.0
     priv measured_h: f32 = 0.0
@@ -173,7 +176,7 @@ priv fn declare(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>, bell: i32, look_
     sh.fd(bell, .Woke)
     if a.is_watching() {
         let playing = a.watch[0].stage is .Playing
-        if playing && !a.watch[0].paused { sh.every("film", std.time.nanos(FRAME_NS.to_u64()), .Frame) }
+        if playing && (!a.watch[0].paused || a.watch[0].going) { sh.every("film", std.time.nanos(FRAME_NS.to_u64()), .Frame) }
         if playing { sh.every("follow", std.time.nanos(FOLLOW_NS), .Frame) }
         if !(a.watch[0].stage is .Failed(_)) { sh.every("second", std.time.seconds(1), .Second) }
         // Only for as long as they are there: a time that has passed would wake the loop again and again.
@@ -239,7 +242,8 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Scr
         }
         .Play => if !screen.player.is_empty() { screen.player[0].play() }
         .Pause => if !screen.player.is_empty() { screen.player[0].pause() }
-        .Seek(to) => if !screen.player.is_empty() { screen.player[0].seek(to) }
+        .Seek(to) => if !screen.player.is_empty() { screen.player[0].seek(to); screen.sent_at = a.now }
+        .Look(at) => if !screen.player.is_empty() { screen.player[0].look(at) }
         .Volume => if !screen.player.is_empty() { screen.player[0].set_volume(a.volume); screen.player[0].set_muted(a.muted) }
         .Close => while !screen.player.is_empty() { close_player(mut screen, mut r) }
         .Fullscreen => { let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN)) }
@@ -267,6 +271,9 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut scre
         }
         changed = true
     }
+    let going = screen.player[0].is_going()
+    if a.is_watching() { a.watch[0].going = going }
+    if !going && screen.sent_at > 0 { screen.jumps.push(a.now - screen.sent_at); screen.sent_at = 0 }
     if a.now - screen.followed < FOLLOW_NS || !a.is_watching() { return changed }
     screen.followed = a.now
     let p = screen.player[0]

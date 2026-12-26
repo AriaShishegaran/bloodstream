@@ -255,3 +255,39 @@ test "the controls do not go from under a pointer that is on one of them, unless
         assert a.controls() is .Gone
     }
 }
+
+/// The film was told to look at a place, and what the player says of itself then.
+priv fn looks(a: App) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for o in a.orders { if o is .Look(t) { out.push(t) } }
+    out
+}
+
+test "while the bar is held the film shows the place under the pointer, and taking the pointer away goes back" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let r = w.rect_of(film_node(["controls", "bottom", "seek", "scrub", "bar"])) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let y = r.y + r.h / 2.0
+    act(mut w, mut a, .Down { x: r.x + r.w * 0.25, y })
+    act(mut w, mut a, .Move { x: r.x + r.w * 0.5, y })
+    assert looks(a).len() == 2 && looks(a)[1] > 2870.0 && looks(a)[1] < 2890.0
+    // The player is there now, and still the film has not been sent anywhere, nor does it look stuck.
+    a.follow(.Waiting, looks(a)[1], a.watch[0].length)
+    assert a.watch[0].time == 2400.0 && jumps(a).is_empty() && !a.watch[0].stalled
+    a.hear(.Aim { at: .None, held: false })
+    assert jumps(a) == [2400.0]
+}
+
+test "quick skips add up from where the last one goes, playing or paused" {
+    for paused in [false, true] {
+        let a = film_at("playing")
+        a.watch[0].paused = paused
+        for i in 1..6u64 {
+            a.hear(.Skip(10.0))
+            // The player says so while no picture of that place is there yet.
+            a.follow(if paused { .Paused } else { .Waiting }, a.watch[0].time, a.watch[0].length)
+            assert a.watch[0].going && a.watch[0].time == 2400.0 + i.to_f64() * 10.0
+        }
+        assert jumps(a) == [2410.0, 2420.0, 2430.0, 2440.0, 2450.0]
+    }
+}

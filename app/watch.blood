@@ -225,9 +225,11 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     if !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
     if state is .Failed(_) { a.give_up("macOS can’t play that one."); return }
     if state is .Loading && a.now - a.watch[0].since > GIVE_UP { a.give_up("That one never began."); return }
-    a.watch[0].time = time
+    // While the bar is held the film only looks around, and this is where it goes back to.
+    let held = a.watch[0].held
+    if !held { a.watch[0].time = time }
     if length > 0.0 { a.watch[0].length = length }
-    let stalled = state is .Loading | .Waiting
+    let stalled = state is .Loading | .Waiting && !held
     if stalled && !a.watch[0].stalled { a.watch[0].stalled_at = a.now }
     a.watch[0].stalled = stalled
     a.watch[0].paused = state is .Paused

@@ -156,13 +156,14 @@ priv fn Player.follow_course(mut p: Player) needs { Av, mackit.base.Cf } {
     if p.course.step(now) is .Some(to) {
         // Without a sound until a picture of the new place is there.
         Av.pause(p.player)
-        let near = moment(NEAR)
-        Av.seek(p.player, moment(to), near, near)
+        // To the very picture: macOS finds it as fast as one nearby.
+        Av.seek(p.player, moment(to), moment(0.0), moment(0.0))
         p.quiet_since = now
         p.quiet_at = to
         return
     }
     if !p.course.is_going() || now - p.quiet_since < LOST_NS || Av.has_enough(p.item) == 0 { return }
+    if p.course.may_go_on(now) { p.go_on(); return }
     // The film of that place is here, and yet no picture of it came. A new output picks them up again.
     p.renew_output()
 }
@@ -193,7 +194,7 @@ priv fn Player.let_sleep(mut p: Player) needs { Av, mackit.base.Cf } {
 
 pub fn Player.is_wanted(p: Player) -> bool { p.wants_play }
 
-/// Jumps to `to` seconds, or to the nearest place from which it can go on at once. The sound stops now, and begins again together
+/// Jumps to `to` seconds. The sound stops now, and begins again together
 /// with the first picture of the new place.
 pub fn Player.seek(mut p: Player, to: f64) needs { Av, mackit.base.Cf } { p.head_for(to, false) }
 

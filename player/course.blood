@@ -4,6 +4,7 @@
 namespace bloodstream.player
 
 /// Every time that is passed in here is of one clock, in nanoseconds. Places are seconds of the film.
+@derive(Copy)
 struct Course {
     /// Where the person wants to be. None when the film is there.
     goal: Option<f64> = .None
@@ -22,8 +23,11 @@ struct Course {
 priv const HERE_NS: u64 = 150_000_000
 /// While the bar moves over a part that is not here, nothing is fetched until it rests this long.
 priv const REST_NS: u64 = 120_000_000
-/// How far from where it was sent a film may arrive: it goes to a picture that can be shown at once.
-const NEAR: f64 = 1.0
+/// A picture this near to where the film was sent is one of that place: the one that shows there may have begun before.
+priv const NEAR: f64 = 1.5
+/// A film that has what it needs and has shown nothing new for this long goes on without: its picture may not have changed for a
+/// while, and nobody should wait for it in silence.
+priv const LONG_NS: u64 = 1_200_000_000
 
 /// The person wants to be at `to`: they pressed a key, or let go of the bar, or hold it there. True when the film is there
 /// already, and may play.
@@ -66,9 +70,12 @@ fn Course.step(mut c: Course, now: u64) -> Option<f64> {
 fn Course.saw(mut c: Course, time: f64) -> bool {
     let .Some(to) = c.goal else { return false }
     let .Some(s) = c.sent else { return false }
-    if (time - s).abs() > NEAR + 0.5 { return false }
+    if (time - s).abs() > NEAR { return false }
     // It is there, but the person has gone on: the next step sends it after them at once.
     if s != to { c.sent = .None; return false }
     if c.held { c.there = true; return false }
     c.arrive()
 }
+
+/// The film has all it needs to play from where it was sent, and no picture came. True when it may play all the same.
+fn Course.may_go_on(mut c: Course, now: u64) -> bool { !c.held && c.goal is .Some(_) && c.sent == c.goal && now - c.sent_at > LONG_NS && c.arrive() }

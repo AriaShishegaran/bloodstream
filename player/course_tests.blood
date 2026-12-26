@@ -69,3 +69,12 @@ test "letting go somewhere else sends the film there at once" {
     assert !c.ask(80.0, false, 20 * MS)
     assert c.step(20 * MS) == .Some(80.0)
 }
+
+test "a film whose picture stands still for a while plays on after a jump all the same" {
+    let c = Course {}
+    let _ = c.ask(100.0, false, 0)
+    assert c.step(0) == .Some(100.0)
+    // The picture that shows at 100 began long before, so it is not known as one of that place.
+    assert !c.saw(91.0) && !c.may_go_on(500 * MS)
+    assert c.may_go_on(1500 * MS) && !c.is_going()
+}

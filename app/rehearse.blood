@@ -19,6 +19,8 @@ pub struct Script {
     priv heard: str = ""
     /// How many pictures had been shown when the step began.
     priv pictures: u64 = 0
+    /// How many jumps were told of.
+    priv jumps: u64 = 0
 }
 
 /// What comes after a turn of a rehearsal.
@@ -58,6 +60,10 @@ pub fn Script.turn(mut s: Script, mut a: App, mut r: ui.app.Runner<ui.app.Main, 
     if !a.notice.is_empty() && a.notice != s.heard {
         s.heard = a.notice.clone()
         let _ = rehearse_say("       ${seconds_text(a.now - s.started)} s  Bloodstream says: ${a.notice}")
+    }
+    while s.jumps < screen.jumps.len() {
+        let _ = rehearse_say("       ${seconds_text(a.now - s.started)} s  A picture of the new place came ${screen.jumps[s.jumps] / 1_000_000} ms after the last press.")
+        s.jumps += 1
     }
     if s.at >= s.steps.len() { return s.over(a, screen) }
     let step = s.steps[s.at].clone()
@@ -142,8 +148,14 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, s: Scri
             let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, ((a.pointer_x + dx * part) * 16.0).to_i32(), ((a.pointer_y + dy * part) * 16.0).to_i32()) }
             .Waiting
         }
+        "down" | "up" => {
+            // The button of the mouse, where the pointer is.
+            let kind = if word == "down" { ui.engine.EV_DOWN } else { ui.engine.EV_UP }
+            if first { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(kind, 0, (a.pointer_x * 16.0).to_i32(), (a.pointer_y * 16.0).to_i32()) } }
+            if waited < 200_000_000 { .Waiting } else { .Happened(describe_watch(a)) }
+        }
         "close" => { a.hear(.CloseFilm); .Happened("") }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y shot:FILE close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE close.")
     }
 }
 
@@ -170,7 +182,8 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
             if a.is_watching() && a.watch[0].stage is .Playing && a.watch[0].picture is .Some(_) { .Happened(describe_watch(a)) } else { .Waiting }
         }
         "failed" => if a.is_watching() && a.watch[0].stage is .Failed(why) { .Happened(why.clone()) } else { .Waiting }
-        _ => .Failed("one can wait until home, playing or failed.")
+        "there" => if a.is_watching() && !a.watch[0].going && !a.watch[0].stalled { .Happened(describe_watch(a)) } else { .Waiting }
+        _ => .Failed("one can wait until home, playing, there or failed.")
     }
 }
 

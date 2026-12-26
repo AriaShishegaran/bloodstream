@@ -2,7 +2,7 @@
 namespace bloodstream
 
 /// The workers of one lane. Each takes a job, does it and takes the next, until the lane is closed.
-priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Poll, std.tasks.Tasks } {
+priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     // The answers of add-ons and the posters are kept within their room. Once, at the start, by the lane of the disk.
     if lane == .Disk { tools.shelf.trim(ANSWERS_ROOM) }
     std.tasks.parallel_for(lane.workers()) { _ =>
@@ -59,7 +59,7 @@ priv fn ring_bell(bell: i32) -> bool needs { std.sys.Net } {
     rang
 }
 
-priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Poll } {
+priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
     let shelf = tools.shelf
     let e = tools.engine
     match job {
