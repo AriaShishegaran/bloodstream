@@ -65,17 +65,17 @@ Bloodstream is new, and some of it has only been tried in parts: films on a tele
 Bloodstream does not have films of its own. It asks add-ons: small web services that speak the protocol of [Stremio](https://www.stremio.com), and tell of titles, of sources, or of subtitles. It comes with four:
 
 - **Cinemeta**, for what is popular, and who is in what. It has no films.
-- **Torrentio**, for sources. It is a separate service that lists what other people share. Bloodstream does not run it and does not check what it lists, and much of that is under copyright.
+- **Torrentio**, for sources. **It is off until you turn it on in Settings.** It is a separate service that lists what other people share. Bloodstream does not run it and does not check what it lists, and much of that is under copyright.
 - **Public Domain Movies**, for films whose copyright has run out, which belong to everybody.
 - **OpenSubtitles**, for subtitles.
 
-In **Settings** you can turn each of them off, remove it, or add another one by pasting its address. Watch only what you have the right to watch where you live.
+In **Settings** you can turn each of them on or off, remove it, or add another one by pasting its address. Watch only what you have the right to watch where you live.
 
 Sources are torrents. While you watch, Bloodstream fetches the film from the other people who have it, piece by piece, in the order you need, and shares the pieces it has with them.
 
 ## What leaves your Mac
 
-- **To the add-ons,** Torrentio among them: what you search for, and the id of each title whose page you open. That is how they know what to answer.
+- **To the add-ons that are on:** what you search for, and the id of each title whose page you open. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
 - **To televisions on your network,** if you send a film to one.
 - **To nobody else.** There is no account and no tracking. Your library, your settings and what you have watched stay on this Mac.
@@ -111,3 +111,7 @@ scripts/bundle                               # the app
 - The add-ons above, which are services of their own, with their own terms.
 
 Bloodstream is not made by, or connected with, Stremio, OpenSubtitles or any film studio.
+
+## License
+
+[MIT](LICENSE). That is for Bloodstream itself, not for the films, or for what the add-ons say.

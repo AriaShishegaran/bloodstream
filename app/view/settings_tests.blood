@@ -9,12 +9,12 @@ priv fn room_row(key: str) -> ui.Id { ui.key("settings").child("page").child("ro
 
 test "the switch of an add-on turns it off and on" {
     let a = sampled("settings")
-    let name = a.settings.addons[1].name.clone()
-    assert a.settings.addons[1].on
-    press_on(mut a, draw_settings, addon_control(1, "on"))
-    assert !a.settings.addons[1].on && a.settings.addons[1].name == name && a.jobs.any({ j => j is .SaveSettings(_) })
-    press_on(mut a, draw_settings, addon_control(1, "on"))
-    assert a.settings.addons[1].on
+    let name = a.settings.addons[2].name.clone()
+    assert a.settings.addons[2].on
+    press_on(mut a, draw_settings, addon_control(2, "on"))
+    assert !a.settings.addons[2].on && a.settings.addons[2].name == name && a.jobs.any({ j => j is .SaveSettings(_) })
+    press_on(mut a, draw_settings, addon_control(2, "on"))
+    assert a.settings.addons[2].on
 }
 
 test "forgetting the history asks first, and Keep keeps it" {

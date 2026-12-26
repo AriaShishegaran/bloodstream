@@ -142,9 +142,12 @@ pub fn App.choose(mut a: App) {
     }
 }
 
+/// Whether an add-on that knows of sources is there, and off.
+pub fn App.has_idle_sources(a: App) -> bool { a.settings.addons.any({ x => x.streams && !x.on }) }
+
 priv fn App.why_none(a: App) -> str {
     if a.addons({ x => x.streams }).is_empty() { return "No add-on with sources is turned on. You can add one in Settings." }
-    if a.watch[0].sources.is_empty() { return "None of your add-ons has a source for this. You can add more in Settings." }
+    if a.watch[0].sources.is_empty() { return if a.has_idle_sources() { "None of the add-ons that are on has a source for this. In Settings there is another one that you can turn on." } else { "None of your add-ons has a source for this. You can add more in Settings." } }
     if a.watch[0].failed.is_empty() { return "There are sources, but none that Bloodstream can play. Another player may, and you can choose one in Settings." }
     "None of the sources that were tried would play. Pick another one, or try again later."
 }
