@@ -6,7 +6,7 @@
 namespace bloodstream.relay
 
 /// One question that is handed on: which file, from where, and whether its first bytes came yet.
-struct Stream { id: u64, key: str, from: u64, waiting: bool, since: u64, nudges: u32 = 0, last_nudge: u64 = 0 }
+struct Stream { id: u64, key: str, from: u64, waiting: bool, since: u64, nudges: u32 = 0 }
 
 /// The questions that are handed on now.
 struct Streams { next: u64 = 1, all: Vec<Stream> = [] }
@@ -15,11 +15,12 @@ struct Streams { next: u64 = 1, all: Vec<Stream> = [] }
 @derive(Copy, Eq)
 priv enum Step { Go, Pause, Nudge(u64) }
 
-/// A newer question reminds the engine of its piece after it waited this long, again after as long, and this often at most. An
-/// older answer pauses this long at most, in case the newer one never gets its bytes.
-priv const NUDGE_AFTER_NS: u64 = 1_000_000_000
-priv const NUDGE_EVERY_NS: u64 = 2_000_000_000
-priv const NUDGES: u32 = 5
+/// A question reminds the engine of its piece after it waited this long, again when a reminder has waited as long as it may, and this
+/// often at most: each reminder that still waits holds one of the few questions that the engine answers at once. An older answer pauses
+/// this long at most, in case the newer one never gets its bytes.
+priv const NUDGE_AFTER_NS: u64 = 500_000_000
+priv const NUDGE_PATIENCE_NS: u64 = 3_000_000_000
+priv const NUDGES: u32 = 3
 priv const LONGEST_PAUSE_NS: u64 = 30_000_000_000
 priv const PAUSE_STEP_NS: u64 = 50_000_000
 
@@ -48,7 +49,8 @@ fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32))
             .Nudge(at) => {
                 // A question of one byte at the piece: the engine fetches first what the last question reaches. When it is here,
                 // the question it reminds of has its bytes too.
-                let _reminded = (try r.engine.read_while(path, (at, at + 1), { => !r.is_stopping() && !bloodstream.engine.hung_up(caller) })).is_ok()
+                let until = std.perf.now_ns() + NUDGE_PATIENCE_NS
+                let _reminded = (try r.engine.read_while(path, (at, at + 1), { => std.perf.now_ns() < until && !r.is_stopping() && !bloodstream.engine.hung_up(caller) })).is_ok()
                 return true
             }
             .Pause => {
@@ -66,11 +68,9 @@ fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
     if got > 0 { s.all[i].waiting = false }
     let me = s.all[i].clone()
     if me.waiting {
-        // Only when an older answer of the file flows does it keep the engine from this question's piece.
-        let flowing = s.all.find_index({ x => x.key == me.key && x.id < me.id && !x.waiting }) is .Some(_)
-        if flowing && now - me.since > NUDGE_AFTER_NS && me.nudges < NUDGES && now - me.last_nudge > NUDGE_EVERY_NS {
+        // Whatever else is asked or was asked just before: an answer that has ended can have taken the engine elsewhere a moment ago.
+        if now - me.since > NUDGE_AFTER_NS && me.nudges < NUDGES {
             s.all[i].nudges += 1
-            s.all[i].last_nudge = now
             return .Nudge(me.from)
         }
         return .Go

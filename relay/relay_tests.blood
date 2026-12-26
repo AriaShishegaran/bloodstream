@@ -74,10 +74,10 @@ test "while a newer question for a file waits, an older answer pauses, and the n
     s.all.push(Stream { id: 3, key: "other", from: 0, waiting: false, since: t })
     s.next = 4
     assert s.step(1, 5_000_000, t + 2_000) == .Pause && s.step(3, 10, t + 2_000) == .Go
-    // The newer one waits a second before it reminds the engine, and then no more than every two seconds.
-    assert s.step(2, 0, t + 500_000_000) == .Go
-    assert s.step(2, 0, t + 1_500_000_000) == .Nudge(796_983_296) && s.step(2, 0, t + 2_000_000_000) == .Go
-    assert s.step(2, 0, t + 3_600_000_000) == .Nudge(796_983_296)
+    // The newer one waits half a second before it reminds the engine, and does so three times at most.
+    assert s.step(2, 0, t + 400_000_000) == .Go
+    assert s.step(2, 0, t + 1_500_000_000) == .Nudge(796_983_296) && s.step(2, 0, t + 4_500_000_000) == .Nudge(796_983_296)
+    assert s.step(2, 0, t + 7_500_000_000) == .Nudge(796_983_296) && s.step(2, 0, t + 10_500_000_000) == .Go
     // When its bytes come, the older one goes on.
     assert s.step(2, 65_536, t + 4_000_000_000) == .Go && s.step(1, 5_000_000, t + 4_000_000_000) == .Go
     assert start_of(.Some("bytes=799145984-")) == 799_145_984 && start_of(.Some("bytes=0-1")) == 0 && start_of(.None) == 0
