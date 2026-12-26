@@ -172,3 +172,13 @@ test "of many subtitles a few of each language are offered, and the person's own
     let offered = [c.language.clone() for c in a.watch[0].offered]
     assert offered.len() == 15 && offered[0] == "eng" && offered[4] == "eng" && offered[5] == "ces" && offered[14] == "spa"
 }
+
+test "a row of posters fills the page at every width" {
+    let a = started()
+    for wide in 860..2600u64 {
+        a.width = wide.to_f32()
+        let (n, w) = (a.across().to_f32(), a.poster_width())
+        let left = a.content_width() - (n * w + (n - 1.0) * GAP)
+        assert w > 125.0 && w < 175.0 && left >= 0.0 && left < n
+    }
+}

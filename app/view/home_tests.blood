@@ -104,7 +104,7 @@ test "a poster that gets the focus from the keyboard brings its line into sight"
     let a = long_grid()
     let w = window_on(a)
     // The second line is cut by the bottom of the window.
-    w.input_with(mut a, .Focus { id: page_node().child("grid").index(1).index(5) }, draw, hearing)
+    w.input_with(mut a, .Focus { id: page_node().child("grid").index(1).index(a.across()) }, draw, hearing)
     assert a.films is .Some(r) && r.top > 0.0
 }
 
