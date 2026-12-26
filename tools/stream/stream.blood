@@ -228,7 +228,7 @@ priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs {
 }
 
 /// Has the relay look at the file, and plays it: its beginning, its middle, and back near the beginning.
-priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native, std.sys.Fs, std.sys.Process } fails { Stop } {
     let p = try { relay.prepare(order)? } catch { why => fail Stop { why: "the relay said $why" } }
     let how = if p.url.ends_with(".m3u8") { "repacked, ${p.sounds.len()} sounds, ${p.captions.len()} subtitles" } else { "handed on as it is" }
     log.say("prepared: $how")

@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
         Dep { name: "bloodstream.engine.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty], allow_ffi: true }
-        Dep { name: "bloodstream.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "bloodstream.relay", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "bloodstream.player", allow_ffi: true }
         Dep { name: "bloodstream.tools.skips", caps: [.Clock, .Stdio], allow_ffi: true }
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }

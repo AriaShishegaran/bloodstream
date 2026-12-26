@@ -117,7 +117,7 @@ priv fn watch_change(program: str, folder: str, links: Vec<str>, a: Ask, log: Lo
 
 /// The first episode near its end, what `Job.Ahead` fetches when `how.0` says so, and after `how.1` seconds the next episode as the
 /// app opens it. Says how long the change took.
-priv fn episodes(relay: bloodstream.relay.Relay, e: bloodstream.engine.Engine, links: [str], how: (bool, f64), log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+priv fn episodes(relay: bloodstream.relay.Relay, e: bloodstream.engine.Engine, links: [str], how: (bool, f64), log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native, std.sys.Fs, std.sys.Process } fails { Stop } {
     let (ahead, wait) = how
     let first_t = known(e, links[0], log)?
     let films = episodes_in(first_t)

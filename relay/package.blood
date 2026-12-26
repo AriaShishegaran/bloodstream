@@ -2,10 +2,11 @@
 /// a Matroska file while it plays.
 Package {
     name: "bloodstream.relay"
-    caps: [.Clock, .Net, .Random, .Scheduler]
-    test_caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
         Dep { name: "bloodstream.media" }
+        Dep { name: "bloodstream.relay.recode", caps: [.Clock, .Fs, .Process] }
     ]
 }

@@ -30,6 +30,8 @@ priv const NOTES: u64 = 256
 
 /// As many as the player asks at once, and some that still wait for pieces after a jump.
 priv const WORKERS: u64 = 16
+/// So many parts in a row may go out without their sound, when ffmpeg fails on it.
+priv const DEAF_MOST: u64 = 2
 /// The films that can be gone back to without being read anew.
 priv const KEPT: u64 = 3
 
@@ -59,11 +61,11 @@ pub fn Relay.release(move r: Relay) {
 /// Looks at a file, and says how to play it. It waits for what says what is in the file, and for nothing else: the beginning,
 /// and where a file says there where one can jump to, which can be at the end. `Format` means that another source, or another
 /// player, has to do.
-pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } { r.prepare_while(o, { => true })? }
+pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } fails { Trouble } { r.prepare_while(o, { => true })? }
 
 /// The same, for as long as `keep` says that the film is wanted: the engine can wait a minute for each piece that nobody has, and
 /// a film that nobody waits for any more holds no worker that long. `Away` when it was not wanted.
-pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } fails { Trouble } {
     let first = piece_while(r.engine, o, (0, FIRST_LOOK), keep)?
     if first.len() < 12 { fail .Damaged }
     let kind = first.view_of()[4..8]
@@ -87,7 +89,7 @@ pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable nee
     let (sounds, captions): (Vec<Choice>, Vec<Choice>) = ([], [])
     for t in film.header.tracks {
         let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced }
-        if t.kind == .Audio && t.is_known() { sounds.push(c) } else if t.kind == .Subtitles && !t.packed && t.codec.starts_with("S_TEXT/") { captions.push(c) }
+        if o.hears(t) { sounds.push(c) } else if t.kind == .Subtitles && !t.packed && t.codec.starts_with("S_TEXT/") { captions.push(c) }
     }
     let p = Playable { key: film.key.clone(), url: r.url(film.key, "film.m3u8"), length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters() }
     r.films.with_mutex { mut all =>
@@ -110,7 +112,7 @@ pub fn Relay.caption(r: Relay, key: str, track: u64, time: f64) -> str {
 }
 
 /// Answers the player until `stop`.
-pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
     // One more than the workers: the keeper, which fetches what a person who steps back a little will want.
     std.tasks.parallel_for(WORKERS + 1) { i =>
         if i == WORKERS { r.keep_behind() }
@@ -130,7 +132,7 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Soc
 /// Answers the player on other threads while `meanwhile` runs on this one, which may be the main thread that the player needs.
 /// When `meanwhile` is through, however it went, the relay stops and every worker has ended before this returns.
 @inline
-pub fn Relay.serve_while<T>(r: Relay, listener: std.os.Fd, meanwhile: () -> T) -> T needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+pub fn Relay.serve_while<T>(r: Relay, listener: std.os.Fd, meanwhile: () -> T) -> T needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
     // A relay cannot go to another thread whole, but what it is made of can.
     let films = r.films.share()
     let stopping = r.stopping.share()
@@ -169,7 +171,7 @@ pub fn Relay.stop(r: Relay) needs { std.sys.Net } {
 /// A caller has this long to say what it wants. A player says it at once; whoever says nothing holds no worker.
 priv const ASKING_NS: u64 = 5_000_000_000
 
-priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
     let rest = std.bytes.Bytes.new()
     let until = std.perf.now_ns() + ASKING_NS
     let .Some(head) = bloodstream.engine.Head.read_while(caller, mut rest, { => !r.is_stopping() && std.perf.now_ns() < until }) else { return }
@@ -198,6 +200,9 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
                 let .Some(k) = all.find_index({ f => f.key == steps[2] }) else { return .None }
                 let before = all[k].lookback(i)
                 all[k].keep(i, cut.lines)
+                // A part without its sound goes out all the same, since AVPlayer waits for ever for one that is refused. A second in a row
+                // is the source's fault, which the window hears from `gives_up`.
+                all[k].deaf = if cut.deaf { all[k].deaf + 1 } else { 0 }
                 before
             }
             say(caller, 200, "video/mp4", cut.bytes)
@@ -210,6 +215,9 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
         .Err(_) => say(caller, 503, "", [])
     }
 }
+
+/// Whether the sound of the film `key` failed in parts in a row, so that another source has to do: ffmpeg could not recode it.
+pub fn Relay.gives_up(r: Relay, key: str) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].deaf >= DEAF_MOST } else { false } } }
 
 /// Whether the caller still waits for its answer, and the relay is still there to give it.
 priv fn Relay.wanted(r: Relay, caller: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } { !r.is_stopping() && !bloodstream.engine.hung_up(caller) }
@@ -290,7 +298,7 @@ priv const FIRST_BYTES: u64 = 64_000_000
 /// Gets a film ready that is to play later, so that it begins from what is here: both ends of its file first, then `prepare`, which
 /// then reads what is here, and then its first `seconds`. A few megabytes at a time, for as long as `keep` says. Whether all of it
 /// came.
-pub fn Relay.fetch_ahead(r: Relay, o: Order, seconds: f64, keep: () -> bool) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+pub fn Relay.fetch_ahead(r: Relay, o: Order, seconds: f64, keep: () -> bool) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
     if o.size == 0 { return false }
     let path = (o.hash.clone(), o.file)
     let ends = std.num.min(ENDS, o.size)

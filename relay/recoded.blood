@@ -1,0 +1,77 @@
+/// The sound of a film that macOS does not play, DTS or TrueHD, as the relay makes it into E-AC-3 with ffmpeg when this Mac has it:
+/// once on the first frames, to see that it works, before the film begins, and then for each part as it is cut. What is given to
+/// ffmpeg and what of it is kept is decided in `media/recode.blood`, and the child is run in `relay/recode`.
+namespace bloodstream.relay
+
+/// The sound that is recoded: its track, what ffmpeg calls it, for how many channels, and the ffmpeg that does it.
+@derive(Eq)
+struct Recode { track: u64, kind: str, channels: u32, program: str }
+
+/// So many of the first frames of the sound go through ffmpeg before the film begins. A few would do.
+priv const PROOF_UNITS: u64 = 24
+/// How far past a part the bytes are read at most, when its sound has to hear a little of the next one.
+priv const MOST_PAST: u64 = 4 * 1024 * 1024
+
+/// Whether the person can hear the track `t`: macOS plays it, or this Mac has ffmpeg and it is of a kind that it recodes.
+fn Order.hears(o: Order, t: bloodstream.media.Track) -> bool {
+    t.kind == .Audio && (t.is_known() || !o.recoder.is_empty() && !t.packed && bloodstream.media.recoded_kind(t.codec) is .Some(_))
+}
+
+/// Recodes the first frames of the track `t`, from the cluster at `first` on, and makes the outlet for the sound of what comes back.
+/// `Format` when ffmpeg makes no sound of them: then another source has its turn, and nobody gets a silent film.
+fn recoded_outlet(e: bloodstream.engine.Engine, o: Order, t: bloodstream.media.Track, first: u64, keep: () -> bool) -> (bloodstream.media.Outlet, Recode) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let .Some(kind) = bloodstream.media.recoded_kind(t.codec) else { fail .Format }
+    let channels = std.num.min(std.num.max(t.channels, 1), 6)
+    let rc = Recode { track: t.number, kind: kind.clone(), channels, program: o.recoder.clone() }
+    let input: Vec<u8> = []
+    let look = FIRST_LOOK
+    while look <= LAST_LOOK {
+        let bytes = piece_while(e, o, (first, first.saturating_add(look)), keep)?
+        let read: Option<(Vec<bloodstream.media.Frame>, u64)> = try bloodstream.media.read_frames(bytes, first)
+        let frames = match read { .Some((f, _)) => f, .None => [] }
+        let units = bloodstream.media.sound_units(kind, [f for f in frames if f.track == t.number], bytes, (1, 0))
+        input.clear()
+        for u in units { input.push_bytes(bytes[u.from..u.to]) }
+        if units.len() >= PROOF_UNITS || bytes.len() < look { break }
+        look *= 2
+    }
+    if input.is_empty() { fail .Format }
+    let made: Option<Vec<u8>> = try bloodstream.relay.recode.recode_with(o.recoder, bloodstream.media.recode_args(kind, 0, channels), input, bloodstream.relay.recode.Limits { patience_ns: 5_000_000_000, most: 1_000_000 }, keep)
+    let .Some(out) = made else { if keep() { fail .Format } else { fail .Away } }
+    let frames = bloodstream.media.eac3_frames(out)
+    if frames.is_empty() { fail .Format }
+    let sound = bloodstream.media.Track { codec: "A_EAC3", channels, ..t.clone() }
+    let outlet = try { bloodstream.media.Outlet.from_track(sound, out[frames[0].0..frames[0].1])? } catch { _ => fail Trouble.Format }
+    (outlet, rc)
+}
+
+/// The sound of a part, recoded: frames of E-AC-3 with when each begins in ns of the film's clock. `frames` and `bytes` are what was
+/// read of the part from `span.0` on, and `span.1` is where the next part begins. When the sound has to hear more of the next part
+/// than was read, more is read onto `bytes`. Nothing when ffmpeg failed.
+fn recoded_part(e: bloodstream.engine.Engine, p: Plan, rc: Recode, read: (Vec<bloodstream.media.Frame>, u64), mut bytes: Vec<u8>, keep: () -> bool) -> Option<Vec<(Vec<u8>, i64)>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
+    let (frames, from) = read
+    let mine = [f for f in frames if f.track == rc.track]
+    let grown: u64 = 0
+    loop {
+        let units = bloodstream.media.sound_units(rc.kind, mine, bytes, (p.tick_ns, p.zero))
+        match bloodstream.media.recoding(units, from, p.part.to) {
+            .Silent => return .Some([])
+            .Ready(r) => {
+                let made: Option<Vec<(Vec<u8>, i64)>> = try bloodstream.relay.recode.recode_part(rc.program, bloodstream.media.recode_args(rc.kind, r.trim, rc.channels), (r, units, bytes), p.part.to is .None, keep)
+                return made
+            }
+            .Short => {
+                // The sound has to hear the beginning of the next part, which was not read with this one.
+                if grown >= MOST_PAST { return .None }
+                let more: Option<Vec<u8>> = try piece_while(e, p.order, (from + bytes.len(), from + bytes.len() + LEAD), keep)
+                let .Some(m) = more else { return .None }
+                if m.is_empty() { return .None }
+                grown += m.len()
+                bytes.push_bytes(m)
+                let again: Option<(Vec<bloodstream.media.Frame>, u64)> = try bloodstream.media.read_frames(bytes, from)
+                let .Some((all, _)) = again else { return .None }
+                mine = [f for f in all if f.track == rc.track]
+            }
+        }
+    }
+}
