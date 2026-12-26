@@ -47,15 +47,15 @@ priv fn item(mut v: ui.View<Msg>, a: App, s: Section, icon: Mark, label: str, ma
     let width = SIDEBAR - 2.0 * INSET
     let fill = if marked { ink.ash } else { ink.side.with_alpha(0.0) }
     let lit = ink.lights(v, label)
-    let st = v.style(ui.Style { bg: .Some(if lit && !marked { ink.card } else { fill }), radius: 8.0, clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(ink.ground(lit, fill, if marked { fill } else { ink.card })), radius: 8.0, clip_children: true })
     v.stack(label, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: ITEM }, style: st }) { mut v =>
         v.on_click(.Go(s))
-        if marked { v.describe(ui.SELECTED, ""); burning(mut v, "burning", (width, ITEM), ROW_END, ink.burn) }
+        if marked { v.describe(ui.SELECTED, ""); burning(mut v, "burning", (width, ITEM), ROW_END, ink.ground(lit, ink.burn, ink.burn)) }
         v.row("words", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             tile(mut v, "tile", icon, ink)
-            v.text("label", label, v.style(ui.Style { color: .Some(if marked || lit { ink.text } else { ink.soft }), font: NAME }))
+            v.text("label", label, v.style(ui.Style { color: .Some(ink.words(lit, if marked { ink.text } else { ink.soft })), font: NAME }))
         }
-        if lit { edge(mut v, ui.Size { w: width, h: ITEM }, ink.bright, 8.0) }
+        if lit == .Bright { edge(mut v, ui.Size { w: width, h: ITEM }, ink.bright, LIT, 8.0) }
     }
 }
 
@@ -104,13 +104,13 @@ priv fn floating(mut v: ui.View<Msg>, a: App) {
     let ink = a.ink()
     let width = SIDEBAR - 2.0 * INSET
     let lit = ink.lights(v, "floating")
-    v.stack("floating", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: ITEM }, style: v.style(ui.Style { bg: .Some(if lit { ink.card } else { ink.side.with_alpha(0.0) }), radius: 8.0, clip_children: true }) }) { mut v =>
+    v.stack("floating", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: ITEM }, style: v.style(ui.Style { bg: .Some(ink.ground(lit, ink.side.with_alpha(0.0), ink.card)), radius: 8.0, clip_children: true }) }) { mut v =>
         v.on_click(.Float)
         v.describe(0, "Bring the film back")
         v.row("words", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             tile(mut v, "tile", .Float, ink)
-            line(mut v, "name", a.watch[0].title.name, (NAME, if lit { ink.text } else { ink.soft }), width - TILE - 28.0)
+            line(mut v, "name", a.watch[0].title.name, (NAME, ink.words(lit, ink.soft)), width - TILE - 28.0)
         }
-        if lit { edge(mut v, ui.Size { w: width, h: ITEM }, ink.bright, 8.0) }
+        if lit == .Bright { edge(mut v, ui.Size { w: width, h: ITEM }, ink.bright, LIT, 8.0) }
     }
 }

@@ -245,7 +245,7 @@ pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
     let bare = a.is_film_bare()
     a.on_controls = bare && is_inside(w, w.eph.hover, room.child("controls"))
     if bare && !under { a.pick = ui.Id.none() }
-    if (moved || bare) && under { a.pick = w.eph.hover; a.wants_nothing() }
+    if (moved || bare) && under { a.pick = w.eph.hover; a.pointed = true; a.wants_nothing() }
     if !a.settle && a.want.is_none() && !spots.any({ s => s.id == a.pick }) { a.settle = true }
     a.grant(mut w, spots)
     let more = false
@@ -257,6 +257,17 @@ pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
     // Return presses what the arrows before it led to, and waits for a page that is still on its way.
     if a.pressing && a.steps.is_empty() && !a.settle && a.means is .Some(m) { a.pressing = false; return .Say(m.clone()) }
     if a.pick != was || more { .Lit } else { .Nothing }
+}
+
+/// Whether a key said it. What can be said by a key and by a press alike was a key's, unless it is what the lit thing says.
+pub fn App.is_from_keys(a: App, m: Msg) -> bool {
+    match m {
+        .Step(_) | .Press | .PressOther | .SavePicked | .SeenPicked | .Typed(_) => true
+        .Go(to) => !(a.means is .Some(.Go(x)) && x == to)
+        .OpenMenu(to) => !(a.means is .Some(.OpenMenu(x)) && x == to)
+        .Back => !(a.means is .Some(.Back))
+        _ => false
+    }
 }
 
 /// Puts the pick where it was wished to be, once that is there.

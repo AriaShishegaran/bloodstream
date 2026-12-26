@@ -1,0 +1,64 @@
+/// How things are lit: brightly where the keys went, and softly where the pointer is. This lights everything that can be pressed on
+/// every page as the pointer does, and looks for what is louder than that.
+namespace bloodstream
+
+/// How each thing of a window looks, one after the other.
+priv fn styles_in(d: ui.engine.Decl) -> Vec<ui.Style> { [d.styles[s.to_u64()] for s in d.style] }
+
+/// All that can be pressed on a page, one after the other under the pointer or picked by the keys: what of it is louder than it
+/// should be, or does not light up at all.
+priv fn wrong(name: str, pointed: bool, look: bloodstream.core.Look) -> Vec<str> {
+    let a = sample(name) ?? App {}
+    a.settings.look = look
+    let w = ui.Scene.open<Msg>(8192, a.width, a.height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let rest = styles_in(w.slab.v.decl)
+    let ids: Vec<ui.Id> = []
+    if w.slab.v.decl.find(a.pick_room()) is .Some(room) {
+        let d: view ui.engine.Decl = w.slab.v.decl
+        // What fills the window under the controls of a film is no button.
+        for i in room.to_u64() + 1..d.end[room.to_u64()].to_u64() { if d.msg[i] is .Some(_) && !(w.rect_of(d.id[i]) is .Some(r) && r.w * r.h > a.width * a.height / 2.0) { ids.push(d.id[i]) } }
+    }
+    let ink = if a.shows_film() { a.cinema() } else { a.ink() }
+    let out: Vec<str> = if ids.is_empty() { ["$name has nothing to press"] } else { [] }
+    a.pointed = pointed
+    for i in 0..ids.len() {
+        a.pick = ids[i]
+        w.invalidate()
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+        let styles = styles_in(w.slab.v.decl)
+        if styles == rest { out.push("$name: number $i stays as it is") }
+        if pointed && styles.any({ s => s.border_w > 1.0 && s.border is .Some(c) && (c == ink.bright || c == ink.text) }) { out.push("$name: number $i has a loud edge") }
+        if pointed && styles.any({ s => s.bg == .Some(ink.ash) } ) && !rest.any({ s => s.bg == .Some(ink.ash) }) { out.push("$name: number $i burns") }
+    }
+    out
+}
+
+test "whatever the pointer is on lights up softly, and whatever the keys pick can be told from the rest" {
+    let all: Vec<str> = []
+    for name in ["home", "films", "search", "library", "settings", "film", "show", "sources", "playing", "episode", "captions", "cast"] {
+        for look in [bloodstream.core.Look.Dark, .Light] { for pointed in [true, false] { for x in wrong(name, pointed, look) { all.push("${x}, pointed $pointed") } } }
+    }
+    assert std.text.join(all, "\n") == ""
+}
+
+/// How far apart two colors are, by the channel that differs the most, where 1 is from black to white and as the card counts light.
+priv fn gap_of(a: ui.Color, b: ui.Color) -> f32 { std.num.max(std.num.max((a.r - b.r).abs(), (a.g - b.g).abs()), (a.b - b.b).abs()) }
+
+test "the light of the pointer is near to what it lies on, and a film shows through it" {
+    for ink in [DARK, LIGHT] {
+        for under in [ink.back, ink.side, ink.card, ink.chosen] {
+            let soft = ink.ground(.Soft, under, ink.ash)
+            assert soft.a == 1.0 && soft != under && gap_of(soft, under) < 0.15
+            // What has no ground of its own gets the same as if it had the one behind it.
+            assert ink.ground(.Soft, under.with_alpha(0.0), ink.ash) == soft
+        }
+    }
+    let bare = CINEMA.back.with_alpha(0.0)
+    assert CINEMA.ground(.Soft, bare, CINEMA.lifted).a <= 0.05 && CINEMA.ground(.Soft, CINEMA.lifted, CINEMA.lifted).a > CINEMA.lifted.a
+    for ink in [DARK, LIGHT, CINEMA] {
+        assert ink.ground(.Off, ink.card, ink.ash) == ink.card && ink.ground(.Bright, ink.card, ink.ash) == ink.ash
+        assert ink.ring(.Soft, false, ink.line) == ink.line && ink.ring(.Bright, false, ink.line) == ink.bright && ink.ring(.Bright, true, ink.line) == ink.text
+    }
+}

@@ -186,6 +186,8 @@ pub struct App {
     /// What is lit, and what pressing it would say: see `pick.blood`.
     pub pick: ui.Id = ui.Id.none()
     pub means: Option<Msg> = .None
+    /// The pointer was used last, and not the keys. What is lit is lit softly then: see `Lit`.
+    pub pointed: bool = false
     /// Where the pick goes once that is there, and whether it goes to what is likeliest on the page.
     pub want: ui.Id = ui.Id.none()
     pub settle: bool = true

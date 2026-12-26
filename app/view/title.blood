@@ -217,7 +217,7 @@ priv fn draw_people(a: App, mut v: ui.View<Msg>, key: str, who: (str, Vec<str>))
                 v.row_ix(n, ui.Box { gap: 18.0 }) { mut v =>
                     for i in lines[n].0..lines[n].1 {
                         let lit = ink.lights(v, "$i")
-                        v.text("$i", names[i], v.style(ui.Style { color: .Some(if lit { ink.bright } else { ink.soft }), font: BODY }))
+                        v.text("$i", names[i], v.style(ui.Style { color: .Some(if lit == .Bright { ink.bright } else { ink.words(lit, ink.soft) }), font: BODY }))
                         v.on_click(.Search(names[i].clone()))
                     }
                 }

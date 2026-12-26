@@ -16,7 +16,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 3. **Typing searches**, from any page and from the first letter, without a field to go to first. What is known already shows at once, and what the add-ons say comes in under it.
 4. **Escape goes back one step**, and Back leads to exactly where one was: the same pick, at the same place on the page.
 5. **Return does the main thing, Command-Return the other one.** On a poster: open it, or play it right away. On a title or an episode: play it, or choose the source.
-6. **The pick follows the pointer too.** Only one thing is ever lit, whoever moved it there, and the line at the bottom says what it is and what the keys do to it.
+6. **The pick follows the pointer too.** Only one thing is ever lit, whoever moved it there, and the line at the bottom says what it is and what the keys do to it. How it is lit depends on who did. Where the keys went it has to be found, so it is bright: a red edge, or it burns. Whoever points at something knows where it is, so that is only a little lighter than before. A page that a press opened starts softly as well, until the first key.
 7. **Nothing moves by itself.** A page scrolls just as far as the pick needs. Keys take effect at once, with no animation to wait for.
 
 ## Screen by screen

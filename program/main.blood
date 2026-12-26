@@ -15,7 +15,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
         if args.contains("--light") { a.settings.look = .Light }
         if args.contains("--compact") { a.settings.density = .Compact }
         let size: (f32, f32) = if args.contains("--small") { (900.0, 600.0) } else { (1180.0, 760.0) }
-        let good = provide { ui.WindowHost } { look(move a, args[2], size) }
+        let point: Option<(f32, f32)> = .None
+        if args.find_index({ x => x.starts_with("--point:") }) is .Some(i) {
+            let at = [((try std.num.parse_f64(n)).ok() ?? 0.0).to_f32() for n in args[i][8..].clone().split(",")]
+            if at.len() == 2 { point = .Some((at[0], at[1])) }
+        }
+        let good = provide { ui.WindowHost } { look(move a, args[2], size, point) }
         return if good { 0 } else { 1 }
     }
     let rehearsal: Option<Script> = .None

@@ -101,15 +101,15 @@ priv fn draw_watched(a: App, mut v: ui.View<Msg>, i: u64, g: bloodstream.core.Go
     let words = std.num.min(a.content_width(), HISTORY_W) - 46.0 - 14.0 - 90.0
     let wide = std.num.min(a.content_width(), HISTORY_W)
     let lit = ink.lights_ix(v, i)
-    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: WATCHED_H }, style: v.style(ui.Style { radius: ROUND, bg: .Some(if lit { ink.ash } else { ink.back.with_alpha(0.0) }), clip_children: true }) }) { mut v =>
+    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: WATCHED_H }, style: v.style(ui.Style { radius: ROUND, bg: .Some(ink.ground(lit, ink.back.with_alpha(0.0), ink.ash)), clip_children: true }) }) { mut v =>
         // One that was finished opens its page, where the next one is.
         v.on_click(if w.finished { .Open(t.clone()) } else { .Play { title: t.clone(), video: w.video.clone() } })
-        if lit { burning(mut v, "burning", (wide, WATCHED_H), 300.0, ink.burn) }
+        if lit == .Bright { burning(mut v, "burning", (wide, WATCHED_H), 300.0, ink.burn) }
         v.row("line", ui.Box { h: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             picture(mut v, "poster", a, t.poster, ui.Size { w: 46.0, h: 69.0 })
             v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
                 line(mut v, "name", t.name, (NAME, ink.text), words)
-                line(mut v, "about", watched_words(a, w), (SMALL, if lit { ink.soft } else { ink.faint }), words)
+                line(mut v, "about", watched_words(a, w), (SMALL, if lit == .Bright { ink.soft } else { ink.faint }), words)
                 if going { progress(mut v, "bar", std.num.min(words, 220.0), w.position / w.length, (ink.bright, ink.faint.with_alpha(0.5))) }
             }
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
