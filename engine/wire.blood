@@ -32,7 +32,7 @@ pub fn Head.read_while(from: std.os.Fd, mut rest: std.bytes.Bytes, keep: () -> b
 }
 
 /// The head at the front of `rest`, once all of it is there. What follows it stays.
-priv fn take_head(mut rest: std.bytes.Bytes) -> Option<Head> {
+fn take_head(mut rest: std.bytes.Bytes) -> Option<Head> {
     let .Some(end) = end_of_head(rest) else { return .None }
     let text = std.text.from_utf8_lossy(rest.view_of()[..end])
     let after = rest.view_of()[end + 4..].to_vec()

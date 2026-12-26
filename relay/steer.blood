@@ -1,0 +1,88 @@
+/// Which of the player's questions for one file the engine answers first. The engine fetches first the piece that the last question
+/// it was asked reaches, and an answer that runs on asks again for each next piece of its own. After a jump the player asks for the
+/// rest of the file from there on, and a moment later for the picture it needs first: that question would wait a minute, and the
+/// film with it. So while a newer question waits for its first bytes, the older answers of the same file pause, which stops the
+/// engine from moving on with them, and the newer one reminds the engine of its piece.
+namespace bloodstream.relay
+
+/// One question that is handed on: which file, from where, and whether its first bytes came yet.
+struct Stream { id: u64, key: str, from: u64, waiting: bool, since: u64, nudges: u32 = 0, last_nudge: u64 = 0 }
+
+/// The questions that are handed on now.
+struct Streams { next: u64 = 1, all: Vec<Stream> = [] }
+
+/// What a question does now.
+@derive(Copy, Eq)
+priv enum Step { Go, Pause, Nudge(u64) }
+
+/// A newer question reminds the engine of its piece after it waited this long, again after as long, and this often at most. An
+/// older answer pauses this long at most, in case the newer one never gets its bytes.
+priv const NUDGE_AFTER_NS: u64 = 1_000_000_000
+priv const NUDGE_EVERY_NS: u64 = 2_000_000_000
+priv const NUDGES: u32 = 5
+priv const LONGEST_PAUSE_NS: u64 = 30_000_000_000
+priv const PAUSE_STEP_NS: u64 = 50_000_000
+
+/// Notes a question for the file `key` that asks for bytes from `from` on, and says what it is called.
+fn Relay.begin(r: Relay, key: str, from: u64) -> u64 {
+    r.streams.with_mutex { mut s =>
+        let id = s.next
+        s.next += 1
+        s.all.push(Stream { id, key: key.clone(), from, waiting: true, since: std.perf.now_ns() })
+        id
+    }
+}
+
+fn Relay.end(r: Relay, id: u64) { r.streams.with_mutex { mut s => s.all.retain({ x => x.id != id }) } }
+
+/// Whether question `id` goes on, after `got` bytes of its answer came. It waits here while a newer question for the same file waits,
+/// and false means that it is not wanted any more.
+fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32)) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let paused = std.perf.now_ns()
+    loop {
+        if r.is_stopping() || bloodstream.engine.hung_up(caller) { return false }
+        let now = std.perf.now_ns()
+        let step: Step = r.streams.with_mutex { mut s => s.step(id, got, now) }
+        match step {
+            .Go => return true
+            .Nudge(at) => {
+                // A question of one byte at the piece: the engine fetches first what the last question reaches. When it is here,
+                // the question it reminds of has its bytes too.
+                let _reminded = (try r.engine.read_while(path, (at, at + 1), { => !r.is_stopping() && !bloodstream.engine.hung_up(caller) })).is_ok()
+                return true
+            }
+            .Pause => {
+                if now - paused > LONGEST_PAUSE_NS { return true }
+                // A short wait, which ends early when the player hangs up.
+                let until = std.perf.now_ns() + PAUSE_STEP_NS
+                let _woke = bloodstream.engine.ready(caller, { => std.perf.now_ns() < until })
+            }
+        }
+    }
+}
+
+fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
+    let .Some(i) = s.all.find_index({ x => x.id == id }) else { return .Go }
+    if got > 0 { s.all[i].waiting = false }
+    let me = s.all[i].clone()
+    if me.waiting {
+        // Only when an older answer of the file flows does it keep the engine from this question's piece.
+        let flowing = s.all.find_index({ x => x.key == me.key && x.id < me.id && !x.waiting }) is .Some(_)
+        if flowing && now - me.since > NUDGE_AFTER_NS && me.nudges < NUDGES && now - me.last_nudge > NUDGE_EVERY_NS {
+            s.all[i].nudges += 1
+            s.all[i].last_nudge = now
+            return .Nudge(me.from)
+        }
+        return .Go
+    }
+    if s.all.find_index({ x => x.key == me.key && x.id > me.id && x.waiting }) is .Some(_) { .Pause } else { .Go }
+}
+
+/// Where a range that the player asks for begins: "bytes=799145984-" is 799145984.
+fn start_of(range: Option<str>) -> u64 {
+    let .Some(r) = range else { return 0 }
+    if !r.starts_with("bytes=") { return 0 }
+    let rest: str = r[6..].clone()
+    let from: Option<u64> = try std.num.parse_u64(rest.split("-")[0].trim())
+    from ?? 0
+}

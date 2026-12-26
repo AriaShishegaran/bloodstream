@@ -161,21 +161,76 @@ pub fn Engine.read_while(e: Engine, path: (str, u32), span: (u64, u64), keep: ()
     std.bytes.Bytes.into_vec(move rest)
 }
 
+/// How an answer of the engine went on its way to the player.
+@derive(Copy, Eq, Show)
+pub enum Ending {
+    /// All of it went.
+    Whole
+    /// The engine ended before it had sent what it said it would: it gave up on a piece.
+    EngineEnded
+    /// The player hung up first, as it does after a jump.
+    PlayerGone
+    /// Whoever asked stopped waiting.
+    Unwanted
+}
+
+/// What happened to one answer of the engine on its way to the player.
+@derive(Copy, Eq, Show)
+pub struct Passed {
+    /// The number the engine answered with, or 0 when it said nothing.
+    pub status: u32 = 0
+    /// How many bytes it said would come, and how many went to the player.
+    pub promised: u64 = 0
+    pub sent: u64 = 0
+    /// How long after the question the first byte of the answer came, and the last, in thousandths of a second.
+    pub first_ms: u64 = 0
+    pub last_ms: u64 = 0
+    pub ending: Ending = .Whole
+}
+
 /// Hands a file on to `to` as it comes, answer and all. `range` is what the player asked for. It ends when either hangs up, or
-/// when `keep` says so.
-pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd, keep: () -> bool) needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+/// when `keep` says so, and says how it went. `keep` is told how many bytes came so far, and is asked before each read: while it
+/// waits, nothing is read, and the engine stops sending this answer and moving on to its next pieces.
+pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd, keep: u64 -> bool) -> Passed needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let began = std.perf.now_ns()
     let fd = e.connect()?
     defer std.sys.Net.close_quiet(move fd)
     let part = match range { .Some(r) => "Range: $r\r\n", .None => "" }
     say(fd, "GET /api/v1/torrents/${path.0}/stream/${path.1} HTTP/1.1\r\nHost: engine\r\nConnection: close\r\n$part\r\n")?
     let chunk = std.bytes.Bytes.with_capacity(256 * 1024)
+    let out = Passed {}
+    // The head of the answer, until all of it has come, to know what the engine promised.
+    let head = std.bytes.Bytes.new()
+    let body_from: Option<u64> = .None
+    let received: u64 = 0
     // While the engine waits for a piece, the player may have jumped elsewhere and hung up, and then nobody waits for this.
-    while ready(fd, { => keep() && !hung_up(to) }) {
+    loop {
+        if !ready(fd, { => keep(received) && !hung_up(to) }) {
+            out.ending = if hung_up(to) { .PlayerGone } else { .Unwanted }
+            break
+        }
         chunk.clear()
         let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut chunk, 256 * 1024)
-        if got is .Err(_) | .Ok(0) { return }
-        if (try std.sys.Net.send(to, chunk)) is .Err(_) { return }
+        if got is .Err(_) | .Ok(0) { break }
+        if received == 0 { out.first_ms = (std.perf.now_ns() - began) / 1_000_000 }
+        received += chunk.len()
+        if body_from is .None && head.len() < 32 * 1024 {
+            head.push_bytes(chunk)
+            if take_head(mut head) is .Some(h) {
+                out.status = h.status()
+                out.promised = h.length() ?? 0
+                body_from = .Some(received - head.len())
+            }
+        }
+        if (try std.sys.Net.send(to, chunk)) is .Err(_) {
+            out.ending = .PlayerGone
+            break
+        }
+        out.sent = received - (body_from ?? received)
+        out.last_ms = (std.perf.now_ns() - began) / 1_000_000
     }
+    if out.ending == .Whole && out.sent < out.promised { out.ending = .EngineEnded }
+    out
 }
 
 priv fn Engine.connect(e: Engine) -> std.os.Fd needs { Sockets, std.sys.Net } fails { Trouble } {
