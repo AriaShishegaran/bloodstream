@@ -19,6 +19,8 @@ pub struct Script {
     priv heard: str = ""
     /// How many pictures had been shown when the step began.
     priv pictures: u64 = 0
+    /// When it last said what it waits for.
+    priv told: u64 = 0
     /// How many jumps were told of.
     priv jumps: u64 = 0
 }
@@ -73,6 +75,11 @@ pub fn Script.turn(mut s: Script, mut a: App, mut r: ui.app.Runner<ui.app.Main, 
     if first { s.pictures = screen.pictures }
     let outcome = rehearse_act(mut a, mut r, s, (word, rest), (first, screen.pictures - s.pictures))
     let waited = a.now - s.began
+    // What goes on, every few seconds of a long wait.
+    if waited > 3_000_000_000 && !step.starts_with("wait") && a.now - s.told > 3_000_000_000 {
+        s.told = a.now
+        let _ = rehearse_say("       ${seconds_text(a.now - s.started)} s  still $step. ${describe_watch(a)}")
+    }
     match outcome {
         .Waiting => if waited <= PATIENT_NS { return .Go(first) } else { s.end_step(a, step, "it did not happen in time. ${describe_watch(a)}", true) }
         .Happened(what) => s.end_step(a, step, what, false)
@@ -195,7 +202,8 @@ priv fn describe_watch(a: App) -> str {
     let from = match w.source { .Some(s) => s.name.clone(), .None => "no source yet" }
     let swarm = match w.torrent { .Some(t) => ", ${t.peers.live} people sending, ${t.progress_pct.to_u64()} % here, ${t.download_bps / 1000} kB/s", .None => "" }
     let picture = match w.picture { .Some((x, y)) => ", pictures of ${x}×$y", .None => "" }
-    "It is $stage at ${w.time.to_u64()} s of ${w.length.to_u64()} s, from $from$swarm$picture."
+    let ahead = if w.stage is .Playing { ", ${w.ahead.to_u64()} s ahead${if w.stalled { ", waiting" } else { "" }}" } else { "" }
+    "It is $stage at ${w.time.to_u64()} s of ${w.length.to_u64()} s, from $from$swarm$picture$ahead."
 }
 
 priv fn Script.end_step(mut s: Script, a: App, step: str, what: str, bad: bool) needs { std.sys.Stdio } {

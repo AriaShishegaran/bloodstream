@@ -37,6 +37,8 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them.
 
+**Skipping.** It feels like one thing or it feels broken, so: the old sound stops with the press, the bar is where it was put from then on, and sound and picture of the new place begin together. Every press counts, however quick, from where the last one goes. While the bar is held the picture follows it, and taking the pointer away goes back. A part that is not here yet begins as soon as two seconds of it are.
+
 ## Keys
 
 | | |

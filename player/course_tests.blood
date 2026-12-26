@@ -78,3 +78,12 @@ test "a film whose picture stands still for a while plays on after a jump all th
     assert !c.saw(91.0) && !c.may_go_on(500 * MS)
     assert c.may_go_on(1500 * MS) && !c.is_going()
 }
+
+test "a film begins with little, and with more each time it had to stop" {
+    let s = Store {}
+    assert s.is_enough(2.5) && !s.is_enough(1.0)
+    s.ran_out()
+    assert !s.is_enough(3.0) && s.is_enough(4.0)
+    for _ in 0..10u64 { s.ran_out() }
+    assert s.is_enough(16.0)
+}

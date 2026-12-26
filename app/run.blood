@@ -278,6 +278,7 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut scre
     screen.followed = a.now
     let p = screen.player[0]
     a.follow(p.state(), p.time(), p.length())
+    if a.is_watching() { a.watch[0].ahead = p.ahead() }
     if a.is_watching() { a.watch[0].said = said_now(a, relay) }
     true
 }

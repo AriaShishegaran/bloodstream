@@ -10,6 +10,10 @@ priv fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 1000.0).to_i
 /// In seconds. 0 for a time that is none, or that nobody knows.
 priv fn Moment.seconds(m: Moment) -> f64 { if (m.flags & 1) == 0 || (m.flags & 0x1C) != 0 || m.scale <= 0 { 0.0 } else { m.value.to_f64() / m.scale.to_f64() } }
 
+/// `CMTimeRange`: from when, and for how long.
+@repr(C) @derive(Copy)
+priv struct Stretch { from: Moment, length: Moment }
+
 @target(os: "macos")
 pub extern service Av {
     @objc_class("AVPlayer") priv fn c_player() -> mackit.base.Ref
@@ -23,6 +27,7 @@ pub extern service Av {
     @objc("setPreferredForwardBufferDuration:") priv fn read_ahead(item: mackit.base.Ref, seconds: f64)
     @objc("replaceCurrentItemWithPlayerItem:") priv fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
     @objc("play") priv fn play(p: mackit.base.Ref)
+    @objc("playImmediatelyAtRate:") priv fn play_now(p: mackit.base.Ref, rate: f32)
     @objc("pause") priv fn pause(p: mackit.base.Ref)
     @objc("setRate:") priv fn set_rate(p: mackit.base.Ref, rate: f32)
     @objc("setVolume:") priv fn set_volume(p: mackit.base.Ref, volume: f32)
@@ -43,6 +48,8 @@ pub extern service Av {
     @objc("beginActivityWithOptions:reason:") priv fn begin(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
     @objc("endActivity:") priv fn end(p: mackit.base.Ref, activity: mackit.base.Ref)
     priv fn run_loop(mode: mackit.base.Ref, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode"
+    @objc("loadedTimeRanges") priv fn loaded(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("CMTimeRangeValue") priv fn stretch(value: mackit.base.Ref) -> Stretch
     @objc("tracks") priv fn tracks(item: mackit.base.Ref) -> mackit.base.Ref
     @objc("assetTrack") priv fn asset_track(track: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("mediaType") priv fn media_type(track: mackit.base.Ref) -> Option<mackit.base.Ref>
@@ -88,6 +95,9 @@ pub struct Player {
     priv awake: Option<mackit.base.Ref> = .None
     /// Where it was sent, until it is there.
     priv course: Course = Course {}
+    /// How much of it has to be here before it plays, and whether it played when it was last looked at.
+    priv store: Store = Store {}
+    priv ran: bool = false
     /// When the last picture came, or the last jump was, and the time of the film then.
     priv quiet_since: u64 = 0
     priv quiet_at: f64 = 0.0
@@ -142,7 +152,11 @@ pub fn Player.state(p: Player) -> State needs { Av, mackit.base.Cf } {
 
 /// Goes on with what could not be done before it was known what the film is. Call it now and then.
 pub fn Player.tend(mut p: Player) needs { Av, mackit.base.Cf } {
-    if p.started { p.follow_course(); return }
+    if p.started {
+        p.follow_course()
+        p.hurry()
+        return
+    }
     if Av.status(p.item) != 1 { return }
     p.started = true
     p.quiet_since = std.perf.now_ns()
@@ -150,10 +164,20 @@ pub fn Player.tend(mut p: Player) needs { Av, mackit.base.Cf } {
     if p.wants_play { p.play() }
 }
 
+/// Plays what is here when macOS would still wait for more.
+priv fn Player.hurry(mut p: Player) needs { Av, mackit.base.Cf } {
+    if p.course.is_going() || !p.wants_play { p.ran = false; return }
+    let runs = Av.control(p.player) == 2
+    if p.ran && !runs { p.store.ran_out() }
+    p.ran = runs
+    if !runs && p.store.is_enough(p.ahead()) { Av.play_now(p.player, 1.0) }
+}
+
 /// Sends macOS where the person wants to be, if that is due.
 priv fn Player.follow_course(mut p: Player) needs { Av, mackit.base.Cf } {
     let now = std.perf.now_ns()
     if p.course.step(now) is .Some(to) {
+        p.store = Store {}
         // Without a sound until a picture of the new place is there.
         Av.pause(p.player)
         // To the very picture: macOS finds it as fast as one nearby.
@@ -250,6 +274,21 @@ pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.
     p.quiet_at = now.seconds()
     if p.course.saw(shown.seconds()) { p.go_on() }
     .Some(Picture { buffer: b.address(), width: Av.width(b), height: Av.height(b), time: shown.seconds() })
+}
+
+/// How many seconds of the film the player has from where it is on, without a gap.
+pub fn Player.ahead(p: Player) -> f64 needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let at = p.clock()
+    let all = Av.loaded(p.item)
+    for i in 0..all.count() {
+        let s = Av.stretch(all.at(i))
+        let (from, to) = (s.from.seconds(), s.from.seconds() + s.length.seconds())
+        // A picture is not shown for quite as long as it is said to be, so a stretch may begin a hair after it.
+        if at >= from - 0.1 && at < to { return to - at }
+    }
+    0.0
 }
 
 /// Lets go of the film and of all that belongs to it.

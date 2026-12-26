@@ -79,3 +79,16 @@ fn Course.saw(mut c: Course, time: f64) -> bool {
 
 /// The film has all it needs to play from where it was sent, and no picture came. True when it may play all the same.
 fn Course.may_go_on(mut c: Course, now: u64) -> bool { !c.held && c.goal is .Some(_) && c.sent == c.goal && now - c.sent_at > LONG_NS && c.arrive() }
+
+/// How many seconds of the film have to be here before it plays. macOS guesses from how fast they came whether they will last, and
+/// waits long when they come in bursts, as they do here. So the film begins with little, and with more each time that was too little.
+@derive(Copy)
+struct Store { enough: f64 = FEW }
+
+priv const FEW: f64 = 2.0
+priv const MANY: f64 = 16.0
+
+fn Store.is_enough(s: Store, ahead: f64) -> bool { ahead >= s.enough }
+
+/// It played, and there was no more.
+fn Store.ran_out(mut s: Store) { s.enough = std.num.min(s.enough * 2.0, MANY) }
