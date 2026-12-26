@@ -205,13 +205,32 @@ if [ -n "$install" ]; then
 fi
 
 [ -n "$dmg" ] || exit 0
+# The disk opens as one window with a background and the two icons on it: see `icon/window.blood`. Finder reads that from a hidden file, which
+# finds the background by the numbers it has on this very disk. So the disk is made first, the file is written onto it, and then it
+# is packed. Finder has no part in it, and nothing opens here.
+"$made/icon" disk "$made"
 disk=$made/disk
-mkdir "$disk"
+mkdir -p "$disk/.background"
 ditto "$app" "$disk/Bloodstream.app"
 ln -s /Applications "$disk/Applications"
+tiffutil -cathidpicheck "$made/stream.png" "$made/stream@2x.png" -out "$disk/.background/stream.tiff" >/dev/null 2>&1
+cp "$app/Contents/Resources/bloodstream.icns" "$disk/.VolumeIcon.icns"
+# As long as the one that takes its place below, so that there is room for it.
+"$made/icon" view "$disk/.DS_Store" Bloodstream 0 0 0 0
+hdiutil create -quiet -volname Bloodstream -srcfolder "$disk" -fs HFS+ -format UDRW "$made/open.dmg"
+mount=$made/mount
+mkdir "$mount"
+trap 'hdiutil detach -quiet -force "$mount" 2>/dev/null || true; rm -rf "$made" ${next:+"$next"}' EXIT
+hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$mount" "$made/open.dmg"
+"$made/icon" view "$mount/.DS_Store" Bloodstream "$(stat -f %B "$mount")" "$(stat -f %i "$mount/.background")" $(stat -f '%i %B' "$mount/.background/stream.tiff")
+chmod 644 "$mount/.DS_Store"
+# That the disk has an icon of its own.
+xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$mount"
+rm -rf "$mount/.fseventsd"
+hdiutil detach -quiet "$mount"
 file=$out/Bloodstream-$version.dmg
 rm -f "$file"
-hdiutil create -quiet -volname Bloodstream -srcfolder "$disk" -fs HFS+ -format ULFO "$file"
+hdiutil convert -quiet -format ULFO -o "$file" "$made/open.dmg"
 [ "$sign" = - ] || codesign --sign "$key" $stamp "$file"
 hdiutil verify -quiet "$file"
 if [ -n "$profile" ]; then

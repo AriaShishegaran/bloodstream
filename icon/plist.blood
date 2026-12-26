@@ -1,0 +1,56 @@
+/// Property lists as macOS keeps them in files that only programs read: names with one value each, in Apple's binary form.
+namespace bloodstream.icon
+
+pub enum Plain { Yes, No, Whole(u32), Number(f64), Words(str), Bytes(Vec<u8>) }
+
+/// Numbers with their first byte first, as all of Apple's old formats have them.
+priv fn put(mut out: Vec<u8>, n: u64, bytes: u64) { for k in 0..bytes { let left = bytes - 1 - k; out.push(if left > 7 { 0 } else { (n >> (left * 8) & 255).to_u8() }) } }
+/// Plain letters, one byte each.
+priv fn spell(mut out: Vec<u8>, letters: str) { out.append_cloned(std.bytes.of_str(letters)) }
+priv fn take(data: [u8], at: u64, bytes: u64) -> u64 {
+    let n: u64 = 0
+    for k in 0..bytes { n = n << 8 | (if at + k < data.len() { data[at + k].to_u64() } else { 0 }) }
+    n
+}
+
+/// The list with these names and values, in the order they are given. All of them are short words in plain letters.
+priv fn plist(all: [(str, Plain)]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    spell(mut out, "bplist00")
+    let at: Vec<u64> = [out.len()]
+    // First the list itself: where its names are, and then where its values are. Every object is known by its number.
+    head(mut out, 0xd0, all.len())
+    for i in 0..2 * all.len() { put(mut out, i + 1, 1) }
+    for (name, _) in all { at.push(out.len()); words(mut out, name) }
+    for (_, value) in all {
+        at.push(out.len())
+        match value {
+            .No => out.push(0x08)
+            .Yes => out.push(0x09)
+            .Whole(n) => { out.push(0x12); put(mut out, n.to_u64(), 4) }
+            .Number(x) => { out.push(0x23); put(mut out, x.to_bits(), 8) }
+            .Words(s) => words(mut out, s)
+            .Bytes(b) => { head(mut out, 0x40, b.len()); out.append_cloned(b) }
+        }
+    }
+    // Where each object begins, and at the very end how to read that.
+    let table = out.len()
+    for x in at { put(mut out, x, 2) }
+    put(mut out, 0, 6)
+    out.push(2)
+    out.push(1)
+    put(mut out, at.len(), 8)
+    put(mut out, 0, 8)
+    put(mut out, table, 8)
+    out
+}
+
+priv fn words(mut out: Vec<u8>, s: str) { head(mut out, 0x50, s.len()); spell(mut out, s) }
+
+/// What an object is, and how long.
+priv fn head(mut out: Vec<u8>, kind: u8, n: u64) {
+    if n < 15 { out.push(kind | n.to_u8()); return }
+    out.push(kind | 0x0f)
+    out.push(0x11)
+    put(mut out, n, 2)
+}

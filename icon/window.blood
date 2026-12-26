@@ -1,0 +1,46 @@
+/// How the window of the disk image looks: as large as its background, without anything around it, and each icon in its place.
+namespace bloodstream.icon
+
+/// The folder of the background and its name there. Both are out of sight.
+pub const FOLDER: str = ".background"
+pub const PICTURE: str = "stream.tiff"
+
+/// The bar at the top of a window counts as part of its height.
+priv const BAR: u32 = 32
+
+/// What Finder has to know. The background is at `picture`.
+pub fn window(picture: Address) -> Vec<Record> {
+    let look: Vec<(str, Plain)> = [
+        ("viewOptionsVersion", .Whole(1)), ("backgroundType", .Whole(2)), ("backgroundImageAlias", .Bytes(picture.alias()))
+        ("backgroundColorRed", .Number(0.0)), ("backgroundColorGreen", .Number(0.0)), ("backgroundColorBlue", .Number(0.0))
+        ("iconSize", .Number(ICON.to_f64())), ("textSize", .Number(LETTERS.to_f64())), ("labelOnBottom", .Yes), ("arrangeBy", .Words("none"))
+        ("gridSpacing", .Number(100.0)), ("gridOffsetX", .Number(0.0)), ("gridOffsetY", .Number(0.0)), ("scrollPositionX", .Number(0.0)), ("scrollPositionY", .Number(0.0))
+        ("showIconPreview", .No), ("showItemInfo", .No)
+    ]
+    let frame: Vec<(str, Plain)> = [
+        ("WindowBounds", .Words("{{240, 160}, {$WIDE, ${SHOWN + BAR}}}")), ("SidebarWidth", .Whole(0)), ("ShowSidebar", .No), ("ContainerShowSidebar", .No)
+        ("ShowToolbar", .No), ("ShowStatusBar", .No), ("ShowPathbar", .No), ("ShowTabView", .No), ("PreviewPaneVisibility", .No)
+    ]
+    [
+        Record { name: ".", code: "bwsp", value: .Bytes(plist(frame)) }
+        Record { name: ".", code: "icvp", value: .Bytes(plist(look)) }
+        Record { name: ".", code: "icvl", value: .Word("icnv") }
+        Record { name: ".", code: "vSrn", value: .Number(1) }
+        place("Bloodstream.app", APP)
+        place("Applications", APPLICATIONS)
+        // Who has Finder show what is hidden finds it below, and not over the icons.
+        place(FOLDER, (APP.0, HIGH + 200))
+        place(".DS_Store", (WIDE / 2, HIGH + 200))
+        place(".VolumeIcon.icns", (APPLICATIONS.0, HIGH + 200))
+    ]
+}
+
+/// The middle of an icon.
+priv fn place(name: str, at: (u32, u32)) -> Record {
+    let b: Vec<u8> = []
+    put(mut b, at.0.to_u64(), 4)
+    put(mut b, at.1.to_u64(), 4)
+    // That no grid has a say in it.
+    put(mut b, 0xffff_ffff_ffff_0000, 8)
+    Record { name: name.clone(), code: "Iloc", value: .Bytes(b) }
+}

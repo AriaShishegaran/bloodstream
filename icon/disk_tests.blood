@@ -1,0 +1,85 @@
+/// The file for Finder as Finder reads it, and the background as a person sees it: the names can be read, the way leads to the
+/// right, and nothing lies under the icons that would touch them.
+namespace bloodstream.icon
+
+priv fn picture() -> Address { Address { disk: "Bloodstream", made: 1_798_000_000, folder: FOLDER.clone(), folder_number: 21, file: PICTURE.clone(), file_number: 22, file_made: 1_798_000_001 } }
+
+test "what is written is read back, in the order that Finder looks for it" {
+    let .Some(bytes) = store(window(picture())) else { assert false; return }
+    let .Some(all) = records(bytes) else { assert false; return }
+    assert [ "${r.name} ${r.code}" for r in all ] == [". bwsp", ". icvl", ". icvp", ". vSrn", ".background Iloc", ".DS_Store Iloc", ".VolumeIcon.icns Iloc", "Applications Iloc", "Bloodstream.app Iloc"]
+    for want in window(picture()) { assert all.any({ r => r.name == want.name && r.code == want.code && r.value == want.value }) }
+    // Whole blocks, and four bytes before the first.
+    assert bytes.len() == 8196
+}
+
+test "more than one leaf holds is refused, and what is no such file is not read" {
+    let big: Vec<Record> = [Record { name: "file $i", code: "Iloc", value: .Bytes([0u8 for _ in 0..16u64]) } for i in 0..200u64]
+    assert store(big) is .None
+    let nothing: Vec<u8> = []
+    assert records(nothing) is .None && records([0u8 for _ in 0..9000u64]) is .None
+    let .Some(cut) = store(window(picture())) else { assert false; return }
+    cut.truncate(4300)
+    assert records(cut) is .None
+}
+
+test "a property list has what plutil finds in it" {
+    let list = plist([("a", .Yes), ("size", .Number(128.0)), ("n", .Whole(7))])
+    // What `plutil -convert binary1` makes of the same, but for how wide the numbers in its table are.
+    assert list[0..8].to_vec() == std.bytes.of_str("bplist00") && list[8] == 0xd3
+    assert take(list, list.len() - 24, 8) == 7 && take(list, list.len() - 8, 8) == list.len() - 32 - 14
+    let long = plist([("data", .Bytes([1u8 for _ in 0..300u64]))])
+    assert take(long, 8 + 3 + 5, 4) == 0x4f11_012c
+}
+
+test "an address says how long it is, and has the numbers of the file" {
+    let a = picture().alias()
+    assert take(a, 4, 2) == a.len() && take(a, 6, 2) == 2 && a.len() % 2 == 0
+    assert take(a, 46, 4) == 21 && take(a, 114, 4) == 22 && take(a, 42, 2) == 0x482b
+    assert take(a, 38, 4) == 1_798_000_000 + 2_082_844_800
+    assert take(a, a.len() - 4, 4) == 0xffff_0000
+}
+
+/// How light a color is to the eye, from 0 to 1.
+priv fn light(rgb: u32) -> f64 {
+    0.2126 * part_of(rgb, 16) + 0.7152 * part_of(rgb, 8) + 0.0722 * part_of(rgb, 0)
+}
+priv fn part_of(rgb: u32, shift: u32) -> f64 {
+    let c = (rgb >> shift & 255).to_f64() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+test "both names stand on one red, on which white and black can be read" {
+    assert 1.05 / (light(STREAM) + 0.05) > 4.5 && (light(STREAM) + 0.05) / 0.05 > 4.5
+    // Finder writes "Bloodstream" and "Applications" about 80 points wide.
+    for at in [APP, APPLICATIONS] {
+        for x in at.0 - 46..at.0 + 46 { for y in NAMES - 10..NAMES + 10 { assert ink_at(x / DOT, y / DOT) == STREAM } }
+    }
+}
+
+test "the arrows are in the middle between the icons, brighten to the right, and touch nothing" {
+    let (left, right, top, bottom) = (WIDE, 0u32, HIGH, 0u32)
+    let brightness: Vec<f64> = []
+    for i in 0..WIDE / DOT { for j in 0..(NAMES - 30) / DOT {
+        // The ground up here is nearly black.
+        if light(ink_at(i, j)) < 0.03 { continue }
+        if brightness.is_empty() || brightness[brightness.len() - 1] != light(ink_at(i, j)) { brightness.push(light(ink_at(i, j))) }
+        left = std.num.min(left, i * DOT)
+        right = std.num.max(right, (i + 1) * DOT)
+        top = std.num.min(top, j * DOT)
+        bottom = std.num.max(bottom, (j + 1) * DOT)
+    } }
+    assert left > APP.0 + ICON / 2 + 20 && right + 20 < APPLICATIONS.0 - ICON / 2
+    assert ((left + right).to_i64() - WIDE.to_i64()).abs() <= 8 && ((top + bottom).to_i64() - 2 * APP.1.to_i64()).abs() <= 8
+    assert brightness.len() == 3 && brightness[0] < brightness[1] && brightness[1] < brightness[2]
+}
+
+test "the picture has whole dots at both sizes, and is ground where the window may cut it off" {
+    let (one, two) = (backdrop(1), backdrop(2))
+    assert one.len() == (WIDE * HIGH * 4).to_u64() && two.len() == 4 * one.len()
+    for (x, y) in [(0u32, 0u32), (164, 252), (320, 172), (639, 423)] {
+        let (a, b) = (((y * WIDE + x) * 4).to_u64(), ((y * 2 * WIDE * 2 + x * 2) * 4).to_u64())
+        assert one[a..a + 4].to_vec() == two[b..b + 4].to_vec()
+    }
+    for j in 340 / DOT..HIGH / DOT { for i in 0..WIDE / DOT { assert light(ink_at(i, j)) < 0.01 } }
+}
