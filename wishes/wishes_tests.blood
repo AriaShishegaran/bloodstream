@@ -1,0 +1,78 @@
+/// What macOS would send, without telling macOS anything: no media key of the person is taken, and Control Center shows nothing.
+namespace bloodstream.wishes
+
+test "wishes come in their order, wake the app, and are taken once" {
+    provide { Native } {
+        // No socket: ringing it does nothing.
+        let e = Ear.open(-1)
+        assert e.take().is_empty()
+        for (which, seconds) in [(0u64, 0.0f64), (1, 0.0), (2, 0.0), (3, 10.0), (4, 15.0), (5, 0.0), (6, 0.0), (7, 754.5), (8, 0.0)] { leave(e.ear, which, seconds) }
+        assert e.take() == [Wish.Play, .Pause, .Toggle, .Skip(10.0), .Skip(-15.0), .Next, .Before, .Seek(754.5), .Settings]
+        assert e.take().is_empty()
+        // More than anybody presses: the first ones count, and later there is room again.
+        for _ in 0..40u64 { leave(e.ear, 2, 0.0) }
+        assert e.take().len() == ROOM
+        leave(e.ear, 5, 0.0)
+        assert e.take() == [Wish.Next]
+        mackit.base.Cf.release(e.ear)
+    }
+}
+
+test "macOS reaches the ear by the name of each wish" {
+    provide { Native } {
+        let e = Ear.open(-1)
+        for name in [c"play:", c"next:", c"settings:"] { assert on_asked(.Some(e.ear), .Some(mackit.base.Runtime.selector(name)), .None) == 0 }
+        assert on_asked(.Some(e.ear), .Some(mackit.base.Runtime.selector(c"somethingElse:")), .None) == 0
+        assert e.take() == [Wish.Play, .Next, .Settings]
+        mackit.base.Cf.release(e.ear)
+    }
+}
+
+test "macOS is told what it cannot count itself, and nothing else" {
+    let last = Told { title: "Nosferatu", length: 5640.0, time: 100.0, playing: true, moves: true }
+    for (what, now, since, news) in [
+        ("it plays on", Told { time: 160.2, ..last.clone() }, 60.0f64, false), ("a jump", Told { time: 170.0, ..last.clone() }, 60.0, true), ("a jump back", Told { time: 90.0, ..last.clone() }, 1.0, true)
+        ("a pause", Told { time: 160.0, playing: false, moves: false, ..last.clone() }, 60.0, true), ("another film", Told { title: "Metropolis", ..last.clone() }, 0.0, true)
+        ("a jump on its way", Told { moves: false, ..last.clone() }, 0.0, true), ("an episode after it", Told { next: true, ..last.clone() }, 0.0, true), ("its length", Told { length: 5700.0, ..last.clone() }, 0.0, true)
+    ] { assert "$what ${now.is_news(last, since)}" == "$what $news" }
+    let still = Told { playing: false, moves: false, ..last.clone() }
+    assert !still.is_news(still, 600.0)
+}
+
+test "what macOS is told has the names that it knows" {
+    provide { Native } {
+        let pool = mackit.base.Cf.push()
+        let d = info_of(Told { title: "The Cabinet", line: "S1 E2", length: 60.0, time: 12.5, playing: true })
+        assert d.value(mackit.base.pooled("title")) is .Some(t) && t.text() == .Some("The Cabinet")
+        assert d.value(mackit.base.pooled("artist")) is .Some(t) && t.text() == .Some("S1 E2")
+        assert d.value(mackit.base.pooled("MPNowPlayingInfoPropertyMediaType")) is .Some(n) && n.whole() == .Some(2)
+        for name in ["playbackDuration", "MPNowPlayingInfoPropertyElapsedPlaybackTime", "MPNowPlayingInfoPropertyPlaybackRate"] { assert d.value(mackit.base.pooled(name)) is .Some(_) }
+        mackit.base.Cf.pop(pool)
+    }
+}
+
+/// Menus, for one that is made here and shown nowhere.
+@target(os: "macos")
+priv extern service Menus {
+    @objc_class("NSMenu") priv fn c_menu() -> mackit.base.Ref
+    @objc("title") priv fn title(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("keyEquivalent") priv fn key(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("performActionForItemAtIndex:") priv fn press(menu: mackit.base.Ref, i: i64)
+}
+
+test "About and Settings are at the top of the app's menu, and pressing Settings is a wish" {
+    provide { Native, Menus } {
+        let pool = mackit.base.Cf.push()
+        let _ = Desk.app(Desk.c_app())
+        let (menu, e) = (mackit.base.Cf.new(Menus.c_menu()), Ear.open(-1))
+        fill(menu, e.ear, "Bloodstream")
+        assert Desk.items(menu) == 4
+        assert Desk.item(menu, 0) is .Some(i) && Menus.title(i).text() == .Some("About Bloodstream")
+        assert Desk.item(menu, 2) is .Some(i) && Menus.title(i).text() == .Some("Settings…") && Menus.key(i).text() == .Some(",")
+        Menus.press(menu, 2)
+        assert e.take() == [Wish.Settings]
+        mackit.base.Cf.release(menu)
+        mackit.base.Cf.release(e.ear)
+        mackit.base.Cf.pop(pool)
+    }
+}

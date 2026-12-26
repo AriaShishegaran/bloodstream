@@ -82,7 +82,6 @@ priv fn draw_float_buttons(w: Watching, size: (f32, f32), ink: Ink, mut v: ui.Vi
 /// While the small window has the keys: those of a film that mean something there. Escape and P go back.
 priv fn float_keys(a: App, w: Watching, mut v: ui.View<Msg>) {
     let plain = ui.Mods {}
-    let level = a.volume.to_f32()
     v.key(.Escape, plain, .Float)
     v.key(.Char { ch: 'p' }, plain, .Float)
     v.key(.Char { ch: 'f' }, plain, .Full)
@@ -90,8 +89,8 @@ priv fn float_keys(a: App, w: Watching, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'k' }, plain, .PlayPause)
     v.key(.Left, plain, .Skip(-10.0))
     v.key(.Right, plain, .Skip(10.0))
-    v.key(.Up, plain, .Volume(std.num.min(level + 0.1, 1.0)))
-    v.key(.Down, plain, .Volume(std.num.max(level - 0.1, 0.0)))
+    v.key(.Up, plain, .Louder(0.1))
+    v.key(.Down, plain, .Louder(-0.1))
     v.key(.Char { ch: 'm' }, plain, .Mute)
     v.key(.Char { ch: 'c' }, plain, captions_switch(a, w))
     if a.next_episode() is .Some(_) { v.key(.Char { ch: 'n' }, plain, .NextEpisode) }

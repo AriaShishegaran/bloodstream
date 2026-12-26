@@ -4,7 +4,7 @@ namespace bloodstream
 
 /// Everything that Bloodstream asks of the Mac. The program provides it.
 pub bundle Mac = {
-    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, bloodstream.window.Layers, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.tasks.Tasks
 }
@@ -51,6 +51,11 @@ pub struct Screen {
     priv pointer_away: bool = false
     /// The film on a layer of its own, in the window that shows it, and the last picture that went through the ui instead, and where.
     priv plane: Option<bloodstream.window.Plane> = .None
+    /// Hears the media keys, Control Center and the menu, and what macOS was told of the film last, and when.
+    priv ear: Option<bloodstream.wishes.Ear> = .None
+    priv heard: bool = false
+    priv told: Option<bloodstream.wishes.Told> = .None
+    priv told_at: u64 = 0
     priv last: Option<bloodstream.player.Picture> = .None
     priv drawn_in: Option<Win> = .None
     /// The small window is dressed, and where it was and where the pointer was when that took hold of it.
@@ -82,6 +87,7 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
     let socket = listener.borrow().raw_fd()
     let status = staff(mut a, lanes, tools, hands, relay, socket, mut script)
     // The workers are gone now, and nothing writes beside this.
+    a.remember()
     let _ = save_whole(places.library(), std.json.encode(a.library))
     let _ = save_whole(places.settings(), std.json.encode(a.settings))
     hands.release()
@@ -100,6 +106,7 @@ priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock } {
     a.settings = settings
     a.library = library
     if library_aside { a.tell("Your library could not be read. It was kept beside the new one, as library.json.unreadable.") }
+    a.recall()
     if settings_aside { a.tell("Your settings could not be read, so Bloodstream starts as it did the first time.") }
     a.begin()
     a
@@ -142,6 +149,7 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     // The place is kept, and the films rest.
     a.stop_watching()
     while !screen.player.is_empty() { close_player(mut screen, mut r) }
+    if screen.ear is .Some(ear) { if screen.heard { ear.tell(.None) }; ear.close() }
     if screen.window is .Some(w) { w.close() }
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     status
@@ -212,7 +220,8 @@ priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
 priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
     let changed = false
     if follow_pick(mut a, mut r) { changed = true }
-    if tend_window(mut a, mut r, mut screen) { changed = true }
+    if tend_window(mut a, mut r, mut screen, lanes.ringer()) { changed = true }
+    if tend_wishes(mut a, mut screen) { changed = true }
     if tend_float(mut a, r, mut screen) { changed = true }
     for d in move lanes.collect() { a.land(d); changed = true }
     for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
@@ -227,12 +236,18 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
 
 /// What macOS says of the window: whether it fills the screen, by the app's own button, by the green one or by the menu, and where its
 /// lights are. Has it go where the person wants it, and puts the pointer away while a film plays with nothing over it.
-priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Mac } {
+priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, bell: i32) -> bool needs { Mac } {
     let handle = r.window_handle(Win.Main)
     if handle == 0 { return false }
     if screen.window is .None {
         let w = bloodstream.window.Watch.open(handle)
         screen.window = .Some(w)
+        // Not in a rehearsal: that has no window, and the media keys are the person's.
+        if w.is_real() {
+            let ear = bloodstream.wishes.Ear.open(bell)
+            ear.fill_menu("Bloodstream")
+            screen.ear = .Some(ear)
+        }
         screen.journey = bloodstream.window.Journey.from(w.news())
     }
     let .Some(w) = screen.window else { return false }
@@ -246,6 +261,24 @@ priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     if away && !screen.pointer_away { w.hide_pointer() }
     screen.pointer_away = away
     a.full != full || a.lights != lights
+}
+
+/// Grants what was asked for outside of the windows, and tells macOS what plays, once there is news of it. The media keys are the film's
+/// from the first one that is played here, and other apps' until then.
+priv fn tend_wishes(mut a: App, mut screen: Screen) -> bool needs { bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime } {
+    let .Some(ear) = screen.ear else { return false }
+    let all = ear.take()
+    for w in all { a.grant_wish(w) }
+    let now = a.told()
+    let since = (a.now - screen.told_at).to_f64() / 1e9
+    let news = match now { .Some(n) => match screen.told { .Some(last) => n.is_news(last, since), .None => true }, .None => screen.told is .Some(_) }
+    if news {
+        if !screen.heard { ear.hear_commands(); screen.heard = true }
+        ear.tell(now)
+        screen.told = now
+        screen.told_at = a.now
+    }
+    !all.is_empty()
 }
 
 /// Does what only the main thread can.
@@ -308,7 +341,8 @@ priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
 priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Mac } {
     if !a.floats() { screen.grabbed = .None; return false }
     let host = r.window_handle(Win.Float)
-    if host != 0 && host != screen.dressed { bloodstream.window.dress_floating(host); screen.dressed = host }
+    let fresh = host != 0 && host != screen.dressed
+    if fresh { bloodstream.window.dress_floating(host); screen.dressed = host }
     let (was, at) = (a.float.at, bloodstream.window.pointer())
     let shape = a.float_shape()
     let now = was ?? bloodstream.window.at_rest(bloodstream.window.room_around(at), FLOAT_W, (FLOAT_W / shape).round())
@@ -320,6 +354,8 @@ priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
             now = bloodstream.window.held(start, grip, from, at, room)
         }
         .None => {
+            // Where it was the last time may be on no display any more.
+            if fresh { now = bloodstream.window.settled(now, room) }
             if screen.grabbed is .Some(_) { screen.grabbed = .None; now = bloodstream.window.settled(now, bloodstream.window.room_around(at)) }
             if (now.w / now.h - shape).abs() > 0.02 { now = bloodstream.window.reshaped(now, shape, room) }
         }

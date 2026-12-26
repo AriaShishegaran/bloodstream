@@ -1,0 +1,198 @@
+/// Hears the wishes. macOS calls on the main thread while that waits for events, and what it says is kept until the app asks. Everything
+/// here is for the main thread.
+namespace bloodstream.wishes
+
+@derive(Copy, Eq, Show)
+pub enum Wish {
+    Play, Pause, Toggle
+    /// So many seconds on, or back when it is less than 0.
+    Skip(f64)
+    /// To this second.
+    Seek(f64)
+    Next, Before
+    Settings
+}
+
+@target(os: "macos")
+pub shareable extern service Desk {
+    @objc_class("MPRemoteCommandCenter") priv fn c_commands() -> mackit.base.Ref
+    @objc("sharedCommandCenter") priv fn commands(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("playCommand") priv fn play(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("pauseCommand") priv fn pause(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("togglePlayPauseCommand") priv fn toggle(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("skipForwardCommand") priv fn forward(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("skipBackwardCommand") priv fn back(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("nextTrackCommand") priv fn next(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("previousTrackCommand") priv fn before(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("changePlaybackPositionCommand") priv fn seek(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("addTarget:action:") priv fn hear(command: mackit.base.Ref, who: mackit.base.Ref, what: mackit.base.Ref)
+    @objc("removeTarget:") priv fn unhear(command: mackit.base.Ref, who: mackit.base.Ref)
+    @objc("setEnabled:") priv fn enable(command: mackit.base.Ref, on: u8)
+    @objc("setPreferredIntervals:") priv fn steps(command: mackit.base.Ref, all: mackit.base.Ref)
+    @objc("positionTime") priv fn position(event: mackit.base.Ref) -> f64
+    @objc("interval") priv fn interval(event: mackit.base.Ref) -> f64
+    @objc_class("MPNowPlayingInfoCenter") priv fn c_info() -> mackit.base.Ref
+    @objc("defaultCenter") priv fn info(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setNowPlayingInfo:") priv fn tell(c: mackit.base.Ref, what: Option<mackit.base.Ref>)
+    @objc("setPlaybackState:") priv fn state(c: mackit.base.Ref, state: u64)
+    @objc_class("NSApplication") priv fn c_app() -> mackit.base.Ref
+    @objc("sharedApplication") priv fn app(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("mainMenu") priv fn menu(app: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("itemAtIndex:") priv fn item(menu: mackit.base.Ref, i: i64) -> Option<mackit.base.Ref>
+    @objc("numberOfItems") priv fn items(menu: mackit.base.Ref) -> i64
+    @objc("submenu") priv fn under(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("insertItemWithTitle:action:keyEquivalent:atIndex:") priv fn insert(menu: mackit.base.Ref, title: mackit.base.Ref, what: mackit.base.Ref, key: mackit.base.Ref, i: i64) -> mackit.base.Ref
+    @objc("setTarget:") priv fn aim(item: mackit.base.Ref, who: mackit.base.Ref)
+    @objc_class("NSMenuItem") priv fn c_item() -> mackit.base.Ref
+    @objc("separatorItem") priv fn line(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("insertItem:atIndex:") priv fn put(menu: mackit.base.Ref, item: mackit.base.Ref, i: i64)
+    priv fn ring(socket: i32, bytes: [u8], flags: i32) -> i64 = "send"
+    @c_symbol("bloodstream_wishes_asked") priv fn work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> i64>
+}
+
+/// Everything this package asks of macOS.
+pub bundle Native = { Desk, mackit.base.Cf, mackit.base.Runtime }
+
+/// What macOS sends for each wish, in the order of `WISHES`.
+priv const NAMES: [std.ffi.CStr; 9] = [c"play:", c"pause:", c"toggle:", c"forward:", c"back:", c"next:", c"before:", c"seek:", c"settings:"]
+/// How many wishes wait at most. Nobody has pressed so many before the app has had a turn.
+priv const ROOM: u64 = 16
+/// The step of the buttons in Control Center, in seconds, as in the player.
+priv const STEP: f64 = 10.0
+
+/// Hears until `close`.
+@derive(Copy)
+pub struct Ear { priv ear: mackit.base.Ref }
+
+/// Its memory has numbers of eight bytes: how many wishes came, how many were taken, the socket that wakes the app, and then for each
+/// wish its place in `NAMES` and a number of seconds.
+priv const CAME: u64 = 0
+priv const TAKEN: u64 = 8
+priv const BELL: u64 = 16
+priv const FIRST: u64 = 24
+
+/// `bell` is a socket: a byte in it wakes the app.
+pub fn Ear.open(bell: i32) -> Ear needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let ear = mackit.base.class(c"BloodstreamWishes", mackit.base.Runtime.c_object()) { made =>
+        for name in NAMES { made.answer(name, c"q@:@", Desk.work()) }
+    }.object(FIRST + ROOM * 16)
+    mackit.base.Runtime.memory(ear).offset(BELL).set_number(bell.to_u64())
+    Ear { ear }
+}
+
+pub fn Ear.close(e: Ear) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    for c in e.commands() { Desk.unhear(c, e.ear) }
+    mackit.base.Cf.release(e.ear)
+}
+
+/// The commands of macOS, in the order of `NAMES`.
+priv fn Ear.commands(_e: Ear) -> [mackit.base.Ref; 8] needs { Desk } {
+    let c = Desk.commands(Desk.c_commands())
+    [Desk.play(c), Desk.pause(c), Desk.toggle(c), Desk.forward(c), Desk.back(c), Desk.next(c), Desk.before(c), Desk.seek(c)]
+}
+
+/// From here on the media keys, AirPods and Control Center are for the film.
+pub fn Ear.hear_commands(e: Ear) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let all = e.commands()
+    let steps = mackit.base.list()
+    steps.add(mackit.base.real(STEP))
+    Desk.steps(all[3], steps)
+    Desk.steps(all[4], steps)
+    for i in 0..all.len() { Desk.hear(all[i], e.ear, mackit.base.Runtime.selector(NAMES[i])) }
+}
+
+/// Puts About and Settings where every app has them: at the top of its own menu.
+pub fn Ear.fill_menu(e: Ear, name: str) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    if Desk.menu(Desk.app(Desk.c_app())) is .Some(bar) && Desk.item(bar, 0) is .Some(first) && Desk.under(first) is .Some(menu) { fill(menu, e.ear, name) }
+}
+
+fn fill(menu: mackit.base.Ref, ear: mackit.base.Ref, name: str) needs { Native } {
+    // About is the app's own to answer.
+    let _ = Desk.insert(menu, mackit.base.pooled("About $name"), mackit.base.Runtime.selector(c"orderFrontStandardAboutPanel:"), mackit.base.pooled(""), 0)
+    Desk.put(menu, Desk.line(Desk.c_item()), 1)
+    Desk.aim(Desk.insert(menu, mackit.base.pooled("Settings…"), mackit.base.Runtime.selector(c"settings:"), mackit.base.pooled(","), 2), ear)
+    Desk.put(menu, Desk.line(Desk.c_item()), 3)
+}
+
+/// What was asked for since the last time, the oldest first.
+pub fn Ear.take(e: Ear) -> Vec<Wish> needs { mackit.base.Cf, mackit.base.Runtime } {
+    let memory = mackit.base.Runtime.memory(e.ear)
+    let (came, taken) = (memory.offset(CAME).number(), memory.offset(TAKEN).number())
+    let out: Vec<Wish> = []
+    for n in taken..came {
+        let slot = memory.offset(FIRST + n % ROOM * 16)
+        if wish_of(slot.number(), std.f64.from_bits(slot.offset(8).number())) is .Some(w) { out.push(w) }
+    }
+    memory.offset(TAKEN).set_number(came)
+    out
+}
+
+priv fn wish_of(which: u64, seconds: f64) -> Option<Wish> {
+    let step = if seconds > 0.0 { seconds } else { STEP }
+    match which { 0 => .Some(.Play), 1 => .Some(.Pause), 2 => .Some(.Toggle), 3 => .Some(.Skip(step)), 4 => .Some(.Skip(-step)), 5 => .Some(.Next), 6 => .Some(.Before), 7 => .Some(.Seek(std.f64.max(seconds, 0.0))), 8 => .Some(.Settings), _ => .None }
+}
+
+/// macOS asks for something. Says that it was heard.
+@c_fn("bloodstream_wishes_asked")
+pub fn on_asked(me: Option<mackit.base.Ref>, selector: Option<mackit.base.Ref>, event: Option<mackit.base.Ref>) -> i64 {
+    let (.Some(ear), .Some(what)) = (me, selector) else { return 0 }
+    provide { Native } {
+        for i in 0..NAMES.len() {
+            if mackit.base.Runtime.selector(NAMES[i]) != what { continue }
+            let seconds = match event { .Some(e) if i == 3 || i == 4 => Desk.interval(e), .Some(e) if i == 7 => Desk.position(e), _ => 0.0 }
+            leave(ear, i, seconds)
+        }
+    }
+    0
+}
+
+/// Keeps a wish until the app takes it, and wakes the app.
+fn leave(ear: mackit.base.Ref, which: u64, seconds: f64) needs { Native } {
+    let memory = mackit.base.Runtime.memory(ear)
+    let (came, taken) = (memory.offset(CAME).number(), memory.offset(TAKEN).number())
+    if came - taken >= ROOM { return }
+    let slot = memory.offset(FIRST + came % ROOM * 16)
+    slot.set_number(which)
+    slot.offset(8).set_number(seconds.to_bits())
+    memory.offset(CAME).set_number(came + 1)
+    // `MSG_DONTWAIT`: when the socket is full, the app is about to wake anyhow.
+    let _ = Desk.ring(memory.offset(BELL).number().to_i32(), [1u8], 0x80)
+}
+
+/// Tells macOS what plays, or that nothing does any more. Then the media keys are other apps' again.
+pub fn Ear.tell(e: Ear, what: Option<Told>) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let center = Desk.info(Desk.c_info())
+    let all = e.commands()
+    for i in 0..all.len() { Desk.enable(all[i], if what is .Some(t) && !(i == 5 && !t.next) && !(i == 6 && !t.before) { 1 } else { 0 }) }
+    match what {
+        .Some(t) => {
+            Desk.tell(center, .Some(info_of(t)))
+            // `MPNowPlayingPlaybackStatePlaying` and the one for a pause.
+            Desk.state(center, if t.playing { 1 } else { 2 })
+        }
+        .None => { Desk.tell(center, .None); Desk.state(center, 3) }
+    }
+}
+
+/// What macOS wants to know, under the names it has for that.
+fn info_of(t: Told) -> mackit.base.Ref needs { mackit.base.Cf } {
+    let d = mackit.base.dictionary()
+    d.set(mackit.base.pooled(t.title), mackit.base.pooled("title"))
+    if !t.line.is_empty() { d.set(mackit.base.pooled(t.line), mackit.base.pooled("artist")) }
+    if t.length > 0.0 { d.set(mackit.base.real(t.length), mackit.base.pooled("playbackDuration")) }
+    d.set(mackit.base.real(t.time), mackit.base.pooled("MPNowPlayingInfoPropertyElapsedPlaybackTime"))
+    d.set(mackit.base.real(if t.moves { 1.0 } else { 0.0 }), mackit.base.pooled("MPNowPlayingInfoPropertyPlaybackRate"))
+    // `MPNowPlayingInfoMediaTypeVideo`.
+    d.set(mackit.base.whole(2), mackit.base.pooled("MPNowPlayingInfoPropertyMediaType"))
+    d
+}

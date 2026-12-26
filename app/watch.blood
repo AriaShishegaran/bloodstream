@@ -369,6 +369,7 @@ pub fn App.fill_screen(mut a: App, on: bool) { a.full = on; a.full_for_film = on
 /// Closes the film for good, with no other after it. A window that filled the screen for it goes back.
 pub fn App.close_film(mut a: App) {
     a.stop_watching()
+    a.remember()
     a.coming = []
     a.float.on = false
     if a.full_for_film { a.fill_screen(false) }
