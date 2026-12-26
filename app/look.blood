@@ -157,7 +157,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
     if name == "captions" { w.menu = .Captions }
     if name == "cast" { w.menu = .Cast }
-    if name == "casting" { w.casting = .Some(bloodstream.engine.Casting { active: true, device: "Living Room TV", state: "PLAYING", current_time: 2400.0, duration: 5760.0 }) }
+    if name == "casting" { w.casting = .Some(bloodstream.engine.Casting { active: true, device: "Living Room TV", state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 0.35 }) }
     a.watch = [w]
 }
 

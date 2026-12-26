@@ -449,7 +449,7 @@ pub fn App.tend_coming(mut a: App) {
         a.jobs.push(.Ahead { source, video: video.clone(), language: a.wants_sound(), playing, try_number })
     }
     let w = a.watch[0]
-    if !a.coming.is_empty() || !(w.stage is .Playing) || w.length <= 0.0 || w.length - w.time > ASK_BEFORE { return }
+    if !a.coming.is_empty() || !(w.stage is .Playing | .Casting) || w.length <= 0.0 || w.length - w.time > ASK_BEFORE { return }
     let show = w.title.clone()
     a.tries += 1
     let c = Coming { video: video.clone(), try_number: a.tries }
