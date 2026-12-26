@@ -1,0 +1,204 @@
+/// Fetches the film as a television does: from the address it was given, part after part, some way ahead of what plays, and from another
+/// place after a jump. It says of everything how large it was, how fast it came, and which formats are in it.
+namespace bloodstream.tools.television
+
+/// So many seconds of the film it has ahead of what plays, and so many bytes of a film that is one file it takes at a time.
+priv const AHEAD: f64 = 30.0
+priv const PIECE: u64 = 4_000_000
+/// No answer is larger, and none takes longer.
+priv const MOST: u64 = 256_000_000
+priv const LONGEST_NS: u64 = 60_000_000_000
+
+/// What came for one question.
+struct Came {
+    status: u32
+    kind: str = ""
+    /// Any page may read it. A television reads a film from inside a page, and lets go of whatever does not say so.
+    open: bool = false
+    /// How large the whole file is, when only a piece was asked for.
+    whole: u64 = 0
+    bytes: Vec<u8> = []
+    first_ms: u64 = 0
+    all_ms: u64 = 0
+}
+
+/// What is to be fetched, as the television has it now.
+@derive(Eq)
+struct Wish { film: i64, place: u64, url: str, kind: str, from: f64, words: Vec<(u64, str)> }
+
+/// Fetches what the television wants, until `stop`.
+fn keep_fetching(tv: Shared<Mutex<Television>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let done: Option<Wish> = .None
+    while !stopped(stop) {
+        let wish = wish_of(tv)
+        if wish == done || wish is .Some(w) && !w.url.starts_with("http") { std.sys.Clock.sleep(std.time.millis(20)); continue }
+        if wish is .Some(w) {
+            let new = match done { .Some(d) => d.film != w.film, .None => true }
+            if new { for (n, url) in w.words { try_words(tv, n, url) } }
+            let is_list = w.kind.contains("mpegurl") || w.url.ends_with(".m3u8")
+            let failed: Option<(str, u32)> = if is_list { fetch_parts(tv, w, { => wants(tv, w, stop) }) } else { fetch_file(tv, w, { => wants(tv, w, stop) }) }
+            if failed is .Some((why, code)) && wants(tv, w, stop) { tv.with_mutex { mut t => t.give_up(why, code) } }
+        }
+        done = wish
+    }
+}
+
+/// Whether the television still wants what `w` says.
+priv fn wants(tv: Shared<Mutex<Television>>, w: Wish, stop: Shared<Atomic<bool>>) -> bool { !stopped(stop) && wish_of(tv) == .Some(w.clone()) }
+
+fn stopped(stop: Shared<Atomic<bool>>) -> bool { stop.with { s => s.load(.Acquire) } }
+
+priv fn wish_of(tv: Shared<Mutex<Television>>) -> Option<Wish> {
+    tv.with_mutex { mut t =>
+        if t.film.is_empty() || t.ways.never_fetches || t.film[0].state is .Failed { return .None }
+        let f = t.film[0]
+        .Some(Wish { film: f.number, place: f.place, url: f.url.clone(), kind: f.kind.clone(), from: f.from, words: f.words.clone() })
+    }
+}
+
+/// Waits while there is enough of the film. False when it is not wanted any more.
+priv fn wait_for_room(tv: Shared<Mutex<Television>>, keep: () -> bool) -> bool needs { std.sys.Clock } {
+    while keep() {
+        let hungry = tv.with_mutex { mut t => t.film.is_empty() || t.film[0].reach - t.film[0].time < AHEAD * std.f64.max(t.speed, 1.0) }
+        if hungry { return true }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    false
+}
+
+priv fn note(tv: Shared<Mutex<Television>>, words: str) { tv.with_mutex { mut t => t.notes.push(words.clone()) } }
+
+/// The parts of a list. Why it had to give up, with the number that a Chromecast has for that, or nothing.
+priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) -> Option<(str, u32)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let (url, next, before, formats): (str, u64, f64, Vec<str>) = (w.url.clone(), 0, 0.0, [])
+    let (known, opened, waits): (u64, bool, u64) = (0, false, 0)
+    loop {
+        if !keep() { return .None }
+        let came = get(url, .None, keep)
+        let list = List.read(std.text.from_utf8_lossy(came.bytes), url)
+        let .Some(l) = list else {
+            if !keep() { return .None }
+            return .Some(("the list did not come: ${came.story()}", 312))
+        }
+        if known == 0 && !came.open { note(tv, "the list does not say that any page may read it. A Chromecast lets go of it.") }
+        if !l.instead.is_empty() { url = l.instead.clone(); continue }
+        if l.parts.len() != known {
+            if known == 0 { note(tv, "the list has ${l.parts.len()} parts of ${tenths(l.seconds())} s${if l.ended { ", and that is all" } else { ", and grows" }}. It came in ${came.all_ms} ms.") }
+            known = l.parts.len()
+        }
+        let long = l.seconds()
+        tv.with_mutex { mut t => if !t.film.is_empty() { t.film[0].length = long } }
+        if !opened && !l.opening.is_empty() {
+            let o = get(l.opening, .None, keep)
+            if o.status != 200 { return .Some(("the opening did not come: ${o.story()}", 315)) }
+            formats = formats_in_mp4(o.bytes)
+            note(tv, "opening  ${o.story()}  ${std.text.join(formats, ", ")}")
+        }
+        opened = true
+        // The part in which it has to begin.
+        while next < l.parts.len() && before + l.parts[next].seconds <= w.from { before += l.parts[next].seconds; next += 1 }
+        if next >= l.parts.len() && !l.ended && before < w.from {
+            waits += 1
+            if waits == 1 { note(tv, "it shall begin at ${tenths(w.from)} s, and the list only goes to ${tenths(long)} s. A television waits, or begins somewhere else.") }
+        }
+        while next < l.parts.len() {
+            if !wait_for_room(tv, keep) { return .None }
+            let p = l.parts[next]
+            let part = get(p.url, .None, keep)
+            if !keep() { return .None }
+            if part.status != 200 || part.bytes.is_empty() { return .Some(("part $next did not come: ${part.story()}", 315)) }
+            if formats.is_empty() { formats = formats_in_stream(part.bytes) }
+            if formats.is_empty() { return .Some(("part $next is neither a transport stream nor a piece of an MP4", 316)) }
+            if formats.any({ f => f == "DTS" || f == "TrueHD" }) { return .Some(("no Chromecast plays ${std.text.join(formats, ", ")}", 104)) }
+            note(tv, "part $next  ${tenths(before)} to ${tenths(before + p.seconds)} s  ${part.story()}  ${std.text.join(formats, ", ")}${if part.open { "" } else { "  NOT OPEN TO PAGES" }}")
+            before += p.seconds
+            next += 1
+            let whole = l.ended && next >= l.parts.len()
+            tv.with_mutex { mut t => t.fetched(w.place, before, whole) }
+        }
+        if l.ended { return .None }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+}
+
+/// A film that is one file, a piece at a time.
+priv fn fetch_file(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) -> Option<(str, u32)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let first = get(w.url, .Some((0, PIECE - 1)), keep)
+    if !keep() { return .None }
+    if first.status != 206 || first.whole == 0 { return .Some(("the film does not come in pieces: ${first.story()}", 104)) }
+    let end = get(w.url, .Some((first.whole - std.num.min(PIECE, first.whole), first.whole - 1)), keep)
+    // What is in it stands at its beginning, or at its end.
+    let formats = formats_in_mp4(first.bytes)
+    if formats.is_empty() { formats = formats_in_mp4(end.bytes) }
+    let told = std.f64.max(length_in(first.bytes), length_in(end.bytes))
+    let length = if told > 0.0 { told } else { 5400.0 }
+    note(tv, "a film of ${tenths(length)} s and ${first.whole / 1_000_000} MB in one file, ${first.kind}  ${first.story()}  ${std.text.join(formats, ", ")}")
+    if formats.is_empty() { return .Some(("it is no MP4 that a television knows", 104)) }
+    tv.with_mutex { mut t => if !t.film.is_empty() { t.film[0].length = length } }
+    let at = std.num.min((w.from / length * first.whole.to_f64()).to_u64(), first.whole)
+    while at < first.whole {
+        if !wait_for_room(tv, keep) { return .None }
+        let to = std.num.min(at + PIECE, first.whole)
+        let piece = get(w.url, .Some((at, to - 1)), keep)
+        if !keep() { return .None }
+        if piece.status != 206 || piece.bytes.len() != to - at { return .Some(("the piece from ${at / 1_000_000} MB on did not come: ${piece.story()}", 103)) }
+        at = to
+        note(tv, "piece to ${at / 1_000_000} MB  ${piece.story()}")
+        let reach = at.to_f64() / first.whole.to_f64() * length
+        tv.with_mutex { mut t => t.fetched(w.place, reach, at >= first.whole) }
+    }
+    .None
+}
+
+/// How long the film is whose `moov` box is somewhere in `v`, or 0.
+priv fn length_in(v: [u8]) -> f64 {
+    if v.len() < 8 { return 0.0 }
+    for i in 4..v.len() - 4 { if v[i] == 'm' && v[i + 1] == 'o' && v[i + 2] == 'o' && v[i + 3] == 'v' { return bloodstream.media.seconds_in(v[i - 4..]) } }
+    0.0
+}
+
+/// Subtitles have to come too, or a Chromecast shows none and says nothing.
+priv fn try_words(tv: Shared<Mutex<Television>>, number: u64, url: str) needs { std.sys.Net, std.sys.Poll } {
+    let came = get(url, .None, { => true })
+    let good = came.status == 200 && came.open && std.text.from_utf8_lossy(came.bytes).starts_with("WEBVTT")
+    note(tv, "subtitles $number  ${came.story()}${if good { "" } else { "  NOT GOOD: a Chromecast wants WebVTT, open to any page" }}")
+}
+
+// ---- one question
+
+/// Asks for `url`, or for some bytes of it.
+priv fn get(url: str, span: Option<(u64, u64)>, keep: () -> bool) -> Came needs { std.sys.Net, std.sys.Poll } {
+    let began = std.perf.now_ns()
+    let words = url.split("/")
+    if words.len() < 4 || words[0] != "http:" { return Came { status: 0 } }
+    let place = words[2].split(":")
+    let port = if place.len() > 1 { ((try std.num.parse_u64(place[1])).ok() ?? 80).to_u16() } else { 80 }
+    let .Ok(ip) = (try std.sys.Ipv4Addr.parse(place[0])) else { return Came { status: 0 } }
+    let opened: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.v4(ip, port), .None)
+    let .Ok(fd) = move opened else { return Came { status: 0 } }
+    defer std.sys.Net.close_quiet(move fd)
+    let range = match span { .Some((from, to)) => "Range: bytes=$from-$to\r\n", .None => "" }
+    let ask = "GET /${std.text.join(words[3..].to_vec(), "/")} HTTP/1.1\r\nHost: ${words[2]}\r\nOrigin: https://www.gstatic.com\r\nConnection: close\r\n$range\r\n"
+    if (try std.sys.Net.send(fd, std.bytes.of_str(ask))).is_err() { return Came { status: 0 } }
+    let rest = std.bytes.Bytes.new()
+    let .Some(head) = bloodstream.engine.Head.read_while(fd, mut rest, { => keep() && std.perf.now_ns() - began < LONGEST_NS }) else { return Came { status: 0 } }
+    let out = Came { status: head.status(), kind: head.field("content-type") ?? "", open: head.field("access-control-allow-origin") is .Some(_), first_ms: (std.perf.now_ns() - began) / 1_000_000 }
+    if head.field("content-range") is .Some(r) { out.whole = (try std.num.parse_u64(r.split("/")[1])).ok() ?? 0 }
+    let want = std.num.min(head.length() ?? MOST, MOST)
+    while rest.len() < want {
+        if !bloodstream.engine.ready(fd, { => keep() && std.perf.now_ns() - began < LONGEST_NS }) { break }
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut rest, std.num.min(want - rest.len(), 1024 * 1024))
+        if got is .Err(_) | .Ok(0) { break }
+    }
+    out.bytes = std.bytes.Bytes.into_vec(move rest)
+    out.all_ms = (std.perf.now_ns() - began) / 1_000_000
+    out
+}
+
+/// "1.9 MB in 210 ms, 9.3 MB/s", or what went wrong.
+priv fn Came.story(c: Came) -> str {
+    if c.status == 0 { return "nobody answers" }
+    if c.status >= 300 { return "the answer is ${c.status}" }
+    let megabytes = c.bytes.len().to_f64() / 1e6
+    "${tenths(megabytes)} MB in ${c.all_ms} ms (the first byte after ${c.first_ms}), ${tenths(megabytes * 1000.0 / std.num.max(c.all_ms, 1).to_f64())} MB/s"
+}

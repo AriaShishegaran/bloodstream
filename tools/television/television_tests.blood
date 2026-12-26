@@ -1,0 +1,218 @@
+/// What somebody who sends a film sees of the television.
+namespace bloodstream.tools.television
+
+priv fn asks(to: str, about: str, says: str) -> Message { Message { from: "sender-0", to: to.clone(), about: about.clone(), says: says.clone() } }
+
+/// What it said on `line` since the last time, the kinds only: "RECEIVER_STATUS".
+priv fn kinds(mut t: Television, line: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for (to, m) in move std.mem.take(mut t.out) { if to == line && (try std.json.Value.parse(m.says)) is .Ok(v) { out.push(word_of(v, "type")) } }
+    out
+}
+
+/// One on which the film app runs, with a film of `url` from `from` on.
+priv fn with_film(ways: Ways, url: str, from: f64) -> Television {
+    let t = Television.new(ways, 1.0)
+    t.hear(1, asks("receiver-0", LINK, "{\"type\":\"CONNECT\"}"))
+    t.hear(1, asks("receiver-0", SET, "{\"type\":\"LAUNCH\",\"appId\":\"CC1AD845\",\"requestId\":2}"))
+    t.tick(1000)
+    t.hear(1, asks("session-1", LINK, "{\"type\":\"CONNECT\"}"))
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"LOAD\",\"requestId\":3,\"currentTime\":$from,\"media\":{\"contentId\":${std.json.encode(url)},\"contentType\":\"application/x-mpegurl\"}}"))
+    t
+}
+
+test "a message is the same after its way over the line, and comes only when all of it is there" {
+    let m = asks("receiver-0", SET, "{\"words\":\"${std.text.join(["Nosferatu" for _ in 0..40u64], " ")}\"}")
+    let (bytes, came) = (m.framed(), std.bytes.Bytes.new())
+    for i in 0..bytes.len() - 1 { came.push_byte(bytes[i]); assert take_message(mut came) is .Nothing }
+    came.push_byte(bytes[bytes.len() - 1])
+    came.push_bytes(asks("a", LINK, "{}").framed())
+    assert take_message(mut came) == .One(m)
+    assert take_message(mut came) is .One(x) && x.to == "a"
+    assert take_message(mut came) is .Nothing && came.is_empty()
+}
+
+test "nonsense on the line is called that" {
+    let all: Vec<Vec<u8>> = [[0xff, 0xff, 0xff, 0xff], [0, 0, 0, 0], [0, 0, 0, 2, 0x12, 0x7f], [0, 0, 0, 1, 0x80]]
+    for bytes in all {
+        let came = std.bytes.Bytes.from_vec(bytes.clone())
+        assert take_message(mut came) is .Nonsense
+    }
+}
+
+test "a film is launched, loaded, played, paused, moved and stopped" {
+    let t = with_film(Ways {}, "http://127.0.0.1/a.m3u8", 0.0)
+    assert t.runs is .Ours && kinds(mut t, 1) == ["RECEIVER_STATUS", "MEDIA_STATUS"] && t.film[0].state is .Loading
+    t.fetched(0, 3.0, false)
+    t.tick(1100)
+    assert t.film[0].state is .Loading
+    t.fetched(0, 8.0, false)
+    t.tick(1200)
+    assert t.film[0].state is .Playing && t.played && kinds(mut t, 1) == ["MEDIA_STATUS"]
+    t.tick(3200)
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"PAUSE\",\"requestId\":14,\"mediaSessionId\":1}"))
+    t.tick(9000)
+    assert t.film[0].time == 2.0 && t.film[0].status(1.0, false).contains("\"PAUSED\"")
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"PLAY\",\"requestId\":14,\"mediaSessionId\":1}"))
+    // It stands still where the parts end, and goes on when more come.
+    t.tick(20_000)
+    assert t.film[0].time == 8.0 && t.film[0].state is .Waiting && t.stops == 1
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"SEEK\",\"requestId\":14,\"mediaSessionId\":1,\"currentTime\":60}"))
+    // What was still on its way for the old place does not count.
+    t.fetched(0, 90.0, true)
+    t.tick(20_100)
+    assert t.film[0].state is .Waiting && t.film[0].time == 60.0
+    t.fetched(1, 64.0, true)
+    t.tick(20_200)
+    t.tick(30_000)
+    assert t.film[0].state is .Finished && t.film[0].status(1.0, false).contains("\"FINISHED\"")
+    t.hear(1, asks("receiver-0", SET, "{\"type\":\"STOP\",\"requestId\":11,\"sessionId\":\"session-1\"}"))
+    assert t.runs is .Nothing && t.film.is_empty()
+}
+
+test "it does not listen to who has not said CONNECT, and not to a film that is not there" {
+    let t = Television.new(Ways {}, 1.0)
+    t.hear(1, asks("receiver-0", SET, "{\"type\":\"GET_STATUS\",\"requestId\":1}"))
+    assert t.out.is_empty() && t.notes.len() == 1
+    let u = with_film(Ways {}, "http://127.0.0.1/a.m3u8", 0.0)
+    let _ = kinds(mut u, 1)
+    u.hear(1, asks("session-1", FILM, "{\"type\":\"PAUSE\",\"requestId\":14,\"mediaSessionId\":7}"))
+    assert kinds(mut u, 1) == ["INVALID_REQUEST"]
+    // Another line hears nothing that is not for it.
+    u.hear(2, asks("receiver-0", LINK, "{\"type\":\"CONNECT\"}"))
+    u.fetched(0, 10.0, false)
+    u.tick(2000)
+    assert kinds(mut u, 2).is_empty()
+}
+
+test "the ways to make it hard" {
+    // Another app takes its time, and refuses who comes too early.
+    let t = Television.new(Ways { busy: true }, 1.0)
+    t.hear(1, asks("receiver-0", LINK, "{\"type\":\"CONNECT\"}"))
+    t.hear(1, asks("receiver-0", SET, "{\"type\":\"STOP\",\"requestId\":99}"))
+    let launch = asks("receiver-0", SET, "{\"type\":\"LAUNCH\",\"appId\":\"CC1AD845\",\"requestId\":2}")
+    t.tick(1500)
+    t.hear(1, launch)
+    assert kinds(mut t, 1) == ["LAUNCH_ERROR"]
+    t.tick(3000)
+    assert t.runs is .Nothing && kinds(mut t, 1) == ["RECEIVER_STATUS"]
+    t.hear(1, launch)
+    t.tick(4000)
+    assert t.runs is .Ours
+    // Without a STOP the new app takes the place of the other one, only later.
+    let u = Television.new(Ways { busy: true }, 1.0)
+    u.hear(1, asks("receiver-0", LINK, "{\"type\":\"CONNECT\"}"))
+    u.hear(1, launch)
+    u.tick(3900)
+    assert u.runs is .Other
+    u.tick(4000)
+    assert u.runs is .Ours
+    // One that refuses once takes the second try.
+    let v = Television.new(Ways { refuses_once: true }, 1.0)
+    v.hear(1, asks("receiver-0", LINK, "{\"type\":\"CONNECT\"}"))
+    for _ in 0..2u64 { v.hear(1, launch) }
+    v.tick(1000)
+    assert v.runs is .Ours && kinds(mut v, 1) == ["LAUNCH_ERROR", "RECEIVER_STATUS"]
+    // One that gives up never plays, and one that gets nothing gives up in the end.
+    let w = with_film(Ways { load_fails: true }, "http://127.0.0.1/a.m3u8", 0.0)
+    w.fetched(0, 60.0, true)
+    w.tick(2100)
+    assert w.film[0].state is .Failed && !w.played && kinds(mut w, 1).contains("LOAD_FAILED")
+    let x = with_film(Ways { never_fetches: true }, "http://127.0.0.1/a.m3u8", 0.0)
+    x.tick(30_000)
+    assert x.film[0].state is .Loading
+    x.tick(32_000)
+    assert x.film[0].state is .Failed
+}
+
+test "a list is read with its parts, its opening and its end" {
+    let l = List.read("#EXTM3U\r\n#EXT-X-MAP:URI=\"init.mp4\"\r\n#EXTINF:4.0,\r\nseg_0.m4s\r\n#EXTINF:2.5,\r\n/other/seg_1.m4s\r\n#EXT-X-ENDLIST\r\n", "http://127.0.0.1:9/cast/x/stream.m3u8") ?? List {}
+    assert l.opening == "http://127.0.0.1:9/cast/x/init.mp4" && l.ended && l.seconds() == 6.5
+    assert [p.url.clone() for p in l.parts] == ["http://127.0.0.1:9/cast/x/seg_0.m4s", "http://127.0.0.1:9/other/seg_1.m4s"]
+    let grows = List.read("#EXTM3U\n#EXTINF:4,\na.ts\n", "http://127.0.0.1/l") ?? List {}
+    assert !grows.ended && grows.parts.len() == 1
+    let lists = List.read("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow/a.m3u8\n", "http://127.0.0.1/l.m3u8") ?? List {}
+    assert lists.instead == "http://127.0.0.1/low/a.m3u8"
+    for text in ["", "<html>", "EXTM3U"] { assert List.read(text, "http://127.0.0.1/l") is .None }
+}
+
+/// Two packets: a table that names another table, and that one with an H.264 and an AAC stream.
+priv fn part_of_stream() -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let tables: Vec<(u8, Vec<u8>)> = [
+        (0, [0, 0, 0xb0, 13, 0, 1, 0xc1, 0, 0, 0, 1, 0xe1, 0, 0, 0, 0, 0])
+        (1, [0, 2, 0xb0, 23, 0, 1, 0xc1, 0, 0, 0xe1, 1, 0xf0, 0, 0x1b, 0xe1, 1, 0xf0, 0, 0x0f, 0xe1, 2, 0xf0, 0, 0, 0, 0, 0])
+    ]
+    for (id, table) in tables {
+        out.push_bytes([0x47, 0x40 | id, 0, 0x10])
+        out.push_bytes(table)
+        while out.len() % 188 != 0 { out.push_byte(0xff) }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "the formats are read from the bytes, and damaged ones are none" {
+    let good = part_of_stream()
+    assert formats_in_stream(good) == ["H.264", "AAC"]
+    // Whatever is changed or missing, it ends, and names no format twice.
+    for i in 0..good.len() { let bad = good.clone(); bad[i] = 0xff; assert formats_in_stream(bad).len() <= 3 && formats_in_stream(good[..i]).len() <= 2 }
+    assert formats_in_mp4(std.bytes.of_str("....ftyp....moov....hvc1....ec-3....")) == ["HEVC", "Dolby Digital Plus"]
+    assert formats_in_mp4([]).is_empty() && formats_in_mp4(std.bytes.of_str("<html><body>no</body>")).is_empty()
+}
+
+/// Answers whoever asks on `listener`: with a list that has two parts at first and four later, and with its parts.
+priv fn hand_out(listener: std.os.Fd, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll } {
+    let asked: u64 = 0
+    while !stopped(stop) {
+        let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
+        let .Ok(fd) = move came else { return }
+        let rest = std.bytes.Bytes.new()
+        if bloodstream.engine.Head.read_while(fd, mut rest, { => !stopped(stop) }) is .Some(h) && h.asks() is .Some((_, path)) {
+            let body: Vec<u8> = if path.ends_with(".m3u8") {
+                asked += 1
+                let parts: u64 = if asked < 3 { 2 } else { 4 }
+                std.bytes.of_str("#EXTM3U\n${std.text.join(["#EXTINF:4.0,\nseg_$n.ts\n" for n in 0..parts], "")}${if parts == 4 { "#EXT-X-ENDLIST\n" } else { "" }}")
+            } else { part_of_stream() }
+            let _ = (try std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\nAccess-Control-Allow-Origin: *\r\n\r\n"))).is_ok()
+            let _ = (try std.sys.Net.send(fd, body)).is_ok()
+        }
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+/// Waits up to five seconds until the whole film is there, says so in `whole`, and ends the others with `stop`.
+priv fn wait_for_all(set: Shared<Mutex<Television>>, whole: Shared<Atomic<bool>>, stop: Shared<Atomic<bool>>, port: u16) needs { std.sys.Net, std.sys.Clock } {
+    let until = std.perf.now_ns() + 5_000_000_000
+    let all = false
+    while !all && std.perf.now_ns() < until {
+        std.sys.Clock.sleep(std.time.millis(10))
+        all = set.with_mutex { mut t => t.film[0].whole }
+    }
+    whole.with { w => w.store(all, .Release) }
+    stop.with { s => s.store(true, .Release) }
+    // Whoever hands out the film waits for somebody.
+    if move (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)) is .Ok(fd) { std.sys.Net.close_quiet(move fd) }
+}
+
+test "it fetches the parts of a list that still grows, from where the film begins" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets } {
+        let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let set = Shared.new_mutex<Television>(with_film(Ways {}, "http://127.0.0.1:$port/stream.m3u8", 5.0))
+        let stop = Shared.new_atomic(false)
+        let whole = Shared.new_atomic(false)
+        std.tasks.parallel_for(3) { i =>
+            if i == 0 { hand_out(listener, stop) }
+            if i == 1 { keep_fetching(set, stop) }
+            if i == 2 { wait_for_all(set, whole, stop, port) }
+        }
+        let (reach, length, notes) = set.with_mutex { mut t => (t.film[0].reach, t.film[0].length, t.notes.clone()) }
+        assert stopped(whole) && reach == 16.0 && length == 16.0
+        // The first part is over before the film begins, so nobody asks for it.
+        assert !notes.any({ n => n.starts_with("part 0 ") }) && notes.any({ n => n.starts_with("part 1 ") && n.ends_with("H.264, AAC") })
+        Shared.release_mutex(move set)
+        Shared.release_atomic(move stop)
+        Shared.release_atomic(move whole)
+    }
+}

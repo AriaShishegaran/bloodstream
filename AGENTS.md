@@ -17,7 +17,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
 | `icon` | What is drawn when Bloodstream is packed: the icon, and how the disk image opens. `scripts/bundle` runs it |
-| `tools` | Programs for whoever works on this |
+| `tools` | Programs for whoever works on this. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is |
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
 
@@ -48,6 +48,7 @@ A bare `blood check` also checks the program inside the engine's package, which 
 - It looks like Blast. Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`. The bright red is only for tiny things. What the keys picked or what matters most burns (`burning` in `dots.blood`), what the pointer is on is only a little lighter (`Lit` in `theme.blood`), words never stand on dots, and icons are 16 by 16 pixels drawn by hand in `pixels.blood`, not SF Symbols.
 - Tests say what a user of the code can see.
 - What an add-on, a torrent or a file says is untrusted. A reader of bytes has a test with damaged bytes.
+- The README says what the app does today. A change that somebody notices changes it in the same commit: what it can do, the keys, what it plays, and “Not in the download yet”, which a release empties. When a page in one of its pictures looks different, `scripts/pictures` takes them anew. It never promises what nobody has tried.
 - It is somebody's Mac. Never open a window on it, take the focus, play a sound, or touch files outside the checkout and your own temporary folder. Test with films that belong to everybody or are Creative Commons, such as Blender's.
 - Requests to servers never say who asks or what this project is called.
 

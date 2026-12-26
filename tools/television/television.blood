@@ -1,0 +1,149 @@
+/// A Chromecast that is not there, on this Mac alone:
+///
+///     television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up]
+///
+/// It takes a film from whoever sends one to 127.0.0.1, fetches it as a television does, and says what came, how large and how fast.
+/// `times` has the film pass so many times faster. `busy` has another app on it that takes three seconds to close, `launch-error` refuses
+/// the first film app, `load-failed` gives up on every film, `never-fetches` is one behind a firewall, and `hangs-up` is gone five seconds
+/// into the film. It ends by itself, after two minutes when nothing else was asked for, and with 0 only when a film played.
+namespace bloodstream.tools.television
+
+/// So many talk with it at once. Bloodstream's engine opens a line for every question.
+priv const LINES: u64 = 6
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let (ways, port, seconds, speed): (Ways, u16, u64, f64) = (Ways {}, 8009, 120, 1.0)
+    for word in std.os.args() {
+        let (name, n) = if (try word.find(":")) is .Ok(i) { (word[..i].clone(), (try std.num.parse_u64(word[i + 1..].clone())).ok() ?? 0u64) } else { (word.clone(), 0u64) }
+        match name {
+            "busy" => ways.busy = true
+            "launch-error" => ways.refuses_once = true
+            "load-failed" => ways.load_fails = true
+            "never-fetches" => ways.never_fetches = true
+            "hangs-up" => ways.hangs_up = true
+            "port" => port = n.to_u16()
+            "for" => seconds = std.num.clamp(n, 1, 3600)
+            "times" => speed = std.num.clamp(n, 1, 100).to_f64()
+            _ => { std.sys.Stdio.eprintln("usage: television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up]"); return 2 }
+        }
+    }
+    provide { std.tasks.PoolTasks, std.os.Libc } {
+        try { stand_in(Television.new(ways, speed), port, seconds)? } catch {
+            std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("the television cannot listen on port $port: ${kind.message()}"); 1 }
+            _ => { std.sys.Stdio.eprintln("the television could not make itself a certificate"); 1 }
+        }
+    }
+}
+
+priv fn stand_in(move tv: Television, port: u16, seconds: u64) -> u8 needs { std.sys.Host, std.tasks.Tasks, std.os.Libc } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError, std.os.Errno } {
+    let hangs_up = tv.ways.hangs_up
+    let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 16 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let here = std.sys.Net.local_port(listener)?
+    let server = self_signed()?
+    std.sys.Stdio.eprintln("A television stands on 127.0.0.1:$here for $seconds s.")
+    let began = std.perf.now_ns()
+    let set = Shared.new_mutex<Television>(move tv)
+    let stop = Shared.new_atomic(false)
+    std.tasks.parallel_for(LINES + 2) { i =>
+        if i < LINES { while !stopped(stop) { take_line(listener, i, server, set, stop) } }
+        if i == LINES { keep_fetching(set, stop) }
+        if i == LINES + 1 {
+            let plays_since: Option<u64> = .None
+            loop {
+                let now = (std.perf.now_ns() - began) / 1_000_000
+                let notes = set.with_mutex { mut t => t.tick(now); std.mem.take(mut t.notes) }
+                for n in notes { std.sys.Stdio.eprintln("${seconds_of(now)}  $n") }
+                let plays = set.with_mutex { mut t => t.played }
+                if plays && plays_since is .None { plays_since = .Some(now) }
+                if hangs_up && plays_since is .Some(at) && now > at + 5000 { std.sys.Stdio.eprintln("${seconds_of(now)}  it hangs up, and is gone"); break }
+                if now > seconds * 1000 { break }
+                std.sys.Clock.sleep(std.time.millis(20))
+            }
+            stop.with { s => s.store(true, .Release) }
+            // Each line waits for somebody, so each gets one.
+            for _ in 0..LINES { if move (try std.sys.Net.connect(std.sys.SocketAddr.localhost(here), .None)) is .Ok(fd) { std.sys.Net.close_quiet(move fd) } }
+        }
+    }
+    server.close()
+    let (played, stops) = set.with_mutex { mut t => (t.played, t.stops) }
+    Shared.release_mutex(move set)
+    Shared.release_atomic(move stop)
+    std.sys.Stdio.eprintln(if played { "In short: it played, and stood still $stops times." } else { "In short: nothing played." })
+    if played { 0 } else { 1 }
+}
+
+priv fn seconds_of(ms: u64) -> str { let s = tenths(ms.to_f64() / 1000.0); while s.len() < 6 { s = " $s" }; "$s s" }
+
+/// A new certificate each time, as every Chromecast has one of its own that nobody vouches for.
+priv fn self_signed() -> tls.TlsServer needs { std.sys.Random } fails { std.os.Errno, tls.CertWriteError, tls.ServerConfigError } {
+    let (one, two): ([u8; 32], [u8; 32]) = (random_32()?, random_32()?)
+    let always = tls.CertValidity { not_before: std.time.Timestamp { ns: 1_700_000_000 * 1_000_000_000 }, not_after: std.time.Timestamp { ns: 2_000_000_000 * 1_000_000_000 } }
+    let root = tls.cert_ca_p256(tls.CertAuthority { common_name: "a television", key: one, serial: [1u8; 16], validity: always })?
+    let leaf = tls.cert_leaf_p256("television.test", always, root, one, two, [2u8; 16])?
+    tls.TlsServer.from_config(tls.ServerConfig { identities: [tls.ServerIdentity { chain: [leaf], key: tls.ServerKey.p256(two)?, names: ["television.test"] }], fallback: .Some(0), alpn: [] })?
+}
+
+priv fn random_32() -> [u8; 32] needs { std.sys.Random } fails { std.os.Errno } { tls.array32(std.sys.Random.bytes(32)?.view_of()) }
+
+/// Waits for somebody, and talks with them until they hang up.
+priv fn take_line(listener: std.os.Fd, line: u64, server: tls.TlsServer, set: Shared<Mutex<Television>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Random, std.sys.Clock } {
+    let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
+    let .Ok(fd) = move came else { return }
+    if stopped(stop) || (try std.sys.Net.set_nonblocking(fd, true)).is_err() { std.sys.Net.close_quiet(move fd); return }
+    let .Ok(seed) = (try random_32()) else { std.sys.Net.close_quiet(move fd); return }
+    let until = std.perf.now_ns() + 5_000_000_000
+    let opened: Option<tls.io.Stream> = loop (hs = tls.io.Handshake.server_manual(server, move fd, seed)) {
+        if std.perf.now_ns() > until { hs.close(); set.with_mutex { mut t => t.notes.push("somebody came, and said nothing for five seconds") }; break .None }
+        match move (try hs.advance()) {
+            .Ok(.Open { stream }) => break .Some(stream)
+            .Ok(.Waiting { hs: next }) => { std.sys.Clock.sleep(std.time.millis(1)); continue(next) }
+            .Err(why) => { set.with_mutex { mut t => t.notes.push("somebody came, and they did not agree on the encryption: $why") }; break .None }
+        }
+    }
+    let .Some(s) = move opened else { return }
+    talk(move s, line, set, stop).close()
+    set.with_mutex { mut t => t.forget(line) }
+}
+
+/// How often it asks whether they are still there, and after how much silence it hangs up, in thousandths of a second.
+priv const ASKS: u64 = 5000
+priv const SILENCE: u64 = 12_000
+
+priv fn talk(move first: tls.io.Stream, line: u64, set: Shared<Mutex<Television>>, stop: Shared<Atomic<bool>>) -> tls.io.Stream needs { std.sys.Net, std.sys.Clock } {
+    let (came, plain) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let heard = std.perf.now_ns() / 1_000_000
+    let asked = heard
+    loop (s = first) {
+        let now = std.perf.now_ns() / 1_000_000
+        if stopped(stop) || now > heard + SILENCE { break s }
+        plain.clear()
+        let (next, flow) = s.read(mut plain)
+        if flow is .Ended | .Failed(_) { break next }
+        if !plain.is_empty() { came.push_bytes(plain); heard = now }
+        let bad = false
+        loop {
+            match take_message(mut came) {
+                .Nothing => break
+                .One(m) => set.with_mutex { mut t => t.hear(line, m) }
+                .Nonsense => { bad = true; break }
+            }
+        }
+        if bad { set.with_mutex { mut t => t.notes.push("somebody talked nonsense, so it hung up") }; break next }
+        let out: Vec<Message> = set.with_mutex { mut t => take_out(mut t, line) }
+        if now > asked + ASKS { asked = now; out.push(Message { from: "receiver-0", to: "sender-0", about: PULSE, says: "{\"type\":\"PING\"}" }) }
+        let quiet = out.is_empty() && plain.is_empty()
+        for m in out { let (after, _) = next.write(m.framed()); next = after }
+        let _ = next.flush()
+        if quiet { std.sys.Clock.sleep(std.time.millis(5)) }
+        continue(next)
+    }
+}
+
+/// What there is to say on `line`.
+priv fn take_out(mut t: Television, line: u64) -> Vec<Message> {
+    let (mine, rest): (Vec<Message>, Vec<(u64, Message)>) = ([], [])
+    for (to, m) in move std.mem.take(mut t.out) { if to == line { mine.push(m) } else { rest.push((to, m)) } }
+    t.out = rest
+    mine
+}
