@@ -14,7 +14,7 @@ pub struct Ink {
     pub text: ui.Color
     pub soft: ui.Color
     pub faint: ui.Color
-    /// The one bright red. It is only for tiny things: the caret, how far somebody got, a drop.
+    /// The one bright red. It is only for tiny things: the caret, how far somebody got, the logo.
     pub bright: ui.Color
     /// What is picked: whole at its left, coming apart into dots, and what is behind them.
     pub burn: ui.Color

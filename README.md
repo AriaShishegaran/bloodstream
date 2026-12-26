@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/icon.png" width="96" height="96" alt="The Bloodstream icon: a red drop with a Play triangle cut out of it, on a dark rounded square">
+<img src="docs/images/icon.png" width="96" height="96" alt="The Bloodstream icon: a Play triangle of square dots in the middle of a black rounded square, light on its left and red toward its tip">
 
 # Bloodstream
 
