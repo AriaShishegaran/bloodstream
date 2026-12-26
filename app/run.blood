@@ -396,7 +396,10 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     let p = screen.player[0]
     a.follow(p.state(), p.time(), p.length())
     if a.is_watching() { a.watch[0].ahead = p.ahead() }
-    if a.is_watching() { a.watch[0].said = said_now(a, relay) }
+    if a.is_watching() {
+        a.watch[0].said = said_now(a, relay)
+        if a.watch[0].last_lines.is_empty() && a.watch[0].playable is .Some(p) { a.watch[0].last_lines = relay.last_lines(p.key) }
+    }
     true
 }
 

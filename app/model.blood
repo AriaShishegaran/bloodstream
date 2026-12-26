@@ -126,6 +126,8 @@ pub struct Watching {
     pub captions: Captions = .Off
     pub offered: Vec<bloodstream.sources.Caption> = []
     pub lines: Vec<bloodstream.media.Line> = []
+    /// The last lines of the subtitles inside the film, once the relay has read them to its end: see `Relay.last_lines`.
+    pub last_lines: Vec<bloodstream.media.Line> = []
     /// What they say now.
     pub said: str = ""
     pub menu: Menu = .Closed

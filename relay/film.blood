@@ -289,17 +289,21 @@ fn Film.lookback(f: Film, i: u64) -> Option<Plan> {
 
 /// The lines of the subtitles that lie between `part.from` and `part.to` and are still on screen at `part.start`.
 fn Plan.lines_on_screen(p: Plan, e: bloodstream.engine.Engine, keep: () -> bool) -> Vec<(u64, bloodstream.media.Line)> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    p.lines_after(e, p.seconds(p.part.start.to_i64()), keep)?
+}
+
+/// The lines of the subtitles that lie between `part.from` and `part.to` and end after `after` seconds of the film.
+fn Plan.lines_after(p: Plan, e: bloodstream.engine.Engine, after: f64, keep: () -> bool) -> Vec<(u64, bloodstream.media.Line)> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let .Some(to) = p.part.to else { return [] }
     if to <= p.part.from || to - p.part.from > MOST_PART { return [] }
     let bytes = piece_while(e, p.order, (p.part.from, to), keep)?
     let frames = try { bloodstream.media.read_frames(bytes, p.part.from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged }
     let lines: Vec<(u64, bloodstream.media.Line)> = []
-    let begins = p.seconds(p.part.start.to_i64())
     for f in frames {
         for (track, codec) in p.texts {
             if f.track != track { continue }
             let (a, b) = (p.seconds(f.time), p.seconds(f.time.saturating_add(std.num.min(f.length, NEAR_NS).to_i64())))
-            if b > begins && bloodstream.media.line_from_frame(codec, bytes.view_of()[f.from..f.to], a, b) is .Some(line) { lines.push((track, line)) }
+            if b > after && bloodstream.media.line_from_frame(codec, bytes.view_of()[f.from..f.to], a, b) is .Some(line) { lines.push((track, line)) }
         }
     }
     lines
@@ -345,4 +349,33 @@ fn chapters_at(e: bloodstream.engine.Engine, o: Order, at: u64) -> Vec<bloodstre
     let done: Option<()> = try h.read_chapters(piece(e, o, at, at.saturating_add(list.to))?)
     if done is .None { fail .Damaged }
     h.chapters
+}
+
+/// The same plan, to the end of the file when it is the last part.
+fn Plan.reaching(move p: Plan, size: u64) -> Plan { Plan { part: bloodstream.media.Part { to: .Some(p.part.to ?? size), ..p.part }, ..p } }
+
+/// Where part `i` ends, in seconds of the film as the player counts them.
+priv fn Film.end_of(f: Film, i: u64) -> f64 {
+    let part = f.parts[i]
+    part.start.saturating_add(part.length).saturating_sub(f.parts[0].start).to_f64() * f.header.tick_ns.to_f64() / 1_000_000_000.0
+}
+
+/// The parts that end after `share` of the film, and whose lines were not read yet.
+fn Film.unheard_after(f: Film, share: f64) -> Vec<u64> {
+    if f.parts.is_empty() { return [] }
+    let after = share * f.end_of(f.parts.len() - 1)
+    [i for i in 0..f.parts.len() if !f.heard.contains(i) && f.end_of(i) > after]
+}
+
+/// The lines of the subtitles, of every track and in the order of time, from the parts that were all read up to the end of the film.
+/// Until when somebody speaks is known only when nothing after them was left unread, so there are none until the last part was read.
+fn Film.last_lines(f: Film) -> Vec<bloodstream.media.Line> {
+    if f.parts.is_empty() || !f.heard.contains(f.parts.len() - 1) { return [] }
+    let k = f.parts.len() - 1
+    while k > 0 && f.heard.contains(k - 1) { k -= 1 }
+    let since = if k == 0 { -1.0 } else { f.end_of(k - 1) }
+    let out: Vec<bloodstream.media.Line> = []
+    for (_, lines) in f.lines { for l in lines { if l.to > since { out.push(l.clone()) } } }
+    out.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
+    out
 }

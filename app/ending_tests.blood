@@ -133,3 +133,14 @@ test "the subtitles of an add-on are asked for once near the end, and nobody is 
     a.land(.CaptionFile { url: "https://a", try_number: a.watch[0].try_number, lines: [] })
     assert a.notice.is_empty()
 }
+
+test "the last words inside the film count too, until another source is taken" {
+    let a = episode_with(230.0)
+    a.watch[0].last_lines = [said(3000.0, "Is that you?"), said(3358.0, "Good night.")]
+    a.watch[0].time = 3374.0
+    assert !shows_card(a)
+    a.watch[0].time = 3376.0
+    assert shows_card(a)
+    a.open_source(bloodstream.core.Source { name: "Another", hash: "other" })
+    assert a.watch[0].last_lines.is_empty()
+}

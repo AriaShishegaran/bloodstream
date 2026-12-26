@@ -137,6 +137,7 @@ pub linear struct Lanes {
     priv pictures: std.sync.Channel<Job>
     priv engine: std.sync.Channel<Job>
     priv status: std.sync.Channel<Job>
+    priv remote: std.sync.Channel<Job>
     priv disk: std.sync.Channel<Job>
     priv done: std.sync.Channel<Done>
     /// The window listens here.
@@ -145,19 +146,20 @@ pub linear struct Lanes {
 }
 
 /// How many workers each lane has. The engine has three, since one can wait long for a swarm.
-pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 3, .Status => 1, .Disk => 1 } }
+pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 3, .Status => 1, .Remote => 1, .Disk => 1 } }
 
 pub fn Lanes.open() -> Lanes needs { std.sys.Unix } fails { std.sys.IoError } {
     let (bell, ringer) = std.sys.Unix.pair_nonblocking()?
-    Lanes { web: .new(0), pictures: .new(0), engine: .new(0), status: .new(0), disk: .new(0), done: .new(0), bell, ringer }
+    Lanes { web: .new(0), pictures: .new(0), engine: .new(0), status: .new(0), remote: .new(0), disk: .new(0), done: .new(0), bell, ringer }
 }
 
 pub fn Lanes.close(move l: Lanes) needs { std.sys.Net } {
-    let Lanes { web, pictures, engine, status, disk, done, bell, ringer } = move l
+    let Lanes { web, pictures, engine, status, remote, disk, done, bell, ringer } = move l
     std.sync.Channel.release(move web)
     std.sync.Channel.release(move pictures)
     std.sync.Channel.release(move engine)
     std.sync.Channel.release(move status)
+    std.sync.Channel.release(move remote)
     std.sync.Channel.release(move disk)
     std.sync.Channel.release(move done)
     std.sys.Net.close_quiet(move bell)
@@ -170,7 +172,7 @@ pub fn Lanes.ringer(l: Lanes) -> i32 { l.ringer.borrow().raw_fd() }
 
 /// Puts a job in the queue of its lane. A queue that was closed takes nothing more.
 priv fn Lanes.send(l: Lanes, move job: Job) {
-    let sent = match job.lane() { .Web => l.web.try_send(job), .Pictures => l.pictures.try_send(job), .Engine => l.engine.try_send(job), .Status => l.status.try_send(job), .Disk => l.disk.try_send(job) }
+    let sent = match job.lane() { .Web => l.web.try_send(job), .Pictures => l.pictures.try_send(job), .Engine => l.engine.try_send(job), .Status => l.status.try_send(job), .Remote => l.remote.try_send(job), .Disk => l.disk.try_send(job) }
     let _ = sent
 }
 
@@ -202,6 +204,7 @@ pub fn Lanes.end(l: Lanes) {
     l.pictures.close()
     l.engine.close()
     l.status.close()
+    l.remote.close()
     l.disk.close()
 }
 
@@ -216,7 +219,7 @@ priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstre
     let relays = std.sync.Channel.new<bloodstream.relay.Relay>(0)
     give_relay(relays, relay.share())
     give_relay(relays, relay.share())
-    let status = relays.with_receiver { given => l.web.with_receiver { web => l.pictures.with_receiver { pictures => l.engine.with_receiver { engine => l.status.with_receiver { status => l.disk.with_receiver { disk =>
+    let status = relays.with_receiver { given => l.web.with_receiver { web => l.pictures.with_receiver { pictures => l.engine.with_receiver { engine => l.status.with_receiver { status => l.remote.with_receiver { remote => l.disk.with_receiver { disk =>
         scope {
             let keeper = fork {
                 let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }
@@ -247,6 +250,7 @@ priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstre
             let lane_web = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Web, web, out, tools, mine); mine.release() }
             let lane_pictures = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Pictures, pictures, out, tools, mine); mine.release() }
             let lane_status = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Status, status, out, tools, mine); mine.release() }
+            let lane_remote = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Remote, remote, out, tools, mine); mine.release() }
             let lane_disk = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Disk, disk, out, tools, mine); mine.release() }
             let ended = window_loop(mut a, l, hands, relay, mut script)
             hands.stop()
@@ -261,10 +265,11 @@ priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstre
             std.tasks.Task.join_ok(move lane_web)
             std.tasks.Task.join_ok(move lane_pictures)
             std.tasks.Task.join_ok(move lane_status)
+            std.tasks.Task.join_ok(move lane_remote)
             std.tasks.Task.join_ok(move lane_disk)
             ended
         }
-    } } } } } }
+    } } } } } } }
     std.sync.Channel.close_drain(move relays) { move r => r.release() }
     std.sync.Sink.release(move out)
     Hands.release(move Hands { now, unsaved, stopping, asking })

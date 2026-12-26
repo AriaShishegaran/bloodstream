@@ -175,6 +175,8 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.watch[0].picture = .None
     a.watch[0].stalled = false
     a.watch[0].menu = .Closed
+    // Another file can be cut in another way, so its last words are not known yet.
+    a.watch[0].last_lines = []
     // Another file numbers its tracks in its own way, so they are chosen anew.
     if a.watch[0].captions is .Inside(_) { a.watch[0].captions = .Off; a.watch[0].said = "" }
     a.jobs.push(.Open { source: source.clone(), language: a.wants_sound(), sound, try_number: n })

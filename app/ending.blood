@@ -11,7 +11,7 @@ pub fn App.over_at(a: App) -> f64 {
     let w: view Watching = a.watch[0]
     if w.credits_at() is .Some(at) { return at }
     // Nothing is over while somebody still talks.
-    let said = spoken_until(w.lines)
+    let said = std.f64.max(spoken_until(w.lines), spoken_until(w.last_lines))
     let known = said > 0.0 && w.length - said > 3.0 && w.length - said < end_part(w.length)
     let after = if known { said + 2.0 } else { 0.0 }
     let before = a.library.credits(w.title.id)

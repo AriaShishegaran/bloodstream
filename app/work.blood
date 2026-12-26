@@ -231,7 +231,7 @@ priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, jo
     let e = tools.engine
     // A torrent fetches first the last place that was asked for, and in a season pack the next episode is in the torrent that
     // plays. So all of what plays has to be here before anything of the next one is asked for.
-    if !rest_is_here(e, playing, { => hands.wants_coming(try_number) }) { return }
+    if !rest_is_here(e, relay, playing, { => hands.wants_coming(try_number) }) { return }
     let own = source.hash != playing.hash
     // While it is fetched, the owner of the torrents keeps it running and its folder. Afterwards it pauses it, unless it plays by then.
     hands.know(source)
@@ -247,15 +247,18 @@ priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, jo
 
 /// Whether what is left of the file that plays is here, from a little before where it is to its end. Reading it waits until it is,
 /// and has the engine fetch it first. A film from an address has nothing to wait for.
-priv fn rest_is_here(e: bloodstream.engine.Engine, playing: Played, keep: () -> bool) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+priv fn rest_is_here(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, playing: Played, keep: () -> bool) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
     if playing.hash.is_empty() { return true }
+    // All of it when nobody knows where it is.
+    let share = if playing.share >= AHEAD_BEHIND { std.f64.min(playing.share, 1.0) - AHEAD_BEHIND } else { 0.0 }
+    // A film with subtitles that the relay repacks is read through it, which keeps their lines: then the window knows until when
+    // somebody speaks, and when the episode is over.
+    if relay.hear_rest((playing.hash.clone(), playing.file), share, keep) is .Some(all) { return all }
     let known: Option<bloodstream.engine.Torrent> = (try e.torrent(playing.hash)).ok()
     let .Some(t) = known else { return false }
     if t.finished { return true }
     let .Some(i) = t.files.find_index({ f => f.index == playing.file }) else { return false }
     let size = t.files[i].size
-    // All of it when nobody knows where it is.
-    let share = if playing.share >= AHEAD_BEHIND { std.f64.min(playing.share, 1.0) - AHEAD_BEHIND } else { 0.0 }
     let from = (size.to_f64() * share).to_u64()
     e.fetch_while((playing.hash.clone(), playing.file), (std.num.min(from, size), size), keep)
 }
