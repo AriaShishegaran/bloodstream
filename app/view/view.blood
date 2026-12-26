@@ -50,7 +50,9 @@ pub const ARROWS: [(ui.KeyIn, Way); 4] = [(.Left, .Left), (.Right, .Right), (.Up
 priv fn draw_notice(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
     let st = v.style(ui.Style { bg: .Some(ink.lifted), border: .Some(ink.line), border_w: 1.0, radius: ROUND, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, fade_enter: true, fade_exit: true })
-    v.col("notice", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets.xy(0.0, 26.0) }) { mut v =>
+    // Over a film it stands below the title: at the bottom are the buttons and the subtitles.
+    let over = a.shows_film()
+    v.col("notice", ui.Box { h: .Fill, justify: if over { .Start } else { .End }, align: .Center, pad: ui.Insets.xy(0.0, if over { 62.0 } else { 26.0 }) }) { mut v =>
         v.row("card", ui.Box { w: .Hug, pad: ui.Insets.xy(16.0, 11.0), style: st }) { mut v => line(mut v, "text", a.notice, (NAME, ink.text), a.width - 120.0) }
     }
 }

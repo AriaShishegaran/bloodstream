@@ -621,3 +621,42 @@ test "a picture is made as wide as it shows: a poster, a still, and the wide one
     let poster = a.picture_width(a.desk[0].title.poster)
     assert poster >= 336 && poster < 420
 }
+
+test "how loud a television is belongs to the television" {
+    let a = on_television(1200.0)
+    a.volume = 1.0
+    // It has not said how loud it is, and nobody guesses.
+    a.watch[0].casting = .Some(bloodstream.engine.Casting { volume: 1.0, ..there("LOADING", 0.0) })
+    a.hear(.Louder(-0.1))
+    assert a.jobs.is_empty()
+    a.land(.Casting { begins: false, now: .Ok(bloodstream.engine.Casting { volume: 0.2, device: "10.0.0.2", ..there("PLAYING", 1200.0) }) })
+    a.jobs = []
+    assert a.watch[0].casting is .Some(c) && c.device == "Den"
+    // One step down from what it is there, and not from what it is here.
+    a.hear(.Louder(-0.1))
+    assert volumes(a) == ["volume 0.15"] && a.volume == 1.0
+    // What it said before it heard of that does not count, so the next step goes on from the last one.
+    a.land(.Casting { begins: false, now: .Ok(bloodstream.engine.Casting { volume: 0.2, ..there("PLAYING", 1201.0) }) })
+    a.jobs = []
+    a.hear(.Louder(-0.1))
+    assert volumes(a) == ["volume 0.1"]
+    // The slider shows where it is held, and tells the television once it is let go.
+    a.jobs = []
+    for v in [0.2f32, 0.3, 0.4] { a.hear(.VolumeHeld(v)) }
+    assert a.jobs.is_empty() && (a.loudness().0 - 0.4).abs() < 0.001
+    a.hear(.Volume(0.4))
+    assert volumes(a).len() == 1
+    a.jobs = []
+    a.hear(.Mute)
+    a.hear(.Mute)
+    assert volumes(a).len() == 3 && volumes(a)[0] == "mute 1.0" && !a.muted
+    // Here again, all is as it was here.
+    a.hear(.StopCast)
+    assert a.loudness() == (1.0, false)
+}
+
+priv fn volumes(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in a.jobs { if j is .CastOrder { action, value } { let s = ""; std.text.push_f64_trimmed(mut s, value, 2); out.push("$action ${if action == "mute" { bloodstream.seconds_text((value * 1e9).to_u64()) } else { s }}") } }
+    out
+}
