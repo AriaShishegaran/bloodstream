@@ -2,7 +2,7 @@
 namespace bloodstream
 
 /// The workers of one lane. Each takes a job, does it and takes the next, until the lane is closed.
-priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { http.Client, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     // The answers of add-ons and the posters are kept within their room. Once, at the start, by the lane of the disk.
     if lane == .Disk { tools.shelf.trim(ANSWERS_ROOM) }
     std.tasks.parallel_for(lane.workers()) { _ =>
@@ -22,7 +22,7 @@ priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<
 }
 
 /// The workers of the engine's lane, who also have the relay to look at the beginning of a film.
-priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { http.Client, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     std.tasks.parallel_for(Lane.Engine.workers()) { _ =>
         let rx = jobs.share()
         let tx = out.share()
@@ -59,7 +59,7 @@ priv fn ring_bell(bell: i32) -> bool needs { std.sys.Net } {
     rang
 }
 
-priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { http.Client, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
+priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
     let shelf = tools.shelf
     let e = tools.engine
     match job {
@@ -97,24 +97,24 @@ priv fn write_unsaved(tools: Tools, hands: Hands, which: Saved) needs { std.sys.
 
 // ---- what add-ons say
 
-priv fn fetch_manifest(s: bloodstream.sources.Shelf, base: str) -> bloodstream.sources.Manifest needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+priv fn fetch_manifest(s: bloodstream.sources.Shelf, base: str) -> bloodstream.sources.Manifest needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     bloodstream.sources.read_manifest(base, s.fetch(bloodstream.sources.manifest_url(base), bloodstream.sources.HOURS)?)?
 }
 
-priv fn fetch_titles(s: bloodstream.sources.Shelf, list: bloodstream.sources.Shown, asked: bloodstream.sources.Asked) -> Vec<bloodstream.core.Title> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+priv fn fetch_titles(s: bloodstream.sources.Shelf, list: bloodstream.sources.Shown, asked: bloodstream.sources.Asked) -> Vec<bloodstream.core.Title> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     bloodstream.sources.read_list(s.fetch(bloodstream.sources.list_url(list, asked), bloodstream.sources.HOURS)?)?
 }
 
-priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, id: str) -> bloodstream.core.Detail needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, id: str) -> bloodstream.core.Detail needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     bloodstream.sources.read_detail(s.fetch(bloodstream.sources.detail_url(base, kind, id), bloodstream.sources.HOURS)?)?
 }
 
 /// `addon` is where it is, and what it is called.
-priv fn fetch_streams(s: bloodstream.sources.Shelf, addon: (str, str), kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.core.Source> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+priv fn fetch_streams(s: bloodstream.sources.Shelf, addon: (str, str), kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.core.Source> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     bloodstream.sources.read_streams(addon.1, s.fetch(bloodstream.sources.streams_url(addon.0, kind, video), bloodstream.sources.MINUTES)?)?
 }
 
-priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.sources.Caption> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.sources.Caption> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     bloodstream.sources.read_captions(s.fetch(bloodstream.sources.captions_url(base, kind, video), bloodstream.sources.HOURS)?)?
 }
 
@@ -127,7 +127,7 @@ priv const WIDE_PIXELS: u32 = 1920
 priv const MOST_PIXELS: u64 = 40_000_000
 
 /// A picture from the web, no larger than it is shown. Nothing when it did not come or is no picture.
-pub fn fetch_picture(shelf: bloodstream.sources.Shelf, url: str) -> Option<Pixels> needs { http.Client, std.sys.Fs, std.sys.Clock } {
+pub fn fetch_picture(shelf: bloodstream.sources.Shelf, url: str) -> Option<Pixels> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
     let bytes = (try shelf.fetch(url, bloodstream.sources.MONTH)).ok()?
     shrink_picture(bytes)
 }

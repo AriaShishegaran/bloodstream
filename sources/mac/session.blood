@@ -1,0 +1,152 @@
+/// `Web`, with URLSession.
+namespace bloodstream.sources.mac
+
+@target(os: "macos")
+pub shareable extern service Net {
+    @objc_class("NSURLSessionConfiguration") priv fn c_settings() -> mackit.base.Ref
+    @objc("ephemeralSessionConfiguration") priv fn private_settings(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setTimeoutIntervalForRequest:") priv fn set_silence(s: mackit.base.Ref, seconds: f64)
+    @objc("setTimeoutIntervalForResource:") priv fn set_whole(s: mackit.base.Ref, seconds: f64)
+    @objc("setHTTPShouldSetCookies:") priv fn send_cookies(s: mackit.base.Ref, on: u8)
+    @objc("setHTTPCookieAcceptPolicy:") priv fn take_cookies(s: mackit.base.Ref, policy: u64)
+    @objc("setURLCache:") priv fn set_cache(s: mackit.base.Ref, cache: Option<mackit.base.Ref>)
+    @objc("setHTTPAdditionalHeaders:") priv fn set_headers(s: mackit.base.Ref, headers: mackit.base.Ref)
+    @objc_class("NSURLSession") priv fn c_session() -> mackit.base.Ref
+    @objc("sessionWithConfiguration:") priv fn session(c: mackit.base.Ref, settings: mackit.base.Ref) -> mackit.base.Ref
+    @objc("invalidateAndCancel") priv fn end(session: mackit.base.Ref)
+    @objc_class("NSMutableURLRequest") priv fn c_request() -> mackit.base.Ref
+    @objc("requestWithURL:") priv fn request(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
+    @objc("dataTaskWithRequest:") priv fn task(session: mackit.base.Ref, request: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setDelegate:") priv fn tell(task: mackit.base.Ref, who: mackit.base.Ref)
+    @objc("response") priv fn answer_of(task: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("resume") priv fn begin(task: mackit.base.Ref)
+    @objc("cancel") priv fn cancel(task: mackit.base.Ref)
+    @objc("countOfBytesReceived") priv fn received(task: mackit.base.Ref) -> i64
+    @objc("statusCode") priv fn status(answer: mackit.base.Ref) -> i64
+    @objc("URL") priv fn url_of(answer: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("absoluteString") priv fn address(url: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("code") priv fn code(error: mackit.base.Ref) -> i64
+    @objc_class("NSMutableData") priv fn c_data() -> mackit.base.Ref
+    @objc("appendData:") priv fn append(all: mackit.base.Ref, more: mackit.base.Ref)
+    @c_symbol("bloodstream_web_came") priv fn came_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+    @c_symbol("bloodstream_web_ended") priv fn ended_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+    priv fn signal(count: i64) -> mackit.base.Ref = "dispatch_semaphore_create"
+    priv fn give(s: mackit.base.Ref) -> i64 = "dispatch_semaphore_signal"
+    priv fn take(s: mackit.base.Ref, until: u64) -> i64 = "dispatch_semaphore_wait"
+}
+
+/// Everything this package asks of macOS.
+pub bundle Native = { Net, mackit.base.Cf, mackit.base.Runtime }
+
+/// A server that says nothing for so long is given up, and so is an answer that takes longer than this in all.
+priv const SILENCE: f64 = 15.0
+priv const WHOLE: f64 = 40.0
+
+/// The session keeps nothing on the disk, takes and sends no cookies, and says nothing of who asks.
+priv fn open_session() -> mackit.base.Ref needs { Net, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let s = Net.private_settings(Net.c_settings())
+    Net.set_silence(s, SILENCE)
+    Net.set_whole(s, WHOLE)
+    Net.send_cookies(s, 0)
+    // `NSHTTPCookieAcceptPolicyNever`
+    Net.take_cookies(s, 1)
+    Net.set_cache(s, .None)
+    // Otherwise macOS puts in the name of the app, and the languages of the person.
+    let headers = mackit.base.dictionary()
+    headers.set(mackit.base.pooled("Mozilla/5.0"), mackit.base.pooled("User-Agent"))
+    headers.set(mackit.base.pooled("en"), mackit.base.pooled("Accept-Language"))
+    Net.set_headers(s, headers)
+    mackit.base.Cf.retain(Net.session(Net.c_session(), s))
+}
+
+priv fn close_session(session: mackit.base.Ref) needs { Net, mackit.base.Cf } {
+    Net.end(session)
+    mackit.base.Cf.release(session)
+}
+
+/// The kind of object that hears how one request goes. It has memory of its own, for the bytes so far, the number of what went
+/// wrong, and the signal that it is over.
+priv const EAR_BYTES: u64 = 24
+
+priv fn ear_class() -> mackit.base.Ref needs { Net, mackit.base.Runtime } {
+    mackit.base.class(c"BloodstreamEar", mackit.base.Runtime.c_object()) { made =>
+        made.answer(c"URLSession:dataTask:didReceiveData:", c"v@:@@@", Net.came_work())
+        made.answer(c"URLSession:task:didCompleteWithError:", c"v@:@@@", Net.ended_work())
+    }
+}
+
+/// More bytes came. A thread of macOS's calls it, one time after the other.
+@c_fn("bloodstream_web_came")
+pub fn on_came(me: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, _session: Option<mackit.base.Ref>, _task: Option<mackit.base.Ref>, data: Option<mackit.base.Ref>) needs { Net, mackit.base.Cf, mackit.base.Runtime } {
+    let (.Some(ear), .Some(more)) = (me, data) else { return }
+    if mackit.base.ref_if(mackit.base.Runtime.memory(ear).number()) is .Some(all) { Net.append(all, more) }
+}
+
+/// It is over, well or not. The signal comes last: after it, whoever waits takes everything away.
+@c_fn("bloodstream_web_ended")
+pub fn on_ended(me: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, _session: Option<mackit.base.Ref>, _task: Option<mackit.base.Ref>, error: Option<mackit.base.Ref>) needs { Net, mackit.base.Cf, mackit.base.Runtime } {
+    let .Some(ear) = me else { return }
+    let memory = mackit.base.Runtime.memory(ear)
+    if error is .Some(e) { memory.offset(8).set_number(Net.code(e).unsigned_abs()) }
+    if mackit.base.ref_if(memory.offset(16).number()) is .Some(done) { let _ = Net.give(done) }
+}
+
+pub layer Web.Mac: bloodstream.sources.Web needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+    let ears: mackit.base.Ref = ear_class()
+    let session: mackit.base.Ref = open_session()
+    defer close_session(session)
+    // The session itself is closed only when nobody can ask any more: a request on a closed one would end the program.
+    let closing: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
+
+    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+        // Never a file, and nothing that others on the way could read or change.
+        if !url.starts_with("https://") { fail .Strange }
+        let pool = mackit.base.Cf.push()
+        defer mackit.base.Cf.pop(pool)
+        fetch((session, ears), url, most, closing)?
+    }
+
+    fn stop() { closing.with { c => c.store(true, .Release) } }
+}
+
+/// `NSURLErrorTimedOut`, without its minus.
+priv const TIMED_OUT: u64 = 1001
+
+priv fn trouble_of(error: u64) -> bloodstream.sources.Trouble { if error == TIMED_OUT { .Late } else { .Offline } }
+
+priv fn fetch(by: (mackit.base.Ref, mackit.base.Ref), url: str, most: u64, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let (session, ears) = by
+    if closing.with({ c => c.load(.Acquire) }) { fail .Offline }
+    let .Some(address) = mackit.base.url(mackit.base.pooled(url)) else { fail .Strange }
+    let .Some(task) = Net.task(session, Net.request(Net.c_request(), address)) else { fail .Offline }
+    let (ear, bytes, done) = (ears.object(EAR_BYTES), mackit.base.Cf.new(Net.c_data()), Net.signal(0))
+    defer { for o in [ear, bytes, done] { mackit.base.Cf.release(o) } }
+    let memory = mackit.base.Runtime.memory(ear)
+    memory.set_number(bytes.address())
+    memory.offset(16).set_number(done.address())
+    Net.tell(task, ear)
+    Net.begin(task)
+    let (too_much, left) = (false, false)
+    // Waiting in macOS would hold one of the few threads that Blood works with. Sleeping in between gives it back.
+    let nap: i64 = 2
+    while Net.take(done, 0) != 0 {
+        too_much = too_much || Net.received(task) > most.to_i64()
+        if !left && (too_much || closing.with({ c => c.load(.Acquire) })) { left = true; Net.cancel(task) }
+        std.time.sleep(std.time.millis(nap))
+        if nap < 20 { nap += 1 }
+    }
+    if too_much { fail .Strange }
+    let error = memory.offset(8).number()
+    let .Some(said) = Net.answer_of(task) else { fail trouble_of(error) }
+    if error != 0 { fail trouble_of(error) }
+    let status = Net.status(said)
+    if status < 200 || status > 299 { fail .Refused(status.to_u16()) }
+    // A server can send one on to somewhere else, and that has to be as safe.
+    let last = match Net.url_of(said) { .Some(u) => mackit.base.text_of(Net.address(u)) ?? "", .None => "" }
+    if !last.starts_with("https://") { fail .Strange }
+    let len = mackit.base.Cf.data_len(bytes)
+    if len > most { fail .Strange }
+    match mackit.base.Cf.data_at(bytes) { .Some(at) => at.bytes(len), .None => [] }
+}

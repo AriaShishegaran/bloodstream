@@ -1,0 +1,10 @@
+/// The web, as far as add-ons need it: what is at an address. How it is fetched is somebody else's business, `sources/mac` for
+/// one, so that everything here can be tried without a network.
+namespace bloodstream.sources
+
+pub shareable service Web {
+    /// What is at `url`, up to `most` bytes. More than that is `Strange`.
+    fn get(url: str, most: u64) -> Vec<u8> fails { Trouble }
+    /// Gives up all that is under way, and whatever comes after. For when the app closes.
+    fn stop()
+}

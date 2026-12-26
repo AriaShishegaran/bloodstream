@@ -4,8 +4,8 @@ namespace bloodstream
 
 /// Everything that Bloodstream asks of the Mac. The program provides it.
 pub bundle Mac = {
-    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, mackit.base.Cf, bloodstream.engine.Sockets, MainLoop,
-    std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns,
+    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, mackit.base.Cf, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+    std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.tasks.Tasks
 }
 
@@ -30,8 +30,6 @@ pub const SMALLEST: ui.app.Size = ui.app.Size { w: 860.0, h: 560.0 }
 /// How often the player is asked where it is, and how often a new picture of the film is looked for.
 priv const FOLLOW_NS: u64 = 250_000_000
 priv const FRAME_NS: i64 = 16_666_667
-/// Nothing that an add-on sends is bigger, once unpacked.
-priv const MOST_UNPACKED: u64 = 32 * 1024 * 1024
 
 /// What only this thread has: the player, and when it was last asked how it goes.
 pub struct Screen {
@@ -70,11 +68,7 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
     let script: Vec<Script> = []
     if move rehearsal is .Some(s) { script.push(s) }
     let socket = listener.borrow().raw_fd()
-    // The add-ons are asked over https only, never on this Mac or its network, and what they send is unpacked if packed.
-    let (reactor, redirects, unpacked) = (http.ClientReactorConfig.default(), http.RedirectConfig {}, MOST_UNPACKED)
-    let status = provide { http.DnsLookup, http.Client.Reactor(reactor), http.Client.Redirects(redirects), http.Client.Decompress(unpacked) } {
-        staff(mut a, lanes, tools, hands, relay, socket, mut script)
-    }
+    let status = staff(mut a, lanes, tools, hands, relay, socket, mut script)
     // The workers are gone now, and nothing writes beside this.
     let _ = save_whole(places.library(), std.json.encode(a.library))
     let _ = save_whole(places.settings(), std.json.encode(a.settings))

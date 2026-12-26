@@ -145,7 +145,7 @@ pub fn Lanes.end(l: Lanes) {
 ///
 /// A worker can take along only what can be shared as it is. So each makes hands of its own out of the same parts, and the
 /// relay comes to those who need it through a queue. `listener` is the number of the relay's socket, which stays the window's.
-priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay, listener: i32, mut script: Vec<Script>) -> u8 needs { Ignition, Mac, http.Client } {
+priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay, listener: i32, mut script: Vec<Script>) -> u8 needs { Ignition, Mac } {
     let out = l.done.sink()
     let (now, unsaved, stopping, asking) = (hands.now.share(), hands.unsaved.share(), hands.stopping.share(), hands.asking.share())
     let relays = std.sync.Channel.new<bloodstream.relay.Relay>(0)
@@ -190,6 +190,7 @@ priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstre
             std.tasks.Task.join_ok(move keeper)
             std.tasks.Task.join_ok(move server)
             // What still waits for a server or a swarm is not waited for.
+            bloodstream.sources.Web.stop()
             std.tasks.scope_token().cancel()
             std.tasks.Task.join_ok(move lane_engine)
             std.tasks.Task.join_ok(move lane_web)
