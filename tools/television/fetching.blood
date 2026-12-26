@@ -71,7 +71,7 @@ priv fn note(tv: Shared<Mutex<Television>>, words: str) { tv.with_mutex { mut t 
 /// The parts of a list. Why it had to give up, with the number that a Chromecast has for that, or nothing.
 priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) -> Option<(str, u32)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let (url, next, before, formats): (str, u64, f64, Vec<str>) = (w.url.clone(), 0, 0.0, [])
-    let (known, opened, waits): (u64, bool, u64) = (0, false, 0)
+    let (known, opened, waits, empty): (u64, bool, u64, u64) = (0, false, 0, 0)
     loop {
         if !keep() { return .None }
         let came = get(url, .None, keep)
@@ -90,6 +90,7 @@ priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) ->
             if known == 0 { note(tv, "the list has ${l.parts.len()} parts of ${tenths(l.seconds())} s${if l.ended { ", and that is all" } else { ", and grows" }}. It came in ${came.all_ms} ms.") }
             known = l.parts.len()
         }
+        if l.parts.is_empty() { empty += 1; if empty == 4 { note(tv, "the list has been empty for two seconds, and a television waits") } }
         let long = l.seconds()
         tv.with_mutex { mut t => if !t.film.is_empty() { t.film[0].length = long } }
         if !opened && !l.opening.is_empty() {

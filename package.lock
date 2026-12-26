@@ -53,8 +53,8 @@ Lock {
       url: "https://github.com/erik-kroon/bloodtorrent.git"
       version: "0.1.0"
       ref: "refs/heads/captions"
-      commit: "bc0606946aab44ccbbceb83bc0362b7841ed5438"
-      hash: "blake3:5c69522b71fe17f2ab37923fe231cc5e13629c96da9b02f7c2c99a17089d2891"
+      commit: "816626b77677a668d42ed642005e82c5a5120d54"
+      hash: "blake3:a8e041fa76deb8edc54a17694711a81b61a5181dafb796072eb7cd46a3d89a52"
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
       allow_ffi: true
     }
