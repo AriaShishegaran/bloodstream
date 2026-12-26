@@ -1,0 +1,104 @@
+/// Runs the program that recodes the sound of one part, ffmpeg, which reads the bytes of strangers. It runs inside macOS's sandbox
+/// with no network and no writing of files, with no environment, fed on its standard input and read on its standard output. It
+/// gets no longer than a part may take and gives no more than a part may need, and it is ended at once when the film is not
+/// wanted any more. Any program can stand in for it, which is how this is tested on a Mac without ffmpeg.
+namespace bloodstream.relay.recode
+
+/// What every Mac has, and the rules it keeps the child to. Reading is left to it, since it has to load its own libraries.
+priv const SANDBOX: str = "/usr/bin/sandbox-exec"
+priv const RULES: str = "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write-data (literal \"/dev/null\"))$ALONE"
+/// It starts no other program, and asks neither macOS nor another app to: those would run outside the sandbox.
+priv const ALONE: str = "(deny process-fork)(deny appleevent-send)(deny lsopen)(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\") (global-name \"com.apple.lsd.open\"))"
+/// How long the child is waited for at a time, between looks at whether it is still wanted.
+priv const GLANCE_NS: u64 = 20_000_000
+/// So much is handed to it at a time.
+priv const HANDFUL: u64 = 64 * 1024
+
+/// How long a child may take for a part, and how much it may give.
+@derive(Copy, Eq, Show)
+pub struct Limits { pub patience_ns: u64 = 10_000_000_000, pub most: u64 = 8_388_608 }
+
+/// Why a child gave nothing.
+@derive(Copy, Eq, Show)
+pub enum Balk {
+    /// There is no such program.
+    Missing
+    /// It took longer than it may.
+    Slow
+    /// It gave more than it may.
+    Flood
+    /// It ended badly, or could not be started.
+    Died
+    /// Nobody wants what it makes any more.
+    Unwanted
+    /// It gave fewer frames than the part needs.
+    Few
+}
+
+/// Runs `program` with `args` in the sandbox, hands it all of `input`, and gives what it wrote, within `limits` and for as long as
+/// `keep` says. A child that is not through by then is ended, and with it all that it started.
+pub fn recode_with(program: str, args: [str], input: [u8], limits: Limits, keep: () -> bool) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Balk } {
+    if !(std.sys.Fs.exists(program) ?? false) { fail .Missing }
+    let all_args: Vec<str> = ["-p", RULES, program.clone()]
+    for a in args { all_args.push(a.clone()) }
+    let cmd = std.sys.Command { args: all_args, env: .Some([]), timeout_ns: limits.patience_ns, stdout: .Capture, stderr: .Null, ..std.sys.command(SANDBOX) }
+    let started: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })
+    let .Ok(child) = move started else { fail .Died }
+    let out = std.bytes.Bytes.new()
+    let ended = talk(mut child, input, mut out, limits, keep)
+    if ended is .Some(why) {
+        child.abort()
+        fail why
+    }
+    let exit: Result<std.sys.Exit, std.sys.IoError> = try child.close_exit()
+    if !(exit is .Ok(.Code { code: 0 })) { fail .Died }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Hands `input` to the child a handful at a time and reads what it gives, until it closes its output. Why it had to be stopped, or
+/// nothing when it went well.
+priv fn talk(mut child: std.sys.IoChild, input: [u8], mut out: std.bytes.Bytes, limits: Limits, keep: () -> bool) -> Option<Balk> needs { std.sys.Process } {
+    let (sent, closed) = (0u64, false)
+    let since = std.perf.now_ns()
+    loop {
+        if !keep() { return .Some(.Unwanted) }
+        if std.perf.now_ns() - since > limits.patience_ns { return .Some(.Slow) }
+        if !closed && sent < input.len() {
+            let wrote: Result<u64, std.sys.IoError> = try child.write_some(input[sent..std.num.min(sent + HANDFUL, input.len())])
+            match wrote {
+                .Ok(n) => sent += n
+                // Its pipe is full, and it reads on once it has written some. Any other trouble means it stopped reading.
+                .Err(e) => if e.kind != .WouldBlock { child.close_stdin(); closed = true }
+            }
+        }
+        // All of it was handed over: then it hears that nothing more comes.
+        if !closed && sent >= input.len() { child.close_stdin(); closed = true }
+        let got: Result<u64, std.sys.IoError> = try child.read_stdout_within(mut out, GLANCE_NS)
+        match got {
+            .Ok(0) => return .None
+            .Ok(_) => if out.len() > limits.most { return .Some(.Flood) }
+            .Err(e) => if e.kind != .TimedOut { return .Some(.Died) }
+        }
+    }
+}
+
+/// The largest frame of E-AC-3 that ffmpeg makes, and how many more frames than it keeps a part may come with.
+priv const LARGEST_FRAME: u64 = 4096
+priv const SPARE_FRAMES: u64 = 8
+
+/// The frames of E-AC-3 for one part, each with when it begins in ns of the film's clock. The units that `r` names, out of `bytes`, go
+/// to `program` with `args`, and of the frames that come back those that `r` keeps are kept. Fewer than that is a failure, except at
+/// the end of the film, where the sound may end before the clock does.
+pub fn recode_part(program: str, args: [str], units: (bloodstream.media.Recoding, [bloodstream.media.Unit], [u8]), last: bool, keep: () -> bool) -> Vec<(Vec<u8>, i64)> needs { std.sys.Fs, std.sys.Process } fails { Balk } {
+    let (r, all, bytes) = units
+    if r.first >= r.last || r.last > all.len() { fail .Few }
+    let input: Vec<u8> = []
+    for u in all[r.first..r.last] { if u.to <= bytes.len() && u.from <= u.to { input.push_bytes(bytes[u.from..u.to]) } }
+    let most = (r.skip + r.keep + SPARE_FRAMES) * LARGEST_FRAME
+    let made = recode_with(program, args, input, Limits { most }, keep)?
+    let frames = bloodstream.media.eac3_frames(made)
+    if frames.len() < r.skip + r.keep && !last { fail .Few }
+    let out: Vec<(Vec<u8>, i64)> = []
+    for i in r.skip..std.num.min(r.skip + r.keep, frames.len()) { out.push((made[frames[i].0..frames[i].1].to_vec(), r.frame_ns(i - r.skip))) }
+    out
+}

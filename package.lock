@@ -53,8 +53,8 @@ Lock {
       url: "https://github.com/erik-kroon/bloodtorrent.git"
       version: "0.1.0"
       ref: "refs/heads/cast-launch"
-      commit: "3594d3d3a38b436b7c96fc2b1f8bb7432313312e"
-      hash: "blake3:c454b579752906b63fe5eaff875dcdb266e475782fdef5b746fc84de74e4eae3"
+      commit: "e202d6028c853a2a422de74109c8989a9e8c7367"
+      hash: "blake3:652373fa806c22c0344b01e73fdf68031f8d32019d31d61ac5c6be13d7cc3a66"
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
       allow_ffi: true
     }

@@ -145,6 +145,13 @@ blood pkg fetch >/dev/null
 # One after the other: Blood stops a build when another one of the same files begins beside it.
 blood build bloodstream.icon.main -o "$made/icon"
 blood build bloodstream.main -o "$app/Contents/MacOS/bloodstream"
+# Bloodstream's own ffmpeg and ffprobe, when scripts/ffmpeg has built them: a television needs them for most films. Without them
+# the app is built all the same, and sends to a television only an MP4 that is all here.
+if ffmpeg=$("$root/scripts/ffmpeg" --built); then
+  cp "$ffmpeg/ffmpeg" "$ffmpeg/ffprobe" "$app/Contents/MacOS/"
+else
+  echo "bundle: without ffmpeg, so a television gets only an MP4 that is all here. scripts/ffmpeg builds it once, in about a minute." >&2
+fi
 # The icon is drawn anew for each size. Nothing in the repository holds a picture of it.
 "$made/icon" "$made/bloodstream.iconset"
 iconutil -c icns -o "$app/Contents/Resources/bloodstream.icns" "$made/bloodstream.iconset"
@@ -154,6 +161,11 @@ plutil -lint -s "$app/Contents/Info.plist"
 # The hardened runtime keeps other programs from loading code into Bloodstream, or reading its memory. It asks for no
 # exceptions: Bloodstream loads only Apple's own libraries, writes no code while it runs, and is not in the App Sandbox,
 # so it needs no entitlement for the network, the films folder, or for starting itself again as the engine.
+# The programs that come along are signed one by one, with the same runtime, before the app: its signature covers them as files and
+# does not sign them.
+for helper in ffmpeg ffprobe; do
+  if [ -f "$app/Contents/MacOS/$helper" ]; then codesign --force --sign "$key" --options runtime $stamp --identifier "$id.$helper" "$app/Contents/MacOS/$helper"; fi
+done
 codesign --force --sign "$key" --options runtime $stamp --identifier "$id" "$app"
 codesign --verify --strict --deep "$app"
 if [ -n "$profile" ]; then
