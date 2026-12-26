@@ -67,6 +67,7 @@ pub fn App.key_hints(a: App) -> Vec<(str, str)> {
 priv fn App.picked(a: App) -> (str, Vec<str>) {
     let title: bloodstream.core.Title = match a.means {
         .Some(.Open(t)) | .Some(.PlayOn(t)) => t.clone()
+        .Some(.PlayClip { id, title }) => return (title.clone(), match a.clip(id) { .Some(c) => [c.by.clone(), since_words(c.out, a.today)], .None => [] })
         .Some(.Play { title, video }) => {
             if a.page is .Title(_) && !a.desk.is_empty() && a.desk[0].detail is .Some(d) && d.episode(video) is .Some(i) { return ("${d.episodes[i].short()}$AND${d.episodes[i].name}", []) }
             title.clone()

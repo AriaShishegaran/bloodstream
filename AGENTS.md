@@ -8,6 +8,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 |---|---|
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
 | `media` | Reads Matroska, writes fragmented MP4 and playlists, reads subtitles. Pure |
+| `tube` | What YouTube says without a key or an account: links, feeds, and whose page it is. Pure |
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays |
@@ -36,7 +37,7 @@ scripts/check                                           # everything, at the end
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast casting failed episode ending float beside intro live watching-live`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
+`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast casting failed episode ending float beside intro live watching-live youtube youtube-empty follow`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
 
 ## Rules
 

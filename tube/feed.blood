@@ -1,0 +1,84 @@
+/// The feed of a channel, and what its page says of it. Both come from the web, so nothing in them is believed: what is no id is left
+/// out, and there is an end to how much is read.
+namespace bloodstream.tube
+
+/// A video, as its channel's feed has it.
+@derive(Eq)
+pub struct Clip {
+    pub id: str
+    pub title: str
+    pub channel: str
+    pub by: str
+    /// When it came out, as "2026-12-24T19:30:43". Two of them compare as they are.
+    pub out: str = ""
+}
+
+/// YouTube says fifteen. A feed that says more is not read to its end.
+priv const MOST: u64 = 50
+priv const LONGEST: u64 = 300
+
+/// The videos of `channel`, the newest first. Shorts are left out: they are another thing, and there are many of them. None when that is no
+/// feed.
+pub fn read_feed(body: [u8], channel: str) -> Option<Vec<Clip>> {
+    let text = std.text.from_utf8_lossy(body)
+    if !text.contains("<feed") { return .None }
+    let out: Vec<Clip> = []
+    let parts = text.split("<entry>")
+    for i in 1..parts.len() {
+        if out.len() >= MOST { break }
+        let one = parts[i]
+        let id = between(one, "<yt:videoId>", "</yt:videoId>")
+        let title = plain(between(one, "<title>", "</title>"))
+        if !is_video(id) || title.is_empty() || one.contains("/shorts/$id") || out.any({ c => c.id == id }) { continue }
+        let when = between(one, "<published>", "</published>")
+        out.push(Clip { id, title, channel: channel.clone(), by: plain(between(one, "<name>", "</name>")), out: if is_time(when) { when[..19].clone() } else { "" } })
+    }
+    out.sort_by { a, b => b.out.cmp(a.out) }
+    .Some(out)
+}
+
+/// Whose page this is: the feed that it names, its name, and its picture. None when it says none of that, as a page that asks for
+/// consent first.
+pub fn read_page(body: [u8]) -> Option<bloodstream.core.Channel> {
+    let text = std.text.from_utf8_lossy(body)
+    let id = after(text, "feeds/videos.xml?channel_id=", 24)
+    if !is_channel(id) { id = after(text, "<link rel=\"canonical\" href=\"https://www.youtube.com/channel/", 24) }
+    let name = plain(between(text, "<meta property=\"og:title\" content=\"", "\""))
+    if !is_channel(id) || name.is_empty() { return .None }
+    let picture = between(text, "<meta property=\"og:image\" content=\"", "\"")
+    // Of YouTube's own pictures only, and a small one of them.
+    if !picture.starts_with("https://yt3.googleusercontent.com/") && !picture.starts_with("https://yt3.ggpht.com/") { picture = "" }
+    .Some(bloodstream.core.Channel { id, name, picture: picture.replace("=s900-", "=s176-") })
+}
+
+/// The `n` bytes after `mark`, or nothing.
+priv fn after(s: str, mark: str, n: u64) -> str {
+    let .Ok(at) = (try s.find(mark)) else { return "" }
+    let from = at + mark.len()
+    if from + n > s.len() || !s.is_char_boundary(from + n) { "" } else { s[from..from + n].clone() }
+}
+
+/// What is between two marks, or nothing, also when it is longer than such a thing can be.
+priv fn between(s: str, a: str, b: str) -> str {
+    let .Ok(at) = (try s.find(a)) else { return "" }
+    let from = at + a.len()
+    let .Ok(to) = (try s.find_from(b, from)) else { return "" }
+    if to - from > 2000 { "" } else { s[from..to].clone() }
+}
+
+/// "2026-12-24T19:30:43+00:00".
+priv fn is_time(s: str) -> bool {
+    let b = std.bytes.of_str(s)
+    if b.len() < 19 { return false }
+    for i in 0..19u64 { let mark: u8 = match i { 4 | 7 => '-', 10 => 'T', 13 | 16 => ':', _ => '0' }; if mark == '0' { if b[i] < '0' || b[i] > '9' { return false } } else if b[i] != mark { return false } }
+    true
+}
+
+/// Without what a page puts in place of some letters, and no longer than a title can be.
+priv fn plain(s: str) -> str {
+    let t = s.trim().replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("\n", " ").replace("&amp;", "&")
+    if t.len() <= LONGEST { return t }
+    let to = LONGEST
+    while !t.is_char_boundary(to) { to -= 1 }
+    t[..to].clone()
+}

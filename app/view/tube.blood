@@ -1,0 +1,102 @@
+/// The page of YouTube: the newest videos of the channels that somebody follows. Its search is the one of the app: a name with an @, or
+/// a link, is followed or played with Return.
+namespace bloodstream
+
+/// About how wide a video is, and how much is under its picture.
+priv const CLIP_W: f32 = 250.0
+priv const CLIP_WORDS: f32 = 64.0
+
+priv fn App.clips_across(a: App) -> u64 { std.num.max(((posters_width(a) + GAP) / (CLIP_W + GAP)).to_u64(), 2) }
+priv fn App.clip_width(a: App) -> f32 { let n = a.clips_across().to_f32(); std.f32.floor((posters_width(a) - GAP * (n - 1.0)) / n) }
+
+pub fn draw_tube(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    let (channels, clips) = (a.library.channels.clone(), a.clips())
+    let waiting = a.tube.feeds.any({ f => f.load == .Waiting })
+    v.scroll("tube", ui.Box { h: .Fill }) { mut v =>
+        v.col("page", ui.Box { gap: 26.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP, right: MARGIN, bottom: 56.0 } }) { mut v =>
+            v.col("top", ui.Box { gap: 16.0 }) { mut v =>
+                v.row("title", ui.Box { w: .Fixed { pt: posters_width(a) }, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
+                    page_title(mut v, a, "YouTube")
+                    v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                    if !a.tube.only.is_empty() { button(mut v, "following", .Some(.Check), "Following", .Plain, ink, .Unfollow(a.tube.only.clone())) }
+                }
+                if channels.len() > 1 { chips(mut v, "channels", channel_choices(a), posters_width(a), ink) }
+            }
+            if channels.is_empty() { say(mut v, a, "Follow a channel", "Type @ and its name, like @nasa, or paste a link from YouTube. Its newest videos show here, and you need no account.") } else if !clips.is_empty() { clip_grid(mut v, a, "grid", clips) } else if waiting { clips_waiting(mut v, a) } else {
+                say(mut v, a, if a.tube.feeds.any({ f => f.load == .Failed }) { "YouTube does not answer" } else { "No videos yet" }, if a.tube.feeds.any({ f => f.load == .Failed }) { "Check that this Mac is online, then try again." } else { "What comes out shows here." })
+                button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .LookAgain)
+            }
+        }
+    }
+}
+
+priv fn channel_choices(a: App) -> Vec<Choice> {
+    let out: Vec<Choice> = [Choice { label: "All", on: a.tube.only.is_empty(), msg: .OnlyChannel("") }]
+    for c in a.library.channels { out.push(Choice { label: c.name.clone(), on: a.tube.only == c.id, msg: .OnlyChannel(c.id.clone()) }) }
+    out
+}
+
+/// Videos in lines.
+pub fn clip_grid(mut v: ui.View<Msg>, a: App, key: str, clips: Vec<bloodstream.tube.Clip>) {
+    let (step, w) = (a.clips_across(), a.clip_width())
+    v.col(key, ui.Box { gap: 20.0 }) { mut v =>
+        for n in 0..(clips.len() + step - 1) / step {
+            v.row_ix(n, ui.Box { h: .Fixed { pt: std.f32.ceil(w * 9.0 / 16.0) + CLIP_WORDS }, gap: GAP }) { mut v => for k in n * step..std.num.min((n + 1) * step, clips.len()) { clip_card(mut v, k, a, clips[k], w) } }
+        }
+    }
+}
+
+priv fn clip_card(mut v: ui.View<Msg>, ix: u64, a: App, c: bloodstream.tube.Clip, w: f32) {
+    let (ink, size) = (a.ink(), ui.Size { w, h: std.f32.ceil(w * 9.0 / 16.0) })
+    let (lit, opened) = (ink.lights_ix(v, ix), a.library.clips.contains(c.id))
+    v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0 }) { mut v =>
+        v.on_click(.PlayClip { id: c.id.clone(), title: c.title.clone() })
+        v.stack("art", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { opacity: if opened { 0.55 } else { 1.0 } }) }) { mut v => picture(mut v, "still", a, bloodstream.tube.picture_url(c.id), size); poster_edge(mut v, size, ink, lit) }
+        v.spacer("space", .Fill, .Fixed { pt: 4.0 })
+        paragraph(mut v, "name", c.title, (NAME, if opened { ink.soft } else { ink.text }), (w, 2))
+        line(mut v, "about", clip_about(a, c), (SMALL, ink.faint), w)
+    }
+}
+
+/// "NASA  ·  2 days ago".
+pub fn clip_about(a: App, c: bloodstream.tube.Clip) -> str {
+    let when = since_words(c.out, a.today)
+    if when.is_empty() { c.by.clone() } else { "${c.by}  ·  $when" }
+}
+
+priv fn clips_waiting(mut v: ui.View<Msg>, a: App) {
+    let (ink, w) = (a.ink(), a.clip_width())
+    v.row("waiting", ui.Box { gap: GAP }) { mut v =>
+        for k in 0..a.clips_across() {
+            v.col_ix(k, ui.Box { w: .Fixed { pt: w }, gap: 9.0 }) { mut v =>
+                picture(mut v, "still", a, "", ui.Size { w, h: std.f32.ceil(w * 9.0 / 16.0) })
+                bar(mut v, "name", w * 0.72, ink)
+                bar(mut v, "about", w * 0.38, ink)
+            }
+        }
+    }
+}
+
+/// What a name with an @ or a link does, in the place where the best result is.
+pub fn draw_link(mut v: ui.View<Msg>, a: App, l: bloodstream.tube.Link) {
+    let (ink, wide) = (a.ink(), posters_width(a))
+    let lit = ink.lights(v, "top")
+    let finding = !a.tube.finding.is_empty()
+    let (title, about, press): (str, str, Msg) = match l {
+        .Video(id) => ("Play this video", "YouTube", .PlayClip { id: id.clone(), title: "" })
+        .Named(n) => (if finding { "Looking for $n…" } else { "Follow $n" }, "A channel on YouTube. Its newest videos show on their own page.", .Follow(a.searched.clone()))
+        .Channel(_) => (if finding { "Looking for the channel…" } else { "Follow this channel" }, "Its newest videos show on their own page.", .Follow(a.searched.clone()))
+    }
+    v.stack("top", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 84.0 }, style: v.style(ui.Style { bg: .Some(ink.ground(lit, ink.card, ink.ash)), radius: 12.0, clip_children: true }) }) { mut v =>
+        v.on_click(press)
+        if lit == .Bright { burning(mut v, "burning", (wide, 84.0), 420.0, ink.burn) }
+        v.row("line", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+            tile(mut v, "tile", .Tube, ink)
+            v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                line(mut v, "name", title, (HEADING, ink.text), wide - 100.0)
+                line(mut v, "about", about, (BODY, ink.soft), wide - 100.0)
+            }
+        }
+    }
+}

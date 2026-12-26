@@ -1,0 +1,47 @@
+/// Links as people paste them, and feeds as they are and as they could be.
+namespace bloodstream.tube
+
+priv fn said(l: Option<Link>) -> str { match l { .Some(.Video(id)) => "video $id", .Some(.Channel(id)) => "channel $id", .Some(.Named(n)) => "named $n", .None => "nothing" } }
+
+test "a name or an address means a channel or a video, and everything else is only words" {
+    for (typed, means) in [
+        ("@nasa", "named @nasa"), (" @NASA ", "named @NASA"), ("https://www.youtube.com/@nasa/videos", "named @nasa"), ("youtube.com/c/nasa?x=1", "named c/nasa"), ("https://www.youtube.com/user/nasa", "named user/nasa")
+        ("https://www.youtube.com/channel/UCLA_DiR1FfKNvjuUpBHmylQ/videos", "channel UCLA_DiR1FfKNvjuUpBHmylQ")
+        ("https://www.youtube.com/watch?v=0ZozwjqRTt4&t=30s", "video 0ZozwjqRTt4"), ("https://www.youtube.com/watch?list=abc&v=0ZozwjqRTt4#x", "video 0ZozwjqRTt4"), ("https://youtu.be/0ZozwjqRTt4?si=abc", "video 0ZozwjqRTt4")
+        ("m.youtube.com/shorts/0ZozwjqRTt4", "video 0ZozwjqRTt4"), ("youtube.com/live/0ZozwjqRTt4", "video 0ZozwjqRTt4")
+        ("nasa", "nothing"), ("@", "nothing"), ("@a b", "nothing"), ("night of the living dead", "nothing"), ("https://example.com/watch?v=0ZozwjqRTt4", "nothing"), ("https://youtube.com.example.com/@nasa", "nothing")
+        ("https://www.youtube.com/watch?v=short", "nothing"), ("https://youtu.be/0Zozwjq\"><x", "nothing"), ("https://www.youtube.com/channel/UC/../@x", "nothing"), ("https://www.youtube.com/", "nothing")
+    ] { assert "$typed: ${said(link_of(typed))}" == "$typed: $means" }
+}
+
+priv const HERE: str = "UCLA_DiR1FfKNvjuUpBHmylQ"
+
+priv fn entry(id: str, title: str, when: str, link: str) -> str { "<entry><yt:videoId>$id</yt:videoId><title>$title</title><link rel=\"alternate\" href=\"https://www.youtube.com/$link$id\"/><author><name>NASA</name></author><published>$when</published></entry>" }
+
+test "a feed is read newest first, without its Shorts" {
+    let feed = "<?xml version=\"1.0\"?><feed><title>NASA</title>${entry("aaaaaaaaaa1", "What is a &quot;Short Stack&quot; &amp; why", "2026-12-23T19:38:01+00:00", "watch?v=")}${entry("aaaaaaaaaa2", "A Short", "2026-12-24T10:00:00+00:00", "shorts/")}${entry("aaaaaaaaaa3", "U.S. Spacewalk 102", "2026-12-24T19:30:43+00:00", "watch?v=")}</feed>"
+    let .Some(all) = read_feed(std.bytes.of_str(feed), HERE) else { assert false; return }
+    assert [c.title.clone() for c in all] == ["U.S. Spacewalk 102", "What is a \"Short Stack\" & why"]
+    assert all[0].by == "NASA" && all[0].channel == HERE && all[0].out == "2026-12-24T19:30:43"
+}
+
+test "a damaged feed gives what is whole in it, and one without an end has one here" {
+    assert read_feed(std.bytes.of_str("<html>Before you continue</html>"), HERE) is .None && read_feed([255u8, 0, 60], HERE) is .None
+    let odd = "<feed>${entry("../../etc/x", "Bad", "2026-12-23T19:38:01", "watch?v=")}${entry("aaaaaaaaaa1", "", "2026-12-23T19:38:01", "watch?v=")}${entry("aaaaaaaaaa4", "No day", "soon", "watch?v=")}<entry><yt:videoId>aaaaaaaaaa5</yt:videoId><title>Cut"
+    let .Some(all) = read_feed(std.bytes.of_str(odd), HERE) else { assert false; return }
+    assert all.len() == 1 && all[0].title == "No day" && all[0].out.is_empty()
+    let many = "<feed>"
+    for i in 0..4000u64 { many.push(entry("a${10_000_000_00 + i}", "Again", "2026-12-23T19:38:01", "watch?v=")) }
+    assert read_feed(std.bytes.of_str(many), HERE) is .Some(l) && l.len() == 50
+    let long = entry("aaaaaaaaaa6", std.text.repeat("é", 900), "2026-12-23T19:38:01", "watch?v=")
+    assert read_feed(std.bytes.of_str("<feed>$long"), HERE) is .Some(l) && l.len() == 1 && l[0].title.len() <= 300
+}
+
+test "the page of a channel says who it is, and a page that asks for consent says nothing" {
+    let page = "<html><link rel=\"canonical\" href=\"https://www.youtube.com/channel/$HERE\"><meta property=\"og:title\" content=\"Tom &amp; Co\"><meta property=\"og:image\" content=\"https://yt3.googleusercontent.com/abc=s900-c-k\"><link href=\"https://www.youtube.com/feeds/videos.xml?channel_id=$HERE\">"
+    let .Some(c) = read_page(std.bytes.of_str(page)) else { assert false; return }
+    assert c.id == HERE && c.name == "Tom & Co" && c.picture == "https://yt3.googleusercontent.com/abc=s176-c-k"
+    assert read_page(std.bytes.of_str("<html><title>Before you continue to YouTube</title>")) is .None
+    // A picture from elsewhere is not fetched.
+    assert read_page(std.bytes.of_str(page.replace("yt3.googleusercontent.com", "example.com"))) is .Some(x) && x.picture.is_empty()
+}

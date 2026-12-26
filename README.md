@@ -84,7 +84,8 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 - **To the add-ons that are on:** what you search for, and the id of each title whose page you open. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
 - **To televisions on your network,** if you send a film to one.
-- **To nobody else.** There is no account and no tracking. Your library, your settings and what you have watched stay on this Mac.
+- **To YouTube,** when you follow a channel there or look at the YouTube page, and only then: which channels you follow, and the pictures of their videos. A video opens in your browser.
+- **To nobody else.** Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on this Mac.
 
 Bloodstream asks the add-ons the way every Mac app reaches the web, over an encrypted connection that macOS checks. It sends no cookies, and does not say who you are, which languages you use, or which app asks.
 

@@ -31,6 +31,8 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Choosing a source.** The best one is the pick, so Return without reading anything is right. Command-Return opens and closes the list.
 
+**YouTube.** The newest videos of the channels that somebody follows, without Shorts. There is no account and no field of its own: a name with an @, typed on any page, or a pasted link is what Return follows or plays. Typing finds the videos of followed channels too, under the films and shows. What was opened already is paler. YouTube is asked nothing before the first channel is followed, and after that only while somebody looks at this page.
+
 **Live.** This page is there only for somebody who added an add-on with live channels or events; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
 
 **Library.** What was saved, then what was watched. Return on something half seen goes on with it.
@@ -58,7 +60,9 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 | Letters | search |
 | Escape, Command-[ | back |
 | Command-1 to 4 | Home, Films, Shows, Library |
-| Command-5 | Live, when an add-on has something for it |
+| Command-5 | YouTube |
+| Command-6 | Live, when an add-on has something for it |
+| @ and a name | follow that channel on YouTube |
 | Command-, | Settings |
 | Command-S | save to the library, or take it out |
 | Command-E | seen, or not seen |
@@ -77,5 +81,5 @@ While a film plays:
 | N, Shift-N | the next episode, and the one before |
 | X | not the next episode, while its card is there |
 | P | picture in picture, and Escape or P there to come back. On the pages, Command-P |
-| Command-, and 1 to 4 | that page, with the film in picture in picture |
+| Command-, and 1 to 5 | that page, with the film in picture in picture |
 | Escape | close the menu, leave full screen, close the film |
