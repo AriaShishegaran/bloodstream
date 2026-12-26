@@ -30,8 +30,9 @@ pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs {
         }
         let since = std.sys.Clock.now()
         let up = false
-        // Waits for it to answer, or to end, or for the end of everything. Once it answers, waits for it to end.
-        while !hands.is_stopping() && (try child.wait_within(100_000_000)) is .Ok(.None) {
+        // Waits for it to answer, or to end, or for the end of everything. Once it answers, waits for it to end, and looks less
+        // often, since an engine that answers needs nothing.
+        while !hands.is_stopping() && (try child.wait_within(if up { 1_000_000_000 } else { 100_000_000 })) is .Ok(.None) {
             if !up && e.is_up() { up = true; tell(out, tools.bell, .Engine { up: true }) }
             if !up && std.sys.Clock.now() - since > ANSWER_NS { break }
         }
