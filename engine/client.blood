@@ -233,6 +233,15 @@ pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.o
     out
 }
 
+/// Has the engine fetch the piece at `at` of a file before others: it fetches first what the last question it was asked reaches. It
+/// waits for no answer. The engine keeps one of its few workers on it until the piece is here, or for a minute.
+pub fn Engine.remind(e: Engine, path: (str, u32), at: u64) needs { Sockets, std.sys.Net } {
+    let came: Result<std.os.Fd, Trouble> = try e.connect()
+    let .Ok(fd) = came else { return }
+    let _said = (try say(fd, "GET /api/v1/torrents/${path.0}/stream/${path.1} HTTP/1.1\r\nHost: engine\r\nConnection: close\r\nRange: bytes=$at-$at\r\n\r\n")).is_ok()
+    std.sys.Net.close_quiet(move fd)
+}
+
 priv fn Engine.connect(e: Engine) -> std.os.Fd needs { Sockets, std.sys.Net } fails { Trouble } {
     match move dial(e.socket) { .Some(fd) => fd, .None => fail .Away }
 }
