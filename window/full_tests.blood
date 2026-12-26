@@ -1,0 +1,104 @@
+/// Full screen with a macOS that does what the real one does: it takes its time, hears nothing on the way, and has a button of its own.
+namespace bloodstream.window
+
+/// A made up macOS, the way there and back, and what the person wants.
+@derive(Copy)
+priv struct Desk { news: News = News {}, journey: Journey = Journey.from(News {}), wanted: bool = false, asks: u64 = 0 }
+
+/// A turn of the app. macOS sets off when it is asked, but never on the way.
+priv fn Desk.turn(mut d: Desk) {
+    let next = d.journey.step(d.wanted, d.news)
+    d.wanted = next.wanted
+    if next.ask { d.asks += 1; d.set_off() }
+}
+
+priv fn Desk.set_off(mut d: Desk) { match d.news.stand { .Window => d.news.stand = .Entering, .Whole => d.news.stand = .Leaving, _ => {} } }
+priv fn Desk.arrive(mut d: Desk) { d.news = News { stand: if d.news.stand is .Entering { .Whole } else { .Window }, arrivals: d.news.arrivals + 1 } }
+priv fn Desk.turns(mut d: Desk) { for _ in 0..5u64 { d.turn() } }
+
+test "F goes there, and once more goes back, with one word to macOS each" {
+    let d = Desk {}
+    d.turns()
+    assert d.asks == 0
+    d.wanted = true
+    d.turns()
+    assert d.asks == 1 && d.news.stand is .Entering && d.wanted
+    d.arrive()
+    d.turns()
+    assert d.asks == 1 && d.wanted
+    d.wanted = false
+    d.turns()
+    d.arrive()
+    d.turns()
+    assert d.asks == 2 && d.news.stand is .Window && !d.wanted
+}
+
+test "a wish on the way is carried out as soon as the window has arrived" {
+    let d = Desk { wanted: true }
+    d.turns()
+    d.wanted = false
+    d.turns()
+    assert d.asks == 1 && d.news.stand is .Entering
+    d.arrive()
+    d.turns()
+    assert d.asks == 2 && d.news.stand is .Leaving
+    d.arrive()
+    d.turns()
+    assert d.asks == 2 && d.news.stand is .Window && !d.wanted
+    // There and back again before it arrived: nothing is left to do.
+    d.wanted = true
+    d.turn()
+    d.wanted = false
+    d.turn()
+    d.wanted = true
+    d.turn()
+    d.arrive()
+    d.turns()
+    assert d.asks == 3 && d.news.stand is .Whole && d.wanted
+}
+
+test "the green button is a wish too, seen on its way or not" {
+    let d = Desk {}
+    d.set_off()
+    d.turn()
+    assert d.wanted
+    d.arrive()
+    d.turns()
+    assert d.wanted && d.asks == 0
+    // And back, so fast that no turn came in between.
+    d.set_off()
+    d.arrive()
+    d.turns()
+    assert !d.wanted && d.asks == 0
+    // Escape while the green button is still at it.
+    d.set_off()
+    d.turn()
+    d.wanted = false
+    d.turns()
+    d.arrive()
+    d.turns()
+    d.arrive()
+    d.turns()
+    assert d.asks == 1 && d.news.stand is .Window && !d.wanted
+}
+
+test "when macOS will not, the wish ends, and the next one is heard" {
+    let d = Desk { wanted: true }
+    d.turn()
+    // It set off and came back.
+    d.news = News { stand: .Window, arrivals: 1 }
+    d.turns()
+    assert !d.wanted && d.asks == 1
+    d.wanted = true
+    d.turns()
+    assert d.asks == 2
+    // It did not even begin.
+    let j = Journey.from(News {})
+    assert j.step(true, News {}).ask && !j.refused() && j.step(true, News {}).ask
+}
+
+test "a window that opens in full screen is left there" {
+    let news = News { stand: .Whole }
+    let j = Journey.from(news)
+    assert j.step(true, news) == Step { wanted: true }
+}

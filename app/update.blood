@@ -135,14 +135,14 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Aim { at, held } => a.aim(at, held)
         .Volume(v) => { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume); a.cast_order("volume", a.volume) }
         .Mute => { a.muted = !a.muted; a.orders.push(.Volume) }
-        .Full => { a.full = !a.full; a.orders.push(.Fullscreen) }
+        .Full => a.fill_screen(!a.full)
         .OpenMenu(m) => a.open_menu(m)
         .PickCaptions(c) => { a.pick_captions(c); if c == .Off && a.is_watching() { a.watch[0].menu = .Closed } }
         .PickSound(n) => a.pick_sound(n)
         .CastTo(d) => a.cast_to(d)
         .StopCast => a.stop_cast()
         .NextEpisode => if a.next_episode() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
-        .CloseFilm => a.stop_watching()
+        .CloseFilm => a.close_film()
         .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
         .AddAddon => match bloodstream.core.Addon.base_from(a.addon.value) {
@@ -411,7 +411,7 @@ priv fn App.stop_cast(mut a: App) {
     a.cast_order("stop", 0.0)
     a.watch[0].start = a.watch[0].time
     a.watch[0].casting = .None
-    let .Some(p) = a.watch[0].playable.clone() else { a.stop_watching(); return }
+    let .Some(p) = a.watch[0].playable.clone() else { a.close_film(); return }
     a.watch[0].stage = .Playing
     a.watch[0].since = a.now
     a.orders.push(.Open { url: p.url.clone(), start: a.watch[0].start })
@@ -457,7 +457,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Status { try_number, torrent } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].torrent = .Some(torrent.clone()) }
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting(now) => a.take_casting(now)
-        .Outside { app, worked } => if worked { a.stop_watching(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on this Mac. You can choose another player in Settings.") }
+        .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on this Mac. You can choose another player in Settings.") }
         .Engine { up } => a.engine_up = up
         .Trouble(why) => a.tell(why)
     }

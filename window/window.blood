@@ -1,0 +1,98 @@
+/// The app's window, as macOS sees it. Everything here is for the main thread.
+namespace bloodstream.window
+
+/// `NSRect`, from the lower left.
+@derive(Copy, Eq, Show) @repr(C)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+@target(os: "macos")
+pub shareable extern service AppKit {
+    /// The `NSWindow` of a window of the ui. There is none without a screen.
+    priv fn window_of(host: u64) -> Option<mackit.base.Ref> = "blood_mac_nswindow"
+    @objc("frame") priv fn frame(window: mackit.base.Ref) -> Rect
+    @objc("styleMask") priv fn style(window: mackit.base.Ref) -> u64
+    @objc("isKeyWindow") priv fn is_key(window: mackit.base.Ref) -> u8
+    @objc("standardWindowButton:") priv fn light(window: mackit.base.Ref, which: u64) -> Option<mackit.base.Ref>
+    @objc("bounds") priv fn bounds(view: mackit.base.Ref) -> Rect
+    @objc("convertRect:toView:") priv fn in_window(view: mackit.base.Ref, move r: Rect, other: Option<mackit.base.Ref>) -> Rect
+    @objc_class("NSNotificationCenter") fn c_center() -> mackit.base.Ref
+    @objc("defaultCenter") fn center(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("removeObserver:") priv fn unhear(center: mackit.base.Ref, who: mackit.base.Ref)
+    @objc("postNotificationName:object:") fn post(center: mackit.base.Ref, name: mackit.base.Ref, about: mackit.base.Ref)
+    @objc("name") priv fn name(note: mackit.base.Ref) -> mackit.base.Ref
+    @objc_class("NSCursor") priv fn c_cursor() -> mackit.base.Ref
+    @objc("setHiddenUntilMouseMoves:") priv fn hide_cursor(c: mackit.base.Ref, on: u8)
+    @c_symbol("bloodstream_window_news") priv fn news_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+}
+
+/// What macOS and the ui say about full screen, and where the window is then. The last two are the ui's: macOS has no news of its own
+/// for a way that ended before it got there.
+priv const NEWS: [(str, Stand); 6] = [
+    ("NSWindowWillEnterFullScreenNotification", .Entering), ("NSWindowDidEnterFullScreenNotification", .Whole)
+    ("NSWindowWillExitFullScreenNotification", .Leaving), ("NSWindowDidExitFullScreenNotification", .Window)
+    ("BloodUiWindowDidFailToEnterFullScreenNotification", .Window), ("BloodUiWindowDidFailToExitFullScreenNotification", .Whole)
+]
+
+/// `NSWindowStyleMaskFullScreen`, and `NSWindowZoomButton`, the last of the three lights.
+priv const FULL_SCREEN: u64 = 1 << 14
+priv const GREEN: u64 = 2
+
+/// Where the window's three lights end, from its left, and how far below its top their middle is.
+@derive(Copy, Eq, Show)
+pub struct Lights { pub end: f32, pub middle: f32 }
+
+/// Listens to the window until `close`.
+@derive(Copy)
+pub struct Watch { priv window: Option<mackit.base.Ref>, priv ear: mackit.base.Ref }
+
+/// Begins to listen to the window that the ui calls `host`.
+pub fn Watch.open(host: u64) -> Watch needs { mackit.base.Cf, mackit.base.Runtime, AppKit } { watch_over(AppKit.window_of(host)) }
+
+/// The same for any object that the news can be about.
+fn watch_over(window: Option<mackit.base.Ref>) -> Watch needs { mackit.base.Cf, mackit.base.Runtime, AppKit } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    // Its memory has two numbers: the place in `NEWS` of what it heard last, counted from 1, and how many arrivals there were.
+    let ear = mackit.base.class(c"BloodstreamWindowEar", mackit.base.Runtime.c_object()) { made => made.answer(c"news:", c"v@:@", AppKit.news_work()) }.object(16)
+    if window is .Some(w) {
+        let center = AppKit.center(AppKit.c_center())
+        for (name, _) in NEWS { mackit.base.Runtime.hear(center, ear, mackit.base.Runtime.selector(c"news:"), mackit.base.pooled(name), .Some(w)) }
+    }
+    Watch { window, ear }
+}
+
+pub fn Watch.close(w: Watch) needs { mackit.base.Cf, AppKit } {
+    AppKit.unhear(AppKit.center(AppKit.c_center()), w.ear)
+    mackit.base.Cf.release(w.ear)
+}
+
+/// Where the window is. Before there was any news, its own style says.
+pub fn Watch.news(w: Watch) -> News needs { mackit.base.Cf, mackit.base.Runtime, AppKit } {
+    let memory = mackit.base.Runtime.memory(w.ear)
+    let last = memory.number()
+    if last == 0 { return News { stand: if w.window is .Some(x) && AppKit.style(x) & FULL_SCREEN != 0 { .Whole } else { .Window } } }
+    News { stand: NEWS[last - 1].1, arrivals: memory.offset(8).number() }
+}
+
+/// macOS has news of the window.
+@c_fn("bloodstream_window_news")
+pub fn on_news(me: Option<mackit.base.Ref>, _selector: Option<mackit.base.Ref>, note: Option<mackit.base.Ref>) {
+    let (.Some(ear), .Some(n)) = (me, note) else { return }
+    provide { mackit.base.Native, AppKit } {
+        let said = AppKit.name(n).text() ?? ""
+        let .Some(i) = NEWS.find_index({ x => x.0 == said }) else { return }
+        let memory = mackit.base.Runtime.memory(ear)
+        memory.set_number(i + 1)
+        if NEWS[i].1 is .Window | .Whole { memory.offset(8).set_number(memory.offset(8).number() + 1) }
+    }
+}
+
+pub fn Watch.lights(w: Watch) -> Option<Lights> needs { AppKit } {
+    let window = w.window?
+    let green = AppKit.light(window, GREEN)?
+    let r = AppKit.in_window(green, AppKit.bounds(green), .None)
+    .Some(Lights { end: (r.x + r.w).to_f32(), middle: (AppKit.frame(window).h - r.y - r.h / 2.0).to_f32() })
+}
+
+/// Puts the pointer away until it is moved. Not while the person is in another window: it is theirs there.
+pub fn Watch.hide_pointer(w: Watch) needs { AppKit } { if w.window is .Some(x) && AppKit.is_key(x) != 0 { AppKit.hide_cursor(AppKit.c_cursor(), 1) } }
