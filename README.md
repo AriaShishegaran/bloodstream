@@ -161,7 +161,7 @@ scripts/bundle                               # the app
 
 ## Built on
 
-- [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) is in it, Bloodstream uses [a copy that has it](https://github.com/erik-kroon/bloodtorrent/tree/seek-late-blocks).
+- [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) and one for televisions are in it, Bloodstream uses [a copy that has both](https://github.com/erik-kroon/bloodtorrent/tree/cast-launch).
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, and `image` for the posters and the icon. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
 - The add-ons above, which are services of their own, with their own terms.

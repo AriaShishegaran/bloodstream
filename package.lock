@@ -52,9 +52,9 @@ Lock {
       name: "torr"
       url: "https://github.com/erik-kroon/bloodtorrent.git"
       version: "0.1.0"
-      ref: "refs/heads/seek-late-blocks"
-      commit: "8dea07e9ce29bf0f933cef90ce56d64632b3a1cf"
-      hash: "blake3:7d8156d1c77ac07ffdeedbe15b792a72ce88c4690c47eb5270dcaa234fe92dcc"
+      ref: "refs/heads/cast-launch"
+      commit: "d60061d6ab4d920fd965e00914b8ce74885f4705"
+      hash: "blake3:28231f43f8cfaa1f98022cc78b3b02cd4c7532dc304bf57ade22798ead0b05f6"
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
       allow_ffi: true
     }
