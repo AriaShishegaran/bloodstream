@@ -267,12 +267,14 @@ priv fn row_waiting(mut v: ui.View<Msg>, a: App, i: u64, name: str) {
 }
 
 /// A line of empty cards, as large as the posters that will be there.
-priv fn posters_waiting(mut v: ui.View<Msg>, a: App, key: str) {
+priv fn posters_waiting(mut v: ui.View<Msg>, a: App, key: str) { cards_waiting(mut v, a, key, false) }
+
+pub fn cards_waiting(mut v: ui.View<Msg>, a: App, key: str, live: bool) {
     let (ink, w) = (a.ink(), a.poster_width())
-    v.row(key, ui.Box { h: .Fixed { pt: a.poster_height() }, gap: GAP }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed { pt: a.card_height(live) }, gap: GAP }) { mut v =>
         for k in 0..a.across() {
             v.col_ix(k, ui.Box { w: .Fixed { pt: w }, gap: 9.0 }) { mut v =>
-                picture(mut v, "poster", a, "", ui.Size { w, h: w * 1.5 })
+                picture(mut v, "poster", a, "", ui.Size { w, h: if live { a.card_height(true) - LIVE_WORDS } else { w * 1.5 } })
                 bar(mut v, "name", w * 0.72, ink)
                 bar(mut v, "about", w * 0.38, ink)
             }

@@ -134,16 +134,40 @@ priv fn poster_edge(mut v: ui.View<Msg>, size: ui.Size, ink: Ink, lit: Lit) {
     }
 }
 
-/// A title as a poster with its name under it. Pressing it opens the title.
+/// What pressing a title does: it opens its page. What is live has nothing to read about first, so it plays.
+pub fn press_of(t: bloodstream.core.Title) -> Msg { if t.kind.is_live() { .Play { title: t.clone(), video: t.id.clone() } } else { .Open(t.clone()) } }
+
+/// How high the card of a title is, with the words under it. A channel has a sign and no poster, so its card lies.
+pub fn App.card_height(a: App, live: bool) -> f32 { if live { std.f32.ceil(a.poster_width() * 9.0 / 16.0) + LIVE_WORDS } else { a.poster_height() } }
+/// The room for the name of a channel, which is one line, and for what is on.
+const LIVE_WORDS: f32 = 50.0
+
+/// The sign of a channel, whole and in the middle of its card, or a picture that fills it.
+priv fn live_card(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title, how: (f32, Lit)) {
+    let (ink, size) = (a.ink(), ui.Size { w: how.0, h: std.f32.ceil(how.0 * 9.0 / 16.0) })
+    v.stack("art", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
+        let shape = a.pictures.shape(t.poster)
+        if shape <= 0.0 { picture(mut v, "poster", a, "", size) } else if a.pictures.image(t.poster) is .Some(id) {
+            v.stack("poster", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { bg: .Some(ink.card), radius: ROUND, clip_children: true }) }) { mut v =>
+                let room = if shape > 1.5 && shape < 2.0 { size } else { ui.Size { w: size.w - 28.0, h: size.h - 24.0 } }
+                let w = std.num.min(room.w, room.h * shape)
+                v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.image_styled("image", ui.Size { w, h: w / shape }, id, v.style(ui.Style { fade_enter: true })) }
+            }
+        }
+        poster_edge(mut v, size, ink, how.1)
+    }
+}
+
+/// A title as a poster with its name under it.
 pub fn poster(mut v: ui.View<Msg>, ix: u64, a: App, t: bloodstream.core.Title) {
     let (ink, w) = (a.ink(), a.poster_width())
     let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
-        v.on_click(.Open(t.clone()))
-        poster_picture(mut v, a, t.poster, (w, lit))
+        v.on_click(press_of(t))
+        if t.kind.is_live() { live_card(mut v, a, t, (w, lit)) } else { poster_picture(mut v, a, t.poster, (w, lit)) }
         v.spacer("space", .Fill, .Fixed { pt: 4.0 })
-        // Two lines, since the many films of one name differ in what comes after it.
-        paragraph(mut v, "name", t.name, (NAME, ink.text), (w, 2))
+        // Two lines, since the many films of one name differ in what comes after it. Channels are short.
+        if t.kind.is_live() { line(mut v, "name", t.name, (NAME, ink.text), w) } else { paragraph(mut v, "name", t.name, (NAME, ink.text), (w, 2)) }
         line(mut v, "about", if t.stars().is_empty() { t.year.clone() } else { "${t.year}  ★ ${t.stars()}" }, (SMALL, ink.faint), w)
     }
 }

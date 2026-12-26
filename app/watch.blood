@@ -23,6 +23,9 @@ pub const CONTROLS_STAY_UNDER: u64 = 8_000_000_000
 @derive(Copy, Eq)
 pub enum Controls { Gone, Until(u64), Stay }
 
+/// It has no end, and no other place to go to.
+pub fn Watching.is_live(w: Watching) -> bool { w.title.kind.is_live() }
+
 /// There is a film, wherever it shows.
 pub fn App.is_watching(a: App) -> bool { !a.watch.is_empty() }
 
@@ -72,9 +75,9 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
         if a.library.watch(title.id, video) is .Some(before) { w.label = before.label.clone() }
         a.jobs.push(.Detail { base: a.home_of(title), kind: title.kind, id: title.id.clone() })
     }
-    if w.sources.is_empty() && w.asking.is_empty() { w.asking = a.ask_streams(title.kind, video) }
+    if w.sources.is_empty() && w.asking.is_empty() { w.asking = a.ask_streams(title, video) }
     a.watch.push(w)
-    for x in a.addons({ x => x.subtitles }) { a.jobs.push(.Captions { base: x.base.clone(), kind: title.kind, video: video.clone() }) }
+    if !title.kind.is_live() { for x in a.addons({ x => x.subtitles }) { a.jobs.push(.Captions { base: x.base.clone(), kind: title.kind, video: video.clone() }) } }
     a.choose()
 }
 
@@ -88,10 +91,10 @@ pub fn App.learn_episodes(mut a: App, d: bloodstream.core.Detail) {
 /// The add-ons that are on and that `can`.
 pub fn App.addons(a: App, can: bloodstream.core.Addon -> bool) -> Vec<bloodstream.core.Addon> { [x.clone() for x in a.settings.addons if x.on && can(x)] }
 
-/// Asks every add-on that has sources. Says which ones.
-pub fn App.ask_streams(mut a: App, kind: bloodstream.core.Kind, video: str) -> Vec<str> {
-    let all = a.addons({ x => x.streams })
-    for x in all { a.jobs.push(.Streams { base: x.base.clone(), name: x.name.clone(), kind, video: video.clone() }) }
+/// Asks every add-on that has sources, and for what is live the one that it came from. Says which ones.
+pub fn App.ask_streams(mut a: App, title: bloodstream.core.Title, video: str) -> Vec<str> {
+    let all = a.addons({ x => x.streams && (title.from.is_empty() || x.base == title.from) })
+    for x in all { a.jobs.push(.Streams { base: x.base.clone(), name: x.name.clone(), kind: title.kind, video: video.clone() }) }
     [x.base.clone() for x in all]
 }
 
@@ -358,10 +361,10 @@ pub fn App.tend_coming(mut a: App) {
     }
     let w = a.watch[0]
     if !a.coming.is_empty() || !(w.stage is .Playing) || w.length <= 0.0 || w.length - w.time > ASK_BEFORE { return }
-    let kind = w.title.kind
+    let show = w.title.clone()
     a.tries += 1
     let c = Coming { video: video.clone(), try_number: a.tries }
-    c.asking = a.ask_streams(kind, video)
+    c.asking = a.ask_streams(show, video)
     a.coming.push(c)
     // When the last words are said tells when it is over, also for somebody who reads no subtitles.
     if a.watch[0].lines.is_empty() && !a.watch[0].offered.is_empty() { a.jobs.push(.CaptionFile { url: a.watch[0].offered[0].url.clone(), try_number: a.watch[0].try_number }) }

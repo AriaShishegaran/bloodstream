@@ -31,9 +31,11 @@ test "a kept answer is used while it is fresh, and when the web is gone" {
 }
 
 test "a manifest says what an add-on can do" {
-    let m = read_manifest("https://a", r#"{"name":"A","resources":["catalog",{"name":"stream","types":["movie"]}],"catalogs":[{"type":"movie","id":"top","name":"Popular","extra":[{"name":"genre","options":["Drama"]},{"name":"search"}]},{"type":"tv","id":"x"},{"type":"series","id":"cal","extra":[{"name":"ids","isRequired":true}]}]}"#)?
+    let m = read_manifest("https://a", r#"{"name":"A","resources":["catalog",{"name":"stream","types":["movie"]}],"catalogs":[{"type":"movie","id":"top","name":"Popular","extra":[{"name":"genre","options":["Drama"]},{"name":"search"}]},{"type":"tv","id":"x"},{"type":"game","id":"y"},{"type":"series","id":"cal","extra":[{"name":"ids","isRequired":true}]}]}"#)?
     assert m.addon.streams && !m.addon.subtitles && m.addon.catalogs
-    assert m.lists.len() == 1 && m.lists[0].genres == ["Drama"] && m.lists[0].searches
+    // One that asks for more is left out, and so is a kind that nobody here knows.
+    assert m.lists.len() == 2 && m.lists[0].genres == ["Drama"] && m.lists[0].searches && m.lists[1].kind is .Tv
+    assert list_url(m.lists[1], Asked {}) == "https://a/catalog/tv/x.json"
 }
 
 test "addresses are made of what is asked" {

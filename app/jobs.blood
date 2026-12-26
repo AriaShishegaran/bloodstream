@@ -3,7 +3,7 @@ namespace bloodstream
 
 /// Where a list shows. Which of the rows there it belongs to, the list itself and what was asked of it say.
 @derive(Copy, Eq, Show)
-pub enum Spot { Home, Films, Shows, Found }
+pub enum Spot { Home, Films, Shows, Live, Found }
 
 @derive(Eq)
 pub enum Job {

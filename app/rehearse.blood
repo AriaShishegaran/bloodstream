@@ -162,6 +162,16 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             if first { let _ = r.with_window(Win.Main) { mut w => let _ = w.post_event(kind, 0, (a.pointer_x * 16.0).to_i32(), (a.pointer_y * 16.0).to_i32()) } }
             if waited < 200_000_000 { .Waiting } else { .Happened(describe_watch(a)) }
         }
+        "live" => {
+            // A stream without an end, as an add-on would name it.
+            if first {
+                let t = bloodstream.core.Title { id: "live", kind: .Tv, name: "A channel", from: "https://rehearsal" }
+                a.settings.addons.push(bloodstream.core.Addon { base: "https://rehearsal", name: "Rehearsal", streams: true })
+                a.hear(.Play { title: t, video: "live" })
+                a.land(.Streams { base: "https://rehearsal", video: "live", sources: [bloodstream.core.Source { name: "Live", from: "Rehearsal", hash: "", url: rest.clone(), facts: bloodstream.core.Facts.from_name("Live") }] })
+            }
+            .Happened(describe_watch(a))
+        }
         "use" => {
             // An add-on that is off is turned on, as in Settings.
             let .Some(i) = a.settings.addons.find_index({ x => x.name == rest }) else { return .Failed("there is no add-on called $rest.") }

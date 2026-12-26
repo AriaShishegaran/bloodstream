@@ -319,7 +319,7 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'l' }, plain, .Skip(10.0))
     for n in 0..10u32 { v.key(.Char { ch: 48 + n }, plain, .SeekTo((w.length * n.to_f64() / 10.0).to_f32())) }
     v.key(.Char { ch: 's' }, plain, .OpenMenu(.Sources))
-    v.key(.Char { ch: 't' }, plain, .OpenMenu(.Cast))
+    if !w.is_live() { v.key(.Char { ch: 't' }, plain, .OpenMenu(.Cast)) }
     v.key(.Char { ch: 'm' }, plain, .Mute)
     v.key(.Char { ch: 'f' }, plain, .Full)
     v.key(.Char { ch: 'c' }, plain, captions_switch(a, w))

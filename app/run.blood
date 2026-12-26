@@ -415,7 +415,7 @@ priv fn show_pictures(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs 
     if a.pictures.arrived.is_empty() { return false }
     let came = std.mem.take(mut a.pictures.arrived)
     let _ = r.with_window(Win.Main) { mut w =>
-        for (url, px) in came { a.pictures.keep(url, w.upload_image(px.bytes, px.width.to_u64(), px.height.to_u64()), px.bytes.len()) }
+        for (url, px) in came { a.pictures.keep(url, w.upload_image(px.bytes, px.width.to_u64(), px.height.to_u64()), (px.width, px.height)) }
         for id in move a.pictures.trim() { w.release_image(id) }
     }
     true

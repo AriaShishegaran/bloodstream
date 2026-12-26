@@ -31,6 +31,8 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Choosing a source.** The best one is the pick, so Return without reading anything is right. Command-Return opens and closes the list.
 
+**Live.** This page is there only for somebody who added an add-on with live channels or events; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
+
 **Library.** What was saved, then what was watched. Return on something half seen goes on with it.
 
 **Settings.** One page. A few choices show side by side, many of them once they are asked for.
@@ -56,6 +58,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 | Letters | search |
 | Escape, Command-[ | back |
 | Command-1 to 4 | Home, Films, Shows, Library |
+| Command-5 | Live, when an add-on has something for it |
 | Command-, | Settings |
 | Command-S | save to the library, or take it out |
 | Command-E | seen, or not seen |

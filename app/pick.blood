@@ -55,7 +55,7 @@ priv fn page_id() -> ui.Id { ui.key("root").child("window").child("page") }
 priv fn side_id() -> ui.Id { ui.key("root").child("window").child("side") }
 priv fn sheet_id() -> ui.Id { page_id().child("title").child("sources").child("place").child("sheet") }
 priv fn menu_id() -> ui.Id { ui.key("root").child("film").child("menus").child("panel") }
-priv fn section_id(s: Section) -> ui.Id { side_id().child(match s { .Home => "Home", .Films => "Films", .Shows => "Shows", .Library => "Library", .Settings => "Settings", .Search => "search" }) }
+priv fn section_id(s: Section) -> ui.Id { side_id().child(match s { .Home => "Home", .Films => "Films", .Shows => "Shows", .Library => "Library", .Live => "Live", .Settings => "Settings", .Search => "search" }) }
 
 /// The posters of row `i` of the first page.
 priv fn row_posters(i: u64) -> ui.Id { page_id().child("home").child("rows").index(i).child("posters") }
@@ -79,7 +79,7 @@ pub fn App.likely(a: App) -> Vec<ui.Id> {
     let p = page_id()
     match a.page {
         .Section(.Home) => { let b = p.child("home").child("hero").child("words").child("buttons"); [b.child("play"), b.child("details"), row_posters(0).index(0)] }
-        .Section(.Films) | .Section(.Shows) => [p.child("grid").index(0).index(0)]
+        .Section(.Films) | .Section(.Shows) | .Section(.Live) => [p.child("grid").index(0).index(0)]
         .Section(.Search) => [p.child("search").child("found").child("top"), p.child("search").child("found").child("films").index(0).index(0), p.child("search").child("found").child("shows").index(0).index(0)]
         .Section(.Library) => { let l = p.child("library").child("page"); [l.child("saved").index(0).index(0), l.child("history").child("list").index(0)] }
         .Section(.Settings) => [p.child("settings").child("page").child("watching").child("rows").child("quality").child("choices").child("0")]
@@ -123,6 +123,7 @@ pub fn App.other(a: App) -> Option<(str, Msg)> {
     match a.means {
         .Some(.Open(t)) => .Some(("Play", a.play_soon(t)))
         .Some(.PlayOn(t)) => .Some(("Open", .Open(t.clone())))
+        .Some(.Play { title, .. }) if title.kind.is_live() && !(a.page is .Title(_)) => .Some(("Open", .Open(title.clone())))
         .Some(.Play { title, video }) if a.page == .Title(title.clone()) => .Some(("Choose a source", .Sources { video: video.clone() }))
         _ => .None
     }
@@ -130,7 +131,7 @@ pub fn App.other(a: App) -> Option<(str, Msg)> {
 
 /// Plays a title that nobody has opened: where somebody was in it, or from its beginning.
 priv fn App.play_soon(a: App, t: bloodstream.core.Title) -> Msg {
-    if t.kind is .Movie { return .Play { title: t.clone(), video: t.id.clone() } }
+    if !(t.kind is .Series) { return .Play { title: t.clone(), video: t.id.clone() } }
     let last: Option<bloodstream.core.Watch> = if a.library.entry(t.id) is .Some(i) { a.library.entries[i].latest() } else { .None }
     // Add-ons name the first episode like this. After one that was finished comes another, and the page knows which.
     match last { .Some(w) if w.finished => .PlayOn(t.clone()), .Some(w) => .Play { title: t.clone(), video: w.video.clone() }, .None => .Play { title: t.clone(), video: "${t.id}:1:1" } }
@@ -139,6 +140,7 @@ priv fn App.play_soon(a: App, t: bloodstream.core.Title) -> Msg {
 /// What Command-E says: that a film or an episode was seen, or not.
 pub fn App.seen_meant(a: App) -> Option<Msg> {
     let (t, video) = a.meant()?
+    if t.kind.is_live() { return .None }
     if t.kind is .Movie { return .Some(.Seen { title: t.clone(), video: t.id.clone(), label: "", seen: !a.has_seen(t.id, t.id) }) }
     if video.is_empty() || a.page != .Title(t.clone()) || a.desk.is_empty() { return .None }
     let .Some(d) = a.desk[0].detail else { return .None }
