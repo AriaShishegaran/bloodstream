@@ -29,7 +29,7 @@ priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
                 if is_stalled(a, w) { draw_stalled(mut v) }
                 if w.stage is .Playing { draw_said(a, w, shown, mut v) }
                 if shown { draw_controls(a, w, next, mut v) }
-                if a.up_next() is .Some(what) { draw_up_next(a, w, what, shown, mut v) }
+                if a.up_next() is .Some(what) { draw_up_next(a, w, what, shown, mut v) } else if a.offers_skip() && a.skippable() is .Some((kind, _)) { draw_skip(a, kind, shown, mut v) }
             }
         }
         if w.menu != .Closed { draw_menu(a, w, mut v) }
@@ -239,20 +239,41 @@ priv fn draw_up_next(a: App, w: Watching, what: (u64, f64), shown: bool, mut v: 
     let .Some(d) = w.detail else { return }
     let e = d.episodes[what.0].clone()
     let by_itself = a.goes_on()
-    let foot = if shown { BELOW + ROW + 2.0 + BAR_H + 14.0 } else { SIDE }
+    let foot = card_foot(shown)
     v.col("next", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: SIDE, top: 0.0, right: SIDE, bottom: foot } }) { mut v =>
         let card = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.86)), border: .Some(CINEMA.line), border_w: 1.0, radius: 14.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, fade_enter: true, fade_exit: true })
         v.row("card", ui.Box { w: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(10.0), style: card }) { mut v =>
             picture(mut v, "still", a, e.still, CARD_STILL)
             v.col("words", ui.Box { w: .Fixed { pt: CARD_W - CARD_STILL.w - 2.0 * SIDE - 10.0 }, gap: 3.0 }) { mut v =>
                 let seconds = std.f64.ceil(what.1).to_u64()
-                v.text("when", if by_itself { "Next episode in $seconds s" } else { "Next episode" }, v.style(ui.Style { color: .Some(CINEMA.soft), font: SMALL }))
+                v.text("when", if by_itself { "Next episode in ${if seconds < 100 { "$seconds s" } else { clock(seconds.to_f64()) }}" } else { "Next episode" }, v.style(ui.Style { color: .Some(CINEMA.soft), font: SMALL }))
                 line(mut v, "name", "${e.short()}  ·  ${e.name}", (NAME, CINEMA.text), CARD_W - CARD_STILL.w - 2.0 * SIDE - 10.0)
                 v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 })
                 v.row("ways", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                     button(mut v, "play", .Some(.Play), "Play now", .Main, a.cinema(), .NextEpisode)
                     if by_itself { button(mut v, "no", .None, "Not now", .Quiet, a.cinema(), .RefuseNext) }
                 }
+            }
+        }
+    }
+}
+
+/// How far from the bottom it stands, clear of the controls when they are there, and of the time over the bar.
+priv fn card_foot(shown: bool) -> f32 { if shown { BELOW + ROW + 2.0 + BAR_H + TIP_H + 4.0 } else { SIDE } }
+
+/// In the same corner, while there is something that hardly anybody wants to see twice: past it with one press, or with Return.
+priv fn draw_skip(a: App, kind: Stretch, shown: bool, mut v: ui.View<Msg>) {
+    let ink = a.cinema()
+    let words = match kind { .Intro => "Skip intro", .Recap => "Skip recap", .Credits => "Skip credits" }
+    v.col("skip", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: SIDE, top: 0.0, right: SIDE, bottom: card_foot(shown) } }) { mut v =>
+        let lit = ink.lights(v, "button")
+        let st = v.style(ui.Style { bg: .Some(ink.ground(lit, CINEMA.back.with_alpha(0.86), CINEMA.chosen)), border: .Some(ink.ring(lit, true, CINEMA.line)), border_w: 1.0, radius: ROUND + 1.0, fade_enter: true, fade_exit: true })
+        v.row("button", ui.Box { w: .Hug, h: .Fixed { pt: 40.0 }, gap: 10.0, align: .Center, pad: ui.Insets { left: 15.0, top: 0.0, right: 9.0, bottom: 0.0 }, style: st }) { mut v =>
+            v.on_click(.SkipPart)
+            v.describe(0, words)
+            v.text("words", words, v.style(ui.Style { color: .Some(CINEMA.text), font: NAME }))
+            v.row("cap", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(CINEMA.lifted), radius: 5.0 }) }) { mut v =>
+                v.text("key", "↵", v.style(ui.Style { color: .Some(CINEMA.soft), font: CLOCK }))
             }
         }
     }
@@ -287,6 +308,10 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.key(.Right, plain, .Skip(10.0))
     v.key(.Left, shift, .Skip(-60.0))
     v.key(.Right, shift, .Skip(60.0))
+    v.key(.Left, ui.Mods { opt: true }, .Chapter(false))
+    v.key(.Right, ui.Mods { opt: true }, .Chapter(true))
+    // There is one offer at a time at most, and Return takes it.
+    if a.up_next() is .Some(_) { v.key(.Enter, plain, .NextEpisode) } else if a.skippable() is .Some(_) { v.key(.Enter, plain, .SkipPart) }
     v.key(.Up, plain, .Louder(0.1))
     v.key(.Down, plain, .Louder(-0.1))
     v.key(.Char { ch: 'k' }, plain, .PlayPause)

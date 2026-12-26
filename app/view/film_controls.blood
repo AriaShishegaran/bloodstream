@@ -71,17 +71,18 @@ priv fn draw_bottom(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
 /// The time that shows: where the film is, or while the bar is held, where that will jump to.
 priv fn time_shown(w: Watching) -> f64 { if w.held && w.aim is .Some(r) { r.to_f64() * w.length } else { w.time } }
 
-/// Over the bar: the time under the pointer, or what the lit button does, and its key.
+/// Over the bar: the time under the pointer and the chapter that is there, or what the lit button does, and its key.
 priv fn draw_tip(a: App, w: Watching, next: bool, track: f32, mut v: ui.View<Msg>) {
-    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), "", r * track)) } else { lit_tool(a, w, next, track) }
+    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), w.chapter_name(r.to_f64() * w.length), r * track)) } else { lit_tool(a, w, next, track) }
     v.row("tip", ui.Box { h: .Fixed { pt: TIP_H }, align: .Start }) { mut v =>
         let .Some((words, cap, middle)) = said else { return }
-        let wide = std.f32.ceil(v.measure_text(words, CLOCK)) + 18.0 + if cap.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(cap, CLOCK)) + 9.0 }
+        let beside = std.num.min(std.f32.ceil(v.measure_text(cap, CLOCK)), NAME_W)
+        let wide = std.f32.ceil(v.measure_text(words, CLOCK)) + 18.0 + if cap.is_empty() { 0.0 } else { beside + 9.0 }
         v.spacer("before", .Fixed { pt: std.num.max(std.num.min(middle - wide / 2.0, track - wide), 0.0) }, .Fixed { pt: 1.0 })
         let back = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.86)), radius: 6.0 })
         v.row("label", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 22.0 }, gap: 9.0, align: .Center, justify: .Center, style: back }) { mut v =>
             v.text("words", words, v.style(ui.Style { color: .Some(CINEMA.text), font: CLOCK }))
-            if !cap.is_empty() { v.text("key", cap, v.style(ui.Style { color: .Some(CINEMA.faint), font: CLOCK })) }
+            if !cap.is_empty() { line(mut v, "key", cap, (CLOCK, if w.aim is .Some(_) { CINEMA.soft } else { CINEMA.faint }), beside) }
         }
     }
 }
@@ -93,11 +94,30 @@ priv fn draw_bar(w: Watching, track: f32, parts: (f32, f32), mut v: ui.View<Msg>
     let near = aim is .Some(_) || held
     v.stack("bar", ui.Box { h: .Fixed { pt: BAR_H } }) { mut v =>
         v.on_drag { ev => bar_drag(ev, aim) }
-        draw_line(mut v, (track, if near { 6.0 } else { 4.0 }), (here, gone), CINEMA.bright)
+        v.col("track", ui.Box { h: .Fill, justify: .Center }) { mut v => cut_line(mut v, "line", (track, if near { 6.0 } else { 4.0 }), (here, gone), cuts(w, track), (CINEMA.bright, CINEMA.text.with_alpha(0.3))) }
         knob(mut v, gone, track, if near { KNOB + 3.0 } else { KNOB })
     }
     v.on_input { move e => bar_input(e, aim, held) }
 }
+
+/// Where the bar is cut, in points from its beginning: where a chapter begins. What would be a crumb stays with the part before.
+priv fn cuts(w: Watching, track: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let .Some(p) = w.playable else { return out }
+    if w.length <= 0.0 { return out }
+    let last: f32 = 0.0
+    for c in p.chapters {
+        let at = (c.start / w.length).to_f32() * track
+        if at - last < CRUMB || track - at < CRUMB { continue }
+        out.push(at)
+        last = at
+    }
+    out
+}
+
+/// The least that a part of the bar is wide, and the most that the name of a chapter over it is.
+priv const CRUMB: f32 = 10.0
+priv const NAME_W: f32 = 260.0
 
 /// A thin line of `size`: in `ink` as far as `parts.1`, whole and quiet as far as `parts.0`, and every second dot after that.
 priv fn draw_line(mut v: ui.View<Msg>, size: (f32, f32), parts: (f32, f32), ink: ui.Color) {
@@ -207,8 +227,20 @@ priv fn draw_sound_and_time(a: App, w: Watching, mut v: ui.View<Msg>) {
     draw_volume(a, mut v)
     v.spacer("gap", .Fixed { pt: 18.0 }, .Fixed { pt: 1.0 })
     v.text("time", clock(time_shown(w)), v.style(ui.Style { color: .Some(CINEMA.text), font: CLOCK }))
-    if w.length > 0.0 { v.text("of", "  /  ${clock(w.length)}", v.style(ui.Style { color: .Some(CINEMA.faint), font: CLOCK })) }
+    if w.length <= 0.0 { return }
+    let (here, of) = (clock(time_shown(w)), "  /  ${clock(w.length)}")
+    v.text("of", of, v.style(ui.Style { color: .Some(CINEMA.faint), font: CLOCK }))
+    // Which chapter this is, if there is room for a word of it before the buttons in the middle.
+    let name = w.chapter_name(time_shown(w))
+    let used = BUTTON + VOLUME_W + 18.0 + v.measure_text(here, CLOCK) + v.measure_text(of, CLOCK) + 18.0
+    let room = a.width / 2.0 - (SIDE - AROUND) - used - MOVING_W / 2.0 - 20.0
+    if name.is_empty() || room < 80.0 { return }
+    v.spacer("before", .Fixed { pt: 18.0 }, .Fixed { pt: 1.0 })
+    line(mut v, "chapter", name, (CLOCK, CINEMA.soft), std.num.min(room, NAME_W))
 }
+
+/// The buttons in the middle, all five that a show has.
+priv const MOVING_W: f32 = 4.0 * BUTTON + ROW + 4.0 * 4.0
 
 /// What the lit button does, its key, and how far along the bar its middle is.
 priv fn lit_tool(a: App, w: Watching, next: bool, track: f32) -> Option<(str, str, f32)> {

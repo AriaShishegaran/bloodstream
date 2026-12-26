@@ -1,0 +1,144 @@
+/// Chapters as files have them: in editions, some hidden or switched off, with names in several languages, before the film or at its
+/// end, and damaged or too many.
+namespace bloodstream.media
+
+/// An element with a whole number of eight bytes.
+priv fn n8(id: u32, value: u64) -> Vec<u8> {
+    let b = Boxes {}
+    b.u64(value)
+    el(id, b.into_vec())
+}
+
+/// A chapter that begins `seconds` into the file, with `more` of its elements, and a name in each of `names`.
+priv fn chapter(seconds: u64, more: [Vec<u8>], names: [(str, str)]) -> Vec<u8> {
+    let parts: Vec<Vec<u8>> = [n8(0x91, seconds * 1_000_000_000)]
+    for m in more { parts.push(m.clone()) }
+    for (lang, name) in names { parts.push(el(0x80, all([el(0x85, name), el(0x437C, lang)]))) }
+    el(0xB6, all(parts))
+}
+
+/// A seek head that says where the cues and the chapters are.
+priv fn seek_to(cues: u64, chapters: u64) -> Vec<u8> {
+    el(0x114D9B74, all([el(0x4DBB, all([el(0x53AB, [0x1C, 0x53, 0xBB, 0x6B]), n8(0x53AC, cues)])), el(0x4DBB, all([el(0x53AB, [0x10, 0x43, 0xA7, 0x70]), n8(0x53AC, chapters)]))]))
+}
+
+priv fn edition(default: bool, chapters: [Vec<u8>]) -> Vec<u8> {
+    let parts: Vec<Vec<u8>> = [n(0x45DB, if default { 1 } else { 0 })]
+    for c in chapters { parts.push(c.clone()) }
+    el(0x45B9, all(parts))
+}
+
+test "the chapters of the default edition, but none that is hidden or switched off, with a name in each language" {
+    let other = edition(false, [chapter(0, [], [("eng", "Somewhere else")])])
+    let mine = edition(true, [
+        chapter(0, [], [("eng", "Intro"), ("ger", "Vorspann")]),
+        chapter(30, [n(0x98, 1)], [("eng", "Hidden")]),
+        chapter(40, [n(0x4598, 0)], [("eng", "Off")]),
+        chapter(1500, [], [("eng", "Credits")]),
+    ])
+    let h = Header.read(film_of(all([el(0x1654AE6B, video_track()), el(CHAPTERS, all([other, mine]))])))?
+    assert h.chapters.len() == 2 && h.chapters_at is .None
+    assert h.chapters[0] == Marker { start_ns: 0, names: [("eng", "Intro"), ("ger", "Vorspann")] } && h.chapters[1].start_ns == 1_500_000_000_000
+}
+
+/// A file whose cues, and then its chapters, lie at its end behind 20 MB of film, or whose chapters lie elsewhere when `apart`.
+/// And where its first cluster is.
+priv fn chapters_at_end(apart: bool) -> (Vec<u8>, u64) {
+    let info = el(0x1549A966, all([n(0x2AD7B1, 1_000_000), el(0x4489, [0x46, 0x1C, 0x40, 0x00])]))
+    let tracks = el(0x1654AE6B, video_track())
+    let film = el(CLUSTER, all([n(0xE7, 0), block(1, 0, true, Vec.filled<u8>(20_000_000, 7))]))
+    let chapters = el(CHAPTERS, edition(true, [chapter(0, [], [("eng", "Opening")]), chapter(5, [], [("eng", "Story")])]))
+    let head = seek_to(0, 0).len() + info.len() + tracks.len()
+    let filler = el(0xEC, Vec.filled<u8>(4_000_000, 0))
+    let cues_at = head + film.len() + if apart { chapters.len() + filler.len() } else { 0 }
+    let cues = el(0x1C53BB6B, cue(0, head.to_u32()))
+    let chapters_place = if apart { head + film.len() } else { cues_at + cues.len() }
+    let body = if apart { all([seek_to(cues_at, chapters_place), info, tracks, film, chapters, filler, cues]) } else { all([seek_to(cues_at, chapters_place), info, tracks, film, cues, chapters]) }
+    let top = el(0x1A45DFA3, [])
+    (all([top.clone(), el(0x18538067, body)]), top.len() + 12 + head)
+}
+
+test "chapters at the end come with the cues, and lying elsewhere they are not fetched before the film begins" {
+    let (near, _) = chapters_at_end(false)
+    let asked: u64 = 0
+    let h = Header.fetch<Short>({ from, to =>
+        let end = std.num.min(to, near.len())
+        if from >= end { [] } else {
+            asked += end - from
+            near.view_of()[from..end].to_vec()
+        }
+    })?
+    assert h.cues.len() == 1 && h.chapters.len() == 2 && h.chapters[1].names == [("eng", "Story")] && asked < 700_000
+    let (far, _) = chapters_at_end(true)
+    let asked_far: u64 = 0
+    let g = Header.fetch<Short>({ from, to =>
+        let end = std.num.min(to, far.len())
+        if from >= end { [] } else {
+            asked_far += end - from
+            far.view_of()[from..end].to_vec()
+        }
+    })?
+    // Then the relay knows where they are, and fetches them once the film plays.
+    assert g.cues.len() == 1 && g.chapters.is_empty() && g.chapters_at is .Some(_) && asked_far < 400_000
+}
+
+test "chapters that are damaged, too many or too long are left out or cut, and the film plays all the same" {
+    let many: Vec<Vec<u8>> = [chapter(i, [], [("eng", "x")]) for i in 0..1000u64]
+    let long = chapter(1, [], [("eng", std.text.from_utf8_lossy(Vec.filled<u8>(10_000, 'a')))])
+    let h = Header.read(film_of(all([el(0x1654AE6B, video_track()), el(CHAPTERS, all([edition(true, many), edition(false, [long.clone()])]))])))?
+    assert h.chapters.len() == 256
+    let g = Header.read(film_of(all([el(0x1654AE6B, video_track()), el(CHAPTERS, edition(true, [long]))])))?
+    assert g.chapters.len() == 1 && g.chapters[0].names[0].1.len() == 200
+    let good = film_of(all([el(0x1654AE6B, video_track()), el(CHAPTERS, edition(true, [chapter(0, [], [("eng", "Intro")]), chapter(9, [], [("eng", "Later")])]))]))
+    let r = std.rand.seeded(23)
+    let (read, played): (u64, u64) = (0, 0)
+    for _ in 0..2000u64 {
+        let bad = good.clone()
+        // Damage only in the chapters, which come after the tracks.
+        for _ in 0..2u64 { let at = bad.len() - 30 - r.below(80); bad[at] = r.below(256).to_u8() }
+        let header: Option<Header> = try Header.read(bad)
+        if header is .Some(h2) {
+            played += 1
+            if h2.chapters.len() <= 2 { read += 1 }
+        }
+    }
+    // A damaged length can break the walk to the film, and then the file is refused. When it is not, the chapters are sound or none.
+    assert played > 0 && read == played
+}
+
+test "an MP4 that keeps its chapters in its moov says them" {
+    let b = Boxes {}
+    b.box("moov") { mut b =>
+        b.box("udta") { mut b =>
+            b.full("chpl", 0x0100_0000) { mut b =>
+                b.u32(0)
+                b.u8(2)
+                b.u64(0)
+                b.u8(5)
+                b.word("Intro")
+                b.u64(600_000_000)
+                b.u8(7)
+                b.word("Credits")
+            }
+        }
+    }
+    assert chapters_in(b.into_vec()) == [Marker { start_ns: 0, names: [("und", "Intro")] }, Marker { start_ns: 60_000_000_000, names: [("und", "Credits")] }]
+    assert chapters_in(moov_of("soun", "mp4a")).is_empty() && chapters_in([0, 0, 0, 9, 'm', 'o', 'o', 'v', 1]).is_empty()
+}
+
+test "chapters that say they lie at the end of all numbers are not looked for, and the film plays all the same" {
+    let info = el(0x1549A966, all([n(0x2AD7B1, 1_000_000), el(0x4489, [0x46, 0x1C, 0x40, 0x00])]))
+    let tracks = el(0x1654AE6B, video_track())
+    let film = el(CLUSTER, all([n(0xE7, 0), block(1, 0, true, Vec.filled<u8>(2_000_000, 7))]))
+    let head = seek_to(0, 0).len() + info.len() + tracks.len()
+    let cues = el(0x1C53BB6B, cue(0, head.to_u32()))
+    for place in [std.u64.MAX, std.u64.MAX - 100, std.u64.MAX - 1_000_000, std.u64.MAX / 2] {
+        let body = all([seek_to(head + film.len(), place), info.clone(), tracks.clone(), film.clone(), cues.clone()])
+        let whole = all([el(0x1A45DFA3, []), el(0x18538067, body)])
+        let h = Header.fetch<Short>({ from, to =>
+            let end = std.num.min(to, whole.len())
+            if from >= end { [] } else { whole.view_of()[from..end].to_vec() }
+        })?
+        assert h.cues.len() == 1 && h.chapters.is_empty()
+    }
+}

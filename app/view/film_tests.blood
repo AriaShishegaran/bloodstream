@@ -465,3 +465,41 @@ test "every press of an arrow counts for the volume, however quick, and there is
     for _ in 0..20u64 { a.hear(.Louder(0.1)) }
     assert a.volume == 1.0
 }
+
+test "the bar is cut where chapters begin, says which one the pointer is on, and leaves no crumbs" {
+    let a = film_at("playing")
+    assert cuts(a.watch[0], 1152.0).len() == 5 && cuts(a.watch[0], 1152.0)[0] == 140.0
+    if a.watch[0].playable.clone() is .Some(p) {
+        // Half a second into the film, two that are nearly one, and one at the very end.
+        p.chapters = [bloodstream.relay.Chapter { start: t, name: "Part" } for t in [0.5f64, 1000.0, 1004.0, 5755.0]]
+        a.watch[0].playable = .Some(p)
+    }
+    assert cuts(a.watch[0], 1152.0) == [200.0f32]
+    let b = film_at("playing")
+    let v = film_scene(b)
+    let bar = place_of(v, film_node(["controls", "bottom", "scrub", "bar"]))
+    act(mut v, mut b, .Move { x: bar.x + bar.w * 0.2, y: bar.y + bar.h / 2.0 })
+    assert b.watch[0].aim is .Some(_) && b.watch[0].chapter_name(0.2 * b.watch[0].length) == "The Farmhouse"
+    assert v.rect_of(film_node(["controls", "bottom", "scrub", "tip", "label", "key"])) is .Some(r) && r.w > 40.0
+}
+
+test "Return skips the intro, and Option with an arrow goes from chapter to chapter" {
+    let a = film_at("intro")
+    let w = film_scene(a)
+    assert w.rect_of(film_node(["skip", "button"])) is .Some(_)
+    press(mut w, mut a, .Enter)
+    assert a.watch[0].time == 132.0
+    later(mut w, mut a, 1)
+    assert w.rect_of(film_node(["skip", "button"])) is .None
+    act(mut w, mut a, .Key { key: .Right, mods: ui.Mods { opt: true } })
+    assert a.watch[0].time == 1900.0
+    act(mut w, mut a, .Key { key: .Left, mods: ui.Mods { opt: true } })
+    assert a.watch[0].time == 132.0
+    // And by a press on the button.
+    let b = film_at("intro")
+    let v = film_scene(b)
+    let r = place_of(v, film_node(["skip", "button"]))
+    act(mut v, mut b, .Down { x: r.x + 20.0, y: r.y + 20.0 })
+    act(mut v, mut b, .Up { x: r.x + 20.0, y: r.y + 20.0 })
+    assert b.watch[0].time == 132.0 && !b.watch[0].paused
+}

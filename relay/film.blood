@@ -16,7 +16,14 @@ pub struct Playable {
     pub sounds: Vec<Choice> = []
     pub sound: u64 = 0
     pub captions: Vec<Choice> = []
+    /// The chapters that the file names, in the order of time, on the clock of the pictures.
+    pub chapters: Vec<Chapter> = []
 }
+
+/// A chapter: where it begins, in seconds of the film as the player counts them, and its name, in the language of the person when
+/// the file has it in several, or "" when it has none.
+@derive(Eq, Show)
+pub struct Chapter { pub start: f64, pub name: str = "" }
 
 @derive(Copy, Eq, Show)
 pub enum Trouble {
@@ -47,6 +54,8 @@ struct Film {
     lines: Vec<(u64, Vec<bloodstream.media.Line>)> = []
     /// The parts whose lines are in there already.
     heard: Set<u64> = Set.new()
+    /// The language of the person, for the names of the chapters.
+    language: str = "eng"
 }
 
 /// How much is read to see what a file is, and to find the first frames of the sound.
@@ -153,7 +162,7 @@ fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.H
         let made = try { bloodstream.media.Outlet.from_track(h.tracks[t], frame)? } catch { _ => fail Trouble.Format }
         outlets.push(made)
     }
-    Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets, video }
+    Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets, video, language: o.language.clone() }
 }
 
 /// The sound to play, or none for a film without any. A film whose sounds are all of kinds that macOS does not play, such as
@@ -298,3 +307,41 @@ fn Plan.lines_on_screen(p: Plan, e: bloodstream.engine.Engine, keep: () -> bool)
 /// Whether macOS plays one of the sounds of an MP4: AVPlayer would play the picture of one it does not, without a sound. A film
 /// without any sound plays as it is.
 fn plays_sound(kinds: [str]) -> bool { kinds.is_empty() || kinds.find_index({ k => bloodstream.media.plays_sound(k) }) is .Some(_) }
+
+/// The chapters of a file as the player sees them. `zero_ns` is the time of the file that the player counts as 0, and `length` how
+/// long the film is in seconds, or 0 when nobody knows: none begins after the end. A chapter before the beginning begins with it.
+fn chapters_of(markers: [bloodstream.media.Marker], zero_ns: u64, length: f64, language: str) -> Vec<Chapter> {
+    let out: Vec<Chapter> = []
+    for m in markers {
+        let start = std.num.max(m.start_ns.saturating_sub(zero_ns).to_f64() / 1_000_000_000.0, 0.0)
+        if length > 0.0 && start >= length { continue }
+        // Of the chapters that begin before the film, the last is the one that it begins in.
+        if out.len() > 0 && start == 0.0 && out[out.len() - 1].start == 0.0 { out.truncate(out.len() - 1) }
+        if out.len() > 0 && out[out.len() - 1].start >= start { continue }
+        // The name in the language of the person, or else the first that the file has.
+        let name: str = ""
+        for (lang, n) in m.names { if same_language(lang, language) { name = n.clone(); break } }
+        if name.is_empty() && m.names.len() > 0 { name = m.names[0].1.clone() }
+        out.push(Chapter { start, name })
+    }
+    out
+}
+
+/// The chapters of the film `f`.
+fn Film.chapters(f: Film) -> Vec<Chapter> {
+    if f.parts.is_empty() { return [] }
+    let zero = f.parts[0].start.saturating_mul(f.header.tick_ns)
+    chapters_of(f.header.chapters, zero, bloodstream.media.seconds_of(f.parts, f.header.tick_ns), f.language)
+}
+
+/// The chapters whose list begins at `at` in the file: its head first, and then all of it, if it is no larger than a list can be.
+fn chapters_at(e: bloodstream.engine.Engine, o: Order, at: u64) -> Vec<bloodstream.media.Marker> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let head = piece(e, o, at, at + 16)?
+    let read: Option<bloodstream.media.Element> = try bloodstream.media.Element.read(head, 0)
+    let .Some(list) = read else { fail .Damaged }
+    if list.open || list.to > 1024 * 1024 { fail .Damaged }
+    let h = bloodstream.media.Header {}
+    let done: Option<()> = try h.read_chapters(piece(e, o, at, at + list.to)?)
+    if done is .None { fail .Damaged }
+    h.chapters
+}

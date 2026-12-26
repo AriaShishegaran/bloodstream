@@ -1,0 +1,83 @@
+/// The chapters of the film that plays: which one it is in, how to get to the ones beside it, and what of it somebody may want to
+/// skip. A chapter is known only by the name that whoever made the file gave it.
+namespace bloodstream
+
+/// What a chapter is, when its name says so.
+@derive(Copy, Eq, Show)
+pub enum Stretch { Intro, Recap, Credits }
+
+/// How chapters are called that nobody comes for. A name has to be one of these from its first to its last letter: "The Opening" may
+/// be the best part of a film.
+priv const INTROS: [str; 15] = ["intro", "opening", "op", "ncop", "opening credits", "opening titles", "opening theme", "opening song", "title sequence", "main title", "main titles", "titles", "theme song", "intro credits", "title card"]
+priv const RECAPS: [str; 6] = ["recap", "previously", "previously on", "last time", "last time on", "the story so far"]
+priv const CREDITS: [str; 13] = ["credits", "end credits", "closing credits", "ending credits", "final credits", "ending", "ed", "nced", "ending theme", "ending song", "end titles", "closing titles", "outro"]
+
+pub fn stretch_of(name: str) -> Option<Stretch> {
+    // "Opening (2)", "02. Intro" and "INTRO" are the same to a person.
+    let letters = ""
+    for b in std.bytes.of_str(name.lower()) { if b >= 'a' && b <= 'z' { letters.push_byte(b) } else if !letters.is_empty() && !letters.ends_with(" ") { letters.push(" ") } }
+    let plain = letters.trim()
+    if INTROS.any({ x => x == plain }) { .Some(.Intro) } else if RECAPS.any({ x => x == plain }) { .Some(.Recap) } else if CREDITS.any({ x => x == plain }) { .Some(.Credits) } else { .None }
+}
+
+/// The chapter that is at `time`. None before the first one, and in a film without any.
+pub fn Watching.chapter_at(w: Watching, time: f64) -> Option<u64> {
+    let .Some(p) = w.playable else { return .None }
+    let at: Option<u64> = .None
+    for i in 0..p.chapters.len() { if p.chapters[i].start <= time + 0.05 { at = .Some(i) } else { break } }
+    at
+}
+
+/// The name of the chapter at `time`, or nothing.
+pub fn Watching.chapter_name(w: Watching, time: f64) -> str {
+    match (w.playable, w.chapter_at(time)) { (.Some(p), .Some(i)) => p.chapters[i].name.trim().clone(), _ => "" }
+}
+
+/// Where chapter `i` ends.
+priv fn Watching.chapter_end(w: Watching, i: u64) -> f64 { match w.playable { .Some(p) if i + 1 < p.chapters.len() => p.chapters[i + 1].start, _ => w.length } }
+
+/// Where the key for the next chapter leads, or the one for the chapter before: to the beginning of this one first, unless it has only
+/// just begun.
+pub fn Watching.chapter_beside(w: Watching, on: bool) -> Option<f64> {
+    let p = w.playable.clone()?
+    let here = w.chapter_at(w.time)
+    if on { let i = match here { .Some(i) => i + 1, .None => 0 }; return if i < p.chapters.len() { .Some(p.chapters[i].start) } else { .None } }
+    let i = here?
+    if w.time - p.chapters[i].start > 3.0 { return .Some(p.chapters[i].start) }
+    .Some(if i > 0 { p.chapters[i - 1].start } else { 0.0 })
+}
+
+/// An intro lasts about so long, in seconds. What is much longer has more in it than names and a song.
+priv const INTRO: (f64, f64) = (8.0, 240.0)
+
+/// What can be skipped right now, and where the film goes on after it: an intro, what happened before, or the credits of a film that
+/// has something after them.
+pub fn App.skippable(a: App) -> Option<(Stretch, f64)> {
+    if !a.is_watching() { return .None }
+    let w: view Watching = a.watch[0]
+    if !(w.stage is .Playing | .Casting) || w.length <= 0.0 || w.menu != .Closed || w.held { return .None }
+    let i = w.chapter_at(w.time)?
+    let kind = stretch_of(w.chapter_name(w.time))?
+    let (from, to) = (w.playable.clone()?.chapters[i].start, w.chapter_end(i))
+    // With a second left there is nothing to win.
+    if to - w.time < 1.5 { return .None }
+    let good = match kind {
+        .Intro | .Recap => to - from >= INTRO.0 && to - from <= INTRO.1 && from < w.length / 2.0
+        .Credits => to < w.length - 5.0 && from > w.length / 2.0 && !(a.next_episode() is .Some(_))
+    }
+    if good { .Some((kind, to)) } else { .None }
+}
+
+/// Whether to offer it without being asked: in its first seconds, and for as long as the controls are there.
+pub fn App.offers_skip(a: App) -> bool {
+    if a.skippable() is .None { return false }
+    let w: view Watching = a.watch[0]
+    a.shows_controls() || w.time - (match (w.playable, w.chapter_at(w.time)) { (.Some(p), .Some(i)) => p.chapters[i].start, _ => 0.0 }) < 10.0
+}
+
+/// Where the credits begin at the end of an episode, if a chapter says so.
+pub fn Watching.credits_at(w: Watching) -> Option<f64> {
+    let p = w.playable.clone()?
+    for c in p.chapters { if stretch_of(c.name) == .Some(.Credits) && c.start > w.length * 0.7 && w.length - c.start < 600.0 { return .Some(c.start) } }
+    .None
+}
