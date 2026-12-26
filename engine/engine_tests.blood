@@ -97,3 +97,36 @@ test "an answer that rests is asked for again from where it was, and the player 
         assert passed is .Ok(p) && p.asked == 2 && p.sent == 300_000 && p.ending == .Whole && p.status == 206
     }
 }
+
+/// Takes one question on `engine` and answers it with `words`. Says the question.
+priv fn say_once(engine: std.os.Fd, words: str) -> str needs { std.sys.Unix, std.sys.Net } {
+    let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Unix.accept(engine)
+    let .Ok(c) = came else { return "" }
+    let asked = request_on(c)
+    let _sent = (try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${words.len()}\r\nConnection: close\r\n\r\n$words"))).is_ok()
+    std.sys.Net.close_quiet(move c)
+    asked
+}
+
+test "a film that was paused goes on when somebody opens it again, and one that runs is left alone" {
+    for (state, asks) in [("paused", 2u64), ("downloading", 1)] {
+        provide { std.sys.Host, std.tasks.PoolTasks, Sockets } {
+            let dir = std.test.TempDir.new_in("/tmp", "bs")?
+            defer std.test.TempDir.close_quiet(move dir)
+            std.sys.Fs.make_dir_all(std.path.join(dir.path(), ".local/state/torr"))?
+            let e = Engine.at(dir.path())
+            let engine = std.sys.Unix.listen(e.socket, 8)?
+            defer std.sys.Net.close_quiet(move engine)
+            let body = "{\"info_hash\":\"abc\",\"name\":\"N\",\"state\":\"$state\",\"progress_pct\":1.0,\"files\":[]}"
+            let heard: Vec<str> = scope {
+                let opening = fork { (try e.add(bloodstream.core.Source { name: "N", hash: "abc" }, 0)).is_ok() }
+                let out: Vec<str> = []
+                for _ in 0..asks { out.push(say_once(engine, body)) }
+                out.push("${std.tasks.Task.join_ok(move opening)}")
+                out
+            }
+            assert heard[0].starts_with("POST /api/v1/torrents HTTP") && heard[heard.len() - 1] == "true"
+            if asks == 2 { assert heard[1].starts_with("POST /api/v1/torrents/abc/resume ") }
+        }
+    }
+}

@@ -63,11 +63,15 @@ pub struct Casting {
 
 pub fn Engine.is_up(e: Engine) -> bool needs { Sockets, std.sys.Net } { (try e.ask("GET", "/api/v1/health", "")) is .Ok(_) }
 
-/// Begins to fetch a torrent for watching, and waits up to `wait_ms` until it is known what is in it.
+/// Begins to fetch a torrent for watching, or goes on with one that was paused, and waits up to `wait_ms` until it is known what is
+/// in it.
 pub fn Engine.add(e: Engine, source: bloodstream.core.Source, wait_ms: u64) -> Torrent needs { Sockets, std.sys.Net } fails { Trouble } {
     let magnet = "magnet:?xt=urn:btih:${source.hash}"
     for t in source.trackers { magnet.push("&tr=${query(t)}") }
-    e.add_link(magnet, wait_ms)?
+    let t = e.add_link(magnet, wait_ms)?
+    // To add one that the engine knows already does not wake it.
+    if t.state == "paused" { e.resume(t.info_hash)? }
+    t
 }
 
 /// The same for a magnet link, or for the whole path of a torrent file on this Mac.
@@ -107,6 +111,9 @@ pub fn Engine.torrents(e: Engine) -> Vec<Torrent> needs { Sockets, std.sys.Net }
 
 /// Stops fetching it. What was fetched stays, to go on with later.
 pub fn Engine.pause(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/pause", "{}")? }
+
+/// Goes on fetching it after a pause. Adding it again would not.
+pub fn Engine.resume(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/resume", "{}")? }
 
 /// Lets go of a torrent and of all that was fetched of it.
 pub fn Engine.drop(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("DELETE", "/api/v1/torrents/$hash?delete_files=true", "")? }
