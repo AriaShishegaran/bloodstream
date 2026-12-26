@@ -151,7 +151,7 @@ priv const NEAR: u64 = 1024 * 1024
 /// What to fetch for the cues at `list`: the cues, and the chapters too when they lie near them.
 priv fn Header.with_chapters(h: Header, list: Element) -> (u64, u64) {
     let .Some(c) = h.chapters_at else { return (list.at, list.to) }
-    if c.saturating_add(CHAPTERS_GLANCE) + NEAR < list.at || c > list.to.saturating_add(NEAR) { return (list.at, list.to) }
+    if c.saturating_add(CHAPTERS_GLANCE + NEAR) < list.at || c > list.to.saturating_add(NEAR) { return (list.at, list.to) }
     (std.num.min(c, list.at), std.num.max(list.to, c.saturating_add(CHAPTERS_GLANCE)))
 }
 

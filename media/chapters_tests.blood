@@ -125,3 +125,20 @@ test "an MP4 that keeps its chapters in its moov says them" {
     assert chapters_in(b.into_vec()) == [Marker { start_ns: 0, names: [("und", "Intro")] }, Marker { start_ns: 60_000_000_000, names: [("und", "Credits")] }]
     assert chapters_in(moov_of("soun", "mp4a")).is_empty() && chapters_in([0, 0, 0, 9, 'm', 'o', 'o', 'v', 1]).is_empty()
 }
+
+test "chapters that say they lie at the end of all numbers are not looked for, and the film plays all the same" {
+    let info = el(0x1549A966, all([n(0x2AD7B1, 1_000_000), el(0x4489, [0x46, 0x1C, 0x40, 0x00])]))
+    let tracks = el(0x1654AE6B, video_track())
+    let film = el(CLUSTER, all([n(0xE7, 0), block(1, 0, true, Vec.filled<u8>(2_000_000, 7))]))
+    let head = seek_to(0, 0).len() + info.len() + tracks.len()
+    let cues = el(0x1C53BB6B, cue(0, head.to_u32()))
+    for place in [std.u64.MAX, std.u64.MAX - 100, std.u64.MAX - 1_000_000, std.u64.MAX / 2] {
+        let body = all([seek_to(head + film.len(), place), info.clone(), tracks.clone(), film.clone(), cues.clone()])
+        let whole = all([el(0x1A45DFA3, []), el(0x18538067, body)])
+        let h = Header.fetch<Short>({ from, to =>
+            let end = std.num.min(to, whole.len())
+            if from >= end { [] } else { whole.view_of()[from..end].to_vec() }
+        })?
+        assert h.cues.len() == 1 && h.chapters.is_empty()
+    }
+}
