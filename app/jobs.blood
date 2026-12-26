@@ -26,6 +26,7 @@ pub enum Job {
     Empty
     Devices
     Cast(bloodstream.engine.Sending)
+    CastWords(bloodstream.engine.Words)
     CastOrder { action: str, value: f64 }
     CastStatus
     /// Opens an address in another player.
@@ -67,7 +68,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Picture { .. } => .Pictures
         .Open { .. } | .Ahead { .. } | .Cast(_) | .Devices => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
-        .CastOrder { .. } => .Remote
+        .CastOrder { .. } | .CastWords(_) => .Remote
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk
         _ => .Web
     }

@@ -139,6 +139,9 @@ pub struct Watching {
     pub followed: bool = false
     /// So many times in a row nobody answered for the television.
     pub misses: u32 = 0
+    /// The television gets other subtitles at this time, since somebody may still be moving them. While the film is on its way there, the
+    /// latest that it waits for them.
+    pub words_due: Option<u64> = .None
     /// When somebody last changed how loud the television is.
     pub louder_at: u64 = 0
     /// When the pointer last moved. The controls go away some time after that.

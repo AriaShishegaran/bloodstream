@@ -107,6 +107,7 @@ pub fn App.shift_words(mut a: App, by: f64) {
     let to = ((a.watch[0].shift + by) * 100.0).round() / 100.0
     a.watch[0].shift = std.f64.clamp(to, -MOST_SHIFT, MOST_SHIFT)
     a.tell(shift_words(a.watch[0].shift))
+    a.change_words_there(true)
 }
 
 /// "Subtitles 0.75 s later".
