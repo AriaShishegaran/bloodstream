@@ -14,11 +14,30 @@ pub fn draw_hints(a: App, mut v: ui.View<Msg>) {
             let keys = a.key_hints()
             let used: f32 = 0.0
             for (word, cap) in keys { used += std.f32.ceil(v.measure_text(word, NAME)) + std.f32.ceil(v.measure_text(cap, CAP)) + 14.0 + 8.0 + 18.0 }
-            line(mut v, "what", a.picked_words(), (NAME, ink.soft), std.num.max(a.width - SIDEBAR - MARGIN - 18.0 - used - 24.0, 60.0))
+            let room = std.num.max(a.width - SIDEBAR - MARGIN - 18.0 - used - 24.0, 60.0)
+            let (name, facts) = a.picked()
+            let wide: Vec<f32> = [v.measure_text(name, NAME)]
+            for fact in facts { wide.push(v.measure_text("$AND$fact", NAME)) }
+            line(mut v, "what", with_facts((name, facts), wide, room), (NAME, ink.soft), room)
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             for i in 0..keys.len() { hint(mut v, i, keys[i], ink) }
         }
     }
+}
+
+/// Between two things that are known about a title.
+priv const AND: str = "  ·  "
+
+/// The name of something, and as many of its facts as fit, each of them whole. A name that is too long alone is cut where it shows.
+/// `wide` says how wide the name is, and each fact with what is before it.
+fn with_facts(what: (str, Vec<str>), wide: [f32], room: f32) -> str {
+    let (out, used) = (what.0.clone(), wide[0])
+    for i in 0..what.1.len() {
+        used += wide[i + 1]
+        if used > room { return out }
+        out.push("$AND${what.1[i]}")
+    }
+    out
 }
 
 priv const CAP: ui.Font = font(12.0, ui.FACE_MEDIUM)
@@ -45,15 +64,18 @@ pub fn App.key_hints(a: App) -> Vec<(str, str)> {
 }
 
 /// The name of what is picked, whole, since a poster has no room for a long one, and what is known about it.
-pub fn App.picked_words(a: App) -> str {
-    let named: (str, bloodstream.core.Title) = match a.means {
-        .Some(.Open(t)) => (t.name.clone(), t.clone())
+priv fn App.picked(a: App) -> (str, Vec<str>) {
+    let title: bloodstream.core.Title = match a.means {
+        .Some(.Open(t)) => t.clone()
         .Some(.Play { title, video }) => {
-            if a.page is .Title(_) && !a.desk.is_empty() && a.desk[0].detail is .Some(d) && d.episode(video) is .Some(i) { return "${d.episodes[i].short()}  ·  ${d.episodes[i].name}" }
-            (title.name.clone(), title.clone())
+            if a.page is .Title(_) && !a.desk.is_empty() && a.desk[0].detail is .Some(d) && d.episode(video) is .Some(i) { return ("${d.episodes[i].short()}$AND${d.episodes[i].name}", []) }
+            title.clone()
         }
-        _ => return if a.typed.value.is_empty() && !a.desk.any({ d => d.listing }) { "Type to search" } else { "" }
+        _ => return (if a.typed.value.is_empty() && !a.desk.any({ d => d.listing }) { "Type to search" } else { "" }, [])
     }
-    let more = about(named.1)
-    if more.is_empty() { named.0 } else { "${named.0}  ·  $more" }
+    let known = about(title)
+    (title.name.clone(), if known.is_empty() { [] } else { known.split(AND) })
 }
+
+/// All of that, for a rehearsal.
+pub fn App.picked_words(a: App) -> str { let (name, facts) = a.picked(); if facts.is_empty() { name } else { "$name$AND${std.text.join(facts, AND)}" } }

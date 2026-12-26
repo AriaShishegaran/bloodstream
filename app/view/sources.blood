@@ -33,7 +33,7 @@ priv fn draw_sources(a: App, mut v: ui.View<Msg>) {
                 v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ink.line) }) })
                 v.scroll("list", ui.Box { h: .Fill }) { mut v =>
                     v.col("rows", ui.Box { gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
-                        if shown.is_empty() { draw_no_sources(a, mut v, wide - 64.0) } else { v.row("count", ui.Box { pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 2.0 } }) { mut v => line(mut v, "words", count_caption(a, shown.len(), cut), (SMALL, ink.faint), wide - 40.0) } }
+                        if shown.is_empty() { draw_no_sources(a, mut v, wide - 64.0) } else { v.row("count", ui.Box { pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 8.0 } }) { mut v => line(mut v, "words", count_caption(a, shown.len(), cut), (SMALL, ink.faint), wide - 40.0) } }
                         let best = best_source(a)
                         for k in 0..std.num.min(shown.len(), if cut { FEW } else { shown.len() }) { draw_source(a, mut v, shown[k], best == .Some(shown[k]), wide - 40.0) }
                         if cut {
@@ -103,7 +103,7 @@ priv fn sheet_height(a: App, shown: [u64], cut: bool) -> f32 {
     let filters: f32 = if offers_qualities(desk) { 40.0 } else { 0.0 } + if offers_tongues(a) { 40.0 } else { 0.0 }
     let head = 84.0 + filters
     if shown.is_empty() { return head + 200.0 }
-    let rows: f32 = 16.0 + 22.0
+    let rows: f32 = 16.0 + 28.0
     for k in 0..std.num.min(shown.len(), if cut { FEW } else { shown.len() }) {
         let s: view bloodstream.core.Source = desk.sources[shown[k]]
         rows += if s.facts.plays_here() || a.settings.screen != .Here { SOURCE_H + 2.0 } else { 102.0 }
