@@ -68,7 +68,7 @@ pub enum Msg {
     RefuseNext
     /// The film into its small window, or back from there.
     Float
-    /// The same, and to a page: whoever asks for one while a film plays keeps the film.
+    /// The same, and to a page: whoever asks for one while a film plays keeps the film. From the small window it brings the large one.
     FloatTo(Section)
     /// The pointer takes hold of the small window, or lets go of it, and is over it or not.
     FloatHeld(Option<bloodstream.window.Grip>)
@@ -183,10 +183,10 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .EpisodeBefore => if a.episode_before() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .RefuseNext => { a.tend_coming(); if !a.coming.is_empty() { a.coming[0].refused = true }; a.unlearn_ending() }
         .Float => a.take_float(!a.floats())
-        .FloatTo(s) => { a.take_float(true); a.go(.Section(s)) }
+        .FloatTo(s) => { if a.floats() { a.show_pages() } else { a.take_float(true) }; a.go(.Section(s)) }
         .FloatHeld(grip) => a.float.grip = grip
         .FloatOver(over) => a.float.over = over
-        .CloseAll => a.orders.push(.Quit)
+        .CloseAll => a.close_pages()
         .CloseFilm => a.close_film()
         .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
@@ -515,7 +515,12 @@ pub fn App.remember(mut a: App) {
 
 /// What was asked for with a media key, a headset, in Control Center or in the menu, as if it had been pressed here.
 pub fn App.grant_wish(mut a: App, w: bloodstream.wishes.Wish) {
-    if w is .Settings { a.hear(if a.shows_film() { .FloatTo(.Settings) } else { .Go(.Settings) }); return }
+    match w {
+        .Settings => { a.hear(if a.is_watching() { .FloatTo(.Settings) } else { .Go(.Settings) }); return }
+        .Pages => { a.show_pages(); return }
+        .Quit => { a.orders.push(.Quit); return }
+        _ => {}
+    }
     if !a.is_watching() || !(a.watch[0].stage is .Playing | .Casting) { return }
     let paused = a.watch[0].paused
     match w {
@@ -526,7 +531,7 @@ pub fn App.grant_wish(mut a: App, w: bloodstream.wishes.Wish) {
         .Seek(to) => a.hear(.SeekTo(to.to_f32()))
         .Next => a.hear(.NextEpisode)
         .Before => a.hear(.EpisodeBefore)
-        .Settings => {}
+        .Settings | .Pages | .Quit => {}
     }
 }
 

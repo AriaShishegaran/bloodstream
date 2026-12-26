@@ -171,6 +171,8 @@ pub struct Floating {
     pub grip: Option<bloodstream.window.Grip> = .None
     /// The pointer is over it, so its buttons show.
     pub over: bool = false
+    /// The large window was closed, and the film goes on in this one alone. See `App.is_shut`.
+    pub shut: bool = false
 }
 
 /// How wide the small window is the first time.
@@ -260,6 +262,8 @@ pub struct App {
     pub float: Floating = Floating {}
     pub on_plane: bool = false
     pub full_for_film: bool = false
+    /// The window fills the screen, or is on its way there or back.
+    pub whole: bool = false
     /// The window's three lights. They are not there when it fills the screen.
     pub lights: Option<bloodstream.window.Lights> = .Some(bloodstream.window.Lights { end: 79.0, middle: 26.0 })
     pub pictures: Pictures = Pictures {}

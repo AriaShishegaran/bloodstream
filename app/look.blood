@@ -77,17 +77,18 @@ pub fn sample(name: str) -> Option<App> {
         "jumped" => { a.watch_sample(film, name); a.watch[0].time = 1390.0; a.hear(.SeekTo(3900.0)); a.watch[0].going = false; a.orders = [] }
         // An episode in the first seconds of its intro.
         "intro" => { a.watch_sample(show, name); a.watch[0].time = 48.0; a.watch[0].said = "" }
-        // An episode, its end with the card of the next one, the film in its small window, and the pages beside that.
-        "episode" | "ending" | "float" | "beside" => {
+        // An episode, its end with the card of the next one, the film in its small window, one that failed there, and the pages beside that.
+        "episode" | "ending" | "float" | "float-failed" | "beside" => {
             a.watch_sample(if name == "episode" || name == "ending" { show } else { film }, name)
             if name == "episode" || name == "ending" {
                 a.watch[0].video = "${a.watch[0].title.id}:1:2"
                 a.watch[0].label = "S1 E2"
                 if name == "ending" { a.watch[0].time = a.watch[0].length - 24.0 }
             }
-            if name == "float" || name == "beside" {
-                a.float = Floating { on: true, over: name == "float", at: .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: 236.0 }) }
+            if !(name == "episode" || name == "ending") {
+                a.float = Floating { on: true, over: name != "beside", shut: name == "float-failed", at: .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: 236.0 }) }
                 a.page = .Section(.Home)
+                if name == "float-failed" { a.watch[0].stage = .Failed("Bloodstream tried 6 sources, and none would play. Pick another one, or try again later.") }
             }
         }
         _ => return .None

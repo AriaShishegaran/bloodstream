@@ -11,6 +11,10 @@ pub enum Wish {
     Seek(f64)
     Next, Before
     Settings
+    /// The app was clicked in the Dock, or opened again: its large window is wanted.
+    Pages
+    /// The whole app shall end, and not just a window.
+    Quit
 }
 
 @target(os: "macos")
@@ -46,6 +50,12 @@ pub shareable extern service Desk {
     @objc_class("NSMenuItem") priv fn c_item() -> mackit.base.Ref
     @objc("separatorItem") priv fn line(c: mackit.base.Ref) -> mackit.base.Ref
     @objc("insertItem:atIndex:") priv fn put(menu: mackit.base.Ref, item: mackit.base.Ref, i: i64)
+    @objc("keyEquivalent") priv fn key(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setAction:") priv fn act(item: mackit.base.Ref, what: mackit.base.Ref)
+    @objc_class("NSAppleEventManager") priv fn c_events() -> mackit.base.Ref
+    @objc("sharedAppleEventManager") priv fn events(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setEventHandler:andSelector:forEventClass:andEventID:") priv fn answer(events: mackit.base.Ref, who: mackit.base.Ref, what: mackit.base.Ref, class: u32, id: u32)
+    @objc("removeEventHandlerForEventClass:andEventID:") priv fn unanswer(events: mackit.base.Ref, class: u32, id: u32)
     priv fn ring(socket: i32, bytes: [u8], flags: i32) -> i64 = "send"
     @c_symbol("bloodstream_wishes_asked") priv fn work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> i64>
 }
@@ -54,7 +64,12 @@ pub shareable extern service Desk {
 pub bundle Native = { Desk, mackit.base.Cf, mackit.base.Runtime }
 
 /// What macOS sends for each wish, in the order of `WISHES`.
-priv const NAMES: [std.ffi.CStr; 9] = [c"play:", c"pause:", c"toggle:", c"forward:", c"back:", c"next:", c"before:", c"seek:", c"settings:"]
+priv const NAMES: [std.ffi.CStr; 11] = [c"play:", c"pause:", c"toggle:", c"forward:", c"back:", c"next:", c"before:", c"seek:", c"settings:", c"pages:", c"quit:"]
+/// What macOS tells an app: `kCoreEventClass`, and in it `kAEReopenApplication` and `kAEQuitApplication`. The first comes with a click in
+/// the Dock, the second from the Dock's menu and at the end of the day.
+priv const CORE: u32 = 0x61657674
+priv const REOPEN: u32 = 0x72617070
+priv const LEAVE: u32 = 0x71756974
 /// How many wishes wait at most. Nobody has pressed so many before the app has had a turn.
 priv const ROOM: u64 = 16
 /// The step of the buttons in Control Center, in seconds, as in the player.
@@ -86,6 +101,7 @@ pub fn Ear.close(e: Ear) needs { Native } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     for c in e.commands() { Desk.unhear(c, e.ear) }
+    for id in [REOPEN, LEAVE] { Desk.unanswer(Desk.events(Desk.c_events()), CORE, id) }
     mackit.base.Cf.release(e.ear)
 }
 
@@ -107,7 +123,15 @@ pub fn Ear.hear_commands(e: Ear) needs { Native } {
     for i in 0..all.len() { Desk.hear(all[i], e.ear, mackit.base.Runtime.selector(NAMES[i])) }
 }
 
-/// Puts About and Settings where every app has them: at the top of its own menu.
+/// From here on the app hears that it was clicked in the Dock, and that it shall end. The ui says neither: a click there it keeps to
+/// itself, and an end looks like the closing of every window.
+pub fn Ear.hear_app(e: Ear) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    for (id, i) in [(REOPEN, 9u64), (LEAVE, 10)] { Desk.answer(Desk.events(Desk.c_events()), e.ear, mackit.base.Runtime.selector(NAMES[i]), CORE, id) }
+}
+
+/// Puts About and Settings where every app has them: at the top of its own menu. Quit, at its end, is for the app to do.
 pub fn Ear.fill_menu(e: Ear, name: str) needs { Native } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
@@ -120,6 +144,10 @@ fn fill(menu: mackit.base.Ref, ear: mackit.base.Ref, name: str) needs { Native }
     Desk.put(menu, Desk.line(Desk.c_item()), 1)
     Desk.aim(Desk.insert(menu, mackit.base.pooled("Settings…"), mackit.base.Runtime.selector(c"settings:"), mackit.base.pooled(","), 2), ear)
     Desk.put(menu, Desk.line(Desk.c_item()), 3)
+    if Desk.item(menu, Desk.items(menu) - 1) is .Some(last) && Desk.key(last).text() == .Some("q") {
+        Desk.act(last, mackit.base.Runtime.selector(c"quit:"))
+        Desk.aim(last, ear)
+    }
 }
 
 /// What was asked for since the last time, the oldest first.
@@ -137,7 +165,7 @@ pub fn Ear.take(e: Ear) -> Vec<Wish> needs { mackit.base.Cf, mackit.base.Runtime
 
 priv fn wish_of(which: u64, seconds: f64) -> Option<Wish> {
     let step = if seconds > 0.0 { seconds } else { STEP }
-    match which { 0 => .Some(.Play), 1 => .Some(.Pause), 2 => .Some(.Toggle), 3 => .Some(.Skip(step)), 4 => .Some(.Skip(-step)), 5 => .Some(.Next), 6 => .Some(.Before), 7 => .Some(.Seek(std.f64.max(seconds, 0.0))), 8 => .Some(.Settings), _ => .None }
+    match which { 0 => .Some(.Play), 1 => .Some(.Pause), 2 => .Some(.Toggle), 3 => .Some(.Skip(step)), 4 => .Some(.Skip(-step)), 5 => .Some(.Next), 6 => .Some(.Before), 7 => .Some(.Seek(std.f64.max(seconds, 0.0))), 8 => .Some(.Settings), 9 => .Some(.Pages), 10 => .Some(.Quit), _ => .None }
 }
 
 /// macOS asks for something. Says that it was heard.
