@@ -1,4 +1,5 @@
-/// The icon itself: a red drop with Play cut out of it, on a deep ground in the rounded square of macOS. A film that flows in.
+/// The icon itself: a drop of square dots that runs down from above, red, with Play glowing white in it, on a deep ground in the
+/// rounded square of macOS. It is the sibling of Blast's icon (MIT, github.com/erik-kroon/blast), and has its dots and its inks.
 /// A small icon is drawn anew, larger and on whole pixels, never made smaller.
 namespace bloodstream.icon
 
@@ -12,10 +13,12 @@ pub fn iconset() -> Vec<(str, u32)> {
     out
 }
 
-/// The app's red, and the deep ground it stands on, from top to bottom.
-pub const RED: u32 = 0xe5283b
-priv const TOP: u32 = 0x2a0f18
-priv const BOTTOM: u32 = 0x0b0508
+/// The red of the drop, what glows in it, what is around it, and the deep ground it stands on, from top to bottom.
+pub const RED: u32 = 0xf0263f
+pub const HOT: u32 = 0xfff1ea
+priv const DEEP: u32 = 0x8f1226
+priv const TOP: u32 = 0x1d0b10
+priv const BOTTOM: u32 = 0x070405
 
 /// How wide the rounded square is in a picture of `px` pixels. macOS leaves the rest empty, so that every app in a row looks as
 /// large as the others: 824 of 1024, and the same at each side, in whole pixels.
@@ -44,6 +47,9 @@ priv fn over(top: Paint, under: Paint) -> Paint {
     Paint { r: top.r + under.r * k, g: top.g + under.g * k, b: top.b + under.b * k, a: top.a + under.a * k }
 }
 
+/// The side of a dot in an icon whose rounded square is `body` pixels wide: about 52 of them go across a large one.
+pub fn dot_in(body: u32) -> u32 { if body >= 200 { (body.to_f64() / 52.0 + 0.5).to_u32() } else if body >= 90 { 2 } else { 1 } }
+
 /// The icon `px` pixels wide: four bytes to a pixel, red, green, blue and cover, row by row from the top.
 pub fn draw(px: u32) -> Vec<u8> {
     let body = body_in(px)
@@ -51,8 +57,12 @@ pub fn draw(px: u32) -> Vec<u8> {
     // One pixel, as the shapes count, from -1 to 1 across the rounded square.
     let pixel = 1.0 / half
     let mark = Mark.at(body)
+    let dot = dot_in(body)
+    // The dots lie on a grid of their own, with one of them in the middle.
+    let from = (px / 2).to_i64() - (dot / 2).to_i64()
     let out: Vec<u8> = Vec.with_capacity(px.to_u64() * px.to_u64() * 4)
     for j in 0..px {
+        let row = floor_div(j.to_i64() - from, dot.to_i64())
         for i in 0..px {
             let p = Point { x: ((i.to_f64() + 0.5) - px.to_f64() / 2.0) / half, y: (px.to_f64() / 2.0 - (j.to_f64() + 0.5)) / half }
             // Soft and below, as on the icons of macOS itself. A small icon has no room for it.
@@ -61,17 +71,30 @@ pub fn draw(px: u32) -> Vec<u8> {
             let square = covered(rounded_square(p), pixel)
             if square > 0.0 {
                 // A faint red light behind the drop, so that the ground is not flat.
-                let glow = 0.16 * std.f64.exp(-(p.x * p.x + (p.y + 0.05) * (p.y + 0.05)) / 0.30)
-                let color = ink(mixed(mixed(TOP, BOTTOM, (1.0 - p.y) / 2.0), RED, glow), square)
-                let red = covered(mark.distance(p, pixel), pixel)
-                if red > 0.0 { color = over(ink(RED, red * square), color) }
-                here = over(color, here)
+                let glow = 0.22 * std.f64.exp(-(p.x * p.x + (p.y + 0.05) * (p.y + 0.05)) / 0.26)
+                let ground = mixed(mixed(TOP, BOTTOM, (1.0 - p.y) / 2.0), RED, glow)
+                let column = floor_div(i.to_i64() - from, dot.to_i64())
+                let at = Point { x: ((column * dot.to_i64() + from).to_f64() + dot.to_f64() / 2.0 - px.to_f64() / 2.0) / half, y: (px.to_f64() / 2.0 - (row * dot.to_i64() + from).to_f64() - dot.to_f64() / 2.0) / half }
+                here = over(ink(mark.ink_at(at, (column, row), pixel * dot.to_f64()) ?? ground, square), here)
             }
             for c in [here.r, here.g, here.b] { out.push(if here.a > 0.0 { (c / here.a * 255.0 + 0.5).to_u8() } else { 0 }) }
             out.push((here.a * 255.0 + 0.5).to_u8())
         }
     }
     out
+}
+
+/// `n` divided by `by`, down to the next whole number for those below zero too.
+priv fn floor_div(n: i64, by: i64) -> i64 { if n >= 0 { n / by } else { -((by - 1 - n) / by) } }
+
+/// How much ink it takes to have a dot at column `i` of row `j`: Bayer's matrix of 4 by 4, from 0 to 1.
+priv fn ordered(i: i64, j: i64) -> f64 {
+    let n: i64 = 0
+    for bit in 0..2i64 {
+        let (x, y) = ((i & 3) >> bit & 1, (j & 3) >> bit & 1)
+        n = n * 4 + (if y == 0 { x * 2 } else { 3 - x * 2 })
+    }
+    (n.to_f64() + 0.5) / 16.0
 }
 
 /// The drop and its Play, sized for an icon whose rounded square is `body` pixels wide.
@@ -83,19 +106,31 @@ pub struct Mark {
     pub tall: f64
     /// How large Play is, as a share of the drop's round part.
     pub play: f64
+    /// Large enough for more than one red, and for what is around the drop.
+    pub fine: bool
 }
 
 /// At 64 pixels and up the drop is as it was drawn. Below that it grows a little, and Play more, so that both can still be seen.
 pub fn Mark.at(body: u32) -> Mark {
     let small = std.f64.clamp((60.0 - body.to_f64()) / 40.0, 0.0, 1.0)
-    Mark { low: -0.20 - 0.08 * small, round: 0.50 + 0.14 * small, tall: 0.92 + 0.12 * small, play: 0.42 + 0.22 * small }
+    Mark { low: -0.24 - 0.04 * small, round: 0.47 + 0.17 * small, tall: 0.84 + 0.20 * small, play: 0.46 + 0.18 * small, fine: body >= 90 }
 }
 
-/// How far `p` is from the red: the drop, less Play.
-pub fn Mark.distance(m: Mark, p: Point, pixel: f64) -> f64 {
-    let d = drop(p, Point { x: 0.0, y: m.low }, m.round, m.tall)
+/// The ink of the dot around `p`, which is `cell` wide and the one at `place` on the grid. None where the ground shows.
+pub fn Mark.ink_at(m: Mark, p: Point, place: (i64, i64), cell: f64) -> Option<u32> {
     let k = m.play
-    std.f64.max(d, -play(Point { x: p.x / k, y: (p.y - m.low) / k }, pixel / k) * k)
+    if play(Point { x: p.x / k + 0.09, y: (p.y - m.low) / k }, cell / k) * k < 0.0 { return .Some(HOT) }
+    let d = drop(p, Point { x: 0.0, y: m.low }, m.round, m.tall)
+    let takes = ordered(place.0, place.1)
+    // Lit from the upper left, so its lower right is deeper.
+    if d < 0.0 { return .Some(if m.fine && (p.x - (p.y - m.low)) * 0.62 / m.round - 0.12 > takes { DEEP } else { RED }) }
+    if !m.fine { return .None }
+    // What it leaves behind above it, and what glows around it.
+    let tip = m.low + m.tall
+    let above = (p.y - m.low) / m.tall
+    let stream = if above > 0.55 { std.f64.exp(-(p.x / (0.05 + 0.05 * std.f64.max(p.y - tip, 0.0))).abs()) * std.f64.clamp(1.15 - (p.y - tip) * 2.4, 0.0, 1.0) } else { 0.0 }
+    if stream > takes { return .Some(RED) }
+    if 0.62 * std.f64.exp(-d / 0.10) > takes { .Some(DEEP) } else { .None }
 }
 
 /// A Play triangle 1 tall around its middle, with rounded corners, nudged right so that it looks as if it were in the middle. Its
