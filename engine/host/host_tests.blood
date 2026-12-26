@@ -24,6 +24,7 @@ test "a torrent of a file on disk is the torrent of its bytes" {
 }
 
 test "the engine finds Bloodstream's own ffmpeg before any other, in the app and beside a build from source" {
-    assert tools_path("/Applications/Bloodstream.app/Contents/MacOS/bloodstream").starts_with("/Applications/Bloodstream.app/Contents/MacOS:/Applications/Bloodstream.app/Contents/MacOS/ffmpeg/bin:")
-    assert tools_path("/somewhere/build/bloodstream").starts_with("/somewhere/build:/somewhere/build/ffmpeg/bin:/opt/homebrew/bin:")
+    assert tools_path("/Applications/Bloodstream.app/Contents/MacOS/bloodstream").starts_with("/Applications/Bloodstream.app/Contents/MacOS/ffmpeg/bin:/Applications/Bloodstream.app/Contents/MacOS:")
+    // The folder called ffmpeg beside a program built from source is not taken for the program.
+    assert tools_path("/somewhere/build/bloodstream").starts_with("/somewhere/build/ffmpeg/bin:/somewhere/build:/opt/homebrew/bin:")
 }

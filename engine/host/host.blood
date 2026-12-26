@@ -46,11 +46,12 @@ priv fn start_told(program: str, home: str, films: str, trial: Option<Trial>) ->
     std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: log, stderr: .MergeStdout, own_group: true, reset_sigpipe: true })?
 }
 
-/// Where the engine looks for ffmpeg and ffprobe, which a television needs for most films. Bloodstream's own come first: beside the
-/// program in the app, and in ffmpeg/bin beside it in a build from source. Then where a Mac keeps other programs.
+/// Where the engine looks for ffmpeg and ffprobe, which a television needs for most films. Bloodstream's own come first: in ffmpeg/bin
+/// beside the program in a build from source, and beside it in the app. In that order, since the engine takes the first thing of that
+/// name, and in a build from source the folder `ffmpeg` is beside the program. Then where a Mac keeps other programs.
 fn tools_path(program: str) -> str {
     let mine = std.path.parent(program) ?? "."
-    "$mine:${std.path.join(mine, "ffmpeg/bin")}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    "${std.path.join(mine, "ffmpeg/bin")}:$mine:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 }
 
 /// Is the engine until the app is gone, and then ends the process.
