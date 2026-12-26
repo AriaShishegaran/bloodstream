@@ -7,12 +7,12 @@ pub struct Engine { pub socket: str }
 /// The engine that has its things in `home`.
 pub fn Engine.at(home: str) -> Engine { Engine { socket: "$home/.local/state/torr/torr.sock" } }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Trouble {
     /// It does not run, or it hung up.
     Away
-    /// It said no.
-    Refused(u32)
+    /// It said no, and why in its own words, if it did. Those are for whoever repairs it, and not for a person to read.
+    Refused { status: u32, why: str }
 }
 
 @derive(Eq, std.Json)
@@ -158,7 +158,7 @@ pub fn Engine.read_while(e: Engine, path: (str, u32), span: (u64, u64), keep: ()
     say(fd, "GET /api/v1/torrents/${path.0}/stream/${path.1} HTTP/1.1\r\nHost: engine\r\nConnection: close\r\nRange: bytes=$from-${to - 1}\r\n\r\n")?
     let .Some(head) = Head.read_while(fd, mut rest, keep) else { fail .Away }
     if head.status() == 416 { return [] }
-    if head.status() != 206 && head.status() != 200 { fail .Refused(head.status()) }
+    if head.status() != 206 && head.status() != 200 { fail .Refused { status: head.status(), why: "" } }
     let want = std.num.min(head.length() ?? 0, to - from)
     while rest.len() < want {
         if !ready(fd, keep) { fail .Away }
@@ -376,6 +376,19 @@ priv fn Engine.connect(e: Engine) -> std.os.Fd needs { Sockets, std.sys.Net } fa
 priv fn say(fd: std.os.Fd, text: str) needs { std.sys.Net } fails { Trouble } { if (try std.sys.Net.send(fd, std.bytes.of_str(text))) is .Err(_) { fail .Away } }
 
 /// One question, and its whole answer.
+@derive(std.Json) priv struct Reason { message: str = "" }
+@derive(std.Json) priv struct NoWith { error: Reason = Reason {} }
+/// No reason is longer than this.
+priv const LONGEST_REASON: u64 = 300
+
+/// Why the engine said no: {"error":{"code":"cast_error","message":"ffmpeg is required"}}. Nothing when it said something else.
+priv fn reason_in(body: [u8]) -> str {
+    let said: Option<NoWith> = try std.json.decode<NoWith>(std.text.from_utf8_lossy(body))
+    let .Some(no) = said else { return "" }
+    let why = no.error.message.trim()
+    if why.len() <= LONGEST_REASON { why } else { why[..why.floor_char_boundary(LONGEST_REASON)].clone() }
+}
+
 priv fn Engine.ask(e: Engine, method: str, path: str, body: str) -> Vec<u8> needs { Sockets, std.sys.Net } fails { Trouble } {
     let rest = std.bytes.Bytes.new()
     let fd = e.connect()?
@@ -388,13 +401,13 @@ priv fn Engine.ask(e: Engine, method: str, path: str, body: str) -> Vec<u8> need
         let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut rest, 64 * 1024)
         if got is .Err(_) | .Ok(0) { fail .Away }
     }
-    if head.status() < 200 || head.status() > 299 { fail .Refused(head.status()) }
+    if head.status() < 200 || head.status() > 299 { fail .Refused { status: head.status(), why: reason_in(rest) } }
     std.bytes.Bytes.into_vec(move rest)
 }
 
 priv fn decoded<T: std.Json>(body: Vec<u8>) -> T fails { Trouble } {
     let out: Option<T> = try std.json.decode<T>(std.text.from_utf8_lossy(body))
-    out ?? fail .Refused(0)
+    out ?? fail .Refused { status: 0, why: "" }
 }
 
 priv fn query(s: str) -> str {
