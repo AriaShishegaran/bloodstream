@@ -64,7 +64,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
     let e = tools.engine
     match job {
         .Manifest { base } => .Some(.Manifest { base: base.clone(), all: try fetch_manifest(shelf, base) })
-        .List { spot, list, asked } => .Some(.List { spot, asked: asked.clone(), titles: try fetch_titles(shelf, list, asked) })
+        .List { spot, list, asked } => .Some(.List { spot, list: list.clone(), asked: asked.clone(), titles: try fetch_titles(shelf, list, asked) })
         .Detail { base, kind, id } => .Some(.Detail { id: id.clone(), detail: try fetch_detail(shelf, base, kind, id) })
         // An add-on that does not answer has nothing, and the others are not waited for because of it.
         .Streams { base, name, kind, video } => .Some(.Streams { video: video.clone(), sources: (try fetch_streams(shelf, (base.clone(), name.clone()), kind, video)).ok() ?? [] })

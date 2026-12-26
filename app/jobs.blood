@@ -1,9 +1,9 @@
 /// What the main thread has done for it, and what comes back. Everything that can wait for a disk, a server or a swarm is here.
 namespace bloodstream
 
-/// Where the answer to a list belongs.
+/// Where a list shows. Which of the rows there it belongs to, the list itself and what was asked of it say.
 @derive(Copy, Eq, Show)
-pub enum Spot { Home(u64), Films, Shows, Found(u64) }
+pub enum Spot { Home, Films, Shows, Found }
 
 @derive(Eq)
 pub enum Job {
@@ -32,7 +32,7 @@ pub enum Job {
 
 pub enum Done {
     Manifest { base: str, all: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble> }
-    List { spot: Spot, asked: bloodstream.sources.Asked, titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble> }
+    List { spot: Spot, list: bloodstream.sources.Shown, asked: bloodstream.sources.Asked, titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble> }
     Detail { id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble> }
     Streams { video: str, sources: Vec<bloodstream.core.Source> }
     Captions { video: str, all: Vec<bloodstream.sources.Caption> }
