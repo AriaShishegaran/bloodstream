@@ -127,11 +127,20 @@ pub fn Engine.devices(e: Engine) -> Vec<Device> needs { Sockets, std.sys.Net } f
     all.devices
 }
 
-/// Plays a file of a torrent on `to`, from `start` seconds on.
-pub fn Engine.cast(e: Engine, hash: str, file: u32, to: Device, start: f64) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } {
-    let film = CastFilm { torrent_id: hash.clone(), file_index: file, device: to.name.clone(), device_ip: to.ip.clone(), device_port: to.port, start_secs: start }
-    decoded(e.ask("POST", "/api/v1/cast/play", std.json.encode(film))?)?
+/// A film on its way to a television: a file of a torrent, from `start` seconds on, with the sound at a place among those in the file, or
+/// its first.
+@derive(Eq)
+pub struct Sending { pub hash: str, pub file: u32, pub to: Device, pub start: f64 = 0.0, pub sound: Option<u64> = .None }
+
+/// As the engine takes it. What does not apply is left out.
+fn Sending.said(s: Sending) -> str {
+    let film = std.json.encode(CastFilm { torrent_id: s.hash.clone(), file_index: s.file, device: s.to.name.clone(), device_ip: s.to.ip.clone(), device_port: s.to.port, start_secs: s.start })
+    let sound = match s.sound { .Some(n) => ",\"sound\":$n", .None => "" }
+    "${film[..film.len() - 1]}$sound}"
 }
+
+/// Plays a film on a television.
+pub fn Engine.cast(e: Engine, s: Sending) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("POST", "/api/v1/cast/play", s.said())?)? }
 
 pub fn Engine.casting(e: Engine) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("GET", "/api/v1/cast/status", "")?)? }
 

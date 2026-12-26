@@ -3,7 +3,14 @@ namespace bloodstream.relay
 
 /// A track that somebody can choose.
 @derive(Eq)
-pub struct Choice { pub number: u64, pub language: str, pub name: str = "", pub forced: bool = false }
+pub struct Choice {
+    pub number: u64
+    pub language: str
+    pub name: str = ""
+    pub forced: bool = false
+    /// Its place among all the tracks of its kind in the file, from 0, with those that nothing here plays or shows. ffmpeg counts so.
+    pub place: u64 = 0
+}
 
 /// What the player needs to begin.
 @derive(Eq)
