@@ -11,6 +11,10 @@ pub enum Density { Cozy, Compact }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Screen { Here, Iina, Vlc, Mpv }
 
+/// Where the small window was, from the lower left of the first display, and how wide.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Place { pub x: f64, pub y: f64, pub w: f64 }
+
 /// An add-on: a server that speaks Stremio's add-on protocol. It tells of titles, sources or subtitles.
 @derive(Eq, std.Json)
 pub struct Addon {
@@ -34,6 +38,9 @@ pub struct Settings {
     pub screen: Screen = .Here
     /// The next episode plays by itself when one ends.
     pub goes_on: bool = true
+    /// How loud, from 0 to 1, and where the film floated. They stay as they were left.
+    pub volume: f64 = 1.0
+    pub small_window: Option<Place> = .None
     pub look: Look = .Dark
     pub density: Density = .Cozy
     /// Where films go while they are watched. Nothing for the app's own folder.

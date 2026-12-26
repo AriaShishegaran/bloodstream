@@ -1,0 +1,27 @@
+/// What Control Center and the lock screen say of the film. macOS counts on by itself while it plays, so it is told only what it cannot
+/// know: another film, that it stands still or goes on, and a jump.
+namespace bloodstream.wishes
+
+@derive(Eq)
+pub struct Told {
+    pub title: str
+    /// Which episode, or nothing.
+    pub line: str = ""
+    pub length: f64 = 0.0
+    pub time: f64 = 0.0
+    pub playing: bool = false
+    /// Its pictures move. They do not while it waits for more of the film, or is on its way to another place.
+    pub moves: bool = false
+    /// Whether there is an episode to go on to, and one to go back to.
+    pub next: bool = false
+    pub before: bool = false
+}
+
+/// How far the time may be from what macOS counts, in seconds.
+priv const ADRIFT: f64 = 1.5
+
+/// Whether `now` says more than `last` did, which was `since` seconds ago.
+pub fn Told.is_news(now: Told, last: Told, since: f64) -> bool {
+    let counted = last.time + if last.moves { since } else { 0.0 }
+    now.title != last.title || now.line != last.line || now.playing != last.playing || now.moves != last.moves || now.next != last.next || now.before != last.before || (now.length - last.length).abs() > 0.5 || (now.time - counted).abs() > ADRIFT
+}

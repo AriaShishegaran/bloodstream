@@ -1,0 +1,17 @@
+/// What the person asks for outside of the app's windows: with the media keys, with AirPods, in Control Center, and in the app's menu.
+Package {
+    name: "bloodstream.wishes"
+    caps: []
+    deps: [Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "MPNowPlayingInfoCenter", "MPRemoteCommandCenter", "NSApplication", "NSMenuItem", "addTarget:action:", "bloodstream_wishes_*"
+            "changePlaybackPositionCommand", "defaultCenter", "insertItem:atIndex:", "insertItemWithTitle:action:keyEquivalent:atIndex:", "interval"
+            "itemAtIndex:", "keyEquivalent", "mainMenu", "NSMenu", "nextTrackCommand", "numberOfItems", "pauseCommand", "performActionForItemAtIndex:", "playCommand", "positionTime", "previousTrackCommand"
+            "removeTarget:", "send", "separatorItem", "setEnabled:", "setNowPlayingInfo:", "setPlaybackState:", "setPreferredIntervals:"
+            "setTarget:", "sharedApplication", "sharedCommandCenter", "skipBackwardCommand", "skipForwardCommand", "submenu", "title"
+            "togglePlayPauseCommand"
+        ]
+        macos: Link { frameworks: ["AppKit", "MediaPlayer"] }
+    }
+}

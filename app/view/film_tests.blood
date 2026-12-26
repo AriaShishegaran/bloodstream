@@ -455,3 +455,13 @@ test "Shift and N goes to the episode before, out of the season before too" {
     a.watch[0].video = "${a.watch[0].title.id}:2:1"
     assert a.episode_before() is .Some(v) && v.ends_with(":1:8")
 }
+
+test "every press of an arrow counts for the volume, however quick, and there is an end each way" {
+    let a = film_at("playing")
+    for _ in 0..3u64 { a.hear(.Louder(-0.1)) }
+    assert (a.volume - 0.7).abs() < 0.001
+    for _ in 0..20u64 { a.hear(.Louder(-0.1)) }
+    assert a.volume == 0.0
+    for _ in 0..20u64 { a.hear(.Louder(0.1)) }
+    assert a.volume == 1.0
+}

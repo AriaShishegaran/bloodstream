@@ -107,6 +107,9 @@ pub fn Watch.lights(w: Watch) -> Option<Lights> needs { AppKit } {
     .Some(Lights { end: (r.x + r.w).to_f32(), middle: (AppKit.frame(window).h - r.y - r.h / 2.0).to_f32() })
 }
 
+/// Whether macOS has a window for it. In a rehearsal there is none.
+pub fn Watch.is_real(w: Watch) -> bool { w.window is .Some(_) }
+
 /// Puts the pointer away until it is moved. Not while the person is in another window: it is theirs there.
 pub fn Watch.hide_pointer(w: Watch) needs { AppKit } { if w.window is .Some(x) && AppKit.is_key(x) != 0 { AppKit.hide_cursor(AppKit.c_cursor(), 1) } }
 
