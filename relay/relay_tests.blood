@@ -27,6 +27,15 @@ test "with ffmpeg a sound that macOS does not play can be heard, and one that it
     assert (try sound_for(h, with)) == .Ok(.Some(1)) && (try sound_for(h, o)) == .Err(.Format)
 }
 
+test "with ffmpeg DTS and TrueHD are offered too, and every sound says what sort it is" {
+    let h = bloodstream.media.Header { tracks: [sound(1, "A_TRUEHD", "eng", true), sound(2, "A_AC3", "eng", false), sound(3, "A_DTS/LOSSLESS", "fre", false)] }
+    let o = Order { hash: "a", file: 0, size: 1 }
+    let (without, _) = choices(h, o)
+    assert without.len() == 1 && without[0].kind == "Dolby Digital"
+    let (with, _) = choices(h, Order { recoder: "/Applications/Bloodstream.app/Contents/MacOS/ffmpeg", ..o.clone() })
+    assert [c.kind.clone() for c in with] == ["TrueHD", "Dolby Digital", "DTS"]
+}
+
 test "languages under all their names" {
     assert same_language("fre", "fra") && same_language("en-US", "eng") && !same_language("und", "und") && !same_language("eng", "ger")
 }

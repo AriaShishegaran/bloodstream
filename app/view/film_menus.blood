@@ -69,7 +69,8 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
 
 /// "German", and what else the file says of it: "Full", "Forced".
 priv fn choice_words(c: bloodstream.relay.Choice) -> (str, str) {
-    let detail = if c.forced { if c.name.is_empty() { "Forced" } else { "${c.name} · Forced" } } else { c.name.clone() }
+    // A sound without a name of its own is told apart from the others by its sort.
+    let detail = if c.forced { if c.name.is_empty() { "Forced" } else { "${c.name} · Forced" } } else if c.name.is_empty() { c.kind.clone() } else { c.name.clone() }
     (language_name(c.language), detail)
 }
 
