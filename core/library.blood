@@ -24,6 +24,8 @@ pub struct Entry {
     pub saved: bool = false
     pub saved_at: i64 = 0
     pub watches: Vec<Watch> = []
+    /// How many seconds before its end somebody goes on from an episode of this show. 0 until they did so once.
+    pub credits: f64 = 0.0
 }
 
 @derive(Eq, std.Json)
@@ -86,6 +88,10 @@ pub fn Library.mark_unseen(mut l: Library, id: str, video: str) {
     l.entries[i].watches.retain({ w => w.video != video })
     l.sweep()
 }
+
+/// How long before the end of an episode of this show the person goes on to the next one, or 0.
+pub fn Library.credits(l: Library, id: str) -> f64 { if l.entry(id) is .Some(i) { l.entries[i].credits } else { 0.0 } }
+pub fn Library.learn_credits(mut l: Library, id: str, seconds: f64) { if l.entry(id) is .Some(i) { l.entries[i].credits = seconds } }
 
 /// Saves a title, or lets go of it. Says whether it is saved now.
 pub fn Library.toggle_saved(mut l: Library, title: Title, at: i64) -> bool {

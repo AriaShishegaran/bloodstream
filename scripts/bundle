@@ -136,7 +136,10 @@ cd "$root"
 made=$(mktemp -d "${TMPDIR:-/tmp}/bloodstream-bundle.XXXXXX")
 trap 'rm -rf "$made"' EXIT
 app=$made/Bloodstream.app
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licenses"
+# Whoever gets the app gets the licenses of what is in it. They ask for that.
+cp LICENSE "$app/Contents/Resources/Licenses/Bloodstream.txt"
+cp licenses/*.txt "$app/Contents/Resources/Licenses/"
 # What package.lock names, for a Mac that has never built Bloodstream. Nothing is downloaded the second time.
 blood pkg fetch >/dev/null
 # One after the other: Blood stops a build when another one of the same files begins beside it.

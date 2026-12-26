@@ -133,11 +133,17 @@ pub struct Watching {
     pub held: bool = false
     /// It is on its way to another place, and no picture of that is there yet.
     pub going: bool = false
+    /// Somebody skips ahead near the end.
+    pub rush: Option<Rush> = .None
     /// How many seconds the player has from here on.
     pub ahead: f64 = 0.0
     pub picture: Option<(u64, u64)> = .None
     pub noted: f64 = 0.0
 }
+
+/// Skipping ahead near the end: from where, how many times by now, and when last.
+@derive(Copy)
+pub struct Rush { pub from: f64, pub times: u64, pub at: u64 }
 
 /// The windows of the app: the one with the pages, and the small one in which a film floats over everything.
 @derive(Copy, Eq)

@@ -64,13 +64,15 @@ fn Relay.hold(r: Relay, id: u64, caller: std.os.Fd) -> bool needs { std.sys.Net,
     let held = std.perf.now_ns()
     loop {
         if r.is_stopping() || bloodstream.engine.hung_up(caller) { return false }
-        let now = std.perf.now_ns()
-        let may: bool = r.streams.with_mutex { mut s => s.may_ask(id, now) || now - held > LONGEST_PAUSE_NS }
-        if may {
-            r.streams.with_mutex { mut s => s.asked(id, now) }
-            return true
+        // The clock is read in here, so that nobody writes down a later time first.
+        let may: bool = r.streams.with_mutex { mut s =>
+            let now = std.perf.now_ns()
+            let yes = s.may_ask(id, now) || since(now, held) > LONGEST_PAUSE_NS
+            if yes { s.asked(id, now) }
+            yes
         }
-        let until = now + PAUSE_STEP_NS
+        if may { return true }
+        let until = std.perf.now_ns() + PAUSE_STEP_NS
         let _woke = bloodstream.engine.ready(caller, { => std.perf.now_ns() < until })
     }
 }
@@ -79,8 +81,7 @@ fn Relay.hold(r: Relay, id: u64, caller: std.os.Fd) -> bool needs { std.sys.Net,
 /// wanted any more.
 fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32)) -> bloodstream.engine.Flow needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
     if r.is_stopping() || bloodstream.engine.hung_up(caller) { return .Stop }
-    let now = std.perf.now_ns()
-    let step: Step = r.streams.with_mutex { mut s => s.step(id, got, now) }
+    let step: Step = r.streams.with_mutex { mut s => s.step(id, got, std.perf.now_ns()) }
     match step {
         .Go => .Go
         .Nudge(at) => {
@@ -90,6 +91,10 @@ fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32))
         .Pause => .Rest
     }
 }
+
+/// How long `then` is ago. Many workers write their times here, and one can be a hair later than the one who reads it: that is no
+/// time at all.
+priv fn since(now: u64, then: u64) -> u64 { now.saturating_sub(then) }
 
 /// Whether a short question of the file of `me`, other than `me`, waits for its first bytes.
 priv fn Streams.short_waits(s: Streams, me: Stream) -> bool { s.all.find_index({ x => x.key == me.key && x.id != me.id && x.waiting && !x.long }) is .Some(_) }
@@ -111,10 +116,10 @@ fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
     if me.waiting {
         if me.nudges >= NUDGES || me.asked == 0 || (me.long && s.short_waits(me)) { return .Go }
         // Once it has waited a moment, and again when another question of the file went to the engine since the last reminder.
-        let first = me.nudged == 0 && now - me.asked > NUDGE_AFTER_NS
+        let first = me.nudged == 0 && since(now, me.asked) > NUDGE_AFTER_NS
         let asked = me.nudged > 0 && s.all.find_index({ x => x.key == me.key && x.id != me.id && x.asked > me.nudged }) is .Some(_)
-        let rested = me.nudged > 0 && s.all.find_index({ x => x.key == me.key && x.long && x.rested > me.nudged && now - x.rested > RESTED_NS }) is .Some(_)
-        let late = me.nudged > 0 && now - me.nudged > NUDGE_AGAIN_NS
+        let rested = me.nudged > 0 && s.all.find_index({ x => x.key == me.key && x.long && x.rested > me.nudged && since(now, x.rested) > RESTED_NS }) is .Some(_)
+        let late = me.nudged > 0 && since(now, me.nudged) > NUDGE_AGAIN_NS
         if !first && !asked && !rested && !late { return .Go }
         s.all[i].nudges += 1
         s.all[i].nudged = now
@@ -122,7 +127,7 @@ fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
     }
     // A short answer is soon through. A long one gives way to a short question that waits, and to a newer long one that is hungry.
     if !me.long { return .Go }
-    let newer = s.all.find_index({ x => x.key == me.key && x.id > me.id && x.long && now - x.polled < FULL_NS })
+    let newer = s.all.find_index({ x => x.key == me.key && x.id > me.id && x.long && since(now, x.polled) < FULL_NS })
     if !s.short_waits(me) && newer is .None {
         s.all[i].resting = 0
         return .Go
@@ -131,7 +136,7 @@ fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
         s.all[i].resting = now
         s.all[i].rested = now
     }
-    if me.resting > 0 && now - me.resting > LONGEST_PAUSE_NS { .Go } else { .Pause }
+    if me.resting > 0 && since(now, me.resting) > LONGEST_PAUSE_NS { .Go } else { .Pause }
 }
 
 /// Where a range that the player asks for begins, and where it ends when it says: "bytes=799145984-" is 799145984 and nothing.
@@ -192,5 +197,5 @@ fn Streams.still_full(s: Streams, key: str, from: u64, now: u64) -> bool {
     let me = s.all[i]
     let newer = s.all.find_index({ x => x.key == key && x.id > me.id && x.long }) is .Some(_)
     let waits = s.all.find_index({ x => x.key == key && x.waiting }) is .Some(_)
-    !newer && !waits && now - me.polled > FULL_NS
+    !newer && !waits && since(now, me.polled) > FULL_NS
 }
