@@ -131,7 +131,8 @@ pub fn poster(mut v: ui.View<Msg>, ix: u64, a: App, t: bloodstream.core.Title) {
         v.on_click(.Open(t.clone()))
         poster_picture(mut v, a, t.poster, (w, lit))
         v.spacer("space", .Fill, .Fixed { pt: 4.0 })
-        line(mut v, "name", t.name, (NAME, ink.text), w)
+        // Two lines, since the many films of one name differ in what comes after it.
+        paragraph(mut v, "name", t.name, (NAME, ink.text), (w, 2))
         line(mut v, "about", if t.stars().is_empty() { t.year.clone() } else { "${t.year}  ★ ${t.stars()}" }, (SMALL, ink.faint), w)
     }
 }
@@ -143,7 +144,7 @@ pub fn poster_picture(mut v: ui.View<Msg>, a: App, url: str, how: (f32, bool)) {
 }
 
 /// How high `poster` is.
-pub fn App.poster_height(a: App) -> f32 { a.poster_width() * 1.5 + 48.0 }
+pub fn App.poster_height(a: App) -> f32 { a.poster_width() * 1.5 + 66.0 }
 
 /// The name of a part of a page.
 pub fn heading(mut v: ui.View<Msg>, key: str, text: str, ink: Ink) { v.text(key, text, v.style(ui.Style { color: .Some(ink.text), font: HEADING })) }

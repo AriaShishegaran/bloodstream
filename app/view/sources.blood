@@ -28,7 +28,7 @@ priv fn draw_sources(a: App, mut v: ui.View<Msg>) {
         v.decorative()
         v.col("place", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let st = v.style(ui.Style { bg: .Some(ink.side), border: .Some(ink.line), border_w: 1.0, radius: 14.0, shadow_blur: 40.0, shadow_dy: 16.0, shadow_alpha: 0.5, clip_children: true })
-            v.col("sheet", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: std.num.min(a.height - 64.0, sheet_height(a, shown, cut)) }, style: st }) { mut v =>
+            v.col("sheet", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: std.num.min(a.page_height() - 40.0, sheet_height(a, shown, cut) + 38.0 * more_lines(mut v, a, wide)) }, style: st }) { mut v =>
                 draw_sheet_head(a, mut v, wide)
                 v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ink.line) }) })
                 v.scroll("list", ui.Box { h: .Fill }) { mut v =>
@@ -89,6 +89,14 @@ priv fn count_caption(a: App, shown: u64, cut: bool) -> str {
     "$shown of $all, the best first"
 }
 
+/// How many lines the choices take beyond one for each kind.
+priv fn more_lines(mut v: ui.View<Msg>, a: App, wide: f32) -> f32 {
+    let more: u64 = 0
+    if offers_qualities(a.desk[0]) { more += lines_of([v.measure_text(c.label, NAME) + 28.0 for c in quality_choices(a.desk[0])], wide - 110.0, 8.0).len() - 1 }
+    if offers_tongues(a) { more += lines_of([v.measure_text(c.label, NAME) + 28.0 for c in tongue_choices(a)], wide - 110.0, 8.0).len() - 1 }
+    more.to_f32()
+}
+
 /// How high the list is with what shows in it, so that a short list leaves no empty room under it.
 priv fn sheet_height(a: App, shown: [u64], cut: bool) -> f32 {
     let desk: view Desk = a.desk[0]
@@ -98,9 +106,9 @@ priv fn sheet_height(a: App, shown: [u64], cut: bool) -> f32 {
     let rows: f32 = 16.0 + 22.0
     for k in 0..std.num.min(shown.len(), if cut { FEW } else { shown.len() }) {
         let s: view bloodstream.core.Source = desk.sources[shown[k]]
-        rows += if s.facts.plays_here() || a.settings.screen != .Here { 78.0 } else { 100.0 }
+        rows += if s.facts.plays_here() || a.settings.screen != .Here { SOURCE_H + 2.0 } else { 102.0 }
     }
-    head + rows + if cut { 56.0 } else { 0.0 } + if desk.asking > 0 { 24.0 } else { 0.0 }
+    head + rows + if cut { 64.0 } else { 0.0 } + if desk.asking > 0 { 24.0 } else { 0.0 }
 }
 
 priv fn offers_qualities(desk: Desk) -> bool { desk.only is .Some(_) || [q for q in QUALITIES if desk.sources.any({ s => s.facts.quality == q })].len() > 1 }
