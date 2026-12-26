@@ -1,0 +1,103 @@
+/// What a television reads of a film: the list of its parts, and which formats are in the bytes of one.
+namespace bloodstream.tools.television
+
+/// A part of the film and how long it is.
+@derive(Eq, Show)
+pub struct Part { pub url: str, pub seconds: f64 }
+
+/// A list of parts, as HLS has it.
+@derive(Eq, Show)
+pub struct List {
+    pub parts: Vec<Part> = []
+    /// What has to be read before every part, when they are pieces of an MP4.
+    pub opening: str = ""
+    /// Nothing is added any more.
+    pub ended: bool = false
+    /// It is a list of lists, and this is the first of them.
+    pub instead: str = ""
+}
+
+/// Reads a list that came from `url`. Nothing when it is none.
+pub fn List.read(text: str, url: str) -> Option<List> {
+    let lines = text.replace("\r", "").split("\n")
+    if !lines[0].starts_with("#EXTM3U") { return .None }
+    let l = List {}
+    let (seconds, lists) = (0.0f64, false)
+    for line in lines {
+        if line.starts_with("#EXTINF:") { seconds = (try std.num.parse_f64(line[8..].clone().split(",")[0].trim())).ok() ?? 0.0 }
+        if line.starts_with("#EXT-X-STREAM-INF") { lists = true }
+        if line.starts_with("#EXT-X-ENDLIST") { l.ended = true }
+        if line.starts_with("#EXT-X-MAP:") { let words = line.split("\""); if words.len() > 1 { l.opening = beside(url, words[1]) } }
+        if line.is_empty() || line.starts_with("#") { continue }
+        if lists { l.instead = beside(url, line); return .Some(l) }
+        l.parts.push(Part { url: beside(url, line), seconds })
+    }
+    .Some(l)
+}
+
+/// How many seconds the parts are together.
+pub fn List.seconds(l: List) -> f64 { let out = 0.0; for p in l.parts { out += p.seconds }; out }
+
+/// An address that a list at `url` names.
+priv fn beside(url: str, name: str) -> str {
+    if name.contains("://") { return name.clone() }
+    let words = url.split("/")
+    if name.starts_with("/") { return "${words[0]}//${words[2]}$name" }
+    words[words.len() - 1] = name.clone()
+    std.text.join(words, "/")
+}
+
+/// How each format is called in the boxes of an MP4, and what a person calls it.
+priv const BOXES: [(str, str); 14] = [
+    ("avc1", "H.264"), ("avc3", "H.264"), ("hvc1", "HEVC"), ("hev1", "HEVC marked hev1"), ("av01", "AV1"), ("vp09", "VP9"), ("dvh1", "Dolby Vision")
+    ("mp4a", "AAC"), ("ac-3", "Dolby Digital"), ("ec-3", "Dolby Digital Plus"), ("dtsc", "DTS"), ("mlpa", "TrueHD"), ("Opus", "Opus"), ("fLaC", "FLAC")
+]
+
+/// The same for a transport stream, by the numbers in its table.
+priv const STREAMS: [(u8, str); 8] = [(0x1b, "H.264"), (0x24, "HEVC"), (0x0f, "AAC"), (0x11, "AAC"), (0x03, "MP3"), (0x81, "Dolby Digital"), (0x87, "Dolby Digital Plus"), (0x06, "something of its own")]
+
+/// The formats in the beginning of an MP4, or of a piece of one, and nothing when it is neither.
+pub fn formats_in_mp4(v: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.len() < 12 { return out }
+    for (name, words) in BOXES { if has_word(v, std.bytes.of_str(name)) && !out.contains(words) { out.push(words.clone()) } }
+    out
+}
+
+priv fn has_word(v: [u8], word: [u8]) -> bool {
+    if v.len() < 4 { return false }
+    for i in 0..v.len() - 3 { if v[i] == word[0] && v[i + 1] == word[1] && v[i + 2] == word[2] && v[i + 3] == word[3] { return true } }
+    false
+}
+
+/// A packet of a transport stream, and what each begins with.
+priv const PACKET: u64 = 188
+priv const SYNC: u8 = 0x47
+
+/// The formats in a part of a transport stream, and nothing when it is none.
+pub fn formats_in_stream(v: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.len() < PACKET * 2 || v[0] != SYNC || v[PACKET] != SYNC { return out }
+    // The first table says where the second one is, and that one has the streams.
+    let table: Option<u64> = .None
+    for n in 0..v.len() / PACKET {
+        let p = v[n * PACKET..(n + 1) * PACKET]
+        let id = (p[1].to_u64() % 32) << 8 | p[2].to_u64()
+        if p[0] != SYNC || p[1] & 0x40 == 0 || (id != 0 && table != .Some(id)) { continue }
+        // After an adaptation field, if there is one, a byte says how far the table is.
+        let at: u64 = if p[3] & 0x20 != 0 { 5 + p[4].to_u64() } else { 4 }
+        if at >= PACKET { continue }
+        at += 1 + p[at].to_u64()
+        if at + 12 > PACKET { continue }
+        let end = std.num.min(at + 3 + ((p[at + 1].to_u64() % 16) << 8 | p[at + 2].to_u64()), PACKET)
+        if id == 0 { table = .Some((p[at + 10].to_u64() % 32) << 8 | p[at + 11].to_u64()); continue }
+        let i = at + 12 + ((p[at + 10].to_u64() % 16) << 8 | p[at + 11].to_u64())
+        // Four bytes at the end are a sum over all of it.
+        while i + 9 <= end {
+            for (number, words) in STREAMS { if number == p[i] && !out.contains(words) { out.push(words.clone()) } }
+            i += 5 + ((p[i + 3].to_u64() % 16) << 8 | p[i + 4].to_u64())
+        }
+        return out
+    }
+    out
+}
