@@ -71,7 +71,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Streams { base, name, kind, video } => .Some(.Streams { base: base.clone(), video: video.clone(), sources: (try fetch_streams(shelf, (base.clone(), name.clone()), kind, video)).ok() ?? [] })
         .Captions { base, kind, video } => .Some(.Captions { video: video.clone(), all: (try fetch_captions(shelf, base, kind, video)).ok() ?? [] })
         .CaptionFile { url, try_number } => .Some(.CaptionFile { url: url.clone(), try_number, lines: bloodstream.media.read_subtitles((try shelf.fetch(url, bloodstream.sources.MONTH)).ok() ?? []) })
-        .Picture { url } => .Some(.Picture { url: url.clone(), pixels: fetch_picture(shelf, url) })
+        .Picture { url, width } => .Some(.Picture { url: url.clone(), pixels: fetch_picture(shelf, url, width) })
         // Only the engine's lane has the relay, and it opens films itself.
         .Open { try_number, .. } => .Some(.Opened { try_number, file: 0, film: .Err(.Away) })
         .Status { hash, try_number } => match (try e.torrent(hash)) { .Ok(t) => .Some(.Status { try_number, torrent: t }), .Err(_) => .None }
@@ -131,25 +131,24 @@ priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstrea
 
 // ---- pictures
 
-/// A poster is shown 150 points wide, so twice that on a sharp display. A wide picture fills at most the window.
-priv const POSTER_PIXELS: u32 = 330
-priv const WIDE_PIXELS: u32 = 1920
 /// What an add-on calls a poster can be anything. Nothing bigger is decoded.
 priv const MOST_PIXELS: u64 = 40_000_000
 
 /// A picture from the web, no larger than it is shown. Nothing when it did not come or is no picture.
-pub fn fetch_picture(shelf: bloodstream.sources.Shelf, url: str) -> Option<Pixels> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+pub fn fetch_picture(shelf: bloodstream.sources.Shelf, url: str, width: u32) -> Option<Pixels> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    // The small posters that lists name are 300 pixels wide and squeezed hard. There is a better one beside each.
+    if url.contains("/poster/small/") && (try shelf.fetch(url.replace("/poster/small/", "/poster/medium/"), bloodstream.sources.MONTH)) is .Ok(better) && shrink_picture(better, width) is .Some(p) { return .Some(p) }
     let bytes = (try shelf.fetch(url, bloodstream.sources.MONTH)).ok()?
-    shrink_picture(bytes)
+    shrink_picture(bytes, width)
 }
 
-/// Decodes WebP, JPEG or PNG, and makes it as small as it is shown.
-pub fn shrink_picture(bytes: [u8]) -> Option<Pixels> {
+/// Decodes WebP, JPEG or PNG, and makes it no wider than `most` pixels.
+pub fn shrink_picture(bytes: [u8], most: u32) -> Option<Pixels> {
     let img = (try image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })).ok()?
-    let most = if img.h > img.w { POSTER_PIXELS } else { WIDE_PIXELS }
     if img.w > most {
         let h = std.num.max((img.h.to_u64() * most.to_u64() / img.w.to_u64()).to_u32(), 1)
-        img = (try image.resize(img, most, h)).ok()?
+        // Lanczos keeps letters and eyes sharp.
+        img = (try image.resample(img, most, h, .Lanczos)).ok()?
     }
     .Some(Pixels { width: img.w, height: img.h, bytes: img.pixels })
 }

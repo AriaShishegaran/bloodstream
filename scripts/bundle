@@ -43,7 +43,7 @@ done
 # macOS knows the app by this name, and forgets every permission if it changes.
 id=app.bloodstream.Bloodstream
 # What people see in Finder and in About. Raise it for a release; the build number counts itself.
-version=0.1.0
+version=0.1.1
 number=$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)
 
 # NSAllowsLocalNetworking: the player asks the relay, a server on this Mac, over plain http. Everything else stays https.
