@@ -134,6 +134,8 @@ pub struct Watching {
     pub devices: Vec<bloodstream.engine.Device> = []
     pub looking: bool = false
     pub casting: Option<bloodstream.engine.Casting> = .None
+    /// So many times in a row nobody answered for the television.
+    pub misses: u32 = 0
     /// When the pointer last moved. The controls go away some time after that.
     pub moved: u64
     /// Where the pointer is on the bar, from 0 to 1, and whether it holds it. The film jumps there when it lets go.

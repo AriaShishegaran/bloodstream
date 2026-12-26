@@ -122,9 +122,36 @@ test "a television takes over, and gives back" {
     a.follow(.Playing, 100.0, 6000.0)
     a.hear(.CastTo(bloodstream.engine.Device { name: "TV", ip: "10.0.0.2" }))
     assert a.watch[0].stage == .Casting && a.orders.contains(.Close)
-    a.land(.Casting(.Ok(bloodstream.engine.Casting { active: true, current_time: 300.0, duration: 6000.0, state: "PLAYING" })))
+    a.land(.Casting { begins: false, now: .Ok(bloodstream.engine.Casting { active: true, device: "TV", current_time: 300.0, duration: 6000.0, state: "PLAYING" }) })
+    // Twice nobody answers, and then it goes on.
+    for _ in 0..2u64 { a.land(.Casting { begins: false, now: .Err(.Away) }) }
+    a.land(.Casting { begins: false, now: .Ok(bloodstream.engine.Casting { active: true, device: "TV", current_time: 302.0, duration: 6000.0, state: "PLAYING" }) })
+    for _ in 0..2u64 { a.land(.Casting { begins: false, now: .Err(.Away) }) }
+    assert a.watch[0].stage == .Casting && a.watch[0].time == 302.0
+    let b = a.clone()
     a.hear(.StopCast)
-    assert a.watch[0].stage == .Playing && a.orders[a.orders.len() - 1] == .Open { url: playable().url, start: 300.0 }
+    assert a.watch[0].stage == .Playing && a.orders[a.orders.len() - 1] == .Open { url: playable().url, start: 302.0 }
+    // The third time in a row the film comes back, where it was.
+    b.land(.Casting { begins: false, now: .Err(.Away) })
+    assert b.watch[0].stage == .Playing && b.orders[b.orders.len() - 1] == .Open { url: playable().url, start: 302.0 } && b.notice.starts_with("TV does not answer any more")
+}
+
+test "why a television has no film is said so that one can do something about it" {
+    for (why, words) in [
+        ("ffmpeg is required to cast MKV, 5.1 audio, or live torrents", "This source cannot be sent"), ("could not connect to Chromecast at 10.0.0.2:8009", "Den does not answer. Is it on"), ("Chromecast did not return receiver status", "Den does not answer")
+        ("TV rejected Default Media Receiver (CANCELLED)", "Den would not start a film. End what plays there"), ("Chromecast receiver failed to start Default Media Receiver", "Den would not start"), ("Chromecast load failed (905)", "Den cannot play this source")
+        ("Chromecast stayed idle and could not fetch the stream", "Den cannot play this source"), ("timed out waiting for Chromecast playback to start", "Den cannot play this source"), ("Chromecast playback was interrupted", "Somebody ended the film on Den")
+        ("video stream did not buffer in time (waiting for torrent pieces or codec error)", "Too little of the film"), ("", "Den did not take the film."), ("something new", "Den did not take the film.")
+    ] { assert "$why: ${cast_trouble(why, "Den")}".starts_with("$why: $words") }
+    // It is said at once when the film was only just sent there, and the film goes on here.
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 2, film: .Ok(playable()) })
+    a.follow(.Playing, 100.0, 6000.0)
+    a.hear(.CastTo(bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" }))
+    a.land(.Casting { begins: true, now: .Err(.Refused { status: 400, why: "could not connect to Chromecast at 10.0.0.2:8009" }) })
+    assert a.watch[0].stage == .Playing && a.notice == "Den does not answer. Is it on, and in the same network?"
 }
 
 test "home fills with what the add-ons have, and only once" {
