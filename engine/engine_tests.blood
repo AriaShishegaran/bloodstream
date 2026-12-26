@@ -151,3 +151,9 @@ test "a film is fetched ahead a few megabytes at a time, and nothing is waited f
         assert !e.fetch_while(("h", 0), (0, 10_000_000), { => false })
     }
 }
+
+test "when the engine says no, its reason comes along, and damage in it does no harm" {
+    let long = std.text.from_utf8_lossy(Vec.filled<u8>(5000, 'x'))
+    let cases: Vec<(str, str)> = [("{\"error\":{\"code\":\"cast_error\",\"message\":\" ffmpeg is required \"}}", "ffmpeg is required"), ("{\"error\":\"no\"}", ""), ("<html>", ""), ("", ""), ("{\"error\":{\"message\":\"$long\"}}", long[..300].clone())]
+    for (body, why) in cases { assert reason_in(std.bytes.of_str(body)) == why }
+}

@@ -1,0 +1,48 @@
+/// Which pictures a page shows, so that only those are fetched, and how large each one is there.
+namespace bloodstream
+
+/// Every picture that the page shows now.
+pub fn App.pictures_shown(a: App) -> Vec<str> {
+    let out = a.own_pictures()
+    if a.up_next() is .Some((i, _)) && a.watch[0].detail is .Some(d) { out.push(d.episodes[i].still.clone()) }
+    if a.shows_film() { out.push(a.watch[0].title.poster.clone()); out.push(a.watch[0].backdrop()); return out }
+    let step = a.across()
+    match a.page {
+        .Section(.Home) => {
+            if a.hero() is .Some(t) { out.push(backdrop_of(t)) }
+            for g in a.library.going() { out.push(g.title.poster.clone()) }
+            if a.hero() is .Some(t) { out.push(t.poster.clone()) }
+            for r in a.rows { for i in r.from..std.num.min(r.from + step, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
+        }
+        .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
+        .Section(.Search) => for t in a.results().shown(step) { out.push(t.poster.clone()) }
+        .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.library.history() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
+        .Section(.Settings) => {}
+        .Title(_) => if !a.desk.is_empty() {
+            out.push(a.desk[0].title.poster.clone())
+            if a.desk[0].detail is .Some(d) { out.push(d.backdrop.clone()); for i in d.season(a.desk[0].season) { out.push(d.episodes[i].still.clone()) } }
+            for t in a.similar() { out.push(t.poster.clone()) }
+        }
+    }
+    out
+}
+
+priv fn is_still(d: Option<bloodstream.core.Detail>, url: str) -> bool { match d { .Some(x) => x.episodes.any({ e => e.still == url }), .None => false } }
+
+/// How many pixels of it show on a sharp display, from left to right. It is made just as wide, since the graphics card makes a grainy
+/// picture of one that is much larger.
+pub fn App.picture_width(a: App, url: str) -> u32 {
+    if a.desk.any({ d => is_still(d.detail, url) }) || a.watch.any({ w => is_still(w.detail, url) }) { return 340 }
+    let wide = a.desk.any({ d => d.detail is .Some(x) && x.backdrop == url }) || a.is_watching() && a.watch[0].backdrop() == url || a.hero() is .Some(t) && backdrop_of(t) == url
+    if wide { return 1920 }
+    (std.num.max(a.poster_width(), poster_side(a)) * 2.0 / 20.0 + 1.0).to_u32() * 20
+}
+
+/// Cinemeta has a wide picture for every title that it has a poster for, at an address like the poster's.
+pub fn backdrop_of(t: bloodstream.core.Title) -> str { if t.poster.contains("/poster/small/") { t.poster.replace("/poster/small/", "/background/medium/") } else { "" } }
+
+/// The wide picture of what plays, to show while there is no film yet.
+pub fn Watching.backdrop(w: Watching) -> str {
+    if w.detail is .Some(d) && !d.backdrop.is_empty() { return d.backdrop.clone() }
+    backdrop_of(w.title)
+}

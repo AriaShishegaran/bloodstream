@@ -78,9 +78,9 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // Only the engine's lane has the relay, and it fetches the next episode itself.
         .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
-        .Cast { hash, file, to, start } => .Some(.Casting(try e.cast(hash, file, to, start)))
-        .CastStatus => .Some(.Casting(try e.casting()))
-        .CastOrder { action, value } => .Some(.Casting(try e.order(action, value)))
+        .Cast { hash, file, to, start } => .Some(.Casting { begins: true, now: try e.cast(hash, file, to, start) })
+        .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
+        .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })
         .Outside { url, app } => {
             let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-a", app.clone(), url.clone()], ..std.sys.command("/usr/bin/open") })
             .Some(.Outside { app: app.clone(), worked: ran.is_some() })

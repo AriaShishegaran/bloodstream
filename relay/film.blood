@@ -90,7 +90,7 @@ fn piece(e: bloodstream.engine.Engine, o: Order, from: u64, to: u64) -> Vec<u8> 
 fn piece_while(e: bloodstream.engine.Engine, o: Order, span: (u64, u64), keep: () -> bool) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let end = if o.size == 0 { span.1 } else { std.num.min(span.1, o.size) }
     if end <= span.0 { return [] }
-    try { e.read_while((o.hash.clone(), o.file), (span.0, end), keep)? } catch { bloodstream.engine.Trouble.Away => fail Trouble.Away, bloodstream.engine.Trouble.Refused(_) => fail Trouble.Away }
+    try { e.read_while((o.hash.clone(), o.file), (span.0, end), keep)? } catch { bloodstream.engine.Trouble.Away => fail Trouble.Away, bloodstream.engine.Trouble.Refused { .. } => fail Trouble.Away }
 }
 
 /// Reads what a Matroska file says before it begins, and where one can jump to in it. Only the pieces that say so are fetched:

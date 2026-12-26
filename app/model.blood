@@ -134,6 +134,8 @@ pub struct Watching {
     pub devices: Vec<bloodstream.engine.Device> = []
     pub looking: bool = false
     pub casting: Option<bloodstream.engine.Casting> = .None
+    /// So many times in a row nobody answered for the television.
+    pub misses: u32 = 0
     /// When the pointer last moved. The controls go away some time after that.
     pub moved: u64
     /// Where the pointer is on the bar, from 0 to 1, and whether it holds it. The film jumps there when it lets go.
@@ -144,6 +146,8 @@ pub struct Watching {
     /// Somebody skips ahead near the end.
     pub rush: Option<Rush> = .None
     pub leap: Leap = Leap {}
+    /// How many bytes came in each second in which the player waited for more.
+    pub speeds: Vec<u64> = []
     /// The subtitles come so many seconds later than their file says, or sooner when it is less than 0.
     pub shift: f64 = 0.0
     /// How many seconds the player has from here on.
@@ -171,6 +175,8 @@ pub struct Floating {
     pub grip: Option<bloodstream.window.Grip> = .None
     /// The pointer is over it, so its buttons show.
     pub over: bool = false
+    /// The large window was closed, and the film goes on in this one alone. See `App.is_shut`.
+    pub shut: bool = false
 }
 
 /// How wide the small window is the first time.
@@ -260,6 +266,8 @@ pub struct App {
     pub float: Floating = Floating {}
     pub on_plane: bool = false
     pub full_for_film: bool = false
+    /// The window fills the screen, or is on its way there or back.
+    pub whole: bool = false
     /// The window's three lights. They are not there when it fills the screen.
     pub lights: Option<bloodstream.window.Lights> = .Some(bloodstream.window.Lights { end: 79.0, middle: 26.0 })
     pub pictures: Pictures = Pictures {}

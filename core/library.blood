@@ -40,6 +40,8 @@ pub struct Entry {
 pub struct Library {
     pub version: u32 = 1
     pub entries: Vec<Entry> = []
+    /// How many bytes a second come here when a film needs them, over the last films.
+    pub speed: f64 = 0.0
 }
 
 /// One poster under Continue Watching.
@@ -105,6 +107,9 @@ pub fn Library.mark_unseen(mut l: Library, id: str, video: str) {
     l.entries[i].watches.retain({ w => w.video != video })
     l.sweep()
 }
+
+/// A film came with so many bytes a second. One that is slower or faster than usual moves the measure halfway.
+pub fn Library.learn_speed(mut l: Library, came: f64) { if came > 0.0 { l.speed = if l.speed > 0.0 { (l.speed + came) / 2.0 } else { came } } }
 
 /// How long before the end of an episode of this show the person goes on to the next one, or 0.
 pub fn Library.credits(l: Library, id: str) -> f64 { if l.entry(id) is .Some(i) { l.entries[i].credits } else { 0.0 } }

@@ -144,7 +144,8 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
                 .Done(code) => { status = code; r.request_quit() }
             }
         }
-        if changed { r.invalidate_all(); r.wake_now() }
+        // Nobody sees the pages while their window is closed, and when it comes back it is drawn anew.
+        if changed { if a.hides_pages() { r.invalidate(.Float) } else { r.invalidate_all() }; r.wake_now() }
     }
     // The place is kept, and the films rest.
     a.stop_watching()
@@ -188,7 +189,7 @@ pub const ADDRESS_FIELD: ui.Id = ui.key("root").child("window").child("page").ch
 /// The window, and what wakes it: the bell of the workers always, a clock only while a film plays or opens, and a rehearsal
 /// when it wants to look at its steps.
 priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, look_at: Option<u64>) needs { ui.WindowHost } {
-    let kind = ui.app.WindowKind.Standard { initial_size: WINDOW, min: .Some(SMALLEST), toolbar: .Unified { sidebar_w: SIDEBAR } }
+    let kind = ui.app.WindowKind.Standard { initial_size: WINDOW, min: .Some(SMALLEST), visible: !a.hides_pages(), toolbar: .Unified { sidebar_w: SIDEBAR } }
     sh.window_with(Win.Main, "Bloodstream", ui.app.WindowSpec { kind, theme: a.ink().theme })
     sh.on_change { info => .Resized { width: info.w, height: info.h } }
     sh.on_close(.CloseAll)
@@ -220,11 +221,12 @@ priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
 priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
     let changed = false
     if follow_pick(mut a, mut r) { changed = true }
-    if tend_window(mut a, mut r, mut screen, lanes.ringer()) { changed = true }
     if tend_wishes(mut a, mut screen) { changed = true }
     if tend_float(mut a, r, mut screen) { changed = true }
     for d in move lanes.collect() { a.land(d); changed = true }
     for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
+    // After the orders: only a window that is there can be told to fill the screen, and one of them is to bring it back.
+    if tend_window(mut a, mut r, mut screen, lanes.ringer()) { changed = true }
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }
     if tend_plane(mut a, r, mut screen) { changed = true }
     if show_pictures(mut a, mut r) { changed = true }
@@ -247,12 +249,14 @@ priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
         if w.is_real() {
             let ear = bloodstream.wishes.Ear.open(bell)
             ear.fill_menu("Bloodstream")
+            ear.hear_app()
             screen.ear = .Some(ear)
         }
         screen.journey = bloodstream.window.Journey.from(w.news())
     }
     let .Some(w) = screen.window else { return false }
-    let (full, lights, news) = (a.full, a.lights, w.news())
+    let (full, lights, whole, news) = (a.full, a.lights, a.whole, w.news())
+    a.whole = !(news.stand is .Window)
     let next = screen.journey.step(a.full, news)
     if next.wanted != a.full { a.fill_screen(next.wanted) }
     if next.ask && ui.WindowHost.toggle_fullscreen(handle) == 0 { a.fill_screen(screen.journey.refused()) }
@@ -261,7 +265,7 @@ priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     let away = a.hides_pointer()
     if away && !screen.pointer_away { w.hide_pointer() }
     screen.pointer_away = away
-    a.full != full || a.lights != lights
+    a.full != full || a.lights != lights || a.whole != whole
 }
 
 /// Grants what was asked for outside of the windows, and tells macOS what plays, once there is news of it. The media keys are the film's

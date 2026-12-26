@@ -29,7 +29,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **A title.** The pick is on Play. A show has its episodes right below, before who made it, since that is what one comes for, and the next one burns. An episode is one thing to press, not a row of buttons.
 
-**Choosing a source.** The best one is the pick, so Return without reading anything is right. Command-Return opens and closes the list.
+**Choosing a source.** The best one is the pick, so Return without reading anything is right. Of the quality that was asked for that is the best picture that comes without a stop on this line, and not the smallest file. Command-Return opens and closes the list.
 
 **Live.** This page is there only for somebody who added an add-on with live channels or events; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
 
@@ -41,7 +41,11 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Picture in picture.** The film goes into a small window that floats over all apps and in every space, and the pages are there again. One drags it by the film, and sizes it by its corners, in the film's own shape. It stays wholly on the display, and comes back to the same place, also the next day. Under the pointer it has Play, ten seconds each way, the way back and Close, and the subtitles show in it too. Whoever asks for a page while a film plays, with Command-, or Command-1 to 4, keeps the film like this.
 
+**The film alone.** While a film floats, the large window can be closed like any other, and the film plays on. A click on the app in the Dock brings the large window back with the page it had, and so does Command with the key of a page in the small one. The way back in the small one brings the film along. When the film is closed or over and no window is left, the app ends, and the place is kept. Command-Q ends it at once. When a film cannot be played, the small window says why: nothing comes to the front that nobody asked for. Without a film that floats, closing the window ends the app.
+
 **From outside.** The media keys, the buttons of a headset and Control Center do to the film what its own keys do, in whichever window it is, and also while another app is in front. Control Center says which film or episode it is, and where. They are other apps' again once the film is closed.
+
+**On a television.** The film goes on there from where it was, and comes back to where it is there. When it does not work, the film is here again and a sentence says what one can do about it: whether the television does not answer, plays something else, or cannot play this source. A television that is silent for a moment keeps the film. After three times in a row the film comes back.
 
 **Chapters.** When the file has them, the bar is cut where they begin. The name of the one that plays stands beside the time, and over the bar the name of the one under the pointer. Option with Left and Right goes from one to the next. A chapter whose whole name is Intro, Opening, Recap or the like, and which lasts no longer than such a thing does, can be skipped: the offer stands in the corner for ten seconds, and for as long as the controls are there, and Return takes it. A film whose credits have something after them offers to skip those.
 

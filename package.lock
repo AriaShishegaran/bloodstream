@@ -32,8 +32,8 @@ Lock {
       url: "https://github.com/erik-kroon/bloodtorrent.git"
       version: "0.1.0"
       ref: "refs/heads/seek-late-blocks"
-      commit: "e07ebd53353d5736888473332945d69216e8e74e"
-      hash: "blake3:cae91059ece5c0be03d8ce9f0cd8b0ff8355a75b063ed291df506d4d1502bbde"
+      commit: "8dea07e9ce29bf0f933cef90ce56d64632b3a1cf"
+      hash: "blake3:7d8156d1c77ac07ffdeedbe15b792a72ce88c4690c47eb5270dcaa234fe92dcc"
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
       allow_ffi: true
     }

@@ -30,14 +30,33 @@ pub fn Watching.is_live(w: Watching) -> bool { w.title.kind.is_live() }
 pub fn App.is_watching(a: App) -> bool { !a.watch.is_empty() }
 
 /// It floats in its small window, and the pages are there beside it.
-pub fn App.floats(a: App) -> bool { a.float.on && a.is_watching() && a.watch[0].stage is .Finding | .Opening | .Playing }
+pub fn App.floats(a: App) -> bool { a.float.on && a.is_watching() && (a.watch[0].stage is .Finding | .Opening | .Playing || a.float.shut && a.watch[0].stage is .Failed(_)) }
+
+/// The large window was closed while the film floats, so the small one is all there is.
+pub fn App.is_shut(a: App) -> bool { a.float.shut && a.floats() }
+
+/// The large window goes. One that fills the screen goes back first, since macOS keeps the empty space of one that vanishes there.
+pub fn App.hides_pages(a: App) -> bool { a.is_shut() && !a.whole }
+
+/// Closes the large window. A film that floats plays on in its own, and the pages wait as they are. Without one this is the end.
+pub fn App.close_pages(mut a: App) {
+    if !a.floats() || a.float.shut { a.orders.push(.Quit); return }
+    a.float.shut = true
+    a.fill_screen(false)
+}
+
+/// The large window is wanted: from wherever it is, to the front.
+pub fn App.show_pages(mut a: App) {
+    a.float.shut = false
+    a.orders.push(.Forward)
+}
 
 /// It fills the window that otherwise has the pages.
 pub fn App.shows_film(a: App) -> bool { a.is_watching() && !a.floats() }
 
 /// Has the film float, or brings it back. Not while it plays on a television, or could not be played.
 pub fn App.take_float(mut a: App, on: bool) {
-    if !a.is_watching() || on == a.floats() || !(a.watch[0].stage is .Finding | .Opening | .Playing) { return }
+    if !a.is_watching() || on == a.floats() || on && !(a.watch[0].stage is .Finding | .Opening | .Playing) { return }
     a.float.on = on
     a.float.grip = .None
     a.float.over = false
@@ -46,7 +65,7 @@ pub fn App.take_float(mut a: App, on: bool) {
         a.watch[0].menu = .Closed
         if a.full_for_film { a.fill_screen(false) }
         a.settle = true
-    } else { a.orders.push(.Forward) }
+    } else { a.show_pages() }
 }
 
 /// How large the small window is: as wide as it was, or as it is at first, in the shape of the film.
@@ -126,7 +145,23 @@ pub fn App.take_sources(mut a: App, base: str, video: str, came: Vec<bloodstream
 
 priv fn App.wants(a: App) -> bloodstream.core.Wants {
     let failed: Vec<str> = if a.is_watching() { a.watch[0].failed.clone() } else { [] }
-    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed }
+    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed }
+}
+
+/// How long the add-ons say that it is, in seconds, for what plays or for the page that is open. An episode is shorter than a film.
+priv fn App.length_told(a: App) -> f64 {
+    let (detail, kind) = if a.is_watching() { (a.watch[0].detail.clone(), a.watch[0].title.kind) } else if !a.desk.is_empty() { (a.desk[0].detail.clone(), a.desk[0].title.kind) } else { return 0.0 }
+    let told = match detail { .Some(d) => seconds_told(d.runtime), .None => 0.0 }
+    if told > 0.0 { told } else if kind is .Series { 2700.0 } else { 0.0 }
+}
+
+/// "96 min", "1h 36min" and "1 h 36 min" in seconds, and 0 for what says nothing.
+pub fn seconds_told(s: str) -> f64 {
+    let (total, n, any): (f64, f64, bool) = (0.0, 0.0, false)
+    for b in std.bytes.of_str(s.lower()) {
+        if b >= '0' && b <= '9' { if n < 1e6 { n = n * 10.0 + (b - '0').to_f64() }; any = true } else if any && b == 'h' { total += n * 3600.0; n = 0.0; any = false } else if any && b == 'm' { total += n * 60.0; n = 0.0; any = false }
+    }
+    if total > 60_000.0 { 0.0 } else { total }
 }
 
 /// Takes the best source, once enough add-ons have answered.
@@ -455,8 +490,10 @@ pub fn App.next_episode(a: App) -> Option<str> {
 /// The person wants the window to fill the screen, or not any more.
 pub fn App.fill_screen(mut a: App, on: bool) { a.full = on; a.full_for_film = on && a.shows_film() }
 
-/// Closes the film for good, with no other after it. A window that filled the screen for it goes back.
+/// Closes the film for good, with no other after it. A window that filled the screen for it goes back, and when the film was all there
+/// was, the app ends with it.
 pub fn App.close_film(mut a: App) {
+    if a.is_shut() { a.orders.push(.Quit) }
     a.stop_watching()
     a.remember()
     a.coming = []
@@ -476,17 +513,34 @@ pub fn App.stop_watching(mut a: App) {
     a.watch.clear()
 }
 
+/// With less than so many seconds here the player waits for more. So many of these moments say something, and more than so many nothing new.
+priv const HUNGRY: f64 = 20.0
+priv const FEW_SPEEDS: u64 = 3
+priv const MANY_SPEEDS: u64 = 600
+
+/// What the engine says of the film. How fast it comes is worth to remember only while the player waits for more: once it has enough,
+/// the film comes as fast as it plays, on any line.
+pub fn App.take_status(mut a: App, try_number: u64, t: bloodstream.engine.Torrent) {
+    if !a.watch.any({ w => w.try_number == try_number }) { return }
+    let hungry = a.watch[0].stage is .Opening || a.watch[0].stage is .Playing && a.watch[0].ahead < HUNGRY
+    if hungry && t.download_bps > 0 && a.watch[0].speeds.len() < MANY_SPEEDS { a.watch[0].speeds.push(t.download_bps) }
+    a.watch[0].torrent = .Some(t.clone())
+}
+
 /// The player closes, and what it played from may rest.
 priv fn App.let_go(mut a: App) {
     a.orders.push(.Close)
+    let speeds = std.mem.take(mut a.watch[0].speeds)
+    if speeds.len() >= FEW_SPEEDS { speeds.sort_by { x, y => x.cmp(y) }; a.library.learn_speed(speeds[speeds.len() / 2].to_f64()); a.save_library() }
     if a.watch[0].source is .Some(s) && !s.hash.is_empty() { a.jobs.push(.Rest { room: a.settings.room.to_u64() * 1_000_000_000 }) }
 }
 
 /// What has to happen because time went by.
 pub fn App.tick_watch(mut a: App) {
     if !a.is_watching() { return }
-    // What went wrong is said in the large window, and what is tried after it stays there.
-    if a.watch[0].stage is .Failed(_) { a.float.on = false }
+    // What went wrong is said in the large window, and what is tried after it stays there. When that was closed, the small one says it:
+    // nothing comes to the front that nobody asked for.
+    if a.watch[0].stage is .Failed(_) && !a.float.shut { a.float.on = false }
     match a.watch[0].stage {
         .Finding => a.choose()
         .Opening => if a.now - a.watch[0].since > (if a.has_nobody() { NOBODY } else { GIVE_UP }) { a.give_up("Nobody had that one.") } else { a.ask_status() }

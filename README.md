@@ -45,7 +45,7 @@ The first time Bloodstream looks for televisions, macOS may ask whether it may f
 
 <img src="docs/images/film.png" width="728" alt="The end of an episode in Bloodstream, with subtitles, the controls at the bottom, and a card that offers the next episode">
 
-Subtitles come from the film itself, or from OpenSubtitles, in the language you choose in **Settings**. You can also send a film to a Chromecast or a television with Google TV on your network, or open it in IINA, VLC or mpv instead.
+Subtitles come from the film itself, or from OpenSubtitles, in the language you choose in **Settings**. You can also open a film in IINA, VLC or mpv instead.
 
 ## What it plays
 
@@ -58,13 +58,15 @@ Bloodstream plays with macOS’s own player, so it plays what macOS can. A film 
 | Subtitles | SRT and WebVTT files, and text subtitles inside an MKV (also ASS and SSA, as plain text) | Subtitles that are pictures, such as those from a DVD or a Blu-ray |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
-When there are several sources, Bloodstream picks one that it can play, in the quality you chose, that many people have.
+When there are several sources, Bloodstream picks one that it can play in the quality you chose: the one with the best picture that your connection carries easily. How fast that is, it learns from the films you watch.
 
 AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
 ### Not tried yet
 
-Bloodstream is new, and some of it has only been tried in parts: films on a television, films in IINA, VLC or mpv, and AV1 on a Mac with an M1 or M2 chip. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
+Bloodstream is new, and some of it has only been tried in parts: films in IINA, VLC or mpv, and AV1 on a Mac with an M1 or M2 chip. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
+
+**Films on a television do not work well yet.** There is a button for a Chromecast or a television with Google TV, but for now it takes only an MP4 whose sound is in stereo, and only once all of it is here. The rest is being built.
 
 ## Where films come from
 

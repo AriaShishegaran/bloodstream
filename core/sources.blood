@@ -32,6 +32,9 @@ pub struct Wants {
     pub order: Vec<str> = []
     /// Those that failed just now, by `Source.key`.
     pub failed: Vec<str> = []
+    /// How long the film is, in seconds, and how many bytes a second came here lately. 0 while nobody knows.
+    pub seconds: f64 = 0.0
+    pub speed: f64 = 0.0
 }
 
 /// Tells one source from every other.
@@ -42,7 +45,7 @@ pub fn Source.key(s: Source) -> str {
 
 /// Why a source is where it is in the list. Every place decides only between those that all earlier ones leave equal, and
 /// a smaller number goes first.
-priv fn places(s: Source, wants: Wants) -> [u64; 9] {
+priv fn places(s: Source, wants: Wants) -> [u64; 11] {
     let failed: u64 = if wants.failed.contains(s.key()) { 1 } else { 0 }
     let plays: u64 = if s.facts.plays_here() && !s.facts.samples { 0 } else { 1 }
     // Nobody has it. Without a number it may well be alive.
@@ -53,7 +56,11 @@ priv fn places(s: Source, wants: Wants) -> [u64; 9] {
     // With fewer than five it stops now and then.
     let thin: u64 = if s.seeders is .Some(n) && n < 5 { 1 } else { 0 }
     let trust = wants.order.find_index({ o => o == s.from }) ?? wants.order.len()
-    [failed, plays, dead, strange, camera, thin, quality_place(s.facts.quality, wants.quality), trust, std.u64.MAX - crowd(s)]
+    // The best picture that comes without a stop, and only among equals the one that begins first.
+    let smooth = s.is_smooth(wants)
+    let heavy: u64 = if smooth { 0 } else { 1 }
+    let dull: u64 = if smooth { 10 - s.richness(wants) } else { 0 }
+    [failed, plays, dead, strange, camera, thin, quality_place(s.facts.quality, wants.quality), trust, heavy, dull, std.u64.MAX - crowd(s)]
 }
 
 /// What was asked for goes first, then the next one down, and what is better only after that: it may be too much for the line.
@@ -64,6 +71,38 @@ priv fn quality_place(has: Quality, wants: Quality) -> u64 {
 }
 
 priv fn rank(q: Quality) -> u64 { match q { .Unknown => 0, .P480 => 1, .P720 => 2, .P1080 => 3, .P2160 => 4 } }
+
+/// How many bytes one second of it has, or 0 when nobody says how large it is.
+priv fn Source.rate(s: Source, wants: Wants) -> f64 { s.bytes.to_f64() / (if wants.seconds > 60.0 { wants.seconds } else { USUAL }) }
+/// A film is about so long, in seconds.
+priv const USUAL: f64 = 6600.0
+
+/// What one of those who are said to have it sends, and what a line carries while nobody has measured it, in bytes a second. Both are
+/// low: of 26 that were named for a film, five sent anything.
+priv const EACH: f64 = 60_000.0
+/// With fewer than so many it is chance whether any of them is there.
+priv const PLENTY: u32 = 40
+priv const LINE: f64 = 3_000_000.0
+/// It has to come so many times faster than it plays, so that a slow moment is not seen, and a jump is quick.
+priv const SPARE: f64 = 2.5
+
+/// Whether it comes much faster than it plays, by how many have it and by what the line carried lately. What does not is taken as it
+/// always was, by how soon it begins.
+priv fn Source.is_smooth(s: Source, wants: Wants) -> bool {
+    let need = s.rate(wants) * SPARE
+    let crowd = match s.seeders { .Some(n) => if n < PLENTY { 0.0 } else { n.to_f64() * EACH }, .None => LINE }
+    need <= crowd && need <= (if wants.speed > 0.0 { wants.speed } else { LINE })
+}
+
+/// How good the picture is for its size on the screen, in tenths. More bytes for each second are a better one up to a point, and the
+/// newer formats need fewer of them. Beyond that point nobody sees a difference.
+priv fn Source.richness(s: Source, wants: Wants) -> u64 {
+    if s.bytes == 0 { return 3 }
+    let thrift = match s.facts.picture { .H265 => 1.7, .Av1 => 2.0, .Vp9 => 1.5, _ => 1.0 }
+    let enough = match s.facts.quality { .P2160 => 32.0, .P1080 => 11.0, .P720 => 5.0, .P480 => 2.0, .Unknown => 5.0 }
+    let megabits = s.rate(wants) * 8.0 / 1e6 * thrift
+    (std.f64.clamp(megabits / enough, 0.0, 1.0) * 10.0 + 0.5).to_u64()
+}
 
 /// How many have it, for each gigabyte that has to come: a crowd of 100 at 2 GB starts before one of 120 at 30 GB.
 priv fn crowd(s: Source) -> u64 {
@@ -77,7 +116,7 @@ pub fn Wants.rank(wants: Wants, mut sources: Vec<Source>) {
     sources.sort_by { a, b =>
         let (x, y) = (places(a, wants), places(b, wants))
         let out: Ordering = .Equal
-        for i in 0..9u64 { if x[i] != y[i] { out = x[i].cmp(y[i]); break } }
+        for i in 0..11u64 { if x[i] != y[i] { out = x[i].cmp(y[i]); break } }
         out
     }
 }
