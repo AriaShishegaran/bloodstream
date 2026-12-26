@@ -20,13 +20,13 @@ priv fn fonts_first() -> (Vec<u8>, u64) {
 test "fonts before the film are stepped over, and cues at its end are found, with little fetched" {
     let (file, cluster) = fonts_first()
     let asked: u64 = 0
-    let h = Header.fetch<Short>({ from, to =>
+    let h = Header.fetch<Short>({ from, to, _ =>
         let end = std.num.min(to, file.len())
         if from >= end { [] } else {
             asked += end - from
             file.view_of()[from..end].to_vec()
         }
-    })?
+    }, { => true })?
     assert h.tracks.len() == 1 && h.first_cluster == .Some(cluster) && h.cues == [Cue { time: 0, cluster }]
     // Of a file of 20 MB, what says what is in it is at its beginning and at its end.
     assert asked < 300_000

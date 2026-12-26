@@ -47,6 +47,9 @@ pub fn Hands.tell(h: Hands, try_number: u64, hash: str) { h.now.with_mutex { mut
 
 pub fn Hands.playing(h: Hands) -> str { h.now.with_mutex { mut n => n.hash.clone() } }
 
+/// Whether the film of the try `try_number` is still waited for, and the app goes on.
+pub fn Hands.wants(h: Hands, try_number: u64) -> bool { !h.is_stopping() && h.now.with_mutex { mut n => n.try_number == try_number } }
+
 /// Says which try of the next episode is wanted, or 0 when none is. An `Ahead` of any other gives up.
 pub fn Hands.tell_coming(h: Hands, try_number: u64) { h.now.with_mutex { mut n => n.coming = try_number } }
 

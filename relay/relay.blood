@@ -59,14 +59,18 @@ pub fn Relay.release(move r: Relay) {
 /// Looks at a file, and says how to play it. It waits for what says what is in the file, and for nothing else: the beginning,
 /// and where a file says there where one can jump to, which can be at the end. `Format` means that another source, or another
 /// player, has to do.
-pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
-    let first = piece(r.engine, o, 0, FIRST_LOOK)?
+pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } { r.prepare_while(o, { => true })? }
+
+/// The same, for as long as `keep` says that the film is wanted: the engine can wait a minute for each piece that nobody has, and
+/// a film that nobody waits for any more holds no worker that long. `Away` when it was not wanted.
+pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let first = piece_while(r.engine, o, (0, FIRST_LOOK), keep)?
     if first.len() < 12 { fail .Damaged }
     let kind = first.view_of()[4..8]
     if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide" {
         // AVPlayer reads the same box before its first picture, so this costs it no time.
         let chapters: Vec<Chapter> = []
-        let length: f64 = match read_moov(r.engine, o, first)? {
+        let length: f64 = match read_moov(r.engine, o, first, keep)? {
             .Some(moov) => {
                 if !plays_sound(bloodstream.media.sounds_in(moov)) { fail .Format }
                 let seconds = bloodstream.media.seconds_in(moov)
@@ -79,7 +83,7 @@ pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.
         return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4"), length, chapters }
     }
     if !bloodstream.media.is_matroska(first) { fail .Format }
-    let film = open_film(r.engine, o, read_header(r.engine, o)?)?
+    let film = open_film(r.engine, o, read_header(r.engine, o, keep)?, keep)?
     let (sounds, captions): (Vec<Choice>, Vec<Choice>) = ([], [])
     for t in film.header.tracks {
         let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced }
@@ -291,7 +295,7 @@ pub fn Relay.fetch_ahead(r: Relay, o: Order, seconds: f64, keep: () -> bool) -> 
     let path = (o.hash.clone(), o.file)
     let ends = std.num.min(ENDS, o.size)
     if !r.engine.fetch_while(path, (0, ends), keep) || !r.engine.fetch_while(path, (o.size - ends, o.size), keep) { return false }
-    let looked: Option<Playable> = try r.prepare(o)
+    let looked: Option<Playable> = try r.prepare_while(o, keep)
     let .Some(p) = looked else { return false }
     // A share of the bytes is about that share of the time. A file can say that it is as short as it likes.
     let first = if p.length > 0.0 { std.f64.min(o.size.to_f64() * seconds / p.length, o.size.to_f64()).to_u64() } else { FIRST_BYTES }

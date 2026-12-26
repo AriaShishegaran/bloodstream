@@ -177,8 +177,10 @@ priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, 
     pause_others(e, hands)
     let added: Option<bloodstream.engine.Torrent> = try e.add(source, RESOLVE_MS)
     let .Some(t) = move added else { fail .Away }
-    let f = file_of(e, source, t, { => !hands.is_old(.Status { hash: "", try_number }) })?
-    let p = relay.prepare(bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: voice.0.clone(), sound: voice.1 })?
+    let f = file_of(e, source, t, { => hands.wants(try_number) })?
+    // The engine can wait a minute for each piece that nobody has. Somebody who tries another source meanwhile does not wait for it.
+    let o = bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: voice.0.clone(), sound: voice.1 }
+    let p = relay.prepare_while(o, { => hands.wants(try_number) })?
     (f.index, p)
 }
 
