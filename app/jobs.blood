@@ -13,7 +13,8 @@ pub enum Job {
     Streams { base: str, name: str, kind: bloodstream.core.Kind, video: str }
     Captions { base: str, kind: bloodstream.core.Kind, video: str }
     CaptionFile { url: str, try_number: u64 }
-    Picture { url: str }
+    /// No wider than so many pixels.
+    Picture { url: str, width: u32 }
     /// Has the engine begin with a source, and looks at its file.
     Open { source: bloodstream.core.Source, language: str, sound: Option<u64>, try_number: u64 }
     Status { hash: str, try_number: u64 }

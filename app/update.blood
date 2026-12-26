@@ -783,6 +783,17 @@ pub fn App.hero(a: App) -> Option<bloodstream.core.Title> {
     .None
 }
 
+priv fn is_still(d: Option<bloodstream.core.Detail>, url: str) -> bool { match d { .Some(x) => x.episodes.any({ e => e.still == url }), .None => false } }
+
+/// How many pixels of it show on a sharp display, from left to right. It is made just as wide, since the graphics card makes a grainy
+/// picture of one that is much larger.
+pub fn App.picture_width(a: App, url: str) -> u32 {
+    if a.desk.any({ d => is_still(d.detail, url) }) || a.watch.any({ w => is_still(w.detail, url) }) { return 340 }
+    let wide = a.desk.any({ d => d.detail is .Some(x) && x.backdrop == url }) || a.is_watching() && a.watch[0].backdrop() == url || a.hero() is .Some(t) && backdrop_of(t) == url
+    if wide { return 1920 }
+    (std.num.max(a.poster_width(), poster_side(a)) * 2.0 / 20.0 + 1.0).to_u32() * 20
+}
+
 /// Cinemeta has a wide picture for every title that it has a poster for, at an address like the poster's.
 pub fn backdrop_of(t: bloodstream.core.Title) -> str { if t.poster.contains("/poster/small/") { t.poster.replace("/poster/small/", "/background/medium/") } else { "" } }
 

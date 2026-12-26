@@ -23,13 +23,13 @@ test "the film is the file the add-on named, else the one the engine says, else 
 test "a poster is kept no larger than it is shown, and nonsense is no picture" {
     let big = image.Image { w: 1000, h: 1500, pixels: Vec.filled(1000 * 1500 * 4, 200u8) }
     let png = image.png_encode(big)?
-    let p = shrink_picture(png)
-    assert p is .Some(px) && px.width == 330 && px.height == 495 && px.bytes.len() == 330 * 495 * 4
+    let p = shrink_picture(png, 340)
+    assert p is .Some(px) && px.width == 340 && px.height == 510 && px.bytes.len() == 340 * 510 * 4
     let wide = image.png_encode(image.Image { w: 64, h: 36, pixels: Vec.filled(64 * 36 * 4, 9u8) })?
-    assert shrink_picture(wide) is .Some(px) && px.width == 64
-    assert shrink_picture(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00") is .None
-    assert shrink_picture(png[..png.len() / 2]) is .None
-    assert shrink_picture([]) is .None
+    assert shrink_picture(wide, 340) is .Some(px) && px.width == 64
+    assert shrink_picture(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00", 340) is .None
+    assert shrink_picture(png[..png.len() / 2], 340) is .None
+    assert shrink_picture([], 340) is .None
 }
 
 test "freed room in words" {

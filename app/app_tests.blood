@@ -502,3 +502,11 @@ test "an engine that does not come back is not waited for without an end, and a 
     b.follow(.Failed("gone"), 1200.0, 6000.0)
     assert b.watch[0].failed.len() == 1
 }
+
+test "a picture is made as wide as it shows: a poster, a still, and the wide one behind a title" {
+    let a = sample("show") ?? App {}
+    let .Some(d) = a.desk[0].detail.clone() else { assert false; return }
+    assert a.picture_width(d.backdrop) == 1920 && a.picture_width(d.episodes[0].still) == 340
+    let poster = a.picture_width(a.desk[0].title.poster)
+    assert poster >= 336 && poster < 420
+}
