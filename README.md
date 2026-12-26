@@ -28,6 +28,7 @@ This page describes the newest code. The download is version 0.1.1, and these ca
 - Of several sources it takes the one with the best picture that your connection carries. Version 0.1.1 takes the one that begins first.
 - A jump to a far part of a film takes a few seconds. In 0.1.1 one could wait for a minute.
 - Posters and pictures are sharper.
+- When an episode is over on a television, the next one plays there too, and the Mac stays awake for it.
 
 ### Build it yourself
 

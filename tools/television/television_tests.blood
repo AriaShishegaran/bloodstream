@@ -66,6 +66,9 @@ test "a film is launched, loaded, played, paused, moved and stopped" {
     t.tick(20_200)
     t.tick(30_000)
     assert t.film[0].state is .Finished && t.film[0].status(1.0, false).contains("\"FINISHED\"")
+    let _ = kinds(mut t, 1)
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"GET_STATUS\",\"requestId\":13}"))
+    assert t.out.len() == 1 && t.out[0].1.says.contains("\"status\":[]")
     t.hear(1, asks("receiver-0", SET, "{\"type\":\"STOP\",\"requestId\":11,\"sessionId\":\"session-1\"}"))
     assert t.runs is .Nothing && t.film.is_empty()
 }

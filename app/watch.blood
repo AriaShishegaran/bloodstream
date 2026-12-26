@@ -77,9 +77,11 @@ pub fn App.float_shape(a: App) -> f64 {
 pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
     let detail: Option<bloodstream.core.Detail> = .None
     if a.watch.any({ w => w.title.id == title.id }) { detail = a.watch[0].detail.clone() }
-    a.stop_watching()
+    // Another episode of what is on a television goes there too, and takes the place of the one before without an end in between.
+    let there: Option<bloodstream.engine.Device> = if a.watch.any({ w => w.title.id == title.id && w.stage is .Casting }) { a.watch[0].there.clone() } else { .None }
+    a.leave(there is .None)
     a.tries += 1
-    let w = Watching { title: title.clone(), detail, video: video.clone(), try_number: a.tries, since: a.now, moved: a.now, start: a.library.resume_at(title.id, video) }
+    let w = Watching { title: title.clone(), detail, video: video.clone(), try_number: a.tries, since: a.now, moved: a.now, start: a.library.resume_at(title.id, video), followed: there is .Some(_), there }
     if a.desk.any({ d => d.title.id == title.id }) {
         w.detail = a.desk[0].detail.clone()
         // The page of the title has often asked already.
@@ -280,6 +282,14 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             a.watch[0].noted = start
             a.watch[0].since = a.now
             a.watch[0].moved = a.now
+            let there = std.mem.take(mut a.watch[0].there)
+            if there is .Some(d) {
+                a.choose_captions()
+                a.cast_to(d)
+                if a.watch[0].stage is .Casting { return }
+                // This one cannot go there, and has said so. Nobody sits here to hear it.
+                a.watch[0].paused = true
+            }
             a.orders.push(.Open { url: p.url.clone(), start })
             // Whoever paused and then took another sound still has it paused.
             if a.watch[0].paused { a.watch[0].paused_at = a.now; a.orders.push(.Pause) }
@@ -375,9 +385,14 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     a.watch[0].stalled = stalled
     // What the person wants counts. macOS pauses a film by itself too, as when headphones are taken off.
     if a.now >= a.watch[0].paused_at + FOLLOWS { match state { .Paused => a.watch[0].paused = true, .Playing | .Waiting => a.watch[0].paused = false, _ => {} } }
-    let noted = a.watch[0].noted
-    if (time - noted > NOTE_EVERY || time < noted) && !a.watch[0].stalled && a.watch[0].length > 0.0 { a.watch[0].noted = time; a.note_place() }
+    a.keep_place()
     if state is .Ended { a.finish() } else { a.tend_coming() }
+}
+
+/// Keeps the place every now and then, so that not much is lost if the app does not come to an orderly end.
+pub fn App.keep_place(mut a: App) {
+    let (time, noted) = (a.watch[0].time, a.watch[0].noted)
+    if (time - noted > NOTE_EVERY || time < noted) && !a.watch[0].stalled && a.watch[0].length > 0.0 { a.watch[0].noted = time; a.note_place() }
 }
 
 /// Keeps the place in the library, and the library on the disk.
@@ -393,7 +408,7 @@ pub fn App.note_place(mut a: App) {
 pub fn App.save_library(mut a: App) { a.jobs.push(.SaveLibrary(std.json.encode(a.library))) }
 
 /// It is over: on to the next episode, or back to the title.
-priv fn App.finish(mut a: App) {
+pub fn App.finish(mut a: App) {
     if a.rush_now() is .Some(_) { a.learn_ending() }
     let (title, next) = (a.watch[0].title.clone(), a.next_episode())
     let seen = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), at: a.wall }
@@ -505,10 +520,13 @@ pub fn App.close_film(mut a: App) {
 pub fn App.hides_pointer(a: App) -> bool { a.shows_film() && a.watch[0].stage is .Playing && a.controls() is .Gone && !a.watch[0].held }
 
 /// Closes the film, and keeps the place.
-pub fn App.stop_watching(mut a: App) {
+pub fn App.stop_watching(mut a: App) { a.leave(true) }
+
+/// The same, and a television only stops when it `ends` there.
+priv fn App.leave(mut a: App, ends: bool) {
     if !a.is_watching() { return }
     if a.watch[0].stage is .Playing | .Casting { a.note_place() }
-    if a.watch[0].stage is .Casting { a.jobs.push(.CastOrder { action: "stop", value: 0.0 }) }
+    if ends && a.watch[0].stage is .Casting { a.jobs.push(.CastOrder { action: "stop", value: 0.0 }) }
     a.let_go()
     a.watch.clear()
 }

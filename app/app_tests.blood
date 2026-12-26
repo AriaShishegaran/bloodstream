@@ -133,7 +133,71 @@ test "a television takes over, and gives back" {
     assert a.watch[0].stage == .Playing && a.orders[a.orders.len() - 1] == .Open { url: playable().url, start: 302.0 }
     // The third time in a row the film comes back, where it was.
     b.land(.Casting { begins: false, now: .Err(.Away) })
-    assert b.watch[0].stage == .Playing && b.orders[b.orders.len() - 1] == .Open { url: playable().url, start: 302.0 } && b.notice.starts_with("TV does not answer any more")
+    assert b.watch[0].stage == .Playing && b.orders.contains(.Open { url: playable().url, start: 302.0 }) && b.notice.starts_with("TV does not answer any more")
+    // Nobody asked for it here, so it waits without a sound.
+    assert b.watch[0].paused && b.orders[b.orders.len() - 1] == .Pause && !b.feeds_television()
+}
+
+/// A show on a television, in its second episode of three, at `time` seconds of 6000.
+priv fn on_television(time: f64) -> App {
+    let a = sample("episode") ?? App {}
+    a.watch[0].playable = .Some(playable())
+    a.hear(.CastTo(bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" }))
+    a.watch[0].length = 6000.0
+    a.land(.Casting { begins: true, now: .Ok(there("PLAYING", time)) })
+    a.orders = []
+    a.jobs = []
+    a
+}
+
+priv fn there(state: str, time: f64) -> bloodstream.engine.Casting { bloodstream.engine.Casting { active: true, device: "Den", current_time: time, duration: 6000.0, state: state.clone() } }
+
+priv fn stops_there(a: App) -> bool { a.jobs.any({ j => j is .CastOrder { action, .. } && action == "stop" }) }
+
+test "an episode that is over on a television is followed by the next one there" {
+    let a = on_television(5995.0)
+    // The television forgets the time once a film is over.
+    a.land(.Casting { begins: false, now: .Ok(there("IDLE", 0.0)) })
+    assert a.watch[0].video.ends_with(":1:3") && a.watch[0].there is .Some(d) && d.ip == "10.0.0.2" && a.feeds_television() && !stops_there(a)
+    // It goes there once it opens, and makes no sound here.
+    a.watch[0].stage = .Opening
+    let b = a.clone()
+    a.watch[0].source = .Some(source("Show S01E03 1080p", "a"))
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 2, film: .Ok(playable()) })
+    assert a.watch[0].stage == .Casting && a.watch[0].followed && a.jobs.any({ j => j is .Cast { to, .. } && to.ip == "10.0.0.2" }) && !a.orders.any({ o => o is .Open { .. } })
+    // If it is not taken there this time, nobody sits here to hear it.
+    a.land(.Casting { begins: true, now: .Err(.Refused { status: 400, why: "could not connect to Chromecast at 10.0.0.2:8009" }) })
+    assert a.watch[0].stage == .Playing && a.watch[0].paused && !a.feeds_television()
+    // One from a web address cannot go there at all, and waits here too.
+    b.watch[0].source = .Some(bloodstream.core.Source { name: "Show S01E03", url: "https://films.example/3.mp4" })
+    b.land(.Opened { try_number: b.watch[0].try_number, file: 0, film: .Ok(playable()) })
+    assert b.watch[0].stage == .Playing && b.watch[0].paused && b.watch[0].there is .None && b.orders[b.orders.len() - 1] == .Pause && b.notice.starts_with("A film from a web address")
+}
+
+test "the end on a television without another episode is the end" {
+    let a = on_television(5995.0)
+    a.settings.goes_on = false
+    a.land(.Casting { begins: false, now: .Ok(there("IDLE", 5999.0)) })
+    assert a.watch[0].stage is .Over && stops_there(a) && !a.feeds_television()
+}
+
+test "a film that is stopped on a television, or pushed off it, waits here" {
+    let a = on_television(1200.0)
+    a.land(.Casting { begins: false, now: .Ok(there("IDLE", 0.0)) })
+    assert a.watch[0].stage is .Playing && a.watch[0].paused && a.watch[0].start == 1200.0 && a.notice.starts_with("Den stopped the film")
+    // What somebody else started there is theirs, and is not stopped.
+    let b = on_television(1200.0)
+    b.land(.Casting { begins: false, now: .Ok(bloodstream.engine.Casting { active: false, device: "Den", state: "IDLE" }) })
+    assert b.watch[0].paused && b.watch[0].start == 1200.0 && b.notice.starts_with("Something else is on Den") && !stops_there(b)
+    // Whoever takes it back wants to see it.
+    let c = on_television(1200.0)
+    c.hear(.StopCast)
+    assert !c.watch[0].paused && stops_there(c)
+    // While it is still made ready it is idle too, and that is no end.
+    let d = on_television(0.0)
+    d.watch[0].casting = .Some(there("LOADING", 0.0))
+    d.land(.Casting { begins: false, now: .Ok(there("IDLE", 0.0)) })
+    assert d.watch[0].stage is .Casting
 }
 
 test "why a television has no film is said so that one can do something about it" {
