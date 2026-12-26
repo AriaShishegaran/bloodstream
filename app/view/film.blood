@@ -205,10 +205,12 @@ priv fn draw_said(a: App, w: Watching, shown: bool, mut v: ui.View<Msg>) {
     let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: size * 0.16, animate: true })
     let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(size, ui.FACE_SEMIBOLD) })
     let room = ui.Insets.xy(size * 0.34, size * 0.04)
-    // Beside an open menu when there is room for them there, or else under it.
+    // Beside an open menu when there is room for them there, or else at the top, where nothing covers them.
     let menu = menu_width(a, w)
-    let right = if menu > 0.0 && a.width - menu - 2.0 * SIDE >= 460.0 { menu + SIDE + 20.0 } else { 40.0 }
-    v.col("said", ui.Box { h: .Fill, align: .Center, justify: .End, gap: size * 0.1, pad: ui.Insets { left: 40.0, top: 0.0, right, bottom: lift } }) { mut v =>
+    let beside = menu > 0.0 && a.width - menu - 2.0 * SIDE >= 460.0
+    let above = menu > 0.0 && !beside
+    let right = if beside { menu + SIDE + 20.0 } else { 40.0 }
+    v.col("said", ui.Box { h: .Fill, align: .Center, justify: if above { .Start } else { .End }, gap: size * 0.1, pad: ui.Insets { left: 40.0, top: if above { 72.0 } else { 0.0 }, right, bottom: if above { 0.0 } else { lift } } }) { mut v =>
         // Line by line, each on its own shade, and without a list of lines for every frame.
         let s = w.said
         loop (from: u64 = 0, i: u64 = 0) {

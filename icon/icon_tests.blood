@@ -1,4 +1,4 @@
-/// What macOS and a person see of the icon: the right pictures, the margin of macOS's own icons, and a red drop with Play in it.
+/// What macOS and a person see of the icon: the right pictures, the margin of macOS's own icons, and a red drop with Play glowing in it.
 namespace bloodstream.icon
 
 /// The color at `x`, `y` of an icon `px` wide, as `0xRRGGBB`, and its cover.
@@ -23,7 +23,7 @@ test "the icon keeps the margin of macOS's own icons" {
     }
 }
 
-test "at every size the corners are empty, the drop is red and Play is cut out of it" {
+test "at every size the corners are empty, the drop is red and Play glows in it" {
     for (_, px) in iconset() {
         let pixels = draw(px)
         assert pixels.len() == px.to_u64() * px.to_u64() * 4
@@ -31,11 +31,11 @@ test "at every size the corners are empty, the drop is red and Play is cut out o
         assert corner == 0
         let m = Mark.at(body_in(px))
         let middle = px / 2
-        // Halfway between the tip and Play, and in the middle of Play.
-        let (red, cover) = color_at(pixels, px, middle, row_of(px, m.low + m.round * 0.78))
-        assert red == RED && cover == 255
-        let (cut, _) = color_at(pixels, px, middle, row_of(px, m.low))
-        assert cut != RED && (cut >> 16) < 0x80
+        // Between the tip and Play, and in the middle of Play.
+        let (red, cover) = color_at(pixels, px, middle, row_of(px, m.low + m.round * 0.86))
+        assert "$px ${red == RED} $cover" == "$px true 255"
+        let (lit, _) = color_at(pixels, px, middle, row_of(px, m.low))
+        assert "$px ${lit == HOT}" == "$px true"
     }
 }
 
@@ -44,5 +44,17 @@ test "Play does not stick out of the drop at any size" {
         let m = Mark.at(body)
         // Play's right tip, and its upper corner, are inside the round part with some red around them.
         assert m.play * 0.58 < m.round * 0.8 && std.f64.hypot(m.play * 0.25, m.play * 0.42) < m.round * 0.8
+    }
+}
+
+test "a large icon is made of whole square dots" {
+    let px: u32 = 1024
+    let (pixels, dot) = (draw(px), dot_in(body_in(px)))
+    let from = px / 2 - dot / 2
+    // Every pixel of a dot of the drop has one color.
+    for row in 0..12u32 {
+        let y = from + row * dot
+        let (first, _) = color_at(pixels, px, from, y)
+        for i in 0..dot { for j in 0..dot { assert color_at(pixels, px, from + i, y + j).0 == first } }
     }
 }

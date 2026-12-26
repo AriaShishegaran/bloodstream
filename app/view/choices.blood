@@ -50,7 +50,7 @@ pub fn segments(mut v: ui.View<Msg>, key: str, all: [Choice], ink: Ink) {
             let on = all[i].on
             let (fill, words) = if on { (ink.chosen, ink.text) } else { (ink.side.with_alpha(0.0), ink.soft) }
             let lit = ink.lights(v, "$i")
-            let st = v.style(ui.Style { bg: .Some(if lit && !on { ink.lifted } else { fill }), border: .Some(if lit { if on { ink.on_hot } else { ink.bright } } else if on { ink.edge } else { ink.edge.with_alpha(0.0) }), border_w: if lit { 2.0 } else { 1.0 }, radius: 6.0 })
+            let st = v.style(ui.Style { bg: .Some(if lit && !on { ink.lifted } else { fill }), border: .Some(if lit { lit_edge(ink, on) } else if on { ink.edge } else { ink.edge.with_alpha(0.0) }), border_w: if lit { 2.0 } else { 1.0 }, radius: 6.0 })
             v.row("$i", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: st }) { mut v =>
                 v.on_click(all[i].msg.clone())
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
@@ -72,7 +72,7 @@ pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, ink: Ink, move
     v.stack(key, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
         let track = if on { ink.hot } else { ink.line }
         let lit = ink.lights(v, "action")
-        let st = v.style(ui.Style { bg: .Some(track), border: .Some(if lit { if on { ink.on_hot } else { ink.bright } } else { ink.bright.with_alpha(0.0) }), border_w: 2.0, radius: 7.0, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action"), animate: true })
+        let st = v.style(ui.Style { bg: .Some(track), border: .Some(if lit { lit_edge(ink, on) } else { ink.bright.with_alpha(0.0) }), border_w: 2.0, radius: 7.0, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action"), animate: true })
         v.button_box("action", name, .Fill, .Fill, st, move msg)
         v.describe_switch(on)
         let left: f32 = if on { 19.0 } else { 3.0 }

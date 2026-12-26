@@ -38,9 +38,9 @@ pub fn paragraph(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Co
 @derive(Copy, Eq)
 pub enum Weight { Main, Plain, Quiet }
 
-/// The edge of what is lit: bright around what is quiet, and warm white around what is red already.
+/// The edge of what is lit: bright around what is quiet, and as the words around what is red already.
 priv const LIT: f32 = 2.0
-priv fn lit_edge(ink: Ink, red: bool) -> ui.Color { if red { ink.on_hot } else { ink.bright } }
+pub fn lit_edge(ink: Ink, red: bool) -> ui.Color { if red { ink.text } else { ink.bright } }
 
 /// A button with a symbol, words, or both. The one that matters most burns, as what is picked does.
 pub fn button(mut v: ui.View<Msg>, key: str, icon: Option<Mark>, label: str, weight: Weight, ink: Ink, move msg: Msg) {

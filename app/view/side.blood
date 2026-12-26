@@ -60,8 +60,8 @@ priv fn search_field(mut v: ui.View<Msg>, a: App, here: bool) {
     let words = if a.typed.value.is_empty() { ink.faint } else { ink.text }
     let well = v.style(ui.Style { bg: .Some(ink.card), border: .Some(if here { ink.edge } else { ink.line }), border_w: 1.0, radius: 8.0 })
     // The caret is as high as the field, so the field is only as high as its words, and the well around it has the room.
-    let st = v.style(ui.Style { bg: .Some(ink.card), color: .Some(words), caret_ink: .Some(ink.bright), font: NAME, pad: ui.Insets { left: 34.0, top: 0.0, right: 8.0, bottom: 0.0 } })
-    v.stack("search", ui.Box { h: .Fixed { pt: FIELD }, pad: ui.Insets.xy(0.0, (FIELD - 18.0) / 2.0), style: well }) { mut v =>
+    let st = v.style(ui.Style { bg: .Some(ink.card), color: .Some(words), caret_ink: .Some(ink.bright), font: NAME, pad: ui.Insets { left: 33.0, top: 0.0, right: 8.0, bottom: 0.0 } })
+    v.stack("search", ui.Box { h: .Fixed { pt: FIELD }, pad: ui.Insets.xy(1.0, (FIELD - 18.0) / 2.0), style: well }) { mut v =>
         v.text_field("field", "Search", a.typed, ui.FieldSpec { h: .Fixed { pt: 18.0 }, style: st }, { move c => .Typed(c) })
         let plain = ui.Mods {}
         v.on_key(.Enter, plain, .Press)
@@ -75,7 +75,7 @@ priv fn search_field(mut v: ui.View<Msg>, a: App, here: bool) {
         if a.typed.value.is_empty() { v.on_key(.Space, plain, .Press); v.on_key(.Backspace, plain, .Back) }
         // It has the focus nearly always, which is nothing to point out.
         v.rect("no ring", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { focus_for: v.scope_id().child("field") }) })
-        v.row("glass", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => symbol(mut v, "symbol", .Search, ink.faint) }
+        v.row("glass", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets { left: 9.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => symbol(mut v, "symbol", .Search, ink.faint) }
     }
 }
 
