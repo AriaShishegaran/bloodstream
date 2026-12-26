@@ -1,0 +1,284 @@
+/// The window, turn after turn: what a person does goes to `App.hear`, what the workers bring to `App.land`, and after each
+/// turn the jobs go out, the player does what it was told, and the pictures that came go to the graphics card.
+namespace bloodstream
+
+/// Everything that Bloodstream asks of the Mac. The program provides it.
+pub bundle Mac = {
+    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, mackit.base.Cf, bloodstream.engine.Sockets, MainLoop,
+    std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns,
+    std.sys.Process, std.sys.Stdio, std.tasks.Tasks
+}
+
+/// The main thread's run loop. A window turns it by itself. Without one it has to be turned now and then, or AVFoundation never
+/// says that a film is ready to play.
+@target(os: "macos")
+pub extern service MainLoop {
+    priv fn run_in_mode(mode: mackit.base.Ref, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode"
+}
+
+/// Does what waits for the main thread's run loop, and returns at once.
+priv fn turn_main_loop() needs { MainLoop, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    let _ = MainLoop.run_in_mode(mackit.base.pooled("kCFRunLoopDefaultMode"), 0.0, 0)
+    mackit.base.Cf.pop(pool)
+}
+
+/// The window opens this big, and gets no smaller than the other.
+pub const WINDOW: ui.app.Size = ui.app.Size { w: 1180.0, h: 760.0 }
+pub const SMALLEST: ui.app.Size = ui.app.Size { w: 860.0, h: 560.0 }
+
+/// How often the player is asked where it is, and how often a new picture of the film is looked for.
+priv const FOLLOW_NS: u64 = 250_000_000
+priv const FRAME_NS: i64 = 16_666_667
+/// Nothing that an add-on sends is bigger, once unpacked.
+priv const MOST_UNPACKED: u64 = 32 * 1024 * 1024
+
+/// What only this thread has: the player, and when it was last asked how it goes.
+pub struct Screen {
+    /// The film that plays. Never more than one.
+    pub player: Vec<bloodstream.player.Player> = []
+    pub followed: u64 = 0
+    /// When the last film was opened, and when its first picture came, for whoever measures.
+    pub opened_at: u64 = 0
+    pub first_picture_at: u64 = 0
+    /// How many pictures of films were shown, to know that new ones come.
+    pub pictures: u64 = 0
+    /// The size the window had when it was last asked whether it fills the screen.
+    priv measured_w: f32 = 0.0
+    priv measured_h: f32 = 0.0
+}
+
+/// Opens Bloodstream with its things in `places`, and runs it until it is closed: with a window, or without one when it is a
+/// rehearsal. What a program returns: 0 when all went well.
+pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 needs { Ignition, Mac } {
+    if (try places.ensure()) is .Err(_) { std.sys.Stdio.eprintln("Bloodstream cannot write its files in ${places.support}."); return 1 }
+    // A second Bloodstream leaves the first alone: it would take the engine's socket from under it.
+    let lock: Option<std.sys.Fs.Lock> = (try std.sys.Fs.try_lock_path(places.lock())).ok() ?? .None
+    let .Some(held) = move lock else { std.sys.Stdio.eprintln("Bloodstream is open already."); return 1 }
+    defer std.sys.Fs.Lock.release(move held)
+    let a = begin_app(places)
+    if rehearsal is .Some(s) { a.muted = !s.sound }
+    let films = Films { folder: places.films(a.settings.folder) }
+    if (try std.sys.Fs.make_dir_all(films.folder)).is_err() { a.tell("Bloodstream cannot make its folder of films in ${films.folder}, so films will not play.") }
+    let engine = bloodstream.engine.Engine.at(places.engine())
+    let opened: Option<(bloodstream.relay.Relay, std.os.Fd)> = try bloodstream.relay.Relay.open(engine)
+    let .Some((relay, listener)) = move opened else { std.sys.Stdio.eprintln("Bloodstream cannot listen on this Mac."); return 1 }
+    let .Ok(lanes) = move (try Lanes.open()) else { std.sys.Stdio.eprintln("Bloodstream cannot talk to its workers."); relay.release(); std.sys.Net.close_quiet(move listener); return 1 }
+    let hands = Hands.open()
+    let tools = Tools { places: places.clone(), engine, shelf: bloodstream.sources.Shelf { folder: places.answers() }, films, bell: lanes.ringer() }
+    // A list of at most one, since what is in an `Option` cannot be changed where it is.
+    let script: Vec<Script> = []
+    if move rehearsal is .Some(s) { script.push(s) }
+    let socket = listener.borrow().raw_fd()
+    // The add-ons are asked over https only, never on this Mac or its network, and what they send is unpacked if packed.
+    let (reactor, redirects, unpacked) = (http.ClientReactorConfig.default(), http.RedirectConfig {}, MOST_UNPACKED)
+    let status = provide { http.DnsLookup, http.Client.Reactor(reactor), http.Client.Redirects(redirects), http.Client.Decompress(unpacked) } {
+        staff(mut a, lanes, tools, hands, relay, socket, mut script)
+    }
+    // The workers are gone now, and nothing writes beside this.
+    let _ = save_whole(places.library(), std.json.encode(a.library))
+    let _ = save_whole(places.settings(), std.json.encode(a.settings))
+    hands.release()
+    relay.release()
+    lanes.close()
+    std.sys.Net.close_quiet(move listener)
+    status
+}
+
+/// The app as it was left: its settings and its library from the disk, and the first questions to the add-ons.
+priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock } {
+    let a = App {}
+    stamp(mut a)
+    let (settings, settings_aside) = load_json(places.settings(), bloodstream.core.Settings {}, a.wall)
+    let (library, library_aside) = load_json(places.library(), bloodstream.core.Library {}, a.wall)
+    a.settings = settings
+    a.library = library
+    if library_aside { a.tell("Your library could not be read. It was kept beside the new one, as library.json.unreadable.") }
+    if settings_aside { a.tell("Your settings could not be read, so Bloodstream starts as it did the first time.") }
+    a.begin()
+    a
+}
+
+/// Sets the clocks: one that never goes back, the wall's, and today's date where the Mac is.
+pub fn stamp(mut a: App) needs { std.sys.Clock } {
+    a.now = std.sys.Clock.now()
+    let wall = std.time.wall_ns() / 1_000_000_000
+    if wall / 60 == a.wall / 60 && !a.today.is_empty() { a.wall = wall; return }
+    a.wall = wall
+    let offset = (try std.sys.Clock.zone_offset(std.sys.Clock.wall())).ok() ?? 0
+    let here = wall + offset
+    a.today = std.time.format_date(std.time.civil_from_days(if here >= 0 { here / 86_400 } else { (here - 86_399) / 86_400 }))
+}
+
+/// Turn after turn, until the window is closed or the rehearsal is over.
+priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut script: Vec<Script>) -> u8 needs { Mac } {
+    let headless = !script.is_empty()
+    let r = if headless { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
+    defer r.close()
+    let screen = Screen {}
+    let bell = lanes.bell()
+    let status: u8 = 0
+    loop {
+        stamp(mut a)
+        let look_at: Option<u64> = if headless { .Some(script[0].wake_at(a.now)) } else { .None }
+        let going = r.next(mut a, { a, mut sh => declare(a, mut sh, bell, look_at) }, { _id, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
+        if !going { break }
+        if headless { turn_main_loop() }
+        let changed = after_turn(mut a, mut r, lanes, hands, relay, mut screen)
+        if headless {
+            match script[0].turn(mut a, mut r, screen) {
+                .Go(acted) => if acted { changed = true }
+                .Done(code) => { status = code; r.request_quit() }
+            }
+        }
+        if changed { r.invalidate_all(); r.wake_now() }
+    }
+    // The place is kept, and the films rest.
+    a.stop_watching()
+    while !screen.player.is_empty() { close_player(mut screen, mut r) }
+    lanes.hand_out(std.mem.take(mut a.jobs), hands)
+    status
+}
+
+/// What somebody did, at the time they did it. Asking for the search puts the typing in its field.
+priv fn hear_now(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Clock } {
+    stamp(mut a)
+    let search = m is .Go(.Search)
+    a.hear(m)
+    if search { c.focus(SEARCH_FIELD) }
+}
+
+/// The search field in the column beside every page: see `draw` and `draw_side`.
+pub const SEARCH_FIELD: ui.Id = ui.key("root").child("window").child("side").child("search").child("field")
+
+/// The window, and what wakes it: the bell of the workers always, a clock only while a film plays or opens, and a rehearsal
+/// when it wants to look at its steps.
+priv fn declare(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>, bell: i32, look_at: Option<u64>) needs { ui.WindowHost } {
+    let kind = ui.app.WindowKind.Standard { initial_size: WINDOW, min: .Some(SMALLEST), toolbar: .Unified { sidebar_w: SIDEBAR } }
+    sh.window_with(ui.app.MAIN, "Bloodstream", ui.app.WindowSpec { kind, theme: a.ink().theme })
+    sh.on_change { info => .Resized { width: info.w, height: info.h } }
+    sh.fd(bell, .Woke)
+    if a.is_watching() {
+        let playing = a.watch[0].stage is .Playing
+        if playing && !a.watch[0].paused { sh.every("film", std.time.nanos(FRAME_NS.to_u64()), .Frame) }
+        if playing { sh.every("follow", std.time.nanos(FOLLOW_NS), .Frame) }
+        if !(a.watch[0].stage is .Failed(_)) { sh.every("second", std.time.seconds(1), .Second) }
+        // The controls go away by themselves.
+        if playing { sh.at("controls", host_time(a, a.watch[0].moved + CONTROLS_STAY), .Frame) }
+    }
+    if !a.notice.is_empty() { sh.at("notice", host_time(a, a.notice_until), .Second) }
+    if look_at is .Some(at) { sh.at("rehearsal", host_time(a, at), .Woke) }
+}
+
+/// A time on the app's clock as one on the window's, which may count from elsewhere.
+priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
+    let host = ui.WindowHost.now_ns()
+    if at <= a.now { host } else { host + (at - a.now) }
+}
+
+/// Everything after a turn. Says whether anything changed that the window has to show.
+priv fn after_turn(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
+    let changed = false
+    if notice_full(mut a, mut r, mut screen) { changed = true }
+    for d in move lanes.collect() { a.land(d); changed = true }
+    for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
+    if follow_film(mut a, mut r, mut screen, relay) { changed = true }
+    if show_pictures(mut a, mut r) { changed = true }
+    let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
+    hands.tell(try_number, hash)
+    lanes.hand_out(std.mem.take(mut a.jobs), hands)
+    changed
+}
+
+/// Whether the window fills the screen, as the window says: it can go there and back by its green button too. It does when it
+/// is as big as the whole display, which no window is that only fills it up to the menu bar.
+priv fn notice_full(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen) -> bool needs { ui.WindowHost } {
+    if screen.measured_w == a.width && screen.measured_h == a.height { return false }
+    screen.measured_w = a.width
+    screen.measured_h = a.height
+    let display: Option<ui.DisplayMetrics> = .None
+    let _ = r.with_window(ui.app.MAIN) { mut w => display = w.window_display() }
+    let .Some(d) = display else { return false }
+    let whole = d.frame_rect()
+    let full = a.width >= whole.w - 1.0 && a.height >= whole.h - 1.0
+    if full == a.full { return false }
+    a.full = full
+    true
+}
+
+/// Does what only the main thread can.
+priv fn obey(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen, o: Order) needs { Mac } {
+    match o {
+        .Open { url, start } => {
+            while !screen.player.is_empty() { close_player(mut screen, mut r) }
+            match bloodstream.player.Player.open(url, start) {
+                .Some(p) => {
+                    p.set_volume(a.volume)
+                    p.set_muted(a.muted)
+                    p.play()
+                    screen.player.push(p)
+                    screen.opened_at = a.now
+                    screen.first_picture_at = 0
+                }
+                .None => a.follow(.Failed("That address cannot be opened."), 0.0, 0.0)
+            }
+        }
+        .Play => if !screen.player.is_empty() { screen.player[0].play() }
+        .Pause => if !screen.player.is_empty() { screen.player[0].pause() }
+        .Seek(to) => if !screen.player.is_empty() { screen.player[0].seek(to) }
+        .Volume => if !screen.player.is_empty() { screen.player[0].set_volume(a.volume); screen.player[0].set_muted(a.muted) }
+        .Close => while !screen.player.is_empty() { close_player(mut screen, mut r) }
+        .Fullscreen => { let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN)) }
+        .Quit => r.request_quit()
+    }
+}
+
+priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { Mac } {
+    let .Some(p) = (try screen.player.pop()).ok() else { return }
+    p.close()
+    let _ = r.with_window(ui.app.MAIN) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { w.clear_external(slot) } }
+}
+
+/// Puts each new picture of the film where the window draws it, and tells the app where the film is, four times a second.
+priv fn follow_film(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Mac } {
+    if screen.player.is_empty() { return false }
+    screen.player[0].tend()
+    let changed = false
+    if screen.player[0].picture() is .Some(pic) {
+        screen.pictures += 1
+        let _ = r.with_window(ui.app.MAIN) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let _ = w.bind_external(slot, .PixelBuffer, pic.buffer, true) } }
+        if a.is_watching() {
+            if a.watch[0].picture is .None && screen.first_picture_at == 0 { screen.first_picture_at = a.now }
+            a.watch[0].picture = .Some((pic.width, pic.height))
+        }
+        changed = true
+    }
+    if a.now - screen.followed < FOLLOW_NS || !a.is_watching() { return changed }
+    screen.followed = a.now
+    let p = screen.player[0]
+    a.follow(p.state(), p.time(), p.length())
+    if a.is_watching() { a.watch[0].said = said_now(a, relay) }
+    true
+}
+
+/// What the subtitles say now: from inside the film through the relay, or from a file of an add-on.
+priv fn said_now(a: App, relay: bloodstream.relay.Relay) -> str {
+    let w = a.watch[0]
+    match w.captions {
+        .Off => ""
+        .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, w.time), .None => "" }
+        .Outside(_) => bloodstream.media.text_at(w.lines, w.time)
+    }
+}
+
+/// Asks for the pictures the page shows, puts those that came on the graphics card, and lets go of those not seen for longest.
+priv fn show_pictures(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { ui.WindowHost } {
+    for url in move a.pictures.want(a.pictures_shown()) { a.jobs.push(.Picture { url }) }
+    if a.pictures.arrived.is_empty() { return false }
+    let came = std.mem.take(mut a.pictures.arrived)
+    let _ = r.with_window(ui.app.MAIN) { mut w =>
+        for (url, px) in came { a.pictures.keep(url, w.upload_image(px.bytes, px.width.to_u64(), px.height.to_u64()), px.bytes.len()) }
+        for id in move a.pictures.trim() { w.release_image(id) }
+    }
+    true
+}

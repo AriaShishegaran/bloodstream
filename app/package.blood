@@ -14,5 +14,6 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
-    ffi: Ffi {}
+    // The main thread's run loop, which a rehearsal has to turn by itself.
+    ffi: Ffi { symbols: ["CFRunLoopRunInMode"], macos: Link { frameworks: ["CoreFoundation"] } }
 }
