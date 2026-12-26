@@ -78,7 +78,8 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // Only the engine's lane has the relay, and it fetches the next episode itself.
         .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
-        .Cast { hash, file, to, start } => .Some(.Casting { begins: true, now: try e.cast(hash, file, to, start) })
+        .Cast(s) => .Some(.Casting { begins: true, now: try e.cast(s) })
+        .CastWords(w) => .Some(.Casting { begins: false, now: try e.caption_cast(w) })
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })
         .Outside { url, app } => {

@@ -11,7 +11,7 @@ fn cast_trial(e: bloodstream.engine.Engine, path: (str, u32), log: Log) -> bool 
     let (port, from) = (log.cast_port, log.cast_from)
     let tv = bloodstream.engine.Device { name: "stand-in", ip: "127.0.0.1", port: port.to_u32() }
     let asked_at = std.perf.now_ns()
-    let sent = try e.cast(path.0, path.1, tv, from)
+    let sent = try e.cast(bloodstream.engine.Sending { hash: path.0.clone(), file: path.1, to: tv, start: from })
     log.say("sent from ${tenths(from)} s, after ${tenths_ms((std.perf.now_ns() - asked_at) / 1_000_000)} s: ${said_cast(sent)}")
     if !(sent is .Ok(c)) || !c.active { return false }
     let back = if from > 60.0 { from - 60.0 } else { 0.0 }

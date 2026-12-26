@@ -140,3 +140,15 @@ test "subtitles from inside a film" {
     let l = line_from_frame("S_TEXT/ASS", "4,0,Default,,0,0,0,,{\\i1}Well,\\Nyes", 1.0, 2.0)
     assert l is .Some(line) && line.text == "Well,\nyes"
 }
+
+test "subtitles for a television say the same as they do here, and are moved" {
+    let lines = [Line { from: 1.5, to: 3.0, text: "Fish & <chips>\nfor two" }, Line { from: 3725.25, to: 3727.0, text: "Good night." }]
+    let out = web_captions(lines, 0.0)
+    assert out.starts_with("WEBVTT\n\n00:00:01.500 --> 00:00:03.000\nFish &amp; &lt;chips&gt;\nfor two\n\n01:02:05.250 --> ")
+    assert read_subtitles(std.bytes.of_str(out)) == lines
+    // Later, and sooner: what would be over before the film begins is left out, and what has begun by then begins with it.
+    assert read_subtitles(std.bytes.of_str(web_captions(lines, 2.0)))[0].from == 3.5
+    assert read_subtitles(std.bytes.of_str(web_captions(lines, -2.0)))[0] == Line { from: 0.0, to: 1.0, ..lines[0].clone() }
+    assert read_subtitles(std.bytes.of_str(web_captions(lines, -5.0))).len() == 1
+    assert web_captions([], 0.0) == "WEBVTT\n"
+}

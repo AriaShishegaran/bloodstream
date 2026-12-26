@@ -62,6 +62,8 @@ pub struct Casting {
 @derive(std.Json) priv struct Devices { devices: Vec<Device> = [] }
 @derive(std.Json) priv struct NewTorrent { source: str, stream_mode: bool, wait_ms: u64 }
 @derive(std.Json) priv struct CastFilm { torrent_id: str, file_index: u32, device: str, device_ip: str, device_port: u32, start_secs: f64 }
+@derive(std.Json) priv struct TextCaptions { name: str, language: str, text: str }
+@derive(std.Json) priv struct InsideCaptions { name: str, language: str, inside: u64, shift: f64 }
 @derive(std.Json) priv struct CastOrder { action: str, value: f64 }
 
 pub fn Engine.is_up(e: Engine) -> bool needs { Sockets, std.sys.Net } { (try e.ask("GET", "/api/v1/health", "")) is .Ok(_) }
@@ -127,10 +129,41 @@ pub fn Engine.devices(e: Engine) -> Vec<Device> needs { Sockets, std.sys.Net } f
     all.devices
 }
 
-/// Plays a file of a torrent on `to`, from `start` seconds on.
-pub fn Engine.cast(e: Engine, hash: str, file: u32, to: Device, start: f64) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } {
-    let film = CastFilm { torrent_id: hash.clone(), file_index: file, device: to.name.clone(), device_ip: to.ip.clone(), device_port: to.port, start_secs: start }
-    decoded(e.ask("POST", "/api/v1/cast/play", std.json.encode(film))?)?
+/// The subtitles that a television shows: none, those of a file as WebVTT, or those at a place among the subtitles inside the film.
+@derive(Eq)
+pub enum Words {
+    None
+    Text { name: str, language: str, text: str }
+    Inside { name: str, language: str, place: u64, shift: f64 }
+}
+
+/// As the engine takes them.
+fn Words.said(w: Words) -> str {
+    match w {
+        .None => "null"
+        .Text { name, language, text } => std.json.encode(TextCaptions { name: name.clone(), language: language.clone(), text: text.clone() })
+        .Inside { name, language, place, shift } => std.json.encode(InsideCaptions { name: name.clone(), language: language.clone(), inside: place, shift })
+    }
+}
+
+/// A film on its way to a television: a file of a torrent, from `start` seconds on, with the sound at a place among those in the file, or
+/// its first.
+@derive(Eq)
+pub struct Sending { pub hash: str, pub file: u32, pub to: Device, pub start: f64 = 0.0, pub sound: Option<u64> = .None, pub words: Words = .None }
+
+fn Sending.said(s: Sending) -> str {
+    let film = std.json.encode(CastFilm { torrent_id: s.hash.clone(), file_index: s.file, device: s.to.name.clone(), device_ip: s.to.ip.clone(), device_port: s.to.port, start_secs: s.start })
+    let sound = match s.sound { .Some(n) => ",\"sound\":$n", .None => "" }
+    // Always, also when there are none: else the engine looks for some in the film.
+    "${film[..film.len() - 1]}$sound,\"captions\":${s.words.said()}}"
+}
+
+/// Plays a film on a television.
+pub fn Engine.cast(e: Engine, s: Sending) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("POST", "/api/v1/cast/play", s.said())?)? }
+
+/// Shows other subtitles there, or none.
+pub fn Engine.caption_cast(e: Engine, words: Words) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } {
+    decoded(e.ask("POST", "/api/v1/cast/control", "{\"action\":\"captions\",\"captions\":${words.said()}}")?)?
 }
 
 pub fn Engine.casting(e: Engine) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("GET", "/api/v1/cast/status", "")?)? }

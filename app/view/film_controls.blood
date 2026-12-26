@@ -209,7 +209,7 @@ priv fn draw_moving(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
 priv fn right_tools(a: App, w: Watching) -> Vec<Tool> {
     let casting = w.stage is .Casting
     let out: Vec<Tool> = []
-    if !casting && has_choices(w) { out.push(Tool { key: "captions", mark: if w.captions == .Off { .Words } else { .WordsOn }, name: "Subtitles", cap: "C", msg: .OpenMenu(.Captions), open: w.menu == .Captions }) }
+    if has_choices(w) { out.push(Tool { key: "captions", mark: if w.captions == .Off { .Words } else { .WordsOn }, name: "Subtitles", cap: "C", msg: .OpenMenu(.Captions), open: w.menu == .Captions }) }
     if !w.is_live() { out.push(Tool { key: "cast", mark: .Screen, name: "Play on a television", cap: "T", msg: .OpenMenu(.Cast), open: w.menu == .Cast }) }
     if w.sources.len() > 1 { out.push(Tool { key: "sources", mark: .Stack, name: "Other sources", cap: "S", msg: .OpenMenu(.Sources), open: w.menu == .Sources }) }
     if !casting { out.push(Tool { key: "float", mark: .Float, name: "Picture in picture", cap: "P", msg: .Float }) }
