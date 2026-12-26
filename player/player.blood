@@ -42,6 +42,11 @@ pub extern service Av {
     @objc("beginActivityWithOptions:reason:") priv fn begin(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
     @objc("endActivity:") priv fn end(p: mackit.base.Ref, activity: mackit.base.Ref)
     priv fn run_loop(mode: mackit.base.Ref, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode"
+    @objc("tracks") priv fn tracks(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("assetTrack") priv fn asset_track(track: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("mediaType") priv fn media_type(track: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("isEnabled") priv fn is_enabled(track: mackit.base.Ref) -> u8
+    @objc("isPlayable") priv fn is_playable(track: mackit.base.Ref) -> u8
 }
 
 /// Everything this package asks of macOS.
@@ -217,4 +222,19 @@ priv fn le(bytes: [u8], at: u64, n: u64) -> u64 {
     let out: u64 = 0
     for i in 0..n { out = out | (bytes[at + i].to_u64() << (8 * i)) }
     out
+}
+
+/// Whether the film has a sound that macOS plays now. AVPlayer plays the picture of a film whose sound it cannot decode, without
+/// a word; this tells. False too while it is still loading.
+pub fn Player.hears(p: Player) -> bool needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let all = Av.tracks(p.item)
+    for i in 0..all.count() {
+        let track = all.at(i)
+        let .Some(asset) = Av.asset_track(track) else { continue }
+        let kind = mackit.base.text_of(Av.media_type(asset)) ?? ""
+        if kind == "soun" && Av.is_enabled(track) != 0 && Av.is_playable(asset) != 0 { return true }
+    }
+    false
 }

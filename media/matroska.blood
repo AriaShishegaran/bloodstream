@@ -76,8 +76,16 @@ pub fn is_matroska(bytes: [u8]) -> bool { bytes.len() >= 4 && bytes[0] == 0x1A &
 /// Reads what the film says before it begins, from `bytes`, which are the file or its beginning. `Short` means that more of
 /// it is needed: ask again with twice as much.
 pub fn Header.read(bytes: [u8]) -> Header fails { Short, std.Malformed } {
-    Header.fetch<Short>({ from, to => if from >= bytes.len() { [] } else { bytes[from..std.num.min(to, bytes.len())].to_vec() } })?
+    // What lies past the bytes at hand may be there in the file: asking for it means that more is needed.
+    try { Header.fetch<Past>({ from, to => if from >= bytes.len() { fail Past {} } else { bytes[from..std.num.min(to, bytes.len())].to_vec() } })? } catch {
+        Past { } => fail Short {}
+        _ => ?
+    }
 }
+
+/// Asked for bytes past those at hand.
+@derive(Copy)
+priv struct Past {}
 
 /// The same, from a file that is not all here: `ask` hands over its bytes from one place to another, fewer only at its end. Only
 /// what is needed is asked for. What a file keeps before its film that the film does not need, such as fonts and covers, is

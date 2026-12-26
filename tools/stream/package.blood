@@ -4,7 +4,6 @@ Package {
     name: "bloodstream.tools.stream"
     entry: "bloodstream.tools.stream.main"
     deps: [
-        Dep { name: "bloodstream.tools", caps: [.Env, .Fs, .Stdio] }
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
         Dep { name: "bloodstream.engine.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty], allow_ffi: true }
         Dep { name: "bloodstream.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }

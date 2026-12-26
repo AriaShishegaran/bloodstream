@@ -10,6 +10,7 @@ Package {
             "endActivity:", "error", "hasNewPixelBufferForItemTime:", "initWithOutputSettings:", "pause", "play", "playerItemWithURL:"
             "playerWithPlayerItem:", "processInfo", "removeOutput:", "replaceCurrentItemWithPlayerItem:", "seekToTime:toleranceBefore:toleranceAfter:"
             "setMuted:", "setPreferredForwardBufferDuration:", "setRate:", "setVolume:", "status", "timeControlStatus"
+            "tracks", "assetTrack", "mediaType", "isEnabled", "isPlayable"
         ]
         macos: Link { frameworks: ["AVFoundation", "CoreMedia", "CoreVideo", "Foundation"] }
     }

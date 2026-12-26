@@ -57,9 +57,6 @@ priv fn Log.say(l: Log, what: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${ms / 1000}.${frac[1..]} s  $what")
 }
 
-/// The pieces that a torrent made here is cut into.
-priv const PIECE: u64 = 256 * 1024
-
 priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
     let log = Log { began: std.perf.now_ns() }
     let folder = match a.folder { .Some(f) => f.clone(), .None => std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "bs-${std.perf.now_ns() % 1_000_000_007}") }
@@ -69,14 +66,14 @@ priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks
         .None => watch(program, folder, a.source, .None, log)?
         .Some(film) => {
             let name = std.path.file_name(film) ?? "film.mkv"
-            let bytes = io(try std.sys.Fs.read(film))?
-            let made = bloodstream.tools.torrent_of(name, bytes, PIECE)
+            let made = io(try bloodstream.engine.host.torrent_of_file(film))?
             let home = std.path.join(folder, "seeder")
             let films = std.path.join(home, "films")
             // Where the engine looks for the files of a torrent, so that it finds the film there and checks it.
             let place = std.path.join(films, "${torr.sys.slug_name(name)}-${made.hash[..8]}")
             io(try std.sys.Fs.make_dir_all(place))?
-            io(try std.sys.Fs.write(std.path.join(place, name), bytes))?
+            // A copy that the engine may open to write, as it opens every file of a torrent. On this Mac it costs no room.
+            let _copied = io(try std.sys.Fs.copy_file_with(film, std.path.join(place, name), std.sys.CopyOptions { mode: .Default }))?
             let torrent = std.path.join(folder, "film.torrent")
             io(try std.sys.Fs.write(torrent, made.bytes))?
             let port = io(try free_port())?
@@ -194,12 +191,17 @@ priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log
     player.play()
     let good = try {
         sees(mut player, 0.0, "first picture", log)?
+        // The player is mute, so whether there is sound is asked of it. A repacked film with a sound has to have one it plays.
+        let hears = player.hears()
+        log.say(if hears { "the sound is one that macOS plays" } else { "there is no sound that macOS plays" })
+        if !hears && !p.sounds.is_empty() { fail Stop { why: "the sound of the film does not play" } }
         let length = if p.length > 0.0 { p.length } else { player.length() }
-        let middle = std.num.max(length / 2.0, 20.0)
+        let middle = if length > 0.0 { length / 2.0 } else { 60.0 }
+        let back = std.num.min(10.0, middle / 2.0)
         player.seek(middle)
         sees(mut player, middle, "after a jump to the middle", log)?
-        player.seek(10.0)
-        sees(mut player, 10.0, "after a jump back", log)?
+        player.seek(back)
+        sees(mut player, back, "after a jump back", log)?
         true
     }
     player.close()
@@ -221,6 +223,7 @@ priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) nee
         let state = p.state()
         if state != was {
             if state is .Failed(why) { fail Stop { why: "the player failed: $why" } }
+            if state is .Ended { fail Stop { why: "the film ended before pictures came near ${tenths(at)} s" } }
             was = state
         }
         let .Some(pic) = p.picture() else { continue }
