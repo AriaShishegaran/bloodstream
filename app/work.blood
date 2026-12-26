@@ -1,0 +1,251 @@
+/// What a worker does with each job, and what it brings back.
+namespace bloodstream
+
+/// The workers of one lane. Each takes a job, does it and takes the next, until the lane is closed.
+priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { http.Client, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    // The answers of add-ons and the posters are kept within their room. Once, at the start, by the lane of the disk.
+    if lane == .Disk { tools.shelf.trim(ANSWERS_ROOM) }
+    std.tasks.parallel_for(lane.workers()) { _ =>
+        let rx = jobs.share()
+        let tx = out.share()
+        let mine = hands.share()
+        defer std.sync.Receiver.release(move rx)
+        defer std.sync.Sink.release(move tx)
+        defer Hands.release(move mine)
+        while (try rx.recv()).ok() is .Some(job) {
+            // At the end only what the disk has to keep is still done.
+            let wanted = !mine.is_old(job) && (lane == .Disk || !mine.is_stopping())
+            let answer = if wanted { do_job(job, tools, mine) } else { Option<Done>.None }
+            hand_back(job, answer, mine, tx, tools.bell)
+        }
+    }
+}
+
+/// The workers of the engine's lane, who also have the relay to look at the beginning of a film.
+priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { http.Client, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    std.tasks.parallel_for(Lane.Engine.workers()) { _ =>
+        let rx = jobs.share()
+        let tx = out.share()
+        let mine = hands.share()
+        let r = relay.share()
+        defer std.sync.Receiver.release(move rx)
+        defer std.sync.Sink.release(move tx)
+        defer Hands.release(move mine)
+        defer bloodstream.relay.Relay.release(move r)
+        while (try rx.recv()).ok() is .Some(job) {
+            let answer = if mine.is_old(job) || mine.is_stopping() { Option<Done>.None } else {
+                match job {
+                    .Open { source, language, sound, try_number } => Option<Done>.Some(open_job(tools, r, mine, source, (language.clone(), sound), try_number))
+                    other => do_job(other, tools, mine)
+                }
+            }
+            hand_back(job, answer, mine, tx, tools.bell)
+        }
+    }
+}
+
+/// Hands the window what a job brought, if anything, and rings.
+priv fn hand_back(job: Job, move answer: Option<Done>, hands: Hands, out: std.sync.Sink<Done>, bell: i32) needs { std.sys.Net } {
+    if job is .Status { .. } { hands.asked() }
+    if move answer is .Some(d) && out.send(d).is_ok() { let _ = ring_bell(bell) }
+}
+
+/// Wakes the window. When the bell is full it rings already, and when the window is gone there is nobody to wake: it says
+/// whether it rang.
+priv fn ring_bell(bell: i32) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(bell)
+    let rang = (try std.sys.Net.send(fd, b"!")).is_ok()
+    let _ = std.os.into_raw(move fd)
+    rang
+}
+
+priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { http.Client, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
+    let shelf = tools.shelf
+    let e = tools.engine
+    match job {
+        .Manifest { base } => .Some(.Manifest { base: base.clone(), all: try fetch_manifest(shelf, base) })
+        .List { spot, list, asked } => .Some(.List { spot, asked: asked.clone(), titles: try fetch_titles(shelf, list, asked) })
+        .Detail { base, kind, id } => .Some(.Detail { id: id.clone(), detail: try fetch_detail(shelf, base, kind, id) })
+        // An add-on that does not answer has nothing, and the others are not waited for because of it.
+        .Streams { base, name, kind, video } => .Some(.Streams { video: video.clone(), sources: (try fetch_streams(shelf, (base.clone(), name.clone()), kind, video)).ok() ?? [] })
+        .Captions { base, kind, video } => .Some(.Captions { video: video.clone(), all: (try fetch_captions(shelf, base, kind, video)).ok() ?? [] })
+        .CaptionFile { url, try_number } => .Some(.CaptionFile { try_number, lines: bloodstream.media.read_subtitles((try shelf.fetch(url, bloodstream.sources.MONTH)).ok() ?? []) })
+        .Picture { url } => .Some(.Picture { url: url.clone(), pixels: fetch_picture(shelf, url) })
+        // Only the engine's lane has the relay, and it opens films itself.
+        .Open { try_number, .. } => .Some(.Opened { try_number, file: 0, film: .Err(.Away) })
+        .Status { hash, try_number } => match (try e.torrent(hash)) { .Ok(t) => .Some(.Status { try_number, torrent: t }), .Err(_) => .None }
+        .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
+        .Cast { hash, file, to, start } => .Some(.Casting(try e.cast(hash, file, to, start)))
+        .CastStatus => .Some(.Casting(try e.casting()))
+        .CastOrder { action, value } => .Some(.Casting(try e.order(action, value)))
+        .Outside { url, app } => {
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-a", app.clone(), url.clone()], ..std.sys.command("/usr/bin/open") })
+            .Some(.Outside { app: app.clone(), worked: ran.is_some() })
+        }
+        .Rest { hash, room } => { rest_folder(tools, hands, hash, room); .None }
+        .Empty => .Some(.Trouble(empty_folder(tools, hands)))
+        .SaveLibrary(_) => { write_unsaved(tools, hands, .Library); .None }
+        .SaveSettings(_) => { write_unsaved(tools, hands, .Settings); .None }
+    }
+}
+
+/// Writes the newest text of a file, if one waits.
+priv fn write_unsaved(tools: Tools, hands: Hands, which: Saved) needs { std.sys.Fs } {
+    let .Some(text) = hands.take_unsaved(which) else { return }
+    let _ = save_whole(tools.places.of(which), text)
+}
+
+// ---- what add-ons say
+
+priv fn fetch_manifest(s: bloodstream.sources.Shelf, base: str) -> bloodstream.sources.Manifest needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    bloodstream.sources.read_manifest(base, s.fetch(bloodstream.sources.manifest_url(base), bloodstream.sources.HOURS)?)?
+}
+
+priv fn fetch_titles(s: bloodstream.sources.Shelf, list: bloodstream.sources.Shown, asked: bloodstream.sources.Asked) -> Vec<bloodstream.core.Title> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    bloodstream.sources.read_list(s.fetch(bloodstream.sources.list_url(list, asked), bloodstream.sources.HOURS)?)?
+}
+
+priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, id: str) -> bloodstream.core.Detail needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    bloodstream.sources.read_detail(s.fetch(bloodstream.sources.detail_url(base, kind, id), bloodstream.sources.HOURS)?)?
+}
+
+/// `addon` is where it is, and what it is called.
+priv fn fetch_streams(s: bloodstream.sources.Shelf, addon: (str, str), kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.core.Source> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    bloodstream.sources.read_streams(addon.1, s.fetch(bloodstream.sources.streams_url(addon.0, kind, video), bloodstream.sources.MINUTES)?)?
+}
+
+priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.sources.Caption> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    bloodstream.sources.read_captions(s.fetch(bloodstream.sources.captions_url(base, kind, video), bloodstream.sources.HOURS)?)?
+}
+
+// ---- pictures
+
+/// A poster is shown 150 points wide, so twice that on a sharp display. A wide picture fills at most the window.
+priv const POSTER_PIXELS: u32 = 330
+priv const WIDE_PIXELS: u32 = 1920
+/// What an add-on calls a poster can be anything. Nothing bigger is decoded.
+priv const MOST_PIXELS: u64 = 40_000_000
+
+/// A picture from the web, no larger than it is shown. Nothing when it did not come or is no picture.
+pub fn fetch_picture(shelf: bloodstream.sources.Shelf, url: str) -> Option<Pixels> needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let bytes = (try shelf.fetch(url, bloodstream.sources.MONTH)).ok()?
+    shrink_picture(bytes)
+}
+
+/// Decodes WebP, JPEG or PNG, and makes it as small as it is shown.
+pub fn shrink_picture(bytes: [u8]) -> Option<Pixels> {
+    let img = (try image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })).ok()?
+    let most = if img.h > img.w { POSTER_PIXELS } else { WIDE_PIXELS }
+    if img.w > most {
+        let h = std.num.max((img.h.to_u64() * most.to_u64() / img.w.to_u64()).to_u32(), 1)
+        img = (try image.resize(img, most, h)).ok()?
+    }
+    .Some(Pixels { width: img.w, height: img.h, bytes: img.pixels })
+}
+
+// ---- the film
+
+/// So long the engine waits for what is in a torrent before it answers, and so long it is asked again after that.
+priv const RESOLVE_MS: u64 = 15_000
+priv const RESOLVE_MOST_NS: u64 = 120_000_000_000
+
+/// Begins with a source: has the engine fetch it, finds the film in it, and has the relay look at its beginning.
+/// `voice` is the language and the sound that were asked for.
+priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock } {
+    match (try opening_job(tools, relay, hands, source, voice, try_number)) {
+        .Ok((file, p)) => .Opened { try_number, file, film: .Ok(p) }
+        .Err(why) => .Opened { try_number, file: 0, film: .Err(why) }
+    }
+}
+
+priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock } fails { bloodstream.relay.Trouble } {
+    // An address plays as it is.
+    if source.hash.is_empty() {
+        if !source.url.starts_with("https://") { fail .Away }
+        return (0, bloodstream.relay.Playable { key: source.url.clone(), url: source.url.clone() })
+    }
+    let e = tools.engine
+    // Only what is watched is fetched.
+    pause_others(e, source.hash)
+    let added: Option<bloodstream.engine.Torrent> = try e.add(source, RESOLVE_MS)
+    let .Some(t) = move added else { fail .Away }
+    let since = std.sys.Clock.now()
+    while t.files.is_empty() {
+        if hands.is_old(.Status { hash: "", try_number }) || std.sys.Clock.now() - since > RESOLVE_MOST_NS { fail .Away }
+        std.time.sleep(std.time.millis(400))
+        t = (try e.torrent(source.hash)).ok() ?? t
+    }
+    let .Some(f) = pick_file(source, t) else { fail .Format }
+    let p = relay.prepare(bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: voice.0.clone(), sound: voice.1 })?
+    (f.index, p)
+}
+
+/// The file to play: the one the add-on named, else the one the engine thinks is the film, else the largest video.
+pub fn pick_file(s: bloodstream.core.Source, t: bloodstream.engine.Torrent) -> Option<bloodstream.engine.File> {
+    if s.file is .Some(n) { for f in t.files { if f.index == n { return .Some(f.clone()) } } }
+    if !s.file_name.is_empty() { for f in t.files { if f.name == s.file_name || f.rel_path.ends_with(s.file_name) { return .Some(f.clone()) } } }
+    if t.main_file is .Some(n) { for f in t.files { if f.index == n && f.is_video { return .Some(f.clone()) } } }
+    let best: Option<u64> = .None
+    for i in 0..t.files.len() {
+        if !t.files[i].is_video { continue }
+        if best is .Some(b) && t.files[b].size >= t.files[i].size { continue }
+        best = .Some(i)
+    }
+    if best is .Some(i) { .Some(t.files[i].clone()) } else { .None }
+}
+
+/// Stops every torrent but `playing`: what nobody watches is not fetched. Says how many were stopped.
+priv fn pause_others(e: bloodstream.engine.Engine, playing: str) -> u64 needs { bloodstream.engine.Sockets, std.sys.Net } {
+    let paused: u64 = 0
+    for t in (try e.torrents()).ok() ?? [] {
+        if t.info_hash != playing && t.state != "paused" && !t.finished && (try e.pause(t.info_hash)).is_ok() { paused += 1 }
+    }
+    paused
+}
+
+// ---- the folder of films
+
+/// Somebody stopped watching `hash`. Nothing but what plays now is fetched any more, and the folder is kept within `room`.
+priv fn rest_folder(tools: Tools, hands: Hands, hash: str, room: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let playing = hands.playing()
+    tools.films.note(hash, std.time.wall_ns() / 1_000_000_000)
+    let _ = pause_others(tools.engine, playing)
+    let known = (try tools.engine.torrents()).ok() ?? []
+    for s in move plan_trim(tools.films.list(), room, [playing.clone()]) { let _ = forget_film(tools, known, s) }
+}
+
+/// Removes all films but the one that plays. Says what was done.
+priv fn empty_folder(tools: Tools, hands: Hands) -> str needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs } {
+    let playing = hands.playing()
+    let known = (try tools.engine.torrents()).ok() ?? []
+    let (count, bytes): (u64, u64) = (0, 0)
+    for s in move tools.films.list() {
+        if !playing.is_empty() && playing.starts_with(s.hash8) { continue }
+        let size = s.bytes
+        if forget_film(tools, known, s) { bytes += size; count += 1 }
+    }
+    // Torrents that have nothing on the disk yet.
+    let _ = drop_others(tools.engine, known, playing)
+    if count == 0 { return "There were no films to remove." }
+    "${count} ${if count == 1 { "film" } else { "films" }} removed, ${gigabytes(bytes)} GB made free."
+}
+
+/// One decimal of gigabytes: "4.2".
+pub fn gigabytes(bytes: u64) -> str {
+    let tenths = (bytes + 50_000_000) / 100_000_000
+    "${tenths / 10}.${tenths % 10}"
+}
+
+/// Lets go of a torrent: the engine forgets it first, so that it writes no more there, and then its folder goes. A folder that
+/// the engine still holds and will not let go of stays. Says whether the folder went.
+priv fn forget_film(tools: Tools, known: [bloodstream.engine.Torrent], s: Shelved) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs } {
+    for t in known { if t.info_hash.starts_with(s.hash8) && (try tools.engine.drop(t.info_hash)).is_err() { return false } }
+    tools.films.remove(s)
+}
+
+/// Has the engine forget every torrent in `known` but `playing`, with what it fetched. Says how many it forgot.
+priv fn drop_others(e: bloodstream.engine.Engine, known: [bloodstream.engine.Torrent], playing: str) -> u64 needs { bloodstream.engine.Sockets, std.sys.Net } {
+    let dropped: u64 = 0
+    for t in known { if t.info_hash != playing && (try e.drop(t.info_hash)).is_ok() { dropped += 1 } }
+    dropped
+}
