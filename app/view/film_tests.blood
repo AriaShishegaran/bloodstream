@@ -423,7 +423,7 @@ test "the next episode begins when one ends, unless the person says no to it or 
         if how == "no, and now" { a.hear(.NextEpisode) } else { a.follow(.Ended, a.watch[0].length, a.watch[0].length) }
         assert "$how ${a.is_watching() && a.watch[0].video.ends_with(":1:3")}" == "$how $goes"
         // It knows its sources from the start, and nothing is left of what was said to the one before.
-        if goes { assert !a.watch[0].sources.is_empty() && a.coming.is_empty() } else { assert !a.is_watching() }
+        if goes { assert !a.watch[0].sources.is_empty() && a.coming.is_empty() } else { assert a.watch[0].stage is .Over }
     }
 }
 
@@ -502,4 +502,109 @@ test "Return skips the intro, and Option with an arrow goes from chapter to chap
     act(mut v, mut b, .Down { x: r.x + 20.0, y: r.y + 20.0 })
     act(mut v, mut b, .Up { x: r.x + 20.0, y: r.y + 20.0 })
     assert b.watch[0].time == 132.0 && !b.watch[0].paused
+}
+
+test "a film that is over stays dark until somebody does something, and nothing is fetched or kept awake for it" {
+    let a = film_at("playing")
+    let hash = "a".repeat(40)
+    if a.watch[0].source.clone() is .Some(s) { s.hash = hash; a.watch[0].source = .Some(s) }
+    a.hear(.Full)
+    a.jobs = []
+    a.orders = []
+    a.follow(.Ended, 5760.0, 5760.0)
+    assert a.watch[0].stage is .Over && a.full && a.orders.any({ o => o is .Close }) && a.jobs.any({ j => j is .Rest { .. } }) && a.watch[0].source is .None
+    let w = film_scene(a)
+    let _ = turns(mut w, mut a, 3, 16_000_000)
+    // Return goes back to the page, out of full screen, and the film is seen.
+    press(mut w, mut a, .Enter)
+    let _ = turns(mut w, mut a, 3, 16_000_000)
+    assert !a.is_watching() && !a.full && a.library.history().any({ g => g.watch.finished })
+    // One that floats goes by itself, since somebody is busy with the pages.
+    let b = film_at("float")
+    b.follow(.Ended, 5760.0, 5760.0)
+    assert !b.is_watching()
+}
+
+test "Command and Z goes back to where a far jump began, and there again, but not for a small one" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let undo = ui.Input.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }
+    act(mut w, mut a, undo)
+    assert a.watch[0].time == 2400.0
+    press(mut w, mut a, .Char { ch: '5' })
+    assert a.watch[0].time == 2880.0 && a.way_back() == .Some(2400.0)
+    act(mut w, mut a, ui.Input.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert a.watch[0].time == 2400.0
+    act(mut w, mut a, ui.Input.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert a.watch[0].time == 2880.0
+    // A little to and fro after it changes nothing, and quick presses are one jump from where they began.
+    a.now += 10_000_000_000
+    a.hear(.Skip(10.0))
+    a.now += 10_000_000_000
+    a.hear(.Undo)
+    assert a.watch[0].time == 2400.0
+    a.now += 10_000_000_000
+    for _ in 0..8u64 { a.now += 500_000_000; a.hear(.Skip(10.0)) }
+    a.hear(.Undo)
+    assert a.watch[0].time == 2400.0
+    a.now += 60_000_000_000
+    assert a.way_back() is .None
+}
+
+test "subtitles are moved in quarters of a second, say where they are, and are so again with the same source" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    for _ in 0..3u64 { press(mut w, mut a, .Char { ch: ']' }) }
+    assert a.watch[0].shift == 0.75 && a.notice == "Subtitles 0.75 s later"
+    for _ in 0..5u64 { press(mut w, mut a, .Char { ch: '[' }) }
+    assert a.watch[0].shift == -0.5 && a.notice == "Subtitles 0.5 s sooner"
+    a.note_place()
+    assert a.library.watch(a.watch[0].title.id, a.watch[0].video) is .Some(x) && x.shift == -0.5
+    for _ in 0..2u64 { press(mut w, mut a, .Char { ch: ']' }) }
+    assert a.notice == "Subtitles as they were"
+    for _ in 0..900u64 { a.hear(.ShiftWords(0.25)) }
+    assert a.watch[0].shift == 60.0
+}
+
+test "after three episodes that nobody touched, the next one waits for somebody" {
+    let a = film_at("ending")
+    for n in 0..3u64 {
+        assert a.goes_on()
+        a.follow(.Ended, a.watch[0].length, a.watch[0].length)
+        assert a.is_watching() && a.watch[0].video.ends_with(":1:${n + 3}") && a.alone == n + 1
+        a.watch[0].stage = .Playing
+        a.watch[0].length = 3000.0
+        a.watch[0].time = 2990.0
+    }
+    assert !a.goes_on() && a.up_next() is .Some(_)
+    // A move of the pointer is enough of a sign.
+    let b = film_at("ending")
+    b.alone = 3
+    b.hear(.Moved)
+    assert b.goes_on()
+    a.follow(.Ended, 3000.0, 3000.0)
+    assert a.watch[0].stage is .Over && a.alone == 3
+    // And in the morning Return plays on.
+    a.hear(.NextEpisode)
+    assert a.watch[0].video.ends_with(":1:6") && a.alone == 0
+}
+
+test "subtitles stand still: no line slides or fades, and they stay where they are when the controls come and go" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let said = film_node(["said"])
+    let here = place_of(w, said.index(1))
+    later(mut w, mut a, 3_000_000_000)
+    assert !a.shows_controls() && place_of(w, said.index(1)) == here
+    a.hear(.Moved)
+    later(mut w, mut a, 1)
+    assert a.shows_controls() && place_of(w, said.index(1)) == here
+    // Above the bar and the time that shows over it, and another line is in the same place at once.
+    assert here.y + here.h <= place_of(w, film_node(["controls", "bottom", "scrub", "tip"])).y
+    a.watch[0].said = "Another one.\nMuch longer than the first of them was."
+    later(mut w, mut a, 1)
+    assert place_of(w, said.index(1)).y == here.y
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = d.find(said) else { assert false; return }
+    for i in at.to_u64()..d.end[at.to_u64()].to_u64() { let s = d.styles[d.style[i].to_u64()]; assert !s.animate && !s.fade_enter && !s.fade_exit }
 }

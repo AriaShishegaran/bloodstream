@@ -1,0 +1,43 @@
+/// Back to where the film was before a jump. A key that was hit by accident, or a bar that was let go in the wrong place, costs nobody
+/// their place.
+namespace bloodstream
+
+/// Jumps that follow each other so quickly are one, from where the first began.
+@derive(Copy)
+pub struct Leap {
+    pub from: f64 = 0.0
+    pub last: u64 = 0
+    /// Where the last far one began, and when that was.
+    pub back: Option<f64> = .None
+    pub at: u64 = 0
+}
+
+/// What is less far is found again with the other arrow.
+priv const FAR: f64 = 60.0
+priv const ONE: u64 = 3_000_000_000
+/// So long the bar shows where that was.
+priv const SHOWN_FOR: u64 = 12_000_000_000
+
+/// The film goes from where it is to `to`.
+pub fn App.note_leap(mut a: App, to: f64) {
+    let (l, now) = (a.watch[0].leap, a.watch[0].time)
+    l.from = if l.last > 0 && a.now < l.last + ONE { l.from } else { now }
+    l.last = a.now
+    if (to - l.from).abs() >= FAR { l.back = .Some(l.from); l.at = a.now }
+    a.watch[0].leap = l
+}
+
+/// Goes back to where the last far jump began. Once more is there again.
+pub fn App.undo_leap(mut a: App) {
+    if !a.is_watching() { return }
+    let .Some(back) = a.watch[0].leap.back else { return }
+    // A jump of its own, however soon it comes.
+    a.watch[0].leap.last = 0
+    a.hear(.SeekTo(back.to_f32()))
+}
+
+/// Where the bar shows that one can go back to, for a while.
+pub fn App.way_back(a: App) -> Option<f64> {
+    let l = a.watch[0].leap
+    if a.now < l.at + SHOWN_FOR { l.back } else { .None }
+}

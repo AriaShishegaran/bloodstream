@@ -45,7 +45,9 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Chapters.** When the file has them, the bar is cut where they begin. The name of the one that plays stands beside the time, and over the bar the name of the one under the pointer. Option with Left and Right goes from one to the next. A chapter whose whole name is Intro, Opening, Recap or the like, and which lasts no longer than such a thing does, can be skipped: the offer stands in the corner for ten seconds, and for as long as the controls are there, and Return takes it. A film whose credits have something after them offers to skip those.
 
-**The next episode.** When the episode is over, which is before its file ends, a card says which one comes and when. It begins by itself when the one that plays is over, in the same window. N or Return plays it now, and X says no to it, this once. Every show has its own length of credits, so the card goes by the best sign there is: a chapter called Credits, where the person went on in this show before, a short last chapter, or the last words in the subtitles. Without any of them it comes when 15 to 90 seconds are left, by how long the episode is. Whoever skips ahead twice near the end, or once in the last three minutes, wants just this and gets it at once. When they watch on it goes again. Settings can turn it off for all of them: then the card is there, and nothing begins by itself.
+**The next episode.** When the episode is over, which is before its file ends, a card says which one comes and when. It begins by itself when the one that plays is over, in the same window. N or Return plays it now, and X says no to it, this once. Every show has its own length of credits, so the card goes by the best sign there is: a chapter called Credits, where the person went on in this show before, a short last chapter, or the last words in the subtitles. Without any of them it comes when 15 to 90 seconds are left, by how long the episode is. Whoever skips ahead twice near the end, or once in the last three minutes, wants just this and gets it at once. When they watch on it goes again. Settings can turn it off for all of them: then the card is there, and nothing begins by itself. After three episodes that nobody touched it asks whether somebody is still there, and begins no other.
+
+**When it is over.** Nobody is thrown out of a film. The last picture is followed by the dark, with its name and what one may want now, and Return goes back, or on to the next episode. The display may sleep then, and nothing is fetched any more. A film in its small window goes by itself.
 
 **Skipping.** It feels like one thing or it feels broken, so: the old sound stops with the press, the bar is where it was put from then on, and sound and picture of the new place begin together. Every press counts, however quick, from where the last one goes. While the bar is held the picture follows it, and taking the pointer away goes back. A part that is not here yet begins as soon as two seconds of it are.
 
@@ -75,6 +77,8 @@ While a film plays:
 | F | full screen |
 | C, S, T | subtitles on and off, sources, television |
 | N, Shift-N | the next episode, and the one before |
+| Command-Z | back to where a far jump began, and there again |
+| [ and ] | the subtitles a quarter of a second sooner, or later |
 | X | not the next episode, while its card is there |
 | P | picture in picture, and Escape or P there to come back. On the pages, Command-P |
 | Command-, and 1 to 4 | that page, with the film in picture in picture |

@@ -10,9 +10,9 @@ priv const ROW: f32 = 44.0
 priv const TIP_H: f32 = 28.0
 /// From the bottom to the lower end of the buttons.
 priv const BELOW: f32 = 10.0
-/// How high the shade at the bottom is, and what the subtitles leave free there while the controls are there.
+/// How high the shade at the bottom is, and what the subtitles always leave free there: for the buttons, the bar, and the time over it.
 priv const CONTROLS_HIGH: f32 = 150.0
-priv const CONTROLS_TOP: f32 = BELOW + ROW + 2.0 + BAR_H + TIP_H + 14.0
+priv const CONTROLS_TOP: f32 = BELOW + ROW + 2.0 + BAR_H + TIP_H + 2.0
 priv const KNOB: f32 = 12.0
 priv const VOLUME_W: f32 = 72.0
 
@@ -47,15 +47,22 @@ priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
     }
 }
 
+/// The dark under the bar and the buttons. It is a thing of its own, since the subtitles stand on it and are no darker for it.
+priv fn draw_shade(mut v: ui.View<Msg>) {
+    v.col("shade", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { fade_enter: true, fade_exit: true }) }) { mut v =>
+        v.decorative()
+        v.rect("dark", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.0), to: CINEMA.back.with_alpha(0.84), vertical: true }) }) })
+    }
+}
+
 priv fn draw_bottom(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
-    let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.0), to: CINEMA.back.with_alpha(0.84), vertical: true }) })
     let track = std.num.max(a.width - 2.0 * SIDE, 80.0)
     let gone = if w.length > 0.0 { std.num.clamp((time_shown(w) / w.length).to_f32(), 0.0, 1.0) } else { 0.0 }
-    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, pad: ui.Insets { left: SIDE - AROUND, top: 0.0, right: SIDE - AROUND, bottom: BELOW }, style: shade }) { mut v =>
+    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, pad: ui.Insets { left: SIDE - AROUND, top: 0.0, right: SIDE - AROUND, bottom: BELOW } }) { mut v =>
         v.col("scrub", ui.Box { pad: ui.Insets.xy(AROUND, 0.0) }) { mut v =>
             draw_tip(a, w, next, track, mut v)
             // What is live has no beginning and no end to put a bar between.
-            if w.is_live() { v.spacer("no bar", .Fill, .Fixed { pt: BAR_H }) } else { draw_bar(w, track, (gone, here_part(w)), mut v) }
+            if w.is_live() { v.spacer("no bar", .Fill, .Fixed { pt: BAR_H }) } else { draw_bar(w, track, (gone, here_part(w)), a.way_back(), mut v) }
         }
         v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
         // Three groups on one line: sound and time, what moves the film, with Play in the middle of the window, and the rest.
@@ -74,7 +81,7 @@ priv fn time_shown(w: Watching) -> f64 { if w.held && w.aim is .Some(r) { r.to_f
 
 /// Over the bar: the time under the pointer and the chapter that is there, or what the lit button does, and its key.
 priv fn draw_tip(a: App, w: Watching, next: bool, track: f32, mut v: ui.View<Msg>) {
-    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), w.chapter_name(r.to_f64() * w.length), r * track)) } else { lit_tool(a, w, next, track) }
+    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), w.chapter_name(r.to_f64() * w.length), r * track)) } else if lit_tool(a, w, next, track) is .Some(t) { .Some(t) } else if a.way_back() is .Some(at) && w.length > 0.0 { .Some(("Back to ${clock(at)}", "⌘Z", (at / w.length).to_f32() * track)) } else { .None }
     v.row("tip", ui.Box { h: .Fixed { pt: TIP_H }, align: .Start }) { mut v =>
         let .Some((words, cap, middle)) = said else { return }
         let beside = std.num.min(std.f32.ceil(v.measure_text(cap, CLOCK)), NAME_W)
@@ -89,13 +96,15 @@ priv fn draw_tip(a: App, w: Watching, next: bool, track: f32, mut v: ui.View<Msg
 }
 
 /// What was seen, what is here already, and a knob. Pressing it jumps, and dragging it jumps once when it is let go.
-priv fn draw_bar(w: Watching, track: f32, parts: (f32, f32), mut v: ui.View<Msg>) {
+priv fn draw_bar(w: Watching, track: f32, parts: (f32, f32), back: Option<f64>, mut v: ui.View<Msg>) {
     let (gone, here) = parts
     let (aim, held) = (w.aim, w.held)
     let near = aim is .Some(_) || held
     v.stack("bar", ui.Box { h: .Fixed { pt: BAR_H } }) { mut v =>
         v.on_drag { ev => bar_drag(ev, aim) }
         v.col("track", ui.Box { h: .Fill, justify: .Center }) { mut v => cut_line(mut v, "line", (track, if near { 6.0 } else { 4.0 }), (here, gone), cuts(w, track), (CINEMA.bright, CINEMA.text.with_alpha(0.3))) }
+        // Where the film was before a far jump.
+        if back is .Some(at) { v.row("way back", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.clamp((at / w.length).to_f32() * track - 1.0, 0.0, track - 2.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(CINEMA.text) }) }) } }
         knob(mut v, gone, track, if near { KNOB + 3.0 } else { KNOB })
     }
     v.on_input { move e => bar_input(e, aim, held) }

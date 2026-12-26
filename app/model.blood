@@ -84,6 +84,8 @@ pub enum Stage {
     Casting
     /// None of the sources would do. Says why.
     Failed(str)
+    /// It has ended, and nothing follows by itself. It stays dark until somebody does something.
+    Over
 }
 
 /// Lines for the film, and where they come from.
@@ -139,6 +141,9 @@ pub struct Watching {
     pub going: bool = false
     /// Somebody skips ahead near the end.
     pub rush: Option<Rush> = .None
+    pub leap: Leap = Leap {}
+    /// The subtitles come so many seconds later than their file says, or sooner when it is less than 0.
+    pub shift: f64 = 0.0
     /// How many seconds the player has from here on.
     pub ahead: f64 = 0.0
     pub picture: Option<(u64, u64)> = .None
@@ -226,6 +231,8 @@ pub struct App {
     pub films: Option<Row> = .None
     pub shows: Option<Row> = .None
     pub live: Option<Row> = .None
+    /// How many episodes began by themselves since somebody last did anything.
+    pub alone: u64 = 0
     /// Nobody is there: this is a rehearsal. No other app is opened on their screen, it only says which one would be.
     pub pretends: bool = false
     /// Every genre of the grid shows, and not only one line of them.

@@ -71,6 +71,10 @@ pub fn sample(name: str) -> Option<App> {
         }
         "show" => a.open_sample(show)
         "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "failed" => a.watch_sample(film, name)
+        // After it: a film, and an episode that another one could follow.
+        "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }
+        // Right after a far jump.
+        "jumped" => { a.watch_sample(film, name); a.watch[0].time = 1390.0; a.hear(.SeekTo(3900.0)); a.watch[0].going = false; a.orders = [] }
         // An episode in the first seconds of its intro.
         "intro" => { a.watch_sample(show, name); a.watch[0].time = 48.0; a.watch[0].said = "" }
         // An episode, its end with the card of the next one, the film in its small window, and the pages beside that.

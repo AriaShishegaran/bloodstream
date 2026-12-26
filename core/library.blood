@@ -18,6 +18,8 @@ pub struct Watch {
     pub source: str = ""
     /// Marked as seen by hand, and never played here. It says nothing of where somebody is.
     pub ticked: bool = false
+    /// By how many seconds its subtitles were moved, with this source.
+    pub shift: f64 = 0.0
 }
 
 @derive(Eq, std.Json)

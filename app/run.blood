@@ -405,8 +405,8 @@ priv fn said_now(a: App, relay: bloodstream.relay.Relay) -> str {
     let w = a.watch[0]
     match w.captions {
         .Off => ""
-        .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, w.time), .None => "" }
-        .Outside(_) => bloodstream.media.text_at(w.lines, w.time)
+        .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, w.time - w.shift), .None => "" }
+        .Outside(_) => bloodstream.media.text_at(w.lines, w.time - w.shift)
     }
 }
 
