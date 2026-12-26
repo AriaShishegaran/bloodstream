@@ -1,0 +1,113 @@
+/// The chapters that a film names: where each begins, and what it is called in the languages that the file has. Only what a person
+/// is meant to see: the default edition of a Matroska file, and none that is hidden or switched off.
+namespace bloodstream.media
+
+/// A place in the film that the file names: where it begins, in nanoseconds of the file's clock, and its name in each language it
+/// has, as the language and the name.
+@derive(Eq, Show)
+pub struct Marker { pub start_ns: u64, pub names: Vec<(str, str)> = [] }
+
+const CHAPTERS: u32 = 0x1043A770
+/// More than any film has, and longer than any name of a chapter. They bound what a damaged or hostile file can ask for.
+priv const MOST_CHAPTERS: u64 = 256
+priv const MOST_NAMES: u64 = 16
+priv const LONGEST_NAME: u64 = 200
+/// The list of chapters is small. One that says it is larger than this is damaged.
+const LONGEST_CHAPTERS: u64 = 1024 * 1024
+
+/// Reads the chapters, from bytes that begin with their list. `Short` when it goes on past them.
+pub fn Header.read_chapters(mut h: Header, bytes: [u8]) fails { Short, std.Malformed } {
+    let list = Element.read(bytes, 0)?
+    if list.id != CHAPTERS { fail std.Malformed { at: 0 } }
+    if list.to > bytes.len() { fail Short {} }
+    h.chapters = markers_in(list, bytes)?
+    h.chapters_at = .None
+}
+
+/// The chapters of the edition to show: the one the file calls the default, or else the first that is not hidden.
+priv fn markers_in(list: Element, bytes: [u8]) -> Vec<Marker> fails { Short, std.Malformed } {
+    let (chosen, first): (Option<Element>, Option<Element>) = (.None, .None)
+    let editions = Elements.within(list)
+    while editions.next(bytes)? is .Some(e) {
+        if e.id != 0x45B9 { continue }
+        let (default, hidden) = (false, false)
+        let parts = Elements.within(e)
+        while parts.next(bytes)? is .Some(p) {
+            if p.id == 0x45DB { default = p.whole(bytes)? != 0 }
+            if p.id == 0x45BD { hidden = p.whole(bytes)? != 0 }
+        }
+        if hidden { continue }
+        if first is .None { first = .Some(e) }
+        if default { chosen = .Some(e); break }
+    }
+    let picked = if chosen is .Some(_) { chosen } else { first }
+    let .Some(edition) = picked else { return [] }
+    let out: Vec<Marker> = []
+    let atoms = Elements.within(edition)
+    while atoms.next(bytes)? is .Some(atom) {
+        if atom.id != 0xB6 || out.len() >= MOST_CHAPTERS { continue }
+        let (start, hidden, enabled): (u64, bool, bool) = (0, false, true)
+        let names: Vec<(str, str)> = []
+        let parts = Elements.within(atom)
+        while parts.next(bytes)? is .Some(p) {
+            match p.id {
+                0x91 => start = p.whole(bytes)?
+                0x98 => hidden = p.whole(bytes)? != 0
+                0x4598 => enabled = p.whole(bytes)? != 0
+                0x80 => if names.len() < MOST_NAMES && display_in(p, bytes)? is .Some(n) { names.push(n) }
+                _ => {}
+            }
+        }
+        if !hidden && enabled { out.push(Marker { start_ns: start, names }) }
+    }
+    out.sort_by { a, b => a.start_ns.cmp(b.start_ns) }
+    out
+}
+
+/// One name of a chapter, and its language: "eng" when the file says none, as Matroska has it.
+priv fn display_in(d: Element, bytes: [u8]) -> Option<(str, str)> fails { Short, std.Malformed } {
+    let (name, language): (str, str) = ("", "eng")
+    let parts = Elements.within(d)
+    while parts.next(bytes)? is .Some(p) {
+        if p.id == 0x85 { name = short_text(p.text(bytes)?) }
+        // The language as IETF says it comes before the older code of three letters.
+        if p.id == 0x437C && language == "eng" { language = short_text(p.text(bytes)?) }
+        if p.id == 0x437D { language = short_text(p.text(bytes)?) }
+    }
+    if name.trim().is_empty() { .None } else { .Some((language, name.trim())) }
+}
+
+/// A name of no more than `LONGEST_NAME` bytes, cut where a letter ends.
+priv fn short_text(s: str) -> str {
+    if s.len() <= LONGEST_NAME { return s.clone() }
+    s[..s.floor_char_boundary(LONGEST_NAME)].clone()
+}
+
+/// The chapters of an MP4, from the `chpl` box that some write into the `udta` of their `moov`: `bytes` begin with the `moov`. Each
+/// has a start in 100 nanoseconds and a name. Chapters kept as a track of text have their names in the film itself, and are not
+/// read here.
+pub fn chapters_in(bytes: [u8]) -> Vec<Marker> {
+    let moov: Option<Atom> = try { .Some(Atom.read(bytes, 0)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+    let .Some(m) = moov else { return [] }
+    let .Some(udta) = first(bytes, m, "udta") else { return [] }
+    let .Some(chpl) = first(bytes, udta, "chpl") else { return [] }
+    let end = std.num.min(chpl.to, bytes.len())
+    // The version and flags, four bytes more in version 1, and how many there are.
+    let at = chpl.from + if chpl.from < end && bytes[chpl.from] == 1 { 8 } else { 4 }
+    if at >= end { return [] }
+    let count = bytes[at].to_u64()
+    at += 1
+    let out: Vec<Marker> = []
+    for _ in 0..count {
+        if at + 9 > end || out.len() >= MOST_CHAPTERS { break }
+        let start = be(bytes, at, 8).saturating_mul(100)
+        let n = bytes[at + 8].to_u64()
+        at += 9
+        if at + n > end { break }
+        let name = short_text(std.text.from_utf8_lossy(bytes[at..at + n])).trim()
+        at += n
+        out.push(Marker { start_ns: start, names: if name.is_empty() { [] } else { [("und", name)] } })
+    }
+    out.sort_by { a, b => a.start_ns.cmp(b.start_ns) }
+    out
+}

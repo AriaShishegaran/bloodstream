@@ -124,3 +124,22 @@ test "a question that waits reminds the engine again once a long answer of the f
     // And every three seconds while it waits, four times in all.
     assert s.step(2, 0, t + 3_500_000_000) == .Nudge(218_693_632) && s.step(2, 0, t + 6_600_000_000) == .Nudge(218_693_632) && s.step(2, 0, t + 9_700_000_000) == .Go
 }
+
+priv fn marker(seconds: u64, names: [(str, str)]) -> bloodstream.media.Marker {
+    bloodstream.media.Marker { start_ns: seconds * 1_000_000_000, names: names.to_vec() }
+}
+
+test "chapters are on the clock of the pictures, in the language of the person, and none is after the end of the film" {
+    let markers = [
+        marker(0, [("eng", "Logo")]),
+        marker(10, [("eng", "Intro"), ("ger", "Vorspann")]),
+        marker(70, [("jpn", "Hon'pen"), ("fre", "Histoire")]),
+        marker(70, [("eng", "Twice")]),
+        marker(5000, [("eng", "Past the end")]),
+    ]
+    // The film begins 10 s into the file, and plays for an hour.
+    let english = chapters_of(markers, 10_000_000_000, 3600.0, "eng")
+    assert english == [Chapter { start: 0.0, name: "Intro" }, Chapter { start: 60.0, name: "Hon'pen" }]
+    assert chapters_of(markers, 10_000_000_000, 3600.0, "deu")[0].name == "Vorspann" && chapters_of(markers, 10_000_000_000, 3600.0, "fr")[1].name == "Histoire"
+    assert chapters_of(markers, 0, 3600.0, "eng")[0] == Chapter { start: 0.0, name: "Logo" } && chapters_of([], 0, 3600.0, "eng").is_empty()
+}

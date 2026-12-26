@@ -65,14 +65,18 @@ pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.
     let kind = first.view_of()[4..8]
     if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide" {
         // AVPlayer reads the same box before its first picture, so this costs it no time.
+        let chapters: Vec<Chapter> = []
         let length: f64 = match read_moov(r.engine, o, first)? {
             .Some(moov) => {
                 if !plays_sound(bloodstream.media.sounds_in(moov)) { fail .Format }
-                bloodstream.media.seconds_in(moov)
+                let seconds = bloodstream.media.seconds_in(moov)
+                // Chapters that an MP4 keeps in its `moov` come for free with it.
+                chapters = chapters_of(bloodstream.media.chapters_in(moov), 0, seconds, o.language)
+                seconds
             }
             .None => 0.0
         }
-        return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4"), length }
+        return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4"), length, chapters }
     }
     if !bloodstream.media.is_matroska(first) { fail .Format }
     let film = open_film(r.engine, o, read_header(r.engine, o)?)?
@@ -81,7 +85,7 @@ pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.
         let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced }
         if t.kind == .Audio && t.is_known() { sounds.push(c) } else if t.kind == .Subtitles && !t.packed && t.codec.starts_with("S_TEXT/") { captions.push(c) }
     }
-    let p = Playable { key: film.key.clone(), url: r.url(film.key, "film.m3u8"), length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions }
+    let p = Playable { key: film.key.clone(), url: r.url(film.key, "film.m3u8"), length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters() }
     r.films.with_mutex { mut all =>
         all.retain({ f => f.key != film.key })
         if all.len() >= KEPT { let _ = all.remove(0) ?? return }
@@ -254,3 +258,22 @@ priv fn say(to: std.os.Fd, status: u32, kind: str, body: [u8]) needs { std.sys.N
 
 /// What the relay did with the latest questions that it handed on to the engine, the oldest first.
 pub fn Relay.notes(r: Relay) -> Vec<Note> { r.notes.with_mutex { mut all => all.clone() } }
+
+/// The chapters of the film `key`. A list of chapters that lies away from what a film needs to begin, as at the end of the file, was
+/// not fetched by `prepare`, so that the film did not wait for it: this fetches it, for a worker to ask once the film plays.
+pub fn Relay.chapters(r: Relay, key: str) -> Vec<Chapter> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let plan: Option<(Order, u64)> = r.films.with_mutex { mut all =>
+        let .Some(i) = all.find_index({ f => f.key == key }) else { return .None }
+        match all[i].header.chapters_at { .Some(at) => .Some((Order { hash: all[i].hash.clone(), file: all[i].file, size: all[i].size }, at)), .None => .None }
+    }
+    if plan is .Some((o, at)) {
+        let read: Option<Vec<bloodstream.media.Marker>> = try chapters_at(r.engine, o, at)
+        r.films.with_mutex { mut all =>
+            if all.find_index({ f => f.key == key }) is .Some(i) {
+                all[i].header.chapters_at = .None
+                if read is .Some(m) { all[i].header.chapters = m.clone() }
+            }
+        }
+    }
+    r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(i) { all[i].chapters() } else { [] } }
+}
