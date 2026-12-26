@@ -22,3 +22,8 @@ test "a torrent of a file on disk is the torrent of its bytes" {
         assert torrent_of_file(path, 0)?.hash == torrent_of("a.mkv", bytes, 256 * 1024).hash && torrent_of_file(path, 65_536)?.hash == torrent_of("a.mkv", bytes, 65_536).hash
     }
 }
+
+test "the engine finds Bloodstream's own ffmpeg before any other, in the app and beside a build from source" {
+    assert tools_path("/Applications/Bloodstream.app/Contents/MacOS/bloodstream").starts_with("/Applications/Bloodstream.app/Contents/MacOS:/Applications/Bloodstream.app/Contents/MacOS/ffmpeg/bin:")
+    assert tools_path("/somewhere/build/bloodstream").starts_with("/somewhere/build:/somewhere/build/ffmpeg/bin:/opt/homebrew/bin:")
+}

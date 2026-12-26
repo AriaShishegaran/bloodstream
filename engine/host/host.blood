@@ -40,10 +40,17 @@ priv fn start_told(program: str, home: str, films: str, trial: Option<Trial>) ->
     let log: std.sys.Stream = .File { path: std.path.join(home, "engine.log"), append: false }
     let cmd = std.sys.Command {
         program: program.clone(), args: ["engine", config], cwd: home.clone(), stdout: log.clone(), stderr: .MergeStdout, timeout_ns: 0
-        // It finds its socket from its home. It looks for ffmpeg in the path, for televisions that need another format.
-        env: .Some(["HOME=$home", "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}"])
+        // It finds its socket from its home.
+        env: .Some(["HOME=$home", "PATH=${tools_path(program)}", "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}"])
     }
     std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: log, stderr: .MergeStdout, own_group: true, reset_sigpipe: true })?
+}
+
+/// Where the engine looks for ffmpeg and ffprobe, which a television needs for most films. Bloodstream's own come first: beside the
+/// program in the app, and in ffmpeg/bin beside it in a build from source. Then where a Mac keeps other programs.
+fn tools_path(program: str) -> str {
+    let mine = std.path.parent(program) ?? "."
+    "$mine:${std.path.join(mine, "ffmpeg/bin")}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 }
 
 /// Is the engine until the app is gone, and then ends the process.

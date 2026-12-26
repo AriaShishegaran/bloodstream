@@ -28,6 +28,7 @@ This page describes the newest code. The download is version 0.1.1, and these ca
 - Of several sources it takes the one with the best picture that your connection carries. Version 0.1.1 takes the one that begins first.
 - A jump to a far part of a film takes a few seconds. In 0.1.1 one could wait for a minute.
 - Posters and pictures are sharper.
+- Bloodstream brings its own ffmpeg, so that a film can go to a television as an MKV, with 5.1 sound, or while it is still coming in. This is new, and has not been tried with a television yet.
 
 ### Build it yourself
 
@@ -41,6 +42,8 @@ open /Applications/Bloodstream.app
 ```
 
 `scripts/bundle` alone leaves the app in `build/Bloodstream.app`, so that you can try it before you install it. `scripts/bundle --help` tells what else it can do, such as make a disk image for another Mac.
+
+To send more than an MP4 to a television, run `scripts/ffmpeg` once before `scripts/bundle`. It builds ffmpeg from its source, with only what Bloodstream uses, in about a minute.
 
 The first time Bloodstream looks for televisions, macOS may ask whether it may find devices on your network. Say yes to send films to a television, or no if you watch only on the Mac. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
@@ -113,7 +116,7 @@ AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
 Bloodstream is new, and some of it has only been tried in parts: films in IINA, VLC or mpv, and AV1 on a Mac with an M1 or M2 chip. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
 
-**Films on a television do not work well yet.** There is a button for a Chromecast or a television with Google TV, but for now it takes only an MP4 whose sound is in stereo, and only once all of it is here. The rest is being built.
+**Films on a television are new.** There is a button for a Chromecast or a television with Google TV. Version 0.1.1 sends only an MP4 whose sound is in stereo, and only once all of it is here. With the ffmpeg that Bloodstream now brings along, an MKV, 5.1 sound and a film that is still coming in can go too, but that has not been tried with a television yet.
 
 ## Where films come from
 
@@ -154,6 +157,7 @@ blood test app                               # one package, while you work
 build/bloodstream look home home.png         # any page as a picture, without a window
 scripts/check                                # everything, before a change is done
 scripts/pictures                             # the pictures on this page, taken anew
+scripts/ffmpeg                               # once: Bloodstream's own ffmpeg, which the app brings along
 scripts/bundle                               # the app
 ```
 
@@ -164,6 +168,7 @@ scripts/bundle                               # the app
 - [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) is in it, Bloodstream uses [a copy that has it](https://github.com/erik-kroon/bloodtorrent/tree/seek-late-blocks).
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, and `image` for the posters and the icon. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
+- [FFmpeg](https://ffmpeg.org) 9.1, for films on a television, built from its source with only what Bloodstream uses. LGPL 2.1 or later: [licenses/FFmpeg.txt](licenses/FFmpeg.txt) says how it was built, and where its source is.
 - The add-ons above, which are services of their own, with their own terms.
 
 Bloodstream is not made by, or connected with, Stremio, OpenSubtitles or any film studio.
