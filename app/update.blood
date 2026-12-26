@@ -33,6 +33,8 @@ pub enum Msg {
     PlayPause
     Skip(f64)
     SeekTo(f32)
+    /// The pointer over the bar, from 0 to 1, or gone from it. Letting go of the bar jumps there.
+    Aim { at: Option<f32>, held: bool }
     Volume(f32)
     Mute
     Full
@@ -54,10 +56,14 @@ pub enum Msg {
     EmptyFolder
 }
 
+/// What somebody does to a film brings its controls back, so that they see what it did.
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
+
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
 
 pub fn App.hear(mut a: App, msg: Msg) {
+    if a.is_watching() && msg.wakes_film() { a.watch[0].moved = a.now }
     match msg {
         .Woke | .Frame => {}
         .Second => { a.tick_watch(); if a.now > a.notice_until { a.notice = "" } }
@@ -85,6 +91,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PlayPause => a.play_pause()
         .Skip(by) => if a.is_watching() { a.seek(a.watch[0].time + by) }
         .SeekTo(to) => a.seek(to.to_f64())
+        .Aim { at, held } => a.aim(at, held)
         .Volume(v) => { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume); a.cast_order("volume", a.volume) }
         .Mute => { a.muted = !a.muted; a.orders.push(.Volume) }
         .Full => { a.full = !a.full; a.orders.push(.Fullscreen) }
@@ -258,6 +265,15 @@ priv fn App.seek(mut a: App, to: f64) {
     a.watch[0].time = place
     a.watch[0].moved = a.now
     if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.orders.push(.Seek(place)) }
+}
+
+/// The pointer is over the bar, or holds it. Letting go jumps once, and not on every step of the way.
+priv fn App.aim(mut a: App, at: Option<f32>, held: bool) {
+    if !a.is_watching() { return }
+    let was = a.watch[0].held
+    a.watch[0].aim = at
+    a.watch[0].held = held
+    if was && !held && a.watch[0].length > 0.0 && at is .Some(r) { a.seek(r.to_f64() * a.watch[0].length) }
 }
 
 priv fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
@@ -464,7 +480,7 @@ priv fn App.take_casting(mut a: App, now: Result<bloodstream.engine.Casting, blo
 /// Every picture that the page shows now.
 pub fn App.pictures_shown(a: App) -> Vec<str> {
     let out: Vec<str> = []
-    if a.is_watching() { return [a.watch[0].title.poster.clone()] }
+    if a.is_watching() { return [a.watch[0].title.poster.clone(), a.watch[0].backdrop()] }
     let step = a.across()
     match a.page {
         .Section(.Home) => {
@@ -493,6 +509,12 @@ pub fn App.hero(a: App) -> Option<bloodstream.core.Title> {
 
 /// Cinemeta has a wide picture for every title that it has a poster for, at an address like the poster's.
 pub fn backdrop_of(t: bloodstream.core.Title) -> str { if t.poster.contains("/poster/small/") { t.poster.replace("/poster/small/", "/background/medium/") } else { "" } }
+
+/// The wide picture of what plays, to show while there is no film yet.
+pub fn Watching.backdrop(w: Watching) -> str {
+    if w.detail is .Some(d) && !d.backdrop.is_empty() { return d.backdrop.clone() }
+    backdrop_of(w.title)
+}
 
 /// Titles of the same kind with most genres in common, out of all that was seen in lists.
 pub fn App.similar(a: App) -> Vec<bloodstream.core.Title> {

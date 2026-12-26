@@ -192,7 +192,9 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     if state is .Loading && a.now - a.watch[0].since > GIVE_UP { a.give_up("That one never began."); return }
     a.watch[0].time = time
     if length > 0.0 { a.watch[0].length = length }
-    a.watch[0].stalled = state is .Loading | .Waiting
+    let stalled = state is .Loading | .Waiting
+    if stalled && !a.watch[0].stalled { a.watch[0].stalled_at = a.now }
+    a.watch[0].stalled = stalled
     a.watch[0].paused = state is .Paused
     let noted = a.watch[0].noted
     if (time - noted > NOTE_EVERY || time < noted) && !a.watch[0].stalled && a.watch[0].length > 0.0 { a.watch[0].noted = time; a.note_place() }
