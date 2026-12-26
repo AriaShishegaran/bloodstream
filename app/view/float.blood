@@ -1,9 +1,10 @@
 /// The small window in which a film floats over all apps: the film, what they say, and under the pointer what one needs there. It is
-/// dragged anywhere by the film itself, and made larger or smaller by its corners.
+/// dragged anywhere by the film itself, and made larger or smaller by its edges and corners.
 namespace bloodstream
 
-/// How far the corners reach that change its size.
-priv const CORNER: f32 = 18.0
+/// How far what changes its size reaches into it, at the corners and along the edges.
+priv const CORNER: f32 = bloodstream.window.CORNER.to_f32()
+priv const RIM: f32 = bloodstream.window.RIM.to_f32()
 priv const NEAR_EDGE: f32 = 6.0
 
 pub fn draw_float(a: App, mut v: ui.View<Msg>) {
@@ -25,7 +26,9 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
             if a.float.over || w.paused { draw_float_buttons(w, (wide, high), ink, mut v) }
             if !w.said.is_empty() { draw_float_said(w, (wide, high), a.float.over || w.paused, mut v) }
         }
-        for (key, right, top) in [("a", false, true), ("b", true, true), ("c", false, false), ("d", true, false)] { corner(mut v, key, (right, top), (wide, high)) }
+        // The corners lie over the edges.
+        for y in [bloodstream.window.Side.Neither, .Low, .High] { for x in [bloodstream.window.Side.Neither, .Low, .High] { if x != .Neither || y != .Neither { rim(mut v, (x, y), (wide, high)) } } }
+        if a.float.near is .Some(.Edge { x, y }) { mark_edge(mut v, (x, y), (wide, high)) }
     }
     v.on_input { move e => match e.kind { .Move => .Send(.FloatOver(true)), .Leave => .Send(.FloatOver(false)), _ => .Pass } }
     float_keys(a, w, mut v)
@@ -34,11 +37,36 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
 /// Dragging takes hold of the window. Where it goes, the loop sees by itself: see `tend_float`.
 priv fn hold(ev: ui.DragEvent, grip: bloodstream.window.Grip) -> Option<Msg> { match ev.kind { .Start => .Some(.FloatHeld(.Some(grip))), .End | .Cancel => .Some(.FloatHeld(.None)), .Move => .None } }
 
-priv fn corner(mut v: ui.View<Msg>, key: str, which: (bool, bool), size: (f32, f32)) {
-    let (right, top) = which
-    let pad = ui.Insets { left: if right { size.0 - CORNER } else { 0.0 }, top: if top { 0.0 } else { size.1 - CORNER }, right: 0.0, bottom: 0.0 }
-    v.row(key, ui.Box { h: .Fill, pad }) { mut v =>
-        v.stack("hold", ui.Box { w: .Fixed { pt: CORNER }, h: .Fixed { pt: CORNER } }) { mut v => v.on_drag { ev => hold(ev, .Corner { right, top }) } }
+/// What takes hold of an edge, or of a corner.
+priv fn rim(mut v: ui.View<Msg>, which: (bloodstream.window.Side, bloodstream.window.Side), size: (f32, f32)) {
+    let (x, y) = which
+    let reach = if x != .Neither && y != .Neither { CORNER } else { RIM }
+    // `y` counts from the bottom, and the window's own places from the top.
+    let ((left, w), (up, h)) = (span(x, size.0, reach), span(turned(y), size.1, reach))
+    v.row("$x $y", ui.Box { h: .Fill, pad: ui.Insets { left, top: up, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("hold", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => v.on_drag { ev => hold(ev, .Edge { x, y }) } }
+    }
+}
+
+/// Where something at `side` begins, and how long it is: `reach`, or all that the corners leave.
+priv fn span(side: bloodstream.window.Side, size: f32, reach: f32) -> (f32, f32) { match side { .Neither => (CORNER, std.num.max(size - 2.0 * CORNER, 0.0)), .Low => (0.0, reach), .High => (size - reach, reach) } }
+priv fn turned(side: bloodstream.window.Side) -> bloodstream.window.Side { match side { .Neither => .Neither, .Low => .High, .High => .Low } }
+
+/// How long the marks are that show which edge the pointer would take, how thick, and how far from the edge.
+priv const MARK: f32 = 16.0
+priv const THICK: f32 = 2.5
+priv const MARK_IN: f32 = 4.0
+
+/// Shows what the pointer would take hold of: an angle in a corner, or a bar at the middle of an edge. macOS shapes the pointer for the
+/// app in front only, and a film mostly floats over another one.
+priv fn mark_edge(mut v: ui.View<Msg>, which: (bloodstream.window.Side, bloodstream.window.Side), size: (f32, f32)) {
+    let (x, y) = (which.0, turned(which.1))
+    let place: fn(bloodstream.window.Side, f32, f32) -> f32 = { side, all, long => match side { .Neither => (all - long) / 2.0, .Low => MARK_IN, .High => all - MARK_IN - long } }
+    for (key, w, h, there) in [("across", MARK, THICK, y != .Neither), ("up", THICK, MARK, x != .Neither)] {
+        if !there { continue }
+        v.row("mark $key", ui.Box { h: .Fill, pad: ui.Insets { left: place(x, size.0, w), top: place(y, size.1, h), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(CINEMA.text), radius: THICK / 2.0 }) })
+        }
     }
 }
 

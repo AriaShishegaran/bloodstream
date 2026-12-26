@@ -174,8 +174,9 @@ pub struct Floating {
     pub on: bool = false
     /// Where it is, once it was there. It comes back to that place.
     pub at: Option<bloodstream.window.Rect> = .None
-    /// The pointer holds it, or one of its corners.
+    /// The pointer holds it, or an edge of it, and which edge it would take hold of.
     pub grip: Option<bloodstream.window.Grip> = .None
+    pub near: Option<bloodstream.window.Grip> = .None
     /// The pointer is over it, so its buttons show.
     pub over: bool = false
     /// The large window was closed, and the film goes on in this one alone. See `App.is_shut`.

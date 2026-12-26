@@ -12,15 +12,34 @@ test "it begins at the lower right, and goes where it is dragged" {
 test "each corner makes it larger and smaller in the film's shape, and the corner opposite stays" {
     let r = Rect { x: 500.0, y: 300.0, w: 400.0, h: 225.0 }
     for (right, top) in [(true, true), (true, false), (false, true), (false, false)] {
-        let out = held(r, .Corner { right, top }, Spot { x: 0.0, y: 0.0 }, Spot { x: if right { 80.0 } else { -80.0 }, y: 0.0 }, ROOM)
+        let out = held(r, .Edge { x: if right { .High } else { .Low }, y: if top { .High } else { .Low } }, Spot { x: 0.0, y: 0.0 }, Spot { x: if right { 80.0 } else { -80.0 }, y: 0.0 }, ROOM)
         assert out.w == 480.0 && out.h == 270.0
         // The corner that is not held.
         assert if right { out.x == r.x } else { out.x + out.w == r.x + r.w }
         assert if top { out.y == r.y } else { out.y + out.h == r.y + r.h }
     }
     // Never too small to see, nor over most of the display.
-    assert held(r, .Corner { right: true, top: true }, Spot { x: 0.0, y: 0.0 }, Spot { x: -900.0, y: 0.0 }, ROOM).w == NARROWEST
-    assert held(r, .Corner { right: true, top: true }, Spot { x: 0.0, y: 0.0 }, Spot { x: 5000.0, y: 0.0 }, ROOM).w == 1058.0
+    assert held(r, .Edge { x: .High, y: .High }, Spot { x: 0.0, y: 0.0 }, Spot { x: -900.0, y: 0.0 }, ROOM).w == NARROWEST
+    assert held(r, .Edge { x: .High, y: .High }, Spot { x: 0.0, y: 0.0 }, Spot { x: 5000.0, y: 0.0 }, ROOM).w == 1058.0
+}
+
+test "an edge makes it larger too, from its middle, and only the way that the edge goes counts" {
+    let r = Rect { x: 500.0, y: 300.0, w: 400.0, h: 225.0 }
+    let from = Spot { x: 0.0, y: 0.0 }
+    assert held(r, .Edge { x: .High, y: .Neither }, from, Spot { x: 80.0, y: 300.0 }, ROOM) == Rect { x: 500.0, y: 278.0, w: 480.0, h: 270.0 }
+    assert held(r, .Edge { x: .Low, y: .Neither }, from, Spot { x: -80.0, y: 0.0 }, ROOM) == Rect { x: 420.0, y: 278.0, w: 480.0, h: 270.0 }
+    assert held(r, .Edge { x: .Neither, y: .High }, from, Spot { x: 300.0, y: 45.0 }, ROOM) == Rect { x: 460.0, y: 300.0, w: 480.0, h: 270.0 }
+    assert held(r, .Edge { x: .Neither, y: .Low }, from, Spot { x: 0.0, y: -45.0 }, ROOM) == Rect { x: 460.0, y: 255.0, w: 480.0, h: 270.0 }
+}
+
+test "what the pointer would take hold of" {
+    let r = Rect { x: 500.0, y: 300.0, w: 400.0, h: 225.0 }
+    for (x, y, grip) in [
+        (510.0f64, 520.0f64, Option<Grip>.Some(.Edge { x: .Low, y: .High })), (895.0, 305.0, .Some(.Edge { x: .High, y: .Low }))
+        (503.0, 400.0, .Some(.Edge { x: .Low, y: .Neither })), (700.0, 523.0, .Some(.Edge { x: .Neither, y: .High }))
+        // Where the buttons and the film are, and beside the window.
+        (520.0, 400.0, .None), (700.0, 400.0, .None), (499.0, 400.0, .None), (700.0, 526.0, .None)
+    ] { assert "$x $y ${grip_at(r, Spot { x, y })}" == "$x $y $grip" }
 }
 
 test "let go, it is wholly on the display, and at an edge that is near" {
