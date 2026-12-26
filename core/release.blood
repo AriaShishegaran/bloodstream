@@ -35,6 +35,9 @@ pub struct Facts {
     pub vision_only: bool = false
     pub dubbed: bool = false
     pub samples: bool = false
+    pub tongues: Tongues = Tongues {}
+    /// It has the sound in several languages, whichever those are.
+    pub many_tongues: bool = false
 }
 
 /// The words of a name, in small letters. A dot between digits belongs to the word: "5.1".
@@ -87,12 +90,14 @@ pub fn Facts.from_name(name: str) -> Facts {
             "bluray" | "bdrip" | "brrip" | "bdremux" | "remux" | "dvdrip" | "dvd" => if f.rip != .Camera { f.rip = .Disc }
             "dubbed" | "dub" => f.dubbed = true
             "sample" | "trailer" => f.samples = true
+            "multi" | "dual" => f.many_tongues = true
             _ => {}
         }
     }
     f.hdr = plain_hdr || vision
     f.vision_only = vision && !plain_hdr
     f.container = Container.from_name(name)
+    f.tongues = Tongues.from_name(name, words)
     f
 }
 

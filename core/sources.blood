@@ -26,6 +26,8 @@ pub struct Source {
 pub struct Wants {
     /// The best quality to take on its own.
     pub quality: Quality = .P1080
+    /// The language to hear, as three letters.
+    pub speech: str = "eng"
     /// The add-ons in the order that the person gave them. The first is trusted most.
     pub order: Vec<str> = []
     /// Those that failed just now, by `Source.key`.
@@ -40,16 +42,18 @@ pub fn Source.key(s: Source) -> str {
 
 /// Why a source is where it is in the list. Every place decides only between those that all earlier ones leave equal, and
 /// a smaller number goes first.
-priv fn places(s: Source, wants: Wants) -> [u64; 8] {
+priv fn places(s: Source, wants: Wants) -> [u64; 9] {
     let failed: u64 = if wants.failed.contains(s.key()) { 1 } else { 0 }
     let plays: u64 = if s.facts.plays_here() && !s.facts.samples { 0 } else { 1 }
     // Nobody has it. Without a number it may well be alive.
     let dead: u64 = if s.seeders is .Some(0) { 1 } else { 0 }
+    // A dub that nobody asked for is worse than a smaller picture.
+    let strange: u64 = if s.facts.many_tongues || s.facts.tongues.may_have(wants.speech) { 0 } else { 1 }
     let camera: u64 = if s.facts.rip is .Camera { 1 } else { 0 }
     // With fewer than five it stops now and then.
     let thin: u64 = if s.seeders is .Some(n) && n < 5 { 1 } else { 0 }
     let trust = wants.order.find_index({ o => o == s.from }) ?? wants.order.len()
-    [failed, plays, dead, camera, thin, quality_place(s.facts.quality, wants.quality), trust, std.u64.MAX - crowd(s)]
+    [failed, plays, dead, strange, camera, thin, quality_place(s.facts.quality, wants.quality), trust, std.u64.MAX - crowd(s)]
 }
 
 /// What was asked for goes first, then the next one down, and what is better only after that: it may be too much for the line.
@@ -73,7 +77,7 @@ pub fn Wants.rank(wants: Wants, mut sources: Vec<Source>) {
     sources.sort_by { a, b =>
         let (x, y) = (places(a, wants), places(b, wants))
         let out: Ordering = .Equal
-        for i in 0..8u64 { if x[i] != y[i] { out = x[i].cmp(y[i]); break } }
+        for i in 0..9u64 { if x[i] != y[i] { out = x[i].cmp(y[i]); break } }
         out
     }
 }

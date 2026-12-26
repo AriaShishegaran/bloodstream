@@ -135,3 +135,17 @@ test "an add-on from what people paste" {
 test "sizes in words" {
     assert size_words(2_150_000_000) == "2.1 GB" && size_words(700_000_000) == "700 MB" && size_words(0) == ""
 }
+
+test "Play does not start a dub that nobody asked for" {
+    let all: Vec<Source> = [source("La noche 1968 1080p Castellano", 900, 2), source("Film 1968 720p", 20, 1), source("Film 1968 1080p MULTI ITA", 30, 2)]
+    Wants {}.rank(mut all)
+    assert [s.seeders ?? 0 for s in all] == [30, 20, 900]
+    Wants { speech: "spa" }.rank(mut all)
+    assert all[0].seeders == .Some(900) && all[1].seeders == .Some(30)
+}
+
+test "a language in the title is not the one that is spoken" {
+    assert Facts.from_name("The.French.Dispatch.2021.1080p.WEB").tongues.may_have("eng")
+    assert !Facts.from_name("Le.Film.2021.FRENCH.1080p.WEB").tongues.may_have("eng")
+    assert !Facts.from_name("Film 1080p 🇷🇺").tongues.may_have("eng") && Facts.from_name("Film 1080p 🇬🇧 / 🇪🇸").tongues.may_have("eng")
+}

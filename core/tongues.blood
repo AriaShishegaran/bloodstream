@@ -1,0 +1,70 @@
+/// Which languages a release can be heard in, as far as its name or its flags say.
+namespace bloodstream.core
+
+/// A set of the languages in `KNOWN`.
+@derive(Copy, Eq, Show)
+pub struct Tongues { priv bits: u32 = 0 }
+
+/// Its code, its flags, and the words that releases have for it.
+priv struct Tongue { code: str, flags: str, words: str }
+
+priv fn known() -> Vec<Tongue> {
+    [
+        Tongue { code: "eng", flags: "🇬🇧🇺🇸", words: "eng english" }
+        Tongue { code: "spa", flags: "🇪🇸🇲🇽", words: "spa esp spanish espanol español castellano latino" }
+        Tongue { code: "fre", flags: "🇫🇷", words: "fre fra french truefrench vff vostfr" }
+        Tongue { code: "ger", flags: "🇩🇪", words: "ger deu german deutsch" }
+        Tongue { code: "ita", flags: "🇮🇹", words: "ita italian italiano" }
+        Tongue { code: "por", flags: "🇵🇹🇧🇷", words: "por portuguese dublado" }
+        Tongue { code: "rus", flags: "🇷🇺", words: "rus russian" }
+        Tongue { code: "ukr", flags: "🇺🇦", words: "ukr ukrainian" }
+        Tongue { code: "pol", flags: "🇵🇱", words: "pol polish lektor" }
+        Tongue { code: "dut", flags: "🇳🇱", words: "dut dutch" }
+        Tongue { code: "swe", flags: "🇸🇪", words: "swe swedish" }
+        Tongue { code: "nor", flags: "🇳🇴", words: "nor norwegian" }
+        Tongue { code: "dan", flags: "🇩🇰", words: "dan danish" }
+        Tongue { code: "fin", flags: "🇫🇮", words: "fin finnish" }
+        Tongue { code: "cze", flags: "🇨🇿", words: "cze czech" }
+        Tongue { code: "hun", flags: "🇭🇺", words: "hun hungarian" }
+        Tongue { code: "rum", flags: "🇷🇴", words: "rum romanian" }
+        Tongue { code: "gre", flags: "🇬🇷", words: "gre greek" }
+        Tongue { code: "tur", flags: "🇹🇷", words: "tur turkish" }
+        Tongue { code: "ara", flags: "🇸🇦", words: "ara arabic" }
+        Tongue { code: "heb", flags: "🇮🇱", words: "heb hebrew" }
+        Tongue { code: "hin", flags: "🇮🇳", words: "hin hindi tamil telugu" }
+        Tongue { code: "jpn", flags: "🇯🇵", words: "jpn japanese" }
+        Tongue { code: "kor", flags: "🇰🇷", words: "kor korean" }
+        Tongue { code: "chi", flags: "🇨🇳🇹🇼", words: "chi chinese mandarin cantonese" }
+    ]
+}
+
+/// `words` are those of the name, in small letters. Only what comes after the year or the quality counts, or “The French
+/// Dispatch” would be in French.
+pub fn Tongues.from_name(name: str, words: [str]) -> Tongues {
+    let bits: u32 = 0
+    let all = known()
+    let from = words.find_index({ w => ends_title(w) }) ?? words.len()
+    for i in 0..all.len() {
+        let bit: u32 = 1u32 << i.to_u32()
+        for flag in flags_in(all[i].flags) { if name.contains(flag) { bits = bits | bit } }
+        for own in all[i].words.split(" ") { for w in words[from..] { if w == own { bits = bits | bit } } }
+    }
+    Tongues { bits }
+}
+
+/// A flag is two characters of four bytes.
+priv fn flags_in(s: str) -> Vec<str> { [s[i * 8..i * 8 + 8].clone() for i in 0..s.len() / 8] }
+
+/// A year, a quality, or an episode: what comes after the title in the name of a release.
+priv fn ends_title(w: str) -> bool {
+    if w.len() == 4 && (w.starts_with("19") || w.starts_with("20")) && (w.byte(2) >= '0' && w.byte(2) <= '9') && (w.byte(3) >= '0' && w.byte(3) <= '9') { return true }
+    if w == "2160p" || w == "1080p" || w == "720p" || w == "480p" || w == "4k" { return true }
+    w.len() == 6 && w.byte(0) == 's' && w.byte(3) == 'e' && w.byte(1) >= '0' && w.byte(1) <= '9'
+}
+
+/// Whether nothing says that it is in another language than `code`, such as "eng".
+pub fn Tongues.may_have(t: Tongues, code: str) -> bool {
+    if t.bits == 0 { return true }
+    let .Some(i) = known().find_index({ k => k.code == code }) else { return true }
+    (t.bits & (1u32 << i.to_u32())) != 0
+}
