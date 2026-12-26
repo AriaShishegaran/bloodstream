@@ -4,8 +4,17 @@ namespace bloodstream
 @derive(Copy, Eq, Show)
 pub enum Section { Home, Films, Shows, Search, Library, Settings }
 
-@derive(Eq)
 pub enum Page { Section(Section), Title(bloodstream.core.Title) }
+
+/// The page of a title is the same one however much is known of it: a search says less of a film than its own page does.
+impl std.Eq for Page {
+    fn eq(a: Page, b: Page) -> bool {
+        match a {
+            .Section(s) => b is .Section(t) && s == t
+            .Title(s) => b is .Title(t) && s.id == t.id && s.kind == t.kind
+        }
+    }
+}
 
 @derive(Copy, Eq, Show)
 pub enum Load { Waiting, Here, Failed }

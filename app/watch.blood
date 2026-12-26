@@ -6,6 +6,8 @@ namespace bloodstream
 priv const PATIENCE: u64 = 3_000_000_000
 /// A source that has shown nothing by then is given up for the next.
 priv const GIVE_UP: u64 = 40_000_000_000
+/// And one that nobody sends anything of is given up sooner: whoever has it answers within seconds.
+priv const NOBODY: u64 = 15_000_000_000
 /// So many are tried before somebody has to choose.
 priv const MOST_TRIES: u64 = 5
 /// How often the place is noted, in seconds of film.
@@ -275,12 +277,15 @@ pub fn App.tick_watch(mut a: App) {
     if !a.is_watching() { return }
     match a.watch[0].stage {
         .Finding => a.choose()
-        .Opening => if a.now - a.watch[0].since > GIVE_UP { a.give_up("Nobody had that one.") } else { a.ask_status() }
+        .Opening => if a.now - a.watch[0].since > (if a.has_nobody() { NOBODY } else { GIVE_UP }) { a.give_up("Nobody had that one.") } else { a.ask_status() }
         .Playing => if !(a.watch[0].torrent is .Some(t) && t.finished) { a.ask_status() }
         .Casting => a.jobs.push(.CastStatus)
         .Failed(_) => {}
     }
 }
+
+/// The engine looks for people who have it, and has found none who answers.
+priv fn App.has_nobody(a: App) -> bool { a.watch[0].torrent is .Some(t) && t.peers.live == 0 && t.downloaded_bytes == 0 }
 
 priv fn App.ask_status(mut a: App) {
     let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
