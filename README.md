@@ -16,7 +16,13 @@ A Mac app for films and shows that looks like the services you know. It is made 
 
 ## Install
 
-There is no download yet, so you build it, which takes about a minute. You need a Mac with Apple silicon, macOS 15 or later, Apple’s command line tools (`xcode-select --install`), and [Blood](https://blood-lang.org) 0.0.23, the language Bloodstream is written in.
+**[Download Bloodstream](https://github.com/erik-kroon/bloodstream/releases/latest)**, open the disk image, and drag Bloodstream to Applications. You need a Mac with Apple silicon and macOS 15 or later.
+
+The download has no certificate from Apple yet, so macOS stops it the first time you open it. To allow it, open **System Settings › Privacy & Security**, scroll down to the line about Bloodstream, and choose **Open Anyway**. You do this once for each version. If you would rather not, build it yourself: then macOS does not ask.
+
+### Build it yourself
+
+This takes about a minute. You need Apple’s command line tools (`xcode-select --install`), and [Blood](https://blood-lang.org) 0.0.23, the language Bloodstream is written in.
 
 ```sh
 git clone https://github.com/erik-kroon/bloodstream.git
@@ -114,4 +120,4 @@ Bloodstream is not made by, or connected with, Stremio, OpenSubtitles or any fil
 
 ## License
 
-[MIT](LICENSE). That is for Bloodstream itself, not for the films, or for what the add-ons say.
+[MIT](LICENSE). That is for Bloodstream itself, not for the films, or for what the add-ons say. The licenses of what it is built on are in [licenses](licenses), and in the app.
