@@ -4,7 +4,7 @@ namespace bloodstream
 
 /// Everything that Bloodstream asks of the Mac. The program provides it.
 pub bundle Mac = {
-    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, mackit.base.Cf, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.tasks.Tasks
 }
@@ -44,9 +44,11 @@ pub struct Screen {
     /// When the film was last sent elsewhere, or 0 once it is there, and how long each time took from that to a picture of the place.
     pub sent_at: u64 = 0
     pub jumps: Vec<u64> = []
-    /// The size the window had when it was last asked whether it fills the screen.
-    priv measured_w: f32 = 0.0
-    priv measured_h: f32 = 0.0
+    /// The window as macOS sees it, once it is there, and its way to full screen and back.
+    priv window: Option<bloodstream.window.Watch> = .None
+    priv journey: bloodstream.window.Journey = bloodstream.window.Journey.from(bloodstream.window.News {})
+    /// The pointer was put away, and has not been wanted since.
+    priv pointer_away: bool = false
 }
 
 /// Opens Bloodstream with its things in `places`, and runs it until it is closed: with a window, or without one when it is a
@@ -133,6 +135,7 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     // The place is kept, and the films rest.
     a.stop_watching()
     while !screen.player.is_empty() { close_player(mut screen, mut r) }
+    if screen.window is .Some(w) { w.close() }
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     status
 }
@@ -195,8 +198,8 @@ priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
 /// Everything after a turn. Says whether anything changed that the window has to show.
 priv fn after_turn(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
     let changed = false
-    if notice_full(mut a, mut r, mut screen) { changed = true }
     if follow_pick(mut a, mut r) { changed = true }
+    if tend_window(mut a, mut r, mut screen) { changed = true }
     for d in move lanes.collect() { a.land(d); changed = true }
     for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }
@@ -207,20 +210,27 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lanes: La
     changed
 }
 
-/// Whether the window fills the screen, as the window says: it can go there and back by its green button too. It does when it
-/// is as big as the whole display, which no window is that only fills it up to the menu bar.
-priv fn notice_full(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen) -> bool needs { ui.WindowHost } {
-    if screen.measured_w == a.width && screen.measured_h == a.height { return false }
-    screen.measured_w = a.width
-    screen.measured_h = a.height
-    let display: Option<ui.DisplayMetrics> = .None
-    let _ = r.with_window(ui.app.MAIN) { mut w => display = w.window_display() }
-    let .Some(d) = display else { return false }
-    let whole = d.frame_rect()
-    let full = a.width >= whole.w - 1.0 && a.height >= whole.h - 1.0
-    if full == a.full { return false }
-    a.full = full
-    true
+/// What macOS says of the window: whether it fills the screen, by the app's own button, by the green one or by the menu, and where its
+/// lights are. Has it go where the person wants it, and puts the pointer away while a film plays with nothing over it.
+priv fn tend_window(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen) -> bool needs { Mac } {
+    let handle = r.window_handle(ui.app.MAIN)
+    if handle == 0 { return false }
+    if screen.window is .None {
+        let w = bloodstream.window.Watch.open(handle)
+        screen.window = .Some(w)
+        screen.journey = bloodstream.window.Journey.from(w.news())
+    }
+    let .Some(w) = screen.window else { return false }
+    let (full, lights, news) = (a.full, a.lights, w.news())
+    let next = screen.journey.step(a.full, news)
+    if next.wanted != a.full { a.fill_screen(next.wanted) }
+    if next.ask && ui.WindowHost.toggle_fullscreen(handle) == 0 { a.fill_screen(screen.journey.refused()) }
+    if news.stand is .Entering | .Whole { a.lights = .None } else if w.lights() is .Some(at) { a.lights = .Some(at) }
+    // Once is enough: macOS shows it again as soon as it is moved.
+    let away = a.hides_pointer()
+    if away && !screen.pointer_away { w.hide_pointer() }
+    screen.pointer_away = away
+    a.full != full || a.lights != lights
 }
 
 /// Does what only the main thread can.
@@ -246,7 +256,6 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Scr
         .Look(at) => if !screen.player.is_empty() { screen.player[0].look(at) }
         .Volume => if !screen.player.is_empty() { screen.player[0].set_volume(a.volume); screen.player[0].set_muted(a.muted) }
         .Close => while !screen.player.is_empty() { close_player(mut screen, mut r) }
-        .Fullscreen => { let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN)) }
         .Quit => r.request_quit()
     }
 }

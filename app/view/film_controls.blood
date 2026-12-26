@@ -24,8 +24,8 @@ priv fn draw_controls(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
 /// The way back, and what plays.
 priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
     let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.72), to: CINEMA.back.with_alpha(0.0), vertical: true }) })
-    // The window's own three buttons are at the top left, except in full screen.
-    let left: f32 = if a.full { 14.0 } else { 80.0 }
+    // The window's own three lights are at the top left, except in full screen.
+    let left: f32 = match a.lights { .Some(l) => l.end + 1.0, .None => 14.0 }
     let width = a.width - left - SIDE - 50.0
     v.col("top", ui.Box { h: .Fixed { pt: 96.0 }, pad: ui.Insets { left, top: 8.0, right: SIDE, bottom: 0.0 }, style: shade }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center }) { mut v =>
