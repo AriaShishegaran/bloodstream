@@ -43,6 +43,10 @@ pub enum Msg {
     Skip(f64)
     /// To the next chapter, or to the one before.
     Chapter(bool)
+    /// Back to where the last far jump began.
+    Undo
+    /// The subtitles so many seconds later, or sooner.
+    ShiftWords(f64)
     /// Past the intro, or whatever else is offered to be skipped.
     SkipPart
     SeekTo(f32)
@@ -112,6 +116,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
     if msg.is_press() && !(msg is .Sure(_)) { a.sure = .Nothing }
     if a.is_watching() && msg.wakes_film() { a.watch[0].moved = a.now }
     if a.is_from_keys(msg) { a.pointed = false }
+    if msg.is_press() || msg.wakes_film() || msg is .Step(_) | .Press { a.alone = 0 }
     match msg {
         .Woke | .Ready | .Frame => {}
         .Second => { a.tick_watch(); a.remember(); if a.now > a.notice_until { a.notice = "" } }
@@ -158,6 +163,8 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PlayPause => a.play_pause()
         .Skip(by) => if a.is_watching() { a.seek(a.watch[0].time + by) }
         .Chapter(on) => if a.is_watching() && a.watch[0].chapter_beside(on) is .Some(to) { a.seek(to) }
+        .Undo => a.undo_leap()
+        .ShiftWords(by) => a.shift_words(by)
         .SkipPart => if a.skippable() is .Some((_, to)) { a.seek(to) }
         .SeekTo(to) => a.seek(to.to_f64())
         .Aim { at, held } => a.aim(at, held)
@@ -410,6 +417,7 @@ priv fn App.seek(mut a: App, to: f64) {
     let end = if a.watch[0].length > 0.0 { a.watch[0].length - 1.0 } else { to }
     let place = std.num.max(std.num.min(to, end), 0.0)
     a.note_skip(place)
+    a.note_leap(place)
     a.watch[0].time = place
     a.watch[0].moved = a.now
     if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.watch[0].going = true; a.orders.push(.Seek(place)) }

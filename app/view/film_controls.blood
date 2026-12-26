@@ -55,7 +55,7 @@ priv fn draw_bottom(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
         v.col("scrub", ui.Box { pad: ui.Insets.xy(AROUND, 0.0) }) { mut v =>
             draw_tip(a, w, next, track, mut v)
             // What is live has no beginning and no end to put a bar between.
-            if w.is_live() { v.spacer("no bar", .Fill, .Fixed { pt: BAR_H }) } else { draw_bar(w, track, (gone, here_part(w)), mut v) }
+            if w.is_live() { v.spacer("no bar", .Fill, .Fixed { pt: BAR_H }) } else { draw_bar(w, track, (gone, here_part(w)), a.way_back(), mut v) }
         }
         v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
         // Three groups on one line: sound and time, what moves the film, with Play in the middle of the window, and the rest.
@@ -74,7 +74,7 @@ priv fn time_shown(w: Watching) -> f64 { if w.held && w.aim is .Some(r) { r.to_f
 
 /// Over the bar: the time under the pointer and the chapter that is there, or what the lit button does, and its key.
 priv fn draw_tip(a: App, w: Watching, next: bool, track: f32, mut v: ui.View<Msg>) {
-    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), w.chapter_name(r.to_f64() * w.length), r * track)) } else { lit_tool(a, w, next, track) }
+    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), w.chapter_name(r.to_f64() * w.length), r * track)) } else if lit_tool(a, w, next, track) is .Some(t) { .Some(t) } else if a.way_back() is .Some(at) && w.length > 0.0 { .Some(("Back to ${clock(at)}", "⌘Z", (at / w.length).to_f32() * track)) } else { .None }
     v.row("tip", ui.Box { h: .Fixed { pt: TIP_H }, align: .Start }) { mut v =>
         let .Some((words, cap, middle)) = said else { return }
         let beside = std.num.min(std.f32.ceil(v.measure_text(cap, CLOCK)), NAME_W)
@@ -89,13 +89,15 @@ priv fn draw_tip(a: App, w: Watching, next: bool, track: f32, mut v: ui.View<Msg
 }
 
 /// What was seen, what is here already, and a knob. Pressing it jumps, and dragging it jumps once when it is let go.
-priv fn draw_bar(w: Watching, track: f32, parts: (f32, f32), mut v: ui.View<Msg>) {
+priv fn draw_bar(w: Watching, track: f32, parts: (f32, f32), back: Option<f64>, mut v: ui.View<Msg>) {
     let (gone, here) = parts
     let (aim, held) = (w.aim, w.held)
     let near = aim is .Some(_) || held
     v.stack("bar", ui.Box { h: .Fixed { pt: BAR_H } }) { mut v =>
         v.on_drag { ev => bar_drag(ev, aim) }
         v.col("track", ui.Box { h: .Fill, justify: .Center }) { mut v => cut_line(mut v, "line", (track, if near { 6.0 } else { 4.0 }), (here, gone), cuts(w, track), (CINEMA.bright, CINEMA.text.with_alpha(0.3))) }
+        // Where the film was before a far jump.
+        if back is .Some(at) { v.row("way back", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.clamp((at / w.length).to_f32() * track - 1.0, 0.0, track - 2.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(CINEMA.text) }) }) } }
         knob(mut v, gone, track, if near { KNOB + 3.0 } else { KNOB })
     }
     v.on_input { move e => bar_input(e, aim, held) }

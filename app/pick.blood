@@ -65,7 +65,7 @@ pub fn App.pick_room(a: App) -> ui.Id {
     if a.shows_film() {
         if a.watch[0].menu != .Closed { return menu_id() }
         let film = ui.key("root").child("film")
-        return match a.watch[0].stage { .Finding | .Opening => film.child("waiting"), .Failed(_) => film.child("failed"), .Playing | .Casting => film }
+        return match a.watch[0].stage { .Finding | .Opening => film.child("waiting"), .Failed(_) => film.child("failed"), .Over => film.child("over"), .Playing | .Casting => film }
     }
     if a.desk.any({ d => d.listing }) && a.page is .Title(_) { sheet_id() } else { ui.key("root").child("window") }
 }

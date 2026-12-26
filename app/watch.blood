@@ -237,6 +237,8 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             let start = a.watch[0].start
             a.watch[0].stage = .Playing
             a.watch[0].stalled = true
+            // The same source has the same subtitles, moved as they were.
+            if a.watch[0].source is .Some(s) && a.library.watch(a.watch[0].title.id, a.watch[0].video) is .Some(before) && before.source == s.key() { a.watch[0].shift = before.shift } else { a.watch[0].shift = 0.0 }
             a.watch[0].time = start
             a.watch[0].noted = start
             a.watch[0].since = a.now
@@ -345,7 +347,7 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
 pub fn App.note_place(mut a: App) {
     if !a.is_watching() || a.watch[0].length <= 0.0 { return }
     let source = match a.watch[0].source { .Some(s) => s.key(), .None => "" }
-    let place = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), position: a.watch[0].time, length: a.watch[0].length, finished: a.is_over(), at: a.wall, source }
+    let place = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), position: a.watch[0].time, length: a.watch[0].length, finished: a.is_over(), at: a.wall, shift: a.watch[0].shift, source }
     let title = a.watch[0].title.clone()
     a.library.note(title, place)
     a.save_library()
@@ -362,7 +364,17 @@ priv fn App.finish(mut a: App) {
     a.watch[0].length = 0.0
     a.library.mark_seen(title, seen)
     a.save_library()
-    if next is .Some(video) && a.goes_on() { a.watch_video(title, video) } else { a.close_film() }
+    if next is .Some(video) && a.goes_on() { a.alone += 1; a.watch_video(title, video); return }
+    // In its small window it goes, and leaves the pages alone.
+    if a.floats() { a.close_film(); return }
+    // Nobody is thrown out of a film. It is dark, the display may sleep, and nothing is fetched any more.
+    a.orders.push(.Close)
+    let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
+    a.watch[0].source = .None
+    if !hash.is_empty() { a.jobs.push(.Rest { hash, room: a.settings.room.to_u64() * 1_000_000_000 }) }
+    a.watch[0].menu = .Closed
+    a.watch[0].stage = .Over
+    a.settle = true
 }
 
 // ---- the episode after it
@@ -370,8 +382,10 @@ priv fn App.finish(mut a: App) {
 /// So long before the end the add-ons are asked for the next episode, in seconds.
 priv const ASK_BEFORE: f64 = 600.0
 
-/// The next episode plays by itself: the person wants that, and has not said no to this one.
-pub fn App.goes_on(a: App) -> bool { a.settings.goes_on && !a.coming.any({ c => c.refused }) }
+/// After so many episodes that began by themselves, somebody has to say that they are still there.
+priv const ALONE: u64 = 3
+/// The next episode plays by itself: the person wants that, has not said no to this one, and has not fallen asleep.
+pub fn App.goes_on(a: App) -> bool { a.settings.goes_on && a.alone < ALONE && !a.coming.any({ c => c.refused }) }
 
 /// Keeps `coming` what comes next. Its sources are asked for in time, so that they are here when the episode that plays ends.
 pub fn App.tend_coming(mut a: App) {
@@ -473,7 +487,7 @@ pub fn App.tick_watch(mut a: App) {
         .Opening => if a.now - a.watch[0].since > (if a.has_nobody() { NOBODY } else { GIVE_UP }) { a.give_up("Nobody had that one.") } else { a.ask_status() }
         .Playing => if !(a.watch[0].torrent is .Some(t) && t.finished) { a.ask_status() }
         .Casting => a.jobs.push(.CastStatus)
-        .Failed(_) => {}
+        .Failed(_) | .Over => {}
     }
 }
 

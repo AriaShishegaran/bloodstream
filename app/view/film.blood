@@ -24,6 +24,7 @@ priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
         match w.stage {
             .Finding | .Opening => draw_waiting(a, w, mut v)
             .Failed(why) => draw_failed(a, w, why, mut v)
+            .Over => draw_over(a, w, mut v)
             .Playing | .Casting => {
                 if w.stage is .Casting { draw_casting(a, w, mut v) }
                 if is_stalled(a, w) { draw_stalled(mut v) }
@@ -57,7 +58,7 @@ priv fn draw_screen(a: App, w: Watching, mut v: ui.View<Msg>) {
     let live = w.stage is .Playing | .Casting
     v.col("screen", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         if live { v.on_click(if w.menu == .Closed { Msg.PlayPause } else { .OpenMenu(w.menu) }) }
-        if a.is_clear() { return }
+        if a.is_clear() || w.stage is .Over { return }
         let slot = ui.ExternalSlot.new(FILM_SLOT)
         if w.stage is .Playing && w.picture is .Some(shape) && slot is .Some(s) { v.image("frame", fit(shape, (a.width, a.height)), ui.ImageId.external(s)) } else { draw_backdrop(a, w, mut v) }
     }
@@ -177,6 +178,22 @@ priv fn draw_failed(a: App, w: Watching, why: str, mut v: ui.View<Msg>) {
     }
 }
 
+// ---- after it
+
+/// It has ended: its name in the dark, and what one may want now. The first is what Return does.
+priv fn draw_over(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let next = a.next_episode() is .Some(_) && !a.coming.any({ c => c.refused })
+    v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0) }) { mut v =>
+        film_name(a, w, mut v)
+        v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 22.0 })
+        v.row("ways", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+            if next { button(mut v, "next", .Some(.Next), "Next episode", .Main, a.cinema(), .NextEpisode) }
+            button(mut v, "back", .Some(.Left), "Back", if next { .Plain } else { .Main }, a.cinema(), .CloseFilm)
+            button(mut v, "again", .Some(.Again), "Watch again", .Plain, a.cinema(), .Play { title: w.title.clone(), video: w.video.clone() })
+        }
+    }
+}
+
 // ---- while it plays
 
 /// It plays on a television: which one, and the way back to this screen.
@@ -246,7 +263,7 @@ priv fn draw_up_next(a: App, w: Watching, what: (u64, f64), shown: bool, mut v: 
             picture(mut v, "still", a, e.still, CARD_STILL)
             v.col("words", ui.Box { w: .Fixed { pt: CARD_W - CARD_STILL.w - 2.0 * SIDE - 10.0 }, gap: 3.0 }) { mut v =>
                 let seconds = std.f64.ceil(what.1).to_u64()
-                v.text("when", if by_itself { "Next episode in ${if seconds < 100 { "$seconds s" } else { clock(seconds.to_f64()) }}" } else { "Next episode" }, v.style(ui.Style { color: .Some(CINEMA.soft), font: SMALL }))
+                v.text("when", if a.alone > 2 { "Still there? Return plays the next one" } else if by_itself { "Next episode in ${if seconds < 100 { "$seconds s" } else { clock(seconds.to_f64()) }}" } else { "Next episode" }, v.style(ui.Style { color: .Some(CINEMA.soft), font: SMALL }))
                 line(mut v, "name", "${e.short()}  ·  ${e.name}", (NAME, CINEMA.text), CARD_W - CARD_STILL.w - 2.0 * SIDE - 10.0)
                 v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 })
                 v.row("ways", ui.Box { gap: 6.0, align: .Center }) { mut v =>
@@ -308,6 +325,8 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.key(.Right, plain, .Skip(10.0))
     v.key(.Left, shift, .Skip(-60.0))
     v.key(.Right, shift, .Skip(60.0))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+    if w.captions != .Off { v.key(.Char { ch: '[' }, plain, .ShiftWords(-0.25)); v.key(.Char { ch: ']' }, plain, .ShiftWords(0.25)) }
     v.key(.Left, ui.Mods { opt: true }, .Chapter(false))
     v.key(.Right, ui.Mods { opt: true }, .Chapter(true))
     // There is one offer at a time at most, and Return takes it.
@@ -332,6 +351,7 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
 /// A menu closes first, then full screen, and then the film. A window that filled the screen before the film began stays as it was.
 priv fn escape(a: App, w: Watching) -> Msg {
     if w.menu != .Closed { return .OpenMenu(w.menu) }
+    if w.stage is .Over { return .CloseFilm }
     if a.full_for_film { .Full } else { .CloseFilm }
 }
 
