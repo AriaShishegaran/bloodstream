@@ -30,7 +30,7 @@ priv fn top_button(key: str) -> ui.Id { ui.key("title").child("scroll").child("h
 
 priv fn episode_button(i: u64, key: str) -> ui.Id { ui.key("title").child("scroll").child("body").child("episodes").child("list").index(i).child(key) }
 
-priv fn source_row(i: u64) -> ui.Id { ui.key("title").child("sources").child("place").child("sheet").child("list").child("rows").index(i) }
+priv fn sheet_row(i: u64) -> ui.Id { ui.key("title").child("sources").child("place").child("sheet").child("list").child("rows").index(i) }
 
 test "Play on a film goes on where somebody was, and says from where" {
     let a = sampled("film")
@@ -106,7 +106,7 @@ test "while the rest is on its way, and when it does not come, Play still works"
 test "a source that is pressed is the one that plays" {
     let a = sampled("sources")
     let wanted = a.desk[0].sources[2].name.clone()
-    press_on(mut a, draw_title, source_row(2))
+    press_on(mut a, draw_title, sheet_row(2))
     assert !a.desk[0].listing && a.watch[0].source is .Some(s) && s.name == wanted
     assert a.jobs.any({ j => j is .Open { source, .. } && source.name == wanted })
 }
@@ -132,7 +132,7 @@ test "a source can be chosen with the keyboard" {
     let w = window_for(a)
     let sh = ui.FakeShell {}
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw_title)
-    w.input_with(mut a, .Focus { id: source_row(1) }, draw_title, { mut a, move m, move c => a.hear(m); c })
+    w.input_with(mut a, .Focus { id: sheet_row(1) }, draw_title, { mut a, move m, move c => a.hear(m); c })
     w.input_with(mut a, .Key { key: .Enter }, draw_title, { mut a, move m, move c => a.hear(m); c })
     assert a.watch[0].source is .Some(s) && s.name == wanted
 }
@@ -140,9 +140,9 @@ test "a source can be chosen with the keyboard" {
 test "of 140 sources the few best show, and the rest when asked" {
     let a = sampled("many")
     assert a.desk[0].sources.len() == 140
-    assert shows_on(a, draw_title, source_row(4)) && !shows_on(a, draw_title, source_row(40))
+    assert shows_on(a, draw_title, sheet_row(4)) && !shows_on(a, draw_title, sheet_row(40))
     press_on(mut a, draw_title, ui.key("title").child("sources").child("place").child("sheet").child("list").child("rows").child("all").child("button"))
-    assert a.desk[0].everything && shows_on(a, draw_title, source_row(40))
+    assert a.desk[0].everything && shows_on(a, draw_title, sheet_row(40))
 }
 
 test "sources can be narrowed to a quality and to a language" {
@@ -161,7 +161,7 @@ test "sources can be narrowed to a quality and to a language" {
 test "a source says in plain words what one gets" {
     let s = bloodstream.core.Source { name: "Night.of.the.Living.Dead.1968.1080p.SPANISH.WEB.x264.mkv", from: "Torrentio", hash: "h", seeders: .Some(1) }
     s.facts = bloodstream.core.Facts.from_name(s.name)
-    assert source_about(s, "eng") == "1 person has it  ·  In Spanish  ·  From Torrentio"
-    assert source_about(bloodstream.core.Source { name: "x", url: "https://a/x.mp4" }, "eng") == "Plays straight from the web"
-    assert source_about(bloodstream.core.Source { name: "x", hash: "h", seeders: .Some(0) }, "eng") == "Nobody has it right now"
+    assert source_about_words(s, "eng") == "1 person has it  ·  In Spanish  ·  From Torrentio"
+    assert source_about_words(bloodstream.core.Source { name: "x", url: "https://a/x.mp4" }, "eng") == "Plays straight from the web"
+    assert source_about_words(bloodstream.core.Source { name: "x", hash: "h", seeders: .Some(0) }, "eng") == "Nobody has it right now"
 }

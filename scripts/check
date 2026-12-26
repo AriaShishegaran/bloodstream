@@ -1,9 +1,48 @@
 #!/bin/sh
-# Everything that has to be good before a change is done: types, lint, tests, and a build.
+# Everything that has to be good before a change is done: types, lint, tests, and a build. It fails when any of them does.
+#
+# Four lanes run side by side. Two `blood` commands on one store wait for each other, so each lane but the first has a store
+# of its own, beside Blood's own cache. The first one is the usual store, which `blood check` and `blood test` use while you
+# work. A lane that fails prints all it said, and the others only one line.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/env
-blood check $OURS
-blood lint $LINTED
-blood test $OURS
-blood build bloodstream.main -o build/bloodstream
+
+said=$(mktemp -d "${TMPDIR:-/tmp}/bloodstream-check.XXXXXX")
+trap 'rm -rf "$said"' EXIT
+# Not in the checkout: Blood takes a .blood folder there for the usual store, and says that it ignores it.
+stores=${BLOOD_CACHE_DIR:-$HOME/.cache/blood}/bloodstream-check/$(pwd | cksum | cut -d ' ' -f 1)
+mkdir -p "$stores"
+
+# The packages with tests but app. Tested together with app, the tests that reach the program reach the engine's too.
+others() { for p in $OURS; do [ "$p" != app ] && ls "$p"/*_tests.blood >/dev/null 2>&1 && echo "$p"; done; }
+
+types() { blood check $OURS && blood lint $LINTED; }
+test_app() { blood --db "$stores/app" test app; }
+test_others() { blood --db "$stores/others" test $(others); }
+program() { blood --db "$stores/build" build bloodstream.main -o build/bloodstream; }
+
+lanes="types test_app test_others program"
+started=$(date +%s)
+for lane in $lanes; do
+  (
+    from=$(date +%s)
+    if $lane > "$said/$lane" 2>&1; then end=ok; else end=failed; fi
+    took=$(( $(date +%s) - from ))
+    echo "$end $took" > "$said/$lane.end"
+    printf '%-7s %-12s %3ss\n' "$end" "$lane" "$took"
+  ) &
+done
+wait
+
+bad=0
+for lane in $lanes; do
+  read -r end took < "$said/$lane.end"
+  [ "$end" = ok ] && continue
+  bad=1
+  printf '\n── %s failed after %ss:\n' "$lane" "$took"
+  cat "$said/$lane"
+done
+echo
+if [ $bad = 0 ]; then echo "All good, in $(( $(date +%s) - started ))s."; else echo "Not good yet: see above. It took $(( $(date +%s) - started ))s."; fi
+exit $bad

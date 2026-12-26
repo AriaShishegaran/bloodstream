@@ -6,9 +6,6 @@ namespace bloodstream
 pub const LANGUAGES: [(str, str); 25] = [("eng", "English"), ("spa", "Spanish"), ("fre", "French"), ("ger", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("dut", "Dutch"), ("swe", "Swedish"), ("pol", "Polish"), ("tur", "Turkish"), ("rus", "Russian"), ("ara", "Arabic"), ("hin", "Hindi"), ("jpn", "Japanese"), ("kor", "Korean"), ("chi", "Chinese"), ("ukr", "Ukrainian"), ("nor", "Norwegian"), ("dan", "Danish"), ("fin", "Finnish"), ("cze", "Czech"), ("hun", "Hungarian"), ("rum", "Romanian"), ("gre", "Greek"), ("heb", "Hebrew")]
 priv const OFFERED: u64 = 16
 
-/// "Spanish" for "spa", or the letters themselves for a language this list does not know.
-pub fn language_name(code: str) -> str { match LANGUAGES.find_index({ l => l.0 == code }) { .Some(i) => LANGUAGES[i].1.clone(), .None => code.clone() } }
-
 priv const ROOMS: [u32; 5] = [5, 10, 20, 50, 100]
 
 /// Rows have this much room on either side inside their card.

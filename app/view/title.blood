@@ -23,7 +23,7 @@ priv fn draw_head(a: App, mut v: ui.View<Msg>) {
     let side = poster_side(a)
     let room = a.content_width() - side - 28.0
     v.stack("head", ui.Box {}) { mut v =>
-        draw_backdrop(a, mut v, page, band)
+        draw_title_backdrop(a, mut v, page, band)
         v.col("over", ui.Box { pad: ui.Insets { left: MARGIN, top: 14.0, right: MARGIN } }) { mut v =>
             button(mut v, "back", "chevron.left", "Back", .Plain, ink, .Back)
             v.spacer("room", .Fill, .Fixed { pt: std.num.max(band - 50.0 - side * 1.1, 16.0) })
@@ -38,7 +38,7 @@ priv fn draw_head(a: App, mut v: ui.View<Msg>) {
 }
 
 /// A wide picture of the title that runs into the page at the bottom, and darkens on the left where the words are.
-priv fn draw_backdrop(a: App, mut v: ui.View<Msg>, page: f32, band: f32) {
+priv fn draw_title_backdrop(a: App, mut v: ui.View<Msg>, page: f32, band: f32) {
     let ink = a.ink()
     let url = match a.desk[0].detail { .Some(d) => if d.backdrop.is_empty() { backdrop_of(a.desk[0].title) } else { d.backdrop.clone() }, .None => backdrop_of(a.desk[0].title) }
     v.stack("backdrop", ui.Box { w: .Fixed { pt: page }, h: .Fixed { pt: band }, style: v.style(ui.Style { bg: .Some(ink.card), clip_children: true }) }) { mut v =>
@@ -60,13 +60,13 @@ priv fn draw_facts(a: App, mut v: ui.View<Msg>, room: f32) {
         paragraph(mut v, "name", desk.title.name, (HUGE, ink.text), (room, 2))
         line(mut v, "known", facts_words(desk), (BODY, ink.soft), room)
         match desk.load {
-            .Waiting => if desk.detail is .None { draw_waiting(mut v, room, ink) }
+            .Waiting => if desk.detail is .None { draw_story_waiting(mut v, room, ink) }
             .Failed => line(mut v, "failed", "The rest of what is known about it did not come. Play still works.", (SMALL, ink.faint), room)
             .Here => {}
         }
         if desk.detail is .Some(d) && !d.synopsis.is_empty() { paragraph(mut v, "synopsis", d.synopsis, (BODY, ink.text), (std.num.min(room, 620.0), 4)) }
         v.spacer("before", .Fill, .Fixed { pt: 4.0 })
-        draw_buttons(a, mut v, room)
+        draw_title_buttons(a, mut v, room)
     }
 }
 
@@ -82,7 +82,7 @@ priv fn facts_words(desk: Desk) -> str {
 }
 
 /// Grey lines where the story will be, while it is on its way.
-priv fn draw_waiting(mut v: ui.View<Msg>, room: f32, ink: Ink) {
+priv fn draw_story_waiting(mut v: ui.View<Msg>, room: f32, ink: Ink) {
     let st = v.style(ui.Style { bg: .Some(ink.lifted), radius: 4.0, fade_exit: true })
     v.col("waiting", ui.Box { gap: 9.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
         for i in 0..3u64 { v.rect("$i", ui.Box { w: .Fixed { pt: std.num.min(room, 560.0) * (if i == 2 { 0.6 } else { 1.0 }) }, h: .Fixed { pt: 11.0 }, style: st }) }
@@ -126,7 +126,7 @@ priv fn video_now(a: App) -> str {
     match msg { .Some(.Play { video, .. }) => video.clone(), _ => a.desk[0].title.id.clone() }
 }
 
-priv fn draw_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
+priv fn draw_title_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
     let ink = a.ink()
     let t = a.desk[0].title.clone()
     let (words, play) = play_now(a)

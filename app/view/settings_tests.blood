@@ -76,7 +76,7 @@ test "a choice is a chip, and pressing one chooses it" {
 test "a language the list does not offer still shows as chosen" {
     let all = languages(.Speech, "heb", false)
     assert all.any({ c => c.label == "Hebrew" && c.on }) && languages(.Subtitles, "", true)[0].on
-    assert language_name("spa") == "Spanish" && language_name("xyz") == "xyz"
+    assert language_name("spa") == "Spanish" && language_name("heb") == "Hebrew"
 }
 
 test "an add-on says in plain words what it has" {

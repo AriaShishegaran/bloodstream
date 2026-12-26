@@ -1,0 +1,233 @@
+#!/bin/sh
+# Builds Bloodstream.app, with its icon drawn anew.
+#
+#   scripts/bundle                      build/Bloodstream.app, signed for this Mac only
+#   scripts/bundle --sign "NAME"        signed with that certificate from your keychain
+#   scripts/bundle --dmg                build/Bloodstream-VERSION.dmg too: open it, and drag Bloodstream to Applications
+#   scripts/bundle --install            and puts it into Applications, once Bloodstream is closed
+#   scripts/bundle --out FOLDER         somewhere else than build/
+#   scripts/bundle --plist              print the Info.plist and stop
+#   scripts/bundle --notarize PROFILE   for other people's Macs: has Apple check it. Goes with --sign "Developer ID Application"
+#
+# PROFILE is where your keychain has the login for that check. You make it once, and it asks for all that it needs:
+#   xcrun notarytool store-credentials PROFILE
+#
+# macOS ties the permissions that you give an app to its signature, such as the one to look for televisions on your
+# network. Signed with a certificate, that is the certificate, so the permissions last through every new build. Signed
+# for this Mac only, it is this very build, so after the next one macOS may ask again.
+#
+# A certificate that you made yourself in Keychain Access is enough for your own Mac. With a Developer ID from Apple, and once
+# Apple has checked it, Bloodstream opens on every Mac without a warning. This script makes no certificate and trusts none.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=$root/build
+sign=-
+profile=
+only_plist=
+dmg=
+install=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --sign) sign=${2:?--sign needs the name of a certificate}; shift 2 ;;
+    --notarize) profile=${2:?--notarize needs the name of a profile in your keychain}; dmg=1; shift 2 ;;
+    --dmg) dmg=1; shift ;;
+    --install) install=1; shift ;;
+    --out) out=${2:?--out needs a folder}; shift 2 ;;
+    --plist) only_plist=1; shift ;;
+    -h|--help) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; exit 0 ;;
+    *) echo "bundle: there is no option $1. Try scripts/bundle --help" >&2; exit 2 ;;
+  esac
+done
+
+# macOS knows the app by this name, and forgets every permission if it changes.
+id=app.bloodstream.Bloodstream
+# What people see in Finder and in About. Raise it for a release; the build number counts itself.
+version=0.1.0
+number=$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)
+
+# NSAllowsLocalNetworking: the player asks the relay, a server on this Mac, over plain http. Everything else stays https.
+# NSLocalNetworkUsageDescription and NSBonjourServices: to find televisions, and to send a film to one.
+# The two Termination keys: a film may go on fetching, or playing on a television, while the window is hidden.
+plist() {
+  cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Bloodstream</string>
+  <key>CFBundleDisplayName</key><string>Bloodstream</string>
+  <key>CFBundleIdentifier</key><string>$id</string>
+  <key>CFBundleExecutable</key><string>bloodstream</string>
+  <key>CFBundleIconFile</key><string>bloodstream</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$number</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticTermination</key><false/>
+  <key>NSSupportsSuddenTermination</key><false/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSLocalNetworkUsageDescription</key><string>Bloodstream looks for televisions on your network, so that you can send a film to one.</string>
+  <key>NSBonjourServices</key><array><string>_googlecast._tcp</string></array>
+</dict></plist>
+PLIST
+}
+if [ -n "$only_plist" ]; then plist; exit 0; fi
+
+[ "$(uname -s)" = Darwin ] || { echo "bundle: it makes a macOS app, so run it on a Mac" >&2; exit 1; }
+[ "$(uname -m)" = arm64 ] || { echo "bundle: Bloodstream is made for Macs with Apple silicon" >&2; exit 1; }
+
+# The workspace takes one version of Blood. When another one is the usual one here, the right one may be beside it.
+needs=$(sed -n 's|^ *toolchain: "\([0-9.]*\)".*|\1|p' "$root/workspace.blood" | head -1)
+[ -n "$needs" ] || { echo "bundle: workspace.blood names no toolchain" >&2; exit 1; }
+if [ -x "$HOME/.blood/toolchains/v$needs/blood" ]; then PATH="$HOME/.blood/toolchains/v$needs:$PATH"; fi
+case $(blood --version 2>/dev/null) in
+  "blood $needs "*) ;;
+  *) echo "bundle: this needs Blood $needs. Run: blood toolchain install $needs" >&2
+     echo "        If you have no Blood yet, get it from https://blood-lang.org" >&2; exit 1 ;;
+esac
+
+# A certificate that you made yourself is not one that macOS trusts, and it needs no trust to sign with. It is looked
+# up by its whole name, or by what is before the colon in one of Apple's, and used by its number, since two may have the
+# same name.
+if [ "$sign" != - ]; then
+  key=$(security find-identity -p codesigning | awk -v name="$sign" '
+    { number = $2; said = $0; sub(/^[^"]*"/, "", said); sub(/"[^"]*$/, "", said) }
+    $1 ~ /^[0-9]+\)$/ && (said == name || index(said, name ": ") == 1 || number == name) && !(number in seen) { seen[number] = 1; print number }')
+  case $(printf '%s\n' "$key" | grep -c .) in
+    1) ;;
+    0) echo "bundle: your keychain has no certificate called “${sign}” for signing code." >&2
+       echo "        security find-identity -p codesigning   lists the ones there are" >&2
+       exit 1 ;;
+    *) echo "bundle: your keychain has more than one certificate called “${sign}”. Give the number of one instead:" >&2
+       echo "$key" >&2
+       exit 1 ;;
+  esac
+else
+  key=-
+fi
+# Apple takes only what has the time of signing in it, from its own clock. That needs the network, and nobody else needs it.
+stamp=--timestamp=none
+if [ -n "$profile" ]; then
+  if [ "$sign" = - ] || ! security find-identity -p codesigning | grep -F "$key" | grep -qF '"Developer ID Application: '; then
+    echo "bundle: Apple checks only what is signed with a Developer ID. Add --sign \"Developer ID Application\"" >&2
+    exit 1
+  fi
+  stamp=--timestamp
+fi
+
+# Has Apple check a file, which takes some minutes, and stops with its reasons when the answer is no.
+notarize() {
+  echo "Apple is checking $(basename "$1") ..."
+  xcrun notarytool submit "$1" --keychain-profile "$profile" --wait --output-format json > "$made/answer.json" || true
+  answer=$(plutil -extract status raw -o - "$made/answer.json" 2>/dev/null || echo "no answer")
+  if [ "$answer" != Accepted ]; then
+    echo "bundle: Apple said “${answer}” about $(basename "$1")." >&2
+    asked=$(plutil -extract id raw -o - "$made/answer.json" 2>/dev/null) && xcrun notarytool log "$asked" --keychain-profile "$profile" >&2
+    exit 1
+  fi
+}
+
+cd "$root"
+made=$(mktemp -d "${TMPDIR:-/tmp}/bloodstream-bundle.XXXXXX")
+trap 'rm -rf "$made"' EXIT
+app=$made/Bloodstream.app
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+# What package.lock names, for a Mac that has never built Bloodstream. Nothing is downloaded the second time.
+blood pkg fetch >/dev/null
+# One after the other: Blood stops a build when another one of the same files begins beside it.
+blood build bloodstream.icon.main -o "$made/icon"
+blood build bloodstream.main -o "$app/Contents/MacOS/bloodstream"
+# The icon is drawn anew for each size. Nothing in the repository holds a picture of it.
+"$made/icon" "$made/bloodstream.iconset"
+iconutil -c icns -o "$app/Contents/Resources/bloodstream.icns" "$made/bloodstream.iconset"
+plist > "$app/Contents/Info.plist"
+plutil -lint -s "$app/Contents/Info.plist"
+
+# The hardened runtime keeps other programs from loading code into Bloodstream, or reading its memory. It asks for no
+# exceptions: Bloodstream loads only Apple's own libraries, writes no code while it runs, and is not in the App Sandbox,
+# so it needs no entitlement for the network, the films folder, or for starting itself again as the engine.
+codesign --force --sign "$key" --options runtime $stamp --identifier "$id" "$app"
+codesign --verify --strict --deep "$app"
+if [ -n "$profile" ]; then
+  # The app itself, so that it opens without a warning where there is no network either. The disk image has its own turn below.
+  ditto -c -k --keepParent "$app" "$made/Bloodstream.zip"
+  notarize "$made/Bloodstream.zip"
+  xcrun stapler staple -q "$app"
+fi
+
+mkdir -p "$out"
+rm -rf "$out/Bloodstream.app"
+# Installed, it is only in Applications. macOS can open any copy that it finds instead, from Spotlight for one.
+if [ -z "$install" ]; then
+  mv "$app" "$out/Bloodstream.app"
+  app=$out/Bloodstream.app
+  echo "Built $app, version $version ($number)."
+fi
+if [ "$sign" = - ]; then
+  cat <<'SAY'
+It is signed for this Mac only. The first time you open it, macOS may ask whether Bloodstream may look for
+devices on your network. After a new build it may ask once more. With a certificate that is not needed:
+scripts/bundle --sign "NAME"
+SAY
+else
+  echo "It is signed with “${sign}”, so the permissions you give it last through later builds signed with it."
+fi
+
+if [ -n "$install" ]; then
+  place=/Applications/Bloodstream.app
+  # A Bloodstream that runs would go on with its old self, and start the new one as its engine. So it waits for you instead.
+  if pgrep -qf "^$place/Contents/MacOS/bloodstream" 2>/dev/null; then
+    echo "bundle: Bloodstream is open. Quit it, and run this again. What it has fetched stays where it is." >&2
+    exit 1
+  fi
+  # Copied beside its place first, and then only renamed, so there is never half an app. The one before stays in
+  # $out/Bloodstream.before.zip, to go back to. Your library, settings and films are not in the app, so they stay.
+  next=$(mktemp -d "$(dirname "$place")/.bloodstream.XXXXXX")
+  trap 'rm -rf "$made" "$next"' EXIT
+  ditto "$app" "$next/Bloodstream.app"
+  codesign --verify --strict --deep "$next/Bloodstream.app"
+  if [ -e "$place" ]; then
+    ditto -c -k --keepParent "$place" "$made/before.zip"
+    mv -f "$made/before.zip" "$out/Bloodstream.before.zip"
+    mv "$place" "$next/before"
+  fi
+  if ! mv "$next/Bloodstream.app" "$place"; then
+    [ ! -e "$next/before" ] || mv "$next/before" "$place"
+    echo "bundle: could not put the new one into Applications. The one before is still there" >&2
+    exit 1
+  fi
+  echo "Installed $place, version $version ($number)."
+fi
+
+[ -n "$dmg" ] || exit 0
+disk=$made/disk
+mkdir "$disk"
+ditto "$app" "$disk/Bloodstream.app"
+ln -s /Applications "$disk/Applications"
+file=$out/Bloodstream-$version.dmg
+rm -f "$file"
+hdiutil create -quiet -volname Bloodstream -srcfolder "$disk" -fs HFS+ -format ULFO "$file"
+[ "$sign" = - ] || codesign --sign "$key" $stamp "$file"
+hdiutil verify -quiet "$file"
+if [ -n "$profile" ]; then
+  notarize "$file"
+  xcrun stapler staple -q "$file"
+  # What another Mac will say of it.
+  spctl --assess --type open --context context:primary-signature "$file"
+  spctl --assess --type execute "$app"
+fi
+echo
+echo "Packed $file. Open it, and drag Bloodstream to Applications."
+[ -z "$profile" ] || echo "Apple has checked it, so it opens on every Mac without a warning."
+if [ "$sign" = - ]; then
+  cat <<'SAY'
+On another Mac, macOS stops an app that Apple does not know the maker of. Whoever downloads it has to open System
+Settings, Privacy & Security, and choose Open Anyway. That goes away only with a Developer ID certificate from Apple,
+and with Apple checking the file once ("notarizing").
+SAY
+fi

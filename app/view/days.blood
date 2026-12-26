@@ -8,7 +8,7 @@ priv const DAY: i64 = 86_400
 pub fn clock_words(seconds: f64) -> str {
     let s = std.num.max(seconds, 0.0).to_u64()
     let (h, m, rest) = (s / 3600, s / 60 % 60, s % 60)
-    if h > 0 { "$h:${two(m)}:${two(rest)}" } else { "$m:${two(rest)}" }
+    if h > 0 { "$h:${two_digits(m)}:${two_digits(rest)}" } else { "$m:${two_digits(rest)}" }
 }
 
 /// What is left of a film: "25 min left", or nothing when that is not known.
@@ -38,7 +38,7 @@ pub fn release_words(day: str) -> str {
 }
 
 /// "07", for a clock.
-priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 priv fn date_words(d: std.time.Date, year: bool) -> str {
     let month = MONTHS[(d.month - 1).to_u64()]

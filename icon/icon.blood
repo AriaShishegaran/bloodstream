@@ -1,0 +1,107 @@
+/// The icon itself: a red drop with Play cut out of it, on a deep ground in the rounded square of macOS. A film that flows in.
+/// A small icon is drawn anew, larger and on whole pixels, never made smaller.
+namespace bloodstream.icon
+
+/// The pictures that `iconutil` wants in an iconset: the name of each, and how many pixels wide it is.
+pub fn iconset() -> Vec<(str, u32)> {
+    let out: Vec<(str, u32)> = []
+    for points in [16u32, 32, 128, 256, 512] {
+        out.push(("icon_${points}x${points}.png", points))
+        out.push(("icon_${points}x${points}@2x.png", points * 2))
+    }
+    out
+}
+
+/// The app's red, and the deep ground it stands on, from top to bottom.
+pub const RED: u32 = 0xe5283b
+priv const TOP: u32 = 0x2a0f18
+priv const BOTTOM: u32 = 0x0b0508
+
+/// How wide the rounded square is in a picture of `px` pixels. macOS leaves the rest empty, so that every app in a row looks as
+/// large as the others: 824 of 1024, and the same at each side, in whole pixels.
+pub fn body_in(px: u32) -> u32 { std.num.max((px.to_f64() * 412.0 / 1024.0 + 0.5).to_u32() * 2, 2) }
+
+/// A color with its share of cover, the color already multiplied by it.
+@derive(Copy)
+priv struct Paint { r: f64, g: f64, b: f64, a: f64 }
+
+priv fn ink(rgb: u32, a: f64) -> Paint { Paint { r: channel(rgb, 16) * a, g: channel(rgb, 8) * a, b: channel(rgb, 0) * a, a } }
+
+priv fn channel(rgb: u32, shift: u32) -> f64 { ((rgb >> shift) & 0xff).to_f64() / 255.0 }
+
+priv fn mixed(a: u32, b: u32, t: f64) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let (x, y) = (channel(a, shift) * 255.0, channel(b, shift) * 255.0)
+        out = out | ((x + (y - x) * std.f64.clamp(t, 0.0, 1.0) + 0.5).to_u32() << shift)
+    }
+    out
+}
+
+/// `top` laid over `under`.
+priv fn over(top: Paint, under: Paint) -> Paint {
+    let k = 1.0 - top.a
+    Paint { r: top.r + under.r * k, g: top.g + under.g * k, b: top.b + under.b * k, a: top.a + under.a * k }
+}
+
+/// The icon `px` pixels wide: four bytes to a pixel, red, green, blue and cover, row by row from the top.
+pub fn draw(px: u32) -> Vec<u8> {
+    let body = body_in(px)
+    let half = body.to_f64() / 2.0
+    // One pixel, as the shapes count, from -1 to 1 across the rounded square.
+    let pixel = 1.0 / half
+    let mark = Mark.at(body)
+    let out: Vec<u8> = Vec.with_capacity(px.to_u64() * px.to_u64() * 4)
+    for j in 0..px {
+        for i in 0..px {
+            let p = Point { x: ((i.to_f64() + 0.5) - px.to_f64() / 2.0) / half, y: (px.to_f64() / 2.0 - (j.to_f64() + 0.5)) / half }
+            // Soft and below, as on the icons of macOS itself. A small icon has no room for it.
+            let shade = if px >= 64 { 0.32 * (1.0 - std.f64.smoothstep(-0.04, 0.07, rounded_square(Point { x: p.x, y: p.y + 0.03 }))) } else { 0.0 }
+            let here = ink(0, shade)
+            let square = covered(rounded_square(p), pixel)
+            if square > 0.0 {
+                // A faint red light behind the drop, so that the ground is not flat.
+                let glow = 0.16 * std.f64.exp(-(p.x * p.x + (p.y + 0.05) * (p.y + 0.05)) / 0.30)
+                let color = ink(mixed(mixed(TOP, BOTTOM, (1.0 - p.y) / 2.0), RED, glow), square)
+                let red = covered(mark.distance(p, pixel), pixel)
+                if red > 0.0 { color = over(ink(RED, red * square), color) }
+                here = over(color, here)
+            }
+            for c in [here.r, here.g, here.b] { out.push(if here.a > 0.0 { (c / here.a * 255.0 + 0.5).to_u8() } else { 0 }) }
+            out.push((here.a * 255.0 + 0.5).to_u8())
+        }
+    }
+    out
+}
+
+/// The drop and its Play, sized for an icon whose rounded square is `body` pixels wide.
+@derive(Copy)
+pub struct Mark {
+    /// The middle of the round part, its radius, and how far above that the tip is.
+    pub low: f64
+    pub round: f64
+    pub tall: f64
+    /// How large Play is, as a share of the drop's round part.
+    pub play: f64
+}
+
+/// At 64 pixels and up the drop is as it was drawn. Below that it grows a little, and Play more, so that both can still be seen.
+pub fn Mark.at(body: u32) -> Mark {
+    let small = std.f64.clamp((60.0 - body.to_f64()) / 40.0, 0.0, 1.0)
+    Mark { low: -0.20 - 0.08 * small, round: 0.50 + 0.14 * small, tall: 0.92 + 0.12 * small, play: 0.42 + 0.22 * small }
+}
+
+/// How far `p` is from the red: the drop, less Play.
+pub fn Mark.distance(m: Mark, p: Point, pixel: f64) -> f64 {
+    let d = drop(p, Point { x: 0.0, y: m.low }, m.round, m.tall)
+    let k = m.play
+    std.f64.max(d, -play(Point { x: p.x / k, y: (p.y - m.low) / k }, pixel / k) * k)
+}
+
+/// A Play triangle 1 tall around its middle, with rounded corners, nudged right so that it looks as if it were in the middle. Its
+/// upright edge lies on a whole pixel, so that it is sharp in a small icon.
+priv fn play(p: Point, pixel: f64) -> f64 {
+    let round = std.f64.max(0.07, pixel * 0.5)
+    let left = ((-0.30 + 0.05) / pixel + 0.5).floor() * pixel + round
+    triangle(p, Point { x: left, y: 0.42 }, Point { x: left, y: -0.42 }, Point { x: 0.53, y: 0.0 }) - round
+}

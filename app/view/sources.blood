@@ -194,7 +194,7 @@ priv fn draw_source(a: App, mut v: ui.View<Msg>, i: u64, best: bool, room: f32) 
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             v.text("size", bloodstream.core.size_words(s.bytes), v.style(ui.Style { color: .Some(ink.soft), font: NAME }))
         }
-        line(mut v, "about", source_about(s, a.settings.speech), (SMALL, ink.soft), room)
+        line(mut v, "about", source_about_words(s, a.settings.speech), (SMALL, ink.soft), room)
         if !s.facts.plays_here() && a.settings.screen == .Here {
             v.row("warn", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 v.system_symbol("symbol", "exclamationmark.triangle", 13.0, 11.0, 2, .Color { color: ink.soft })
@@ -212,7 +212,7 @@ priv fn draw_best(mut v: ui.View<Msg>, ink: Ink) {
 }
 
 /// "412 people have it  ·  In Spanish  ·  From Torrentio". `speech` is the language the person hears.
-pub fn source_about(s: bloodstream.core.Source, speech: str) -> str {
+pub fn source_about_words(s: bloodstream.core.Source, speech: str) -> str {
     let parts: Vec<str> = []
     match s.seeders {
         .Some(0) => parts.push("Nobody has it right now")

@@ -162,6 +162,20 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
 /// The name of another player, as macOS knows it.
 pub fn screen_app(s: bloodstream.core.Screen) -> str { match s { .Here => "Bloodstream", .Iina => "IINA", .Vlc => "VLC", .Mpv => "mpv" } }
 
+/// So many of one language are enough to find one that fits the film. An add-on can have 25.
+priv const CAPTIONS_EACH: u64 = 5
+
+/// Out of the subtitles that an add-on has, a few of each language, and those in the person's language first.
+pub fn App.few_captions(a: App, all: Vec<bloodstream.sources.Caption>) -> Vec<bloodstream.sources.Caption> {
+    let (mine, others): (Vec<bloodstream.sources.Caption>, Vec<bloodstream.sources.Caption>) = ([], [])
+    for c in all {
+        if bloodstream.relay.same_language(c.language, a.settings.subtitles) { if mine.len() < CAPTIONS_EACH { mine.push(c.clone()) } } else if others.filter({ o => o.language == c.language }).len() < CAPTIONS_EACH { others.push(c.clone()) }
+    }
+    others.sort_by { x, y => language_name(x.language).cmp(language_name(y.language)) }
+    mine.append_cloned(others)
+    mine
+}
+
 /// Subtitles in the person's language: from inside the film, or else from an add-on.
 pub fn App.choose_captions(mut a: App) {
     if !a.is_watching() || a.settings.subtitles.is_empty() || a.watch[0].captions != .Off { return }
@@ -192,7 +206,9 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     if state is .Loading && a.now - a.watch[0].since > GIVE_UP { a.give_up("That one never began."); return }
     a.watch[0].time = time
     if length > 0.0 { a.watch[0].length = length }
-    a.watch[0].stalled = state is .Loading | .Waiting
+    let stalled = state is .Loading | .Waiting
+    if stalled && !a.watch[0].stalled { a.watch[0].stalled_at = a.now }
+    a.watch[0].stalled = stalled
     a.watch[0].paused = state is .Paused
     let noted = a.watch[0].noted
     if (time - noted > NOTE_EVERY || time < noted) && !a.watch[0].stalled && a.watch[0].length > 0.0 { a.watch[0].noted = time; a.note_place() }
