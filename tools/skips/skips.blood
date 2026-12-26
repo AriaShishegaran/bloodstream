@@ -1,0 +1,139 @@
+/// Skips around in a film the way a person does, without a window and without sound:
+///
+///     skips <film.mp4 | http address> [rounds]
+///
+/// For each way of skipping it says how long after the last press the right picture was there, how far that picture was from
+/// where the film was sent, how long the sound ran before it, how far the picture was behind the sound in the second after that,
+/// and the longest that one picture stood still in that second.
+namespace bloodstream.tools.skips
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.is_empty() || args.len() > 2 { std.sys.Stdio.eprintln("usage: skips <film.mp4 | http address> [rounds]"); return 2 }
+    let url = if args[0].contains("://") { args[0].clone() } else { "file://${args[0]}" }
+    let rounds: u64 = if args.len() > 1 { (try std.num.parse_u64(args[1])).ok() ?? 1 } else { 1 }
+    provide { bloodstream.player.Native } {
+        let .Some(player) = bloodstream.player.Player.open(url, 0.0) else { std.sys.Stdio.eprintln("the player would not open it"); return 1 }
+        player.set_muted(true)
+        player.play()
+        let good = try_all(mut player, rounds)
+        player.close()
+        if good { 0 } else { 1 }
+    }
+}
+
+/// Presses, each so many seconds after the one before: a skip from where the film is, or to a part of its whole length.
+@derive(Copy)
+priv enum Press { By(f64), To(f64) }
+
+priv struct Way { name: str, presses: Vec<Press>, apart_ms: u64 = 130 }
+
+priv fn ways() -> Vec<Way> {
+    [
+        Way { name: "to the middle", presses: [.To(0.5)] }
+        Way { name: "on 10 s", presses: [.By(10.0)] }
+        Way { name: "back 10 s", presses: [.By(-10.0)] }
+        Way { name: "on 10 s, five times", presses: [.By(10.0), .By(10.0), .By(10.0), .By(10.0), .By(10.0)] }
+        Way { name: "back 10 s, five times", presses: [.By(-10.0), .By(-10.0), .By(-10.0), .By(-10.0), .By(-10.0)] }
+        Way { name: "on 10 s, held", presses: [.By(10.0), .By(10.0), .By(10.0), .By(10.0), .By(10.0), .By(10.0), .By(10.0), .By(10.0)], apart_ms: 33 }
+        Way { name: "on 60 s", presses: [.By(60.0)] }
+        Way { name: "back 60 s", presses: [.By(-60.0)] }
+        Way { name: "to three quarters", presses: [.To(0.75)] }
+        Way { name: "to the middle", presses: [.To(0.5)] }
+        Way { name: "to a quarter", presses: [.To(0.25)] }
+        Way { name: "three far ones", presses: [.To(0.8), .To(0.3), .To(0.6)], apart_ms: 250 }
+        Way { name: "to near the start", presses: [.To(0.02)] }
+    ]
+}
+
+/// What one way of skipping was like. Times in thousandths of a second.
+@derive(Copy)
+priv struct Seen { took: u64, off: f64, alone: u64, behind: f64, still: u64 }
+
+/// Skips in every way, `rounds` times over. False when a picture did not come.
+pub fn try_all(mut p: bloodstream.player.Player, rounds: u64) -> bool needs { std.sys.Stdio, bloodstream.player.Native } {
+    let began = std.perf.now_ns()
+    if !(until(mut p, 0.0, 2.0, began) is .Some(_)) { std.sys.Stdio.eprintln("the film did not begin: ${p.state()}"); return false }
+    let length = p.length()
+    std.sys.Stdio.eprintln("the first picture after ${(std.perf.now_ns() - began) / 1_000_000} ms, of a film of ${length.to_u64()} s")
+    let (good, all): (bool, Vec<u64>) = (true, [])
+    for r in 0..rounds {
+        for w in ways() {
+            if length < 200.0 && w.presses.len() > 3 { continue }
+            settle(mut p, 600)
+            match skip(mut p, w, length) {
+                .Some(s) => {
+                    all.push(s.took)
+                    std.sys.Stdio.eprintln("${pad(w.name, 24)} ${pad("${s.took} ms", 9)} off by ${pad(tenths(s.off), 5)} s   sound alone ${pad("${s.alone} ms", 8)} picture behind ${pad("${(s.behind * 1000.0).to_i64()} ms", 8)} still ${s.still} ms")
+                }
+                .None => { good = false; std.sys.Stdio.eprintln("${pad(w.name, 24)} no picture in 20 s. ${p.state()} at ${tenths(p.time())} s") }
+            }
+        }
+    }
+    all.sort()
+    if !all.is_empty() { std.sys.Stdio.eprintln("in short: half of the skips within ${all[all.len() / 2]} ms, the slowest ${all[all.len() - 1]} ms, ${all.len()} skips, ${p.renewals()} renewals") }
+    good
+}
+
+/// Plays on for `ms`, so that one way of skipping does not spoil the next.
+priv fn settle(mut p: bloodstream.player.Player, ms: u64) needs { bloodstream.player.Native } {
+    let end = std.perf.now_ns() + ms * 1_000_000
+    while std.perf.now_ns() < end { bloodstream.player.idle(0.004); p.tend(); let _ = p.picture() }
+}
+
+priv fn skip(mut p: bloodstream.player.Player, w: Way, length: f64) -> Option<Seen> needs { bloodstream.player.Native } {
+    // Where the film has to be in the end, whatever the player says on the way.
+    let goal = p.time()
+    for i in 0..w.presses.len() {
+        match w.presses[i] {
+            .By(s) => { goal += s; p.seek(p.time() + s) }
+            .To(r) => { goal = r * length; p.seek(goal) }
+        }
+        if i + 1 < w.presses.len() { settle(mut p, w.apart_ms) }
+    }
+    until(mut p, goal, 20.0, std.perf.now_ns())
+}
+
+/// Waits for a picture of about `goal`, and looks on for a second. None when it does not come within `patience` seconds.
+priv fn until(mut p: bloodstream.player.Player, goal: f64, patience: f64, asked: u64) -> Option<Seen> needs { bloodstream.player.Native } {
+    let s = Seen { took: 0, off: 0.0, alone: 0, behind: 0.0, still: 0 }
+    let (came, last, last_time): (u64, u64, f64) = (0, 0, 0.0)
+    // When the clock was first seen to go on from about `goal`.
+    let (clock_was, moving): (f64, u64) = (-1.0, 0)
+    let end = asked + (patience * 1_000_000_000.0).to_u64()
+    loop {
+        bloodstream.player.idle(0.004)
+        p.tend()
+        let now = std.perf.now_ns()
+        if came == 0 && now > end { return .None }
+        if came > 0 && now > came + 1_000_000_000 { return .Some(s) }
+        let clock = p.time()
+        let near = clock > goal - 2.0 && clock < goal + 20.0
+        if near && clock_was >= 0.0 && clock > clock_was && clock - clock_was < 0.5 && moving == 0 { moving = now }
+        clock_was = if near { clock } else { -1.0 }
+        if p.picture() is .Some(pic) {
+            if came == 0 && pic.time > goal - 2.5 && pic.time < goal + 6.0 {
+                came = now
+                s.took = (now - asked) / 1_000_000
+                s.off = pic.time - goal
+                if moving > 0 { s.alone = (now - moving) / 1_000_000 }
+            } else if came > 0 {
+                s.still = std.num.max(s.still, (now - last) / 1_000_000)
+            }
+            last = now
+            last_time = pic.time
+        }
+        if came > 0 && near { s.behind = std.num.max(s.behind, clock - last_time) }
+    }
+}
+
+priv fn tenths(seconds: f64) -> str {
+    let t = (seconds * 10.0).to_i64()
+    "${if t < 0 { "-" } else { "" }}${t.abs() / 10}.${t.abs() % 10}"
+}
+
+priv fn pad(text: str, n: u64) -> str {
+    let out = text.clone()
+    while out.len() < n { out = "$out " }
+    out
+}
