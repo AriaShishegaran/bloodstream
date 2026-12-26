@@ -8,7 +8,7 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
     if !a.is_watching() { return }
     a.watch[0].menu = .Closed
     let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
-    if hash.is_empty() { a.tell("Only torrents can be sent to a television."); return }
+    if hash.is_empty() { a.tell("A film from a web address cannot be sent to a television yet. Another source may do."); return }
     let start = a.watch[0].time
     a.note_place()
     if a.watch[0].stage is .Playing { a.orders.push(.Close) }
