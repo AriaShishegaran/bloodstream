@@ -176,8 +176,8 @@ priv fn declare(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>, bell: i32, look_
         if playing && !a.watch[0].paused { sh.every("film", std.time.nanos(FRAME_NS.to_u64()), .Frame) }
         if playing { sh.every("follow", std.time.nanos(FOLLOW_NS), .Frame) }
         if !(a.watch[0].stage is .Failed(_)) { sh.every("second", std.time.seconds(1), .Second) }
-        // The controls go away by themselves.
-        if playing { sh.at("controls", host_time(a, a.watch[0].moved + CONTROLS_STAY), .Frame) }
+        // Only for as long as they are there: a time that has passed would wake the loop again and again.
+        if a.controls() is .Until(at) { sh.at("controls", host_time(a, at), .Frame) }
     }
     if !a.notice.is_empty() { sh.at("notice", host_time(a, a.notice_until), .Second) }
     if look_at is .Some(at) { sh.at("rehearsal", host_time(a, at), .Woke) }

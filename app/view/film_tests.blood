@@ -201,3 +201,57 @@ test "languages go by their names" {
 test "the times read as a clock" {
     assert clock(0.0) == "0:00" && clock(65.4) == "1:05" && clock(3725.0) == "1:02:05" && clock(-3.0) == "0:00"
 }
+
+/// Turns of the loop, as `run.blood` makes them: the window is drawn, and then the pick goes where it wants. Says what was lit
+/// after each of them.
+priv fn turns(mut w: ui.Scene<Msg>, mut a: App, n: u64, every: u64) -> Vec<ui.Id> {
+    let out: Vec<ui.Id> = []
+    for _ in 0..n {
+        later(mut w, mut a, every)
+        if a.tend_pick(mut w) is .Say(m) { a.hear(m) }
+        out.push(a.pick)
+    }
+    out
+}
+
+/// The pointer goes to the middle of `id`.
+priv fn point_at(mut w: ui.Scene<Msg>, mut a: App, id: ui.Id) {
+    let r = w.rect_of(id) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    act(mut w, mut a, .Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+}
+
+test "a button is lit for as long as the pointer is on it, also when it rests, and no longer" {
+    for name in ["playing", "casting"] {
+        let a = film_at(name)
+        let w = film_scene(a)
+        for key in ["play", "later", "full"] {
+            let here = film_node(["controls", "bottom", "buttons"]).child(key).child("action")
+            point_at(mut w, mut a, here)
+            assert "$name $key ${turns(mut w, mut a, 30, 16_000_000).all({ id => id == here })}" == "$name $key true"
+        }
+        act(mut w, mut a, .Move { x: 500.0, y: 200.0 })
+        let screen = film_node(["screen"])
+        assert turns(mut w, mut a, 3, 16_000_000).all({ id => id == screen })
+    }
+}
+
+test "the controls do not go from under a pointer that is on one of them, unless it was left there" {
+    let bottom = film_node(["controls", "bottom"])
+    let places: Vec<(ui.Id, u64)> = [(film_node(["screen"]), CONTROLS_STAY), (bottom.child("buttons").child("full").child("action"), CONTROLS_STAY_UNDER), (bottom.child("seek").child("scrub").child("bar"), CONTROLS_STAY_UNDER)]
+    for (id, stay) in places {
+        let a = film_at("playing")
+        let w = film_scene(a)
+        a.now += 1_000_000_000
+        point_at(mut w, mut a, id)
+        let _ = turns(mut w, mut a, 1, 0)
+        let until = a.watch[0].moved + stay
+        assert a.controls() == .Until(until)
+        let _ = turns(mut w, mut a, 1, until - 1 - a.now)
+        assert a.shows_controls()
+        // Then they are gone for good, and there is no time left to wait for.
+        let _ = turns(mut w, mut a, 1, 1)
+        assert a.controls() is .Gone
+        let _ = turns(mut w, mut a, 20, 1_000_000_000)
+        assert a.controls() is .Gone
+    }
+}
