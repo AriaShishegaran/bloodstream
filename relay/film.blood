@@ -94,8 +94,8 @@ fn read_header(e: bloodstream.engine.Engine, o: Order) -> bloodstream.media.Head
 fn read_moov(e: bloodstream.engine.Engine, o: Order, first: [u8]) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let (at, window, window_at): (u64, Vec<u8>, u64) = (0, first.to_vec(), 0)
     for _ in 0..64u64 {
-        if at < window_at || at + 16 > window_at + window.len() {
-            window = piece(e, o, at, at + FIRST_LOOK)?
+        if at < window_at || at.saturating_add(16) > window_at + window.len() {
+            window = piece(e, o, at, at.saturating_add(FIRST_LOOK))?
             window_at = at
         }
         let read: Option<bloodstream.media.Atom> = try { .Some(bloodstream.media.Atom.read(window, at - window_at)?) } catch { bloodstream.media.Short { } => .None, std.Malformed { .. } => .None }
@@ -179,7 +179,7 @@ priv fn needs_first_frame(codec: str) -> bool { codec == "A_AC3" || codec == "A_
 priv fn first_frame(e: bloodstream.engine.Engine, o: Order, at: u64, track: u64) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let look = FIRST_LOOK
     while look <= LAST_LOOK {
-        let bytes = piece(e, o, at, at + look)?
+        let bytes = piece(e, o, at, at.saturating_add(look))?
         if (try bloodstream.media.read_frames(bytes, at)) is .Ok((frames, _)) {
             for f in frames { if f.track == track { return bytes[f.from..f.to].to_vec() } }
         }
@@ -336,12 +336,12 @@ fn Film.chapters(f: Film) -> Vec<Chapter> {
 
 /// The chapters whose list begins at `at` in the file: its head first, and then all of it, if it is no larger than a list can be.
 fn chapters_at(e: bloodstream.engine.Engine, o: Order, at: u64) -> Vec<bloodstream.media.Marker> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
-    let head = piece(e, o, at, at + 16)?
+    let head = piece(e, o, at, at.saturating_add(16))?
     let read: Option<bloodstream.media.Element> = try bloodstream.media.Element.read(head, 0)
     let .Some(list) = read else { fail .Damaged }
     if list.open || list.to > 1024 * 1024 { fail .Damaged }
     let h = bloodstream.media.Header {}
-    let done: Option<()> = try h.read_chapters(piece(e, o, at, at + list.to)?)
+    let done: Option<()> = try h.read_chapters(piece(e, o, at, at.saturating_add(list.to))?)
     if done is .None { fail .Damaged }
     h.chapters
 }
