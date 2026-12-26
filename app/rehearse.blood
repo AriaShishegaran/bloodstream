@@ -114,6 +114,11 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             a.hear(.Open(found[n].clone()))
             .Happened("${found[n].name} (${found[n].year}), ${found[n].id}")
         }
+        // A film by its number, "tt1727587", for one that the search does not find.
+        "title" => {
+            if first { a.hear(.Open(bloodstream.core.Title { id: rest.clone(), kind: .Movie, name: rest.clone() })) }
+            if a.desk.any({ d => d.title.id == rest && d.detail is .Some(_) }) { .Happened(a.desk[0].title.name.clone()) } else { .Waiting }
+        }
         "play" => {
             if a.desk.is_empty() { return .Failed("no title is open.") }
             let t = a.desk[0].title.clone()
@@ -201,7 +206,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|cast|back|failed twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|failed twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
     }
 }
 
@@ -248,8 +253,9 @@ priv fn describe_watch(a: App) -> str {
     let from = match w.source { .Some(s) => s.name.clone(), .None => "no source yet" }
     let swarm = match w.torrent { .Some(t) => ", ${t.peers.live} people sending, ${t.progress_pct.to_u64()} % here, ${t.download_bps / 1000} kB/s", .None => "" }
     let picture = match w.picture { .Some((x, y)) => ", pictures of ${x}×$y", .None => "" }
+    let inside = match w.playable { .Some(p) => ", ${p.sounds.len()} sounds and ${p.captions.len()} subtitles inside", .None => "" }
     let ahead = if w.stage is .Playing { ", ${w.ahead.to_u64()} s ahead${if w.stalled { ", waiting" } else { "" }}" } else { "" }
-    "It is $stage at ${w.time.to_u64()} s of ${w.length.to_u64()} s, from $from$swarm$picture$ahead."
+    "It is $stage at ${w.time.to_u64()} s of ${w.length.to_u64()} s, from $from$swarm$picture$inside$ahead."
 }
 
 priv fn Script.end_step(mut s: Script, a: App, step: str, what: str, bad: bool) needs { std.sys.Stdio } {
