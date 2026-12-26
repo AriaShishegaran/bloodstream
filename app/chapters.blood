@@ -39,7 +39,7 @@ priv fn Watching.chapter_end(w: Watching, i: u64) -> f64 { match w.playable { .S
 /// Where the key for the next chapter leads, or the one for the chapter before: to the beginning of this one first, unless it has only
 /// just begun.
 pub fn Watching.chapter_beside(w: Watching, on: bool) -> Option<f64> {
-    let p = w.playable.clone()?
+    let .Some(p) = w.playable else { return .None }
     let here = w.chapter_at(w.time)
     if on { let i = match here { .Some(i) => i + 1, .None => 0 }; return if i < p.chapters.len() { .Some(p.chapters[i].start) } else { .None } }
     let i = here?
@@ -58,7 +58,8 @@ pub fn App.skippable(a: App) -> Option<(Stretch, f64)> {
     if !(w.stage is .Playing | .Casting) || w.length <= 0.0 || w.menu != .Closed || w.held { return .None }
     let i = w.chapter_at(w.time)?
     let kind = stretch_of(w.chapter_name(w.time))?
-    let (from, to) = (w.playable.clone()?.chapters[i].start, w.chapter_end(i))
+    let .Some(p) = w.playable else { return .None }
+    let (from, to) = (p.chapters[i].start, w.chapter_end(i))
     // With a second left there is nothing to win.
     if to - w.time < 1.5 { return .None }
     let good = match kind {
@@ -77,7 +78,7 @@ pub fn App.offers_skip(a: App) -> bool {
 
 /// Where the credits begin at the end of an episode, if a chapter says so.
 pub fn Watching.credits_at(w: Watching) -> Option<f64> {
-    let p = w.playable.clone()?
+    let .Some(p) = w.playable else { return .None }
     for c in p.chapters { if stretch_of(c.name) == .Some(.Credits) && c.start > w.length * 0.7 && w.length - c.start < 600.0 { return .Some(c.start) } }
     .None
 }

@@ -1,0 +1,83 @@
+/// When an episode is over for whoever watches it. That is before its file ends, and every show has its own length of credits. So the
+/// card of the next episode goes by the best sign there is: a chapter that says so, where the person went on in this show before, a
+/// short last chapter, or the end of the last words anybody says. Only without any of them it is a matter of time.
+namespace bloodstream
+
+/// The part of an episode that can be its end, in seconds before the file is over: a tenth of it, and no more than eight minutes.
+priv fn end_part(length: f64) -> f64 { std.f64.clamp(length * 0.1, 60.0, 480.0) }
+
+/// Where the card comes in the episode that plays.
+pub fn App.over_at(a: App) -> f64 {
+    let w: view Watching = a.watch[0]
+    if w.credits_at() is .Some(at) { return at }
+    // Nothing is over while somebody still talks.
+    let said = spoken_until(w.lines)
+    let known = said > 0.0 && w.length - said > 3.0 && w.length - said < end_part(w.length)
+    let after = if known { said + 2.0 } else { 0.0 }
+    let before = a.library.credits(w.title.id)
+    if before > 0.0 && before < end_part(w.length) { return std.f64.max(w.length - before, after) }
+    if w.last_chapter() is .Some(at) { return std.f64.max(at, after) }
+    // The last words are followed by a last look at things more often than not.
+    if known { return std.f64.min(said + 15.0, w.length - 8.0) }
+    w.length - std.f64.clamp(w.length * 0.025, 15.0, 90.0)
+}
+
+/// The last chapter, when it is as short as credits are. Many files have chapters and no names for them.
+priv fn Watching.last_chapter(w: Watching) -> Option<f64> {
+    let .Some(p) = w.playable else { return .None }
+    if p.chapters.len() < 3 { return .None }
+    let left = w.length - p.chapters[p.chapters.len() - 1].start
+    if left >= 15.0 && left < end_part(w.length) * 0.75 { .Some(w.length - left) } else { .None }
+}
+
+/// Until when somebody says something, by the subtitles. 0 when they say nothing.
+pub fn spoken_until(lines: [bloodstream.media.Line]) -> f64 {
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        if is_spoken(lines[i].text) { return lines[i].to }
+    }
+    0.0
+}
+
+/// Whether a line is something that a person says, and not a song, a sound, or who made the subtitles.
+priv fn is_spoken(text: str) -> bool {
+    let low = text.lower()
+    for sign in ["♪", "♫", "www.", "http", ".com", ".org", ".net", "subtitle", "synced", "sync by", "sync and", "corrected by", "corrections by", "translated by", "transcript", "captioned", "captions by"] { if low.contains(sign) { return false } }
+    // What is in brackets are sounds: "[door closes]", "(laughing)".
+    let inside: u64 = 0
+    for b in std.bytes.of_str(low) {
+        if b == '[' || b == '(' { inside += 1 } else if b == ']' || b == ')' { inside = std.num.max(inside, 1) - 1 } else if inside == 0 && (b >= 'a' && b <= 'z' || b >= 128) { return true }
+    }
+    false
+}
+
+// ---- what the person does about it
+
+/// The film goes from where it is to `to`. Whoever skips ahead near the end looks for what comes next, and whoever goes back does not.
+pub fn App.note_skip(mut a: App, to: f64) {
+    let w: view Watching = a.watch[0]
+    if w.length <= 0.0 { return }
+    let from = w.time
+    if to < from { a.watch[0].rushed = .None } else if to > from && w.rushed is .None && w.length - from < end_part(w.length) { a.watch[0].rushed = .Some(from) }
+}
+
+/// The person goes on to the next episode, or ends this one by skipping. Where they did so is where the credits of this show begin.
+/// Going on from a card that was there already says nothing new.
+pub fn App.learn_ending(mut a: App) {
+    if !a.is_watching() || !(a.watch[0].title.kind is .Series) || a.watch[0].length <= 0.0 { return }
+    let w: view Watching = a.watch[0]
+    let from = w.rushed ?? w.time
+    let left = w.length - from
+    if from >= a.over_at() || left >= end_part(w.length) || left < 10.0 { return }
+    let id = w.title.id.clone()
+    a.library.learn_credits(id, left)
+    a.save_library()
+}
+
+/// They do not want the card. Where it came because of what was learned, that is forgotten.
+pub fn App.unlearn_ending(mut a: App) {
+    if !a.is_watching() { return }
+    let id = a.watch[0].title.id.clone()
+    if a.library.credits(id) > 0.0 { a.library.learn_credits(id, 0.0); a.save_library() }
+}

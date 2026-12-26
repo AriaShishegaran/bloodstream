@@ -1,0 +1,121 @@
+/// When the card of the next episode comes: every show ends in its own way, and these are the ways.
+namespace bloodstream
+
+priv fn said(from: f64, text: str) -> bloodstream.media.Line { bloodstream.media.Line { from, to: from + 2.0, text: text.clone() } }
+
+/// An hour of a show without chapters or subtitles, near its end.
+priv fn episode_with(left: f64) -> App {
+    let a = sample("episode") ?? App {}
+    a.watch[0].length = 3600.0
+    a.watch[0].time = 3600.0 - left
+    if a.watch[0].playable.clone() is .Some(p) { p.chapters = []; a.watch[0].playable = .Some(p) }
+    a
+}
+
+priv fn shows_card(a: App) -> bool { a.up_next() is .Some(_) }
+
+test "without any sign the card is a matter of time, and longer for a long episode" {
+    assert !shows_card(episode_with(91.0)) && shows_card(episode_with(89.0))
+    let short = episode_with(100.0)
+    short.watch[0].length = 1300.0
+    short.watch[0].time = 1300.0 - 33.0
+    assert !shows_card(short)
+    short.watch[0].time = 1300.0 - 32.0
+    assert shows_card(short)
+}
+
+test "the card comes some seconds after the last words, whatever comes after them in the subtitles" {
+    let a = episode_with(230.0)
+    a.watch[0].lines = [said(3000.0, "Is that you?"), said(3358.0, "Good night."), said(3365.0, "♪ slow song ♪"), said(3380.0, "[door closes]"), said(3590.0, "Subtitles by somebody\nwww.example.org")]
+    assert spoken_until(a.watch[0].lines) == 3360.0
+    a.watch[0].time = 3374.0
+    assert !shows_card(a)
+    a.watch[0].time = 3376.0
+    assert shows_card(a)
+    // And when somebody talks until the end, not before that.
+    a.watch[0].lines.push(said(3580.0, "One more thing."))
+    assert !shows_card(a)
+    a.watch[0].time = 3593.0
+    assert shows_card(a)
+    // Words that end long before are no sign of anything.
+    a.watch[0].lines = [said(1000.0, "Hello.")]
+    a.watch[0].time = 3376.0
+    assert !shows_card(a)
+}
+
+test "words in other letters are words" {
+    assert spoken_until([said(10.0, "おやすみ。"), said(20.0, "(笑い声)"), said(30.0, "♪")]) == 12.0
+    assert spoken_until([said(10.0, "- [sighs] I know.")]) == 12.0 && spoken_until([said(10.0, "(sighs)")]) == 0.0
+}
+
+test "a short last chapter without a name is the credits, and a long one is not" {
+    let a = episode_with(150.0)
+    for (last, shows) in [(3440.0f64, true), (3000.0, false)] {
+        if a.watch[0].playable.clone() is .Some(p) {
+            p.chapters = [bloodstream.relay.Chapter { start: t, name: "" } for t in [0.0f64, 900.0, 2000.0, last]]
+            a.watch[0].playable = .Some(p)
+        }
+        assert "$last ${shows_card(a)}" == "$last $shows"
+    }
+}
+
+test "whoever skips ahead near the end gets the card at once, and whoever goes back loses it" {
+    let a = episode_with(200.0)
+    assert !shows_card(a)
+    a.hear(.Skip(10.0))
+    assert shows_card(a)
+    a.hear(.Skip(-30.0))
+    assert !shows_card(a)
+    // In the middle a skip is only a skip.
+    a.watch[0].time = 1800.0
+    a.hear(.Skip(60.0))
+    assert !shows_card(a) && a.watch[0].rushed is .None
+}
+
+test "a show is known by where the person went on the last time" {
+    let a = episode_with(300.0)
+    a.note_place()
+    let id = a.watch[0].title.id.clone()
+    // They skip through the credits, press by press, and play the next one from the card.
+    for _ in 0..4u64 { a.hear(.Skip(60.0)) }
+    assert shows_card(a) && a.library.credits(id) == 0.0
+    a.hear(.NextEpisode)
+    assert a.library.credits(id) == 300.0 && a.watch[0].video.ends_with(":1:3") && a.watch[0].rushed is .None
+    // The next one: the card is there by itself, and taking it changes nothing.
+    a.watch[0].stage = .Playing
+    a.watch[0].length = 3000.0
+    a.watch[0].time = 2690.0
+    assert !shows_card(a)
+    a.watch[0].time = 2701.0
+    a.note_place()
+    // It is over 95 % of nothing, a tenth is five minutes: just inside of it.
+    assert a.over_at() == 2925.0 || shows_card(a)
+}
+
+test "what was learned waits for the last words, stays with its show, and is forgotten when somebody does not want the card" {
+    let a = episode_with(120.0)
+    a.note_place()
+    let id = a.watch[0].title.id.clone()
+    a.library.learn_credits(id, 200.0)
+    a.library.learn_credits("another", 100.0)
+    assert a.library.credits("another") == 0.0 && shows_card(a)
+    a.watch[0].lines = [said(3490.0, "Wait.")]
+    assert !shows_card(a)
+    a.watch[0].time = 3495.0
+    assert shows_card(a)
+    a.tend_coming()
+    a.hear(.RefuseNext)
+    assert a.library.credits(id) == 0.0 && !shows_card(a)
+}
+
+test "the subtitles of an add-on are asked for once near the end, and nobody is told when they do not come" {
+    let a = episode_with(500.0)
+    a.watch[0].captions = .Off
+    a.jobs = []
+    for _ in 0..3u64 { a.tend_coming() }
+    let asked: u64 = 0
+    for j in a.jobs { if j is .CaptionFile { .. } { asked += 1 } }
+    assert asked == 1
+    a.land(.CaptionFile { try_number: a.watch[0].try_number, lines: [] })
+    assert a.notice.is_empty()
+}

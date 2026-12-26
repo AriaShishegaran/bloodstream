@@ -169,9 +169,9 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PickSound(n) => a.pick_sound(n)
         .CastTo(d) => a.cast_to(d)
         .StopCast => a.stop_cast()
-        .NextEpisode => if a.next_episode() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
+        .NextEpisode => if a.next_episode() is .Some(v) { a.learn_ending(); let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .EpisodeBefore => if a.episode_before() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
-        .RefuseNext => { a.tend_coming(); if !a.coming.is_empty() { a.coming[0].refused = true } }
+        .RefuseNext => { a.tend_coming(); if !a.coming.is_empty() { a.coming[0].refused = true }; a.unlearn_ending() }
         .Float => a.take_float(!a.floats())
         .FloatTo(s) => { a.take_float(true); a.go(.Section(s)) }
         .FloatHeld(grip) => a.float.grip = grip
@@ -394,6 +394,7 @@ priv fn App.seek(mut a: App, to: f64) {
     if !a.is_watching() { return }
     let end = if a.watch[0].length > 0.0 { a.watch[0].length - 1.0 } else { to }
     let place = std.num.max(std.num.min(to, end), 0.0)
+    a.note_skip(place)
     a.watch[0].time = place
     a.watch[0].moved = a.now
     if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.watch[0].going = true; a.orders.push(.Seek(place)) }
@@ -531,7 +532,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Detail { id, detail } => a.take_detail(id, detail)
         .Streams { video, sources } => a.take_sources(video, sources)
         .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(a.few_captions(all)); a.choose_captions() }
-        .CaptionFile { try_number, lines } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].lines = lines.clone(); if lines.is_empty() { a.tell("Those subtitles did not come.") } }
+        .CaptionFile { try_number, lines } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].lines = lines.clone(); if lines.is_empty() && a.watch[0].captions is .Outside(_) { a.tell("Those subtitles did not come.") } }
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
         .Status { try_number, torrent } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].torrent = .Some(torrent.clone()) }
