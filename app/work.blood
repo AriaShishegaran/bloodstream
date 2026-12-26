@@ -168,7 +168,7 @@ priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, 
     }
     let e = tools.engine
     // Only what is watched is fetched.
-    pause_others(e, source.hash)
+    pause_others(e, hands)
     let added: Option<bloodstream.engine.Torrent> = try e.add(source, RESOLVE_MS)
     let .Some(t) = move added else { fail .Away }
     let since = std.sys.Clock.now()
@@ -196,11 +196,13 @@ pub fn pick_file(s: bloodstream.core.Source, t: bloodstream.engine.Torrent) -> O
     if best is .Some(i) { .Some(t.files[i].clone()) } else { .None }
 }
 
-/// Stops every torrent but `playing`: what nobody watches is not fetched. Says how many were stopped.
-priv fn pause_others(e: bloodstream.engine.Engine, playing: str) -> u64 needs { bloodstream.engine.Sockets, std.sys.Net } {
+/// Stops every torrent but the one that plays: what nobody watches is not fetched. Somebody can begin with one just while it is being
+/// stopped, so what plays is asked anew each time, and that one goes on. Says how many were stopped.
+priv fn pause_others(e: bloodstream.engine.Engine, hands: Hands) -> u64 needs { bloodstream.engine.Sockets, std.sys.Net } {
     let paused: u64 = 0
     for t in (try e.torrents()).ok() ?? [] {
-        if t.info_hash != playing && t.state != "paused" && !t.finished && (try e.pause(t.info_hash)).is_ok() { paused += 1 }
+        if t.info_hash == hands.playing() || t.state == "paused" || t.finished || (try e.pause(t.info_hash)).is_err() { continue }
+        if t.info_hash == hands.playing() { let _ = try e.resume(t.info_hash) } else { paused += 1 }
     }
     paused
 }
@@ -209,11 +211,14 @@ priv fn pause_others(e: bloodstream.engine.Engine, playing: str) -> u64 needs { 
 
 /// Somebody stopped watching `hash`. Nothing but what plays now is fetched any more, and the folder is kept within `room`.
 priv fn rest_folder(tools: Tools, hands: Hands, hash: str, room: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
-    let playing = hands.playing()
     tools.films.note(hash, std.time.wall_ns() / 1_000_000_000)
-    let _ = pause_others(tools.engine, playing)
+    let _ = pause_others(tools.engine, hands)
     let known = (try tools.engine.torrents()).ok() ?? []
-    for s in move plan_trim(tools.films.list(), room, [playing.clone()]) { let _ = forget_film(tools, known, s) }
+    for s in move plan_trim(tools.films.list(), room, [hands.playing()]) {
+        // To look at the folder takes a while, and somebody can have opened this one meanwhile.
+        let playing = hands.playing()
+        if playing.is_empty() || !playing.starts_with(s.hash8) { let _ = forget_film(tools, known, s) }
+    }
 }
 
 /// Removes all films but the one that plays. Says what was done.

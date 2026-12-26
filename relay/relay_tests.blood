@@ -143,3 +143,12 @@ test "chapters are on the clock of the pictures, in the language of the person, 
     assert chapters_of(markers, 10_000_000_000, 3600.0, "deu")[0].name == "Vorspann" && chapters_of(markers, 10_000_000_000, 3600.0, "fr")[1].name == "Histoire"
     assert chapters_of(markers, 0, 3600.0, "eng")[0] == Chapter { start: 0.0, name: "Logo" } && chapters_of([], 0, 3600.0, "eng").is_empty()
 }
+
+test "a worker whose clock is a hair behind another one's goes on" {
+    let s = Streams {}
+    for id in 1..3u64 { s.all.push(Stream { id, key: "a", from: id * 1000, long: true, asked: 100, polled: 100 }) }
+    let _ = s.step(2, 1, 1_000_000_200)
+    let _ = s.step(1, 1, 1_000_000_199)
+    let _ = s.step(1, 1, 1_000_000_198)
+    assert s.may_ask(2, 5) && !s.still_full("a", 1000, 7)
+}
