@@ -1,0 +1,127 @@
+/// Photographs any page without a window, a network or a film: `bloodstream look home home.png`. What it shows is made up, and
+/// always the same, so that two pictures can be compared.
+namespace bloodstream
+
+/// The pages that `look` knows, and what is shown on them.
+pub fn sample(name: str) -> Option<App> {
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true }
+    let list = bloodstream.sources.Shown { base: a.settings.addons[0].base.clone(), kind: .Movie, id: "top", name: "Popular", genres: ["Action", "Comedy", "Drama", "Horror"], searches: true }
+    let shows = bloodstream.sources.Shown { kind: .Series, ..list.clone() }
+    a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), shows.clone()] }]
+    a.rows = [
+        Row { name: "Popular films", list: list.clone(), titles: titles(.Movie, 0), load: .Here }
+        Row { name: "Popular shows", list: shows.clone(), titles: titles(.Series, 5), load: .Here }
+        Row { name: "Horror films", list: list.clone(), titles: titles(.Movie, 9), load: .Here }
+        Row { name: "Comedy films", list: list.clone() }
+        Row { name: "Animation films", list: list.clone(), load: .Failed }
+    ]
+    a.films = .Some(Row { name: "Popular", list: list.clone(), titles: titles(.Movie, 0), load: .Here })
+    a.shows = .Some(Row { name: "Popular", list: shows, titles: titles(.Series, 5), load: .Here })
+    let (film, show) = (titles(.Movie, 0)[2].clone(), titles(.Series, 5)[0].clone())
+    a.library.note(film, bloodstream.core.Watch { video: film.id.clone(), position: 2400.0, length: 5760.0, at: a.wall - 3600 })
+    a.library.note(show, bloodstream.core.Watch { video: "${show.id}:1:2", label: "S1 E2", position: 700.0, length: 1500.0, at: a.wall - 90_000 })
+    let _ = a.library.toggle_saved(titles(.Movie, 0)[4], a.wall)
+    match name {
+        "home" => {}
+        "films" => a.page = .Section(.Films)
+        "search" => {
+            a.page = .Section(.Search)
+            a.typed = ui.TextField { value: "night" }
+            a.searched = "night"
+            a.found = [Row { name: "Films", list: list.clone(), titles: titles(.Movie, 3), load: .Here }, Row { name: "Shows", list, titles: titles(.Series, 1), load: .Here }]
+        }
+        "library" => a.page = .Section(.Library)
+        "settings" => a.page = .Section(.Settings)
+        "film" | "sources" => { a.open_sample(film); a.desk[0].listing = name == "sources" }
+        "show" => a.open_sample(show)
+        "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "failed" => a.watch_sample(film, name)
+        _ => return .None
+    }
+    .Some(a)
+}
+
+/// Films that belong to everybody, so that nobody's poster is in the pictures.
+priv fn titles(kind: bloodstream.core.Kind, turn: u64) -> Vec<bloodstream.core.Title> {
+    let films = [("The General", "1926", 81u32), ("Night of the Living Dead", "1968", 78), ("Nosferatu", "1922", 78), ("Sherlock Jr.", "1924", 82), ("Metropolis", "1927", 83), ("The Cabinet of Dr. Caligari", "1920", 80), ("His Girl Friday", "1940", 78), ("Charade", "1963", 79), ("The Kid", "1921", 82), ("Safety Last!", "1923", 81), ("Detour", "1945", 73), ("A Trip to the Moon", "1902", 81), ("Plan 9 from Outer Space", "1957", 39), ("The Phantom of the Opera", "1925", 75)]
+    let out: Vec<bloodstream.core.Title> = []
+    for i in 0..14u64 {
+        let k = (i + turn) % 14
+        let (name, year, rating) = films[k]
+        out.push(bloodstream.core.Title { id: "tt$k${kind.word()}", kind, name: name.clone(), year: if kind is .Series { "$year–" } else { year.clone() }, rating, poster: "sample/$k", genres: ["Drama", "Horror"] })
+    }
+    out
+}
+
+priv fn App.open_sample(mut a: App, t: bloodstream.core.Title) {
+    a.page = .Title(t.clone())
+    let d = bloodstream.core.Detail { title: t.clone(), backdrop: "sample/wide", synopsis: "A ragtag group barricades itself in an old farmhouse to stay safe from what walks outside. The night is long, the radio says little, and the people inside trust each other less with every hour that goes by.", runtime: "96 min", cast: ["Duane Jones", "Judith O'Dea", "Karl Hardman"], directors: ["George A. Romero"] }
+    if t.kind is .Series {
+        for s in 1..=3u32 { for n in 1..=8u32 { d.episodes.push(bloodstream.core.Episode { id: "${t.id}:$s:$n", season: s, number: n, name: "Where Is Everybody, Part $n", released: if s == 3 && n > 4 { "2027-02-0$n" } else { "1959-10-0$n" }, still: "sample/$n", synopsis: "A man finds himself alone in a town that somebody left just now." }) } }
+    }
+    let sources: Vec<bloodstream.core.Source> = []
+    for (name, seeders, bytes) in [("Night.of.the.Living.Dead.1968.1080p.BluRay.x264.AAC.mp4", 412u32, 2_100_000_000u64), ("Night.of.the.Living.Dead.1968.2160p.WEB.HDR.x265.DDP5.1.mkv", 96, 14_300_000_000), ("Night.of.the.Living.Dead.1968.720p.WEB.h264.mkv", 58, 900_000_000), ("Night.of.the.Living.Dead.1968.1080p.BluRay.DTS.x264.mkv", 31, 8_000_000_000)] {
+        sources.push(bloodstream.core.Source { name: name.clone(), from: "Public Domain Movies", hash: name.clone(), seeders: .Some(seeders), bytes, facts: bloodstream.core.Facts.from_name(name) })
+    }
+    let season: u32 = 1
+    a.desk = [Desk { title: t.clone(), detail: .Some(d), load: .Here, season, video: t.id.clone(), sources }]
+}
+
+priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
+    a.open_sample(t)
+    let source = a.desk[0].sources[0].clone()
+    let w = Watching { title: t.clone(), detail: a.desk[0].detail.clone(), video: t.id.clone(), try_number: 1, since: a.now, moved: a.now, time: 2400.0, length: 5760.0, source: .Some(source), sources: a.desk[0].sources.clone(), file: 0, picture: .Some((1920, 1080)) }
+    let choices: Vec<bloodstream.relay.Choice> = [bloodstream.relay.Choice { number: 3, language: "eng" }, bloodstream.relay.Choice { number: 4, language: "ger", name: "Full" }]
+    w.playable = .Some(bloodstream.relay.Playable { key: "k", url: "", length: 5760.0, captions: choices, sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, bloodstream.relay.Choice { number: 2, language: "fre" }], sound: 1 })
+    w.torrent = .Some(bloodstream.engine.Torrent { state: "downloading", progress_pct: 37.5, download_bps: 6_200_000, peers: bloodstream.engine.Peers { live: 24, seeders: 18, seen: 412 } })
+    w.captions = .Inside(3)
+    w.said = "They’re coming to get you, Barbara.\nStop it! You’re ignorant."
+    w.offered = [bloodstream.sources.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.sources.Caption { language: "swe", url: "https://b" }]
+    w.devices = [bloodstream.engine.Device { name: "Living Room TV", model: "Chromecast" }, bloodstream.engine.Device { name: "Bedroom", model: "Google TV", busy: true }]
+    w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
+    if name == "captions" { w.menu = .Captions }
+    if name == "cast" { w.menu = .Cast }
+    if name == "casting" { w.casting = .Some(bloodstream.engine.Casting { active: true, device: "Living Room TV", state: "PLAYING", current_time: 2400.0, duration: 5760.0 }) }
+    a.watch = [w]
+}
+
+/// Draws a sample, and saves it as a PNG. `width` and `height` are in points, and the picture has twice as many pixels.
+pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowHost } {
+    a.width = size.0
+    a.height = size.1
+    let r = ui.app.Runner.open_headless<ui.app.Main, Msg>()
+    defer r.close()
+    let saved = false
+    let theme = a.ink().theme
+    // The first turn opens the window, the pictures come in the second, and by the last one all that fades in is there.
+    for turn in 0..40u64 {
+        let _ = r.next(mut a, { _a, mut sh => sh.window_with(ui.app.MAIN, "Bloodstream", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, toolbar: .Unified { sidebar_w: SIDEBAR } }, theme, motion: .Instant }) }, { _id, a, mut v => draw(a, mut v) }, { mut a, move m, mut _c => a.hear(m) })
+        if turn == 1 {
+            r.with_window(ui.app.MAIN) { mut w =>
+                let urls = a.pictures_shown()
+                let _ = a.pictures.want(urls)
+                for url in urls { let p = painted(url); a.pictures.keep(url, w.upload_image(p.bytes, p.width.to_u64(), p.height.to_u64()), p.bytes.len()) }
+                if a.is_watching() && ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let p = painted("sample/wide"); let _ = w.upload_external(slot, p.bytes, p.width.to_u64(), p.height.to_u64(), .Rgba8) }
+            }
+        }
+        r.invalidate_all()
+        r.wake_now()
+    }
+    r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
+    saved
+}
+
+/// A made-up picture: two colors that depend on its name, running into each other.
+priv fn painted(name: str) -> Pixels {
+    let wide = name.ends_with("wide")
+    let (w, h): (u32, u32) = if wide { (480, 270) } else { (150, 225) }
+    let seed: u32 = 7
+    for b in std.bytes.of_str(name) { seed = (seed * 31 + b.to_u32()) % 100_003 }
+    seed = seed * 7919 % 100_003 * 13
+    let bytes: Vec<u8> = Vec.with_capacity((w * h * 4).to_u64())
+    for y in 0..h { for x in 0..w {
+        let t = (x * 100 / w + y * 100 / h) / 2
+        for c in 0..3u32 { bytes.push((40 + (seed >> (c * 3)) % 120 * (100 - t) / 100 + (seed >> (c * 2 + 1)) % 90 * t / 100).to_u8()) }
+        bytes.push(255)
+    } }
+    Pixels { width: w, height: h, bytes }
+}

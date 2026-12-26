@@ -1,0 +1,176 @@
+/// What the app asks of the engine, over a socket in the app's own folder that nobody else on the Mac can open.
+namespace bloodstream.engine
+
+/// Where the engine listens.
+pub struct Engine { pub socket: str }
+
+/// The engine that has its things in `home`.
+pub fn Engine.at(home: str) -> Engine { Engine { socket: "$home/.local/state/torr/torr.sock" } }
+
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// It does not run, or it hung up.
+    Away
+    /// It said no.
+    Refused(u32)
+}
+
+@derive(Eq, std.Json)
+pub struct File { pub index: u32 = 0, pub name: str = "", pub rel_path: str = "", pub size: u64 = 0, pub is_video: bool = false }
+
+@derive(Eq, std.Json)
+pub struct Peers { pub live: u32 = 0, pub seeders: u32 = 0, pub seen: u32 = 0 }
+
+/// A torrent as the engine knows it. `state` is "resolving" until it knows what is in it.
+@derive(Eq, std.Json)
+pub struct Torrent {
+    pub info_hash: str = ""
+    pub name: str = ""
+    pub state: str = ""
+    pub finished: bool = false
+    pub progress_pct: f64 = 0.0
+    pub downloaded_bytes: u64 = 0
+    pub total_bytes: u64 = 0
+    pub download_bps: u64 = 0
+    pub output_folder: Option<str> = .None
+    pub main_file: Option<u32> = .None
+    pub peers: Peers = Peers {}
+    pub files: Vec<File> = []
+}
+
+/// A television or a stick in one that films can be sent to.
+@derive(Eq, std.Json)
+pub struct Device { pub name: str = "", pub ip: str = "", pub port: u32 = 8009, pub model: str = "", pub busy: bool = false }
+
+/// What plays on a device now.
+@derive(Eq, std.Json)
+pub struct Casting {
+    pub active: bool = false
+    pub device: str = ""
+    pub title: str = ""
+    pub state: str = ""
+    pub current_time: f64 = 0.0
+    pub duration: f64 = 0.0
+    pub volume: f64 = 0.0
+    pub error: Option<str> = .None
+}
+
+@derive(std.Json) priv struct Torrents { torrents: Vec<Torrent> = [] }
+@derive(std.Json) priv struct Devices { devices: Vec<Device> = [] }
+@derive(std.Json) priv struct NewTorrent { source: str, stream_mode: bool, wait_ms: u64 }
+@derive(std.Json) priv struct CastFilm { torrent_id: str, file_index: u32, device: str, device_ip: str, device_port: u32, start_secs: f64 }
+@derive(std.Json) priv struct CastOrder { action: str, value: f64 }
+
+pub fn Engine.is_up(e: Engine) -> bool needs { Sockets, std.sys.Net } { (try e.ask("GET", "/api/v1/health", "")) is .Ok(_) }
+
+/// Begins to fetch a torrent for watching, and waits up to `wait_ms` until it is known what is in it.
+pub fn Engine.add(e: Engine, source: bloodstream.core.Source, wait_ms: u64) -> Torrent needs { Sockets, std.sys.Net } fails { Trouble } {
+    let magnet = "magnet:?xt=urn:btih:${source.hash}"
+    for t in source.trackers { magnet.push("&tr=${query(t)}") }
+    decoded(e.ask("POST", "/api/v1/torrents", std.json.encode(NewTorrent { source: magnet, stream_mode: true, wait_ms }))?)?
+}
+
+pub fn Engine.torrent(e: Engine, hash: str) -> Torrent needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("GET", "/api/v1/torrents/$hash", "")?)? }
+
+pub fn Engine.torrents(e: Engine) -> Vec<Torrent> needs { Sockets, std.sys.Net } fails { Trouble } {
+    let all: Torrents = decoded(e.ask("GET", "/api/v1/torrents", "")?)?
+    all.torrents
+}
+
+/// Stops fetching it. What was fetched stays, to go on with later.
+pub fn Engine.pause(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/pause", "{}")? }
+
+/// Lets go of a torrent and of all that was fetched of it.
+pub fn Engine.drop(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("DELETE", "/api/v1/torrents/$hash?delete_files=true", "")? }
+
+/// Looks for devices on this network, which takes most of a second.
+pub fn Engine.devices(e: Engine) -> Vec<Device> needs { Sockets, std.sys.Net } fails { Trouble } {
+    let all: Devices = decoded(e.ask("GET", "/api/v1/cast/devices", "")?)?
+    all.devices
+}
+
+/// Plays a file of a torrent on `to`, from `start` seconds on.
+pub fn Engine.cast(e: Engine, hash: str, file: u32, to: Device, start: f64) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } {
+    let film = CastFilm { torrent_id: hash.clone(), file_index: file, device: to.name.clone(), device_ip: to.ip.clone(), device_port: to.port, start_secs: start }
+    decoded(e.ask("POST", "/api/v1/cast/play", std.json.encode(film))?)?
+}
+
+pub fn Engine.casting(e: Engine) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("GET", "/api/v1/cast/status", "")?)? }
+
+/// `action` is "pause", "resume", "seek", "volume" or "stop".
+pub fn Engine.order(e: Engine, action: str, value: f64) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } {
+    decoded(e.ask("POST", "/api/v1/cast/control", std.json.encode(CastOrder { action: action.clone(), value }))?)?
+}
+
+pub fn Engine.stop(e: Engine) needs { Sockets, std.sys.Net } { let _ = try e.ask("POST", "/api/v1/shutdown", "{}") }
+
+/// Bytes `from` to `to` of a file, which waits until they are here. Fewer come back at the end of the file.
+pub fn Engine.read(e: Engine, hash: str, file: u32, from: u64, to: u64) -> Vec<u8> needs { Sockets, std.sys.Net } fails { Trouble } {
+    let rest = std.bytes.Bytes.new()
+    let fd = e.connect()?
+    defer std.sys.Net.close_quiet(move fd)
+    say(fd, "GET /api/v1/torrents/$hash/stream/$file HTTP/1.1\r\nHost: engine\r\nConnection: close\r\nRange: bytes=$from-${to - 1}\r\n\r\n")?
+    let .Some(head) = Head.read(fd, mut rest) else { fail .Away }
+    if head.status() == 416 { return [] }
+    if head.status() != 206 && head.status() != 200 { fail .Refused(head.status()) }
+    let want = std.num.min(head.length() ?? 0, to - from)
+    while rest.len() < want {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut rest, std.num.min(want - rest.len(), 1024 * 1024))
+        if got is .Err(_) | .Ok(0) { fail .Away }
+    }
+    std.bytes.Bytes.into_vec(move rest)
+}
+
+/// Hands a file on to `to` as it comes, answer and all. `range` is what the player asked for. It ends when either hangs up.
+pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd) needs { Sockets, std.sys.Net } fails { Trouble } {
+    let fd = e.connect()?
+    defer std.sys.Net.close_quiet(move fd)
+    let part = match range { .Some(r) => "Range: $r\r\n", .None => "" }
+    say(fd, "GET /api/v1/torrents/${path.0}/stream/${path.1} HTTP/1.1\r\nHost: engine\r\nConnection: close\r\n$part\r\n")?
+    let chunk = std.bytes.Bytes.with_capacity(256 * 1024)
+    loop {
+        chunk.clear()
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut chunk, 256 * 1024)
+        if got is .Err(_) | .Ok(0) { return }
+        if (try std.sys.Net.send(to, chunk)) is .Err(_) { return }
+    }
+}
+
+priv fn Engine.connect(e: Engine) -> std.os.Fd needs { Sockets, std.sys.Net } fails { Trouble } {
+    match move dial(e.socket) { .Some(fd) => fd, .None => fail .Away }
+}
+
+priv fn say(fd: std.os.Fd, text: str) needs { std.sys.Net } fails { Trouble } { if (try std.sys.Net.send(fd, std.bytes.of_str(text))) is .Err(_) { fail .Away } }
+
+/// One question, and its whole answer.
+priv fn Engine.ask(e: Engine, method: str, path: str, body: str) -> Vec<u8> needs { Sockets, std.sys.Net } fails { Trouble } {
+    let rest = std.bytes.Bytes.new()
+    let fd = e.connect()?
+    defer std.sys.Net.close_quiet(move fd)
+    let about = if body.is_empty() { "" } else { "Content-Type: application/json\r\nContent-Length: ${body.len()}\r\n" }
+    say(fd, "$method $path HTTP/1.1\r\nHost: engine\r\nConnection: close\r\n$about\r\n$body")?
+    let .Some(head) = Head.read(fd, mut rest) else { fail .Away }
+    let want = head.length() ?? 0
+    while rest.len() < want {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut rest, 64 * 1024)
+        if got is .Err(_) | .Ok(0) { fail .Away }
+    }
+    if head.status() < 200 || head.status() > 299 { fail .Refused(head.status()) }
+    std.bytes.Bytes.into_vec(move rest)
+}
+
+priv fn decoded<T: std.Json>(body: Vec<u8>) -> T fails { Trouble } {
+    let out: Option<T> = try std.json.decode<T>(std.text.from_utf8_lossy(body))
+    out ?? fail .Refused(0)
+}
+
+priv fn query(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(s) {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' { out.push_byte(b) } else {
+            out.push_byte('%')
+            out.push_hex(b.to_u64(), 2, .Upper)
+        }
+    }
+    out.to_str() ?? ""
+}

@@ -1,0 +1,167 @@
+/// Everything the window shows. The main thread owns it, and only `hear` and `land` change it.
+namespace bloodstream
+
+@derive(Copy, Eq, Show)
+pub enum Section { Home, Films, Shows, Search, Library, Settings }
+
+@derive(Eq)
+pub enum Page { Section(Section), Title(bloodstream.core.Title) }
+
+@derive(Copy, Eq, Show)
+pub enum Load { Waiting, Here, Failed }
+
+/// A list of titles: one row at home, or the grid of a page.
+pub struct Row {
+    pub name: str
+    pub list: bloodstream.sources.Shown
+    pub asked: bloodstream.sources.Asked = bloodstream.sources.Asked {}
+    pub titles: Vec<bloodstream.core.Title> = []
+    pub load: Load = .Waiting
+    /// The first poster that shows.
+    pub from: u64 = 0
+    /// The add-on had nothing more to say.
+    pub complete: bool = false
+}
+
+/// The page of one title.
+pub struct Desk {
+    pub title: bloodstream.core.Title
+    pub detail: Option<bloodstream.core.Detail> = .None
+    pub load: Load = .Waiting
+    pub season: u32 = 1
+    /// The film or the episode that sources are listed for, or nothing while no list is open.
+    pub video: str = ""
+    pub sources: Vec<bloodstream.core.Source> = []
+    /// How many add-ons have not answered yet.
+    pub asking: u64 = 0
+    pub listing: bool = false
+}
+
+@derive(Eq)
+pub enum Stage {
+    /// Add-ons are asked who has it.
+    Finding
+    /// A source was chosen, and its first bytes are on their way.
+    Opening
+    Playing
+    /// It plays on a television.
+    Casting
+    /// None of the sources would do. Says why.
+    Failed(str)
+}
+
+/// Lines for the film, and where they come from.
+@derive(Eq)
+pub enum Captions { Off, Inside(u64), Outside(u64) }
+
+@derive(Copy, Eq)
+pub enum Menu { Closed, Captions, Cast }
+
+/// What is being watched.
+pub struct Watching {
+    pub title: bloodstream.core.Title
+    /// Its other episodes are in here.
+    pub detail: Option<bloodstream.core.Detail>
+    pub video: str
+    pub label: str = ""
+    pub stage: Stage = .Finding
+    /// Tells this try from the one before, whose answers may still come.
+    pub try_number: u64
+    pub source: Option<bloodstream.core.Source> = .None
+    pub sources: Vec<bloodstream.core.Source> = []
+    pub asking: u64 = 0
+    pub failed: Vec<str> = []
+    pub since: u64
+    pub start: f64 = 0.0
+    pub playable: Option<bloodstream.relay.Playable> = .None
+    pub torrent: Option<bloodstream.engine.Torrent> = .None
+    pub file: u32 = 0
+    pub time: f64 = 0.0
+    pub length: f64 = 0.0
+    pub paused: bool = false
+    /// It wants to play and has nothing to show.
+    pub stalled: bool = false
+    pub captions: Captions = .Off
+    pub offered: Vec<bloodstream.sources.Caption> = []
+    pub lines: Vec<bloodstream.media.Line> = []
+    /// What they say now.
+    pub said: str = ""
+    pub menu: Menu = .Closed
+    pub devices: Vec<bloodstream.engine.Device> = []
+    pub looking: bool = false
+    pub casting: Option<bloodstream.engine.Casting> = .None
+    /// When the pointer last moved. The controls go away some time after that.
+    pub moved: u64
+    pub picture: Option<(u64, u64)> = .None
+    pub noted: f64 = 0.0
+}
+
+pub struct App {
+    pub settings: bloodstream.core.Settings = bloodstream.core.Settings {}
+    pub library: bloodstream.core.Library = bloodstream.core.Library {}
+    pub page: Page = .Section(.Home)
+    pub back: Vec<Page> = []
+    pub manifests: Vec<bloodstream.sources.Manifest> = []
+    pub rows: Vec<Row> = []
+    /// The grids of Films and Shows.
+    pub films: Option<Row> = .None
+    pub shows: Option<Row> = .None
+    pub typed: ui.TextField = ui.TextField {}
+    /// One list for each add-on that searches.
+    pub found: Vec<Row> = []
+    pub searched: str = ""
+    /// The title that is open, and the film that plays. There is never more than one of each. They are lists because what is in
+    /// an `Option` cannot be changed where it is.
+    pub desk: Vec<Desk> = []
+    pub watch: Vec<Watching> = []
+    pub volume: f64 = 1.0
+    pub muted: bool = false
+    pub full: bool = false
+    pub pictures: Pictures = Pictures {}
+    pub notice: str = ""
+    pub notice_until: u64 = 0
+    pub addon: ui.TextField = ui.TextField {}
+    pub engine_up: bool = false
+    pub width: f32 = 1180.0
+    pub height: f32 = 760.0
+    /// A clock that never goes back, in nanoseconds, and the one on the wall in seconds.
+    pub now: u64 = 0
+    pub wall: i64 = 0
+    /// "2026-12-26"
+    pub today: str = ""
+    pub tries: u64 = 0
+    /// For the workers, and for the thread that has the window.
+    pub jobs: Vec<Job> = []
+    pub orders: Vec<Order> = []
+}
+
+/// What only the main thread can do, since the player and the window are there.
+@derive(Eq)
+pub enum Order {
+    Open { url: str, start: f64 }
+    Play
+    Pause
+    Seek(f64)
+    Volume
+    Close
+    Fullscreen
+    Quit
+}
+
+/// Shows a sentence at the bottom of the window for some seconds.
+pub fn App.tell(mut a: App, text: str) {
+    a.notice = text.clone()
+    a.notice_until = a.now + 5_000_000_000
+}
+
+pub fn App.poster_width(a: App) -> f32 { if a.settings.density is .Compact { 118.0 } else { 150.0 } }
+
+/// How wide the part beside the navigation is.
+pub fn App.content_width(a: App) -> f32 { std.num.max(a.width - SIDEBAR - 2.0 * MARGIN, 300.0) }
+
+/// How many posters fit next to each other.
+pub fn App.across(a: App) -> u64 { std.num.max(((a.content_width() + GAP) / (a.poster_width() + GAP)).to_u64(), 1) }
+
+pub const SIDEBAR: f32 = 204.0
+pub const MARGIN: f32 = 30.0
+pub const GAP: f32 = 16.0

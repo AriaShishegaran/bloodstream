@@ -1,0 +1,137 @@
+/// What a user of `core` can see: names read, sources ranked, places kept.
+namespace bloodstream.core
+
+priv const DAY: i64 = 86_400
+
+priv fn film(id: str) -> Title { Title { id: id.clone(), name: "Film $id" } }
+
+priv fn source(name: str, seeders: u32, gigabytes: u64) -> Source {
+    Source { name: name.clone(), hash: name.clone(), seeders: .Some(seeders), bytes: gigabytes * 1_000_000_000, facts: Facts.from_name(name) }
+}
+
+priv fn show() -> Detail {
+    Detail {
+        title: Title { id: "tt1", kind: .Series, name: "Show" }
+        episodes: [
+            Episode { id: "s", season: 0, number: 1 }
+            Episode { id: "b", season: 1, number: 2, released: "2020-01-08" }
+            Episode { id: "a", season: 1, number: 1, released: "2020-01-01" }
+            Episode { id: "c", season: 2, number: 1, released: "2021-01-01" }
+            Episode { id: "d", season: 2, number: 2, released: "2999-01-01" }
+        ]
+    }
+}
+
+test "a release name says what it is" {
+    let f = Facts.from_name("Night.of.the.Living.Dead.1968.1080p.BluRay.x264.DTS-GROUP.mkv")
+    assert f.quality == .P1080 && f.rip == .Disc && f.picture == .H264 && f.sound == .Dts && f.container == .Mkv
+    assert !f.plays_here()
+    let g = Facts.from_name("Some Film 2160p WEB-DL DDP5.1 HDR H.265")
+    assert g.quality == .P2160 && g.rip == .Web && g.picture == .H265 && g.sound == .DolbyPlus && g.hdr
+    assert g.plays_here()
+}
+
+test "only Dolby Vision without another picture is refused" {
+    assert !Facts.from_name("Film 2160p DV x265").plays_here()
+    assert Facts.from_name("Film 2160p DV HDR10 x265").plays_here()
+}
+
+test "a word inside another one means nothing" {
+    let f = Facts.from_name("Camelot.1967.720p.Tsunami")
+    assert f.rip == .Unknown && f.quality == .P720
+}
+
+test "Play takes the quality that was asked for, from many" {
+    let all: Vec<Source> = [source("Film 2160p", 500, 20), source("Film 720p", 900, 1), source("Film 1080p", 80, 2), source("Film 1080p CAM", 9000, 2), source("Film 1080p b", 0, 2)]
+    Wants {}.rank(mut all)
+    assert [s.name.clone() for s in all] == ["Film 1080p", "Film 720p", "Film 2160p", "Film 1080p CAM", "Film 1080p b"]
+}
+
+test "what failed goes last" {
+    let all: Vec<Source> = [source("Film 1080p", 80, 2), source("Film 720p", 90, 1)]
+    Wants { failed: ["Film 1080p"] }.rank(mut all)
+    assert all[0].name == "Film 720p"
+}
+
+test "the first add-on wins between equals" {
+    let (a, b) = (source("Film 1080p x", 50, 2), source("Film 1080p y", 900, 2))
+    a.from = "Mine"
+    b.from = "Other"
+    let all: Vec<Source> = [b, a]
+    Wants { order: ["Mine", "Other"] }.rank(mut all)
+    assert all[0].from == "Mine"
+}
+
+test "the same torrent from two add-ons is there once, with its seeders" {
+    let known = source("Film", 12, 1)
+    let all = Source.distinct([Source { seeders: .None, ..known.clone() }, known])
+    assert all.len() == 1 && all[0].seeders == .Some(12)
+}
+
+test "a film goes on where it was left" {
+    let l = Library {}
+    l.note(film("a"), Watch { video: "a", position: 600.0, length: 5400.0, at: DAY })
+    assert l.resume_at("a", "a") == 600.0 && l.going().len() == 1
+    l.note(film("a"), Watch { video: "a", position: 5350.0, length: 5400.0, at: DAY })
+    assert l.resume_at("a", "a") == 0.0 && l.going().is_empty() && l.history().len() == 1
+}
+
+test "a look is not a beginning" {
+    let l = Library {}
+    l.note(film("a"), Watch { video: "a", position: 20.0, length: 5400.0, at: DAY })
+    assert l.going().is_empty() && l.resume_at("a", "a") == 0.0
+}
+
+test "a show goes on with the episode watched last" {
+    let (l, t) = (Library {}, show().title)
+    l.note(t, Watch { video: "a", label: "S1 E1", position: 1390.0, length: 1400.0, at: DAY })
+    l.note(t, Watch { video: "b", label: "S1 E2", position: 300.0, length: 1400.0, at: DAY * 2 })
+    let g = l.going()
+    assert g.len() == 1 && g[0].watch.label == "S1 E2"
+}
+
+test "seen and not seen" {
+    let (l, t) = (Library {}, show().title)
+    l.mark_seen(t, Watch { video: "a", label: "S1 E1", at: DAY })
+    assert l.watch("tt1", "a") is .Some(w) && w.finished
+    l.mark_unseen("tt1", "a")
+    assert l.watch("tt1", "a") is .None && l.entries.is_empty()
+}
+
+test "saved titles outlive their history" {
+    let l = Library {}
+    assert l.toggle_saved(film("a"), DAY)
+    l.note(film("a"), Watch { video: "a", position: 600.0, length: 5400.0, at: DAY })
+    l.note(film("b"), Watch { video: "b", position: 600.0, length: 5400.0, at: DAY })
+    l.forget_history()
+    assert l.saved().len() == 1 && l.entries.len() == 1
+    assert !l.toggle_saved(film("a"), DAY) && l.entries.is_empty()
+}
+
+test "the next episode crosses seasons, skips specials and waits for what is not out" {
+    let d = show()
+    assert d.seasons() == [1, 2, 0]
+    assert d.season(1) == [2, 1]
+    assert d.after("b", "2026-12-26") == .Some(3)
+    assert d.after("c", "2026-12-26") is .None
+}
+
+test "the library and the settings come back from their files" {
+    let l = Library {}
+    let _ = l.toggle_saved(film("a"), DAY)
+    assert std.json.decode<Library>(std.json.encode(l))? == l
+    let s = Settings { quality: .P2160, look: .Light }
+    assert std.json.decode<Settings>(std.json.encode(s))? == s
+    // A file from an earlier version lacks what is new.
+    assert std.json.decode<Settings>("{\"room\":5}")? == Settings { room: 5 }
+}
+
+test "an add-on from what people paste" {
+    assert Addon.base_from(" stremio://a.example/x/manifest.json ") == .Some("https://a.example/x")
+    assert Addon.base_from("https://a.example/") == .Some("https://a.example")
+    assert Addon.base_from("a.example") is .None && Addon.base_from("https://") is .None
+}
+
+test "sizes in words" {
+    assert size_words(2_150_000_000) == "2.1 GB" && size_words(700_000_000) == "700 MB" && size_words(0) == ""
+}

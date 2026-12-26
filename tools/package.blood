@@ -1,0 +1,6 @@
+/// Programs for whoever works on Bloodstream.
+Package {
+    name: "bloodstream.tools"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [Dep { name: "bloodstream.media" }]
+}

@@ -1,0 +1,7 @@
+/// The film, and what lies over it: the way there, the controls, the subtitles and the menus.
+namespace bloodstream
+
+/// Where the picture of the film is. The app puts a new one there for every frame.
+pub const FILM_SLOT: u32 = 1
+
+pub fn draw_film(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }

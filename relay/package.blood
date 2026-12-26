@@ -1,0 +1,11 @@
+/// What stands between the engine and the player: a server on this Mac, for this Mac, that hands on an MP4 as it is and repacks
+/// a Matroska file while it plays.
+Package {
+    name: "bloodstream.relay"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    test_caps: [.Clock, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
+        Dep { name: "bloodstream.media" }
+    ]
+}

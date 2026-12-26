@@ -1,0 +1,4 @@
+/// The page of one title: what it is, its episodes, where it can be watched from, and what is like it.
+namespace bloodstream
+
+pub fn draw_title(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }

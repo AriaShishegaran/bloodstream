@@ -1,0 +1,9 @@
+#!/bin/sh
+# Everything that has to be good before a change is done: types, lint, tests, and a build.
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/env
+blood check $OURS
+blood lint $OURS
+blood test $OURS
+blood build bloodstream.main -o build/bloodstream

@@ -1,0 +1,4 @@
+/// What the engine is told.
+namespace bloodstream.engine.host
+
+test "a folder with a quote in its name does not end the setting" { assert config_text("/a \"b\"").starts_with("download_dir = \"/a \\\"b\\\"\"\n") }

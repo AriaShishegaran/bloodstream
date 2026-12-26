@@ -1,0 +1,6 @@
+/// Films as bytes: reads Matroska, writes the fragmented MP4 and the playlists that macOS plays, and reads subtitles. It
+/// opens no file and no connection: whoever uses it hands over the bytes.
+Package {
+    name: "bloodstream.media"
+    caps: []
+}

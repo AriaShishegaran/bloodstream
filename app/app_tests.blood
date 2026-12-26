@@ -1,0 +1,158 @@
+/// The app without its window: what somebody presses, what the workers bring, and what is asked for next.
+namespace bloodstream
+
+priv const FILM: str = "tt1"
+priv const SHOW: str = "tt2"
+
+priv fn film() -> bloodstream.core.Title { bloodstream.core.Title { id: FILM.clone(), name: "Film", genres: ["Drama"] } }
+priv fn show() -> bloodstream.core.Title { bloodstream.core.Title { id: SHOW.clone(), kind: .Series, name: "Show" } }
+
+priv fn source(name: str, letter: str) -> bloodstream.core.Source {
+    let hash: str = ""
+    for _ in 0..40u64 { hash.push(letter) }
+    bloodstream.core.Source { name: name.clone(), hash, seeders: .Some(50), bytes: 2_000_000_000, facts: bloodstream.core.Facts.from_name(name) }
+}
+
+priv fn started() -> App {
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26" }
+    a.begin()
+    a
+}
+
+/// All jobs since the last time.
+priv fn taken(mut a: App) -> Vec<Job> { std.mem.take(mut a.jobs) }
+
+priv fn opened(jobs: [Job]) -> Option<(str, u64)> {
+    let out: Option<(str, u64)> = .None
+    for j in jobs { if j is .Open { source, try_number, .. } { out = .Some((source.name.clone(), try_number)) } }
+    out
+}
+
+priv fn playable() -> bloodstream.relay.Playable {
+    bloodstream.relay.Playable { key: "k", url: "http://127.0.0.1:1/s/k/film.m3u8", length: 6000.0, captions: [bloodstream.relay.Choice { number: 3, language: "ger" }, bloodstream.relay.Choice { number: 4, language: "eng" }] }
+}
+
+test "one press of Play finds a source, opens it and plays it" {
+    let a = started()
+    a.hear(.Open(film()))
+    let _ = taken(mut a)
+    a.hear(.Play { title: film(), video: FILM })
+    assert a.watch[0].stage == .Finding && a.watch[0].asking == 1
+    a.land(.Streams { video: FILM, sources: [source("Film 720p", "a"), source("Film 1080p", "b")] })
+    let now = opened(taken(mut a))
+    assert now is .Some((name, _)) && name == "Film 1080p"
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
+    assert a.watch[0].stage == .Playing && a.watch[0].captions == .Inside(4)
+    assert a.orders[a.orders.len() - 1] == .Open { url: playable().url, start: 0.0 }
+}
+
+test "a source that will not play is followed by the next, and an old answer changes nothing" {
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
+    let first = a.watch[0].try_number
+    let _ = taken(mut a)
+    a.land(.Opened { try_number: first, file: 0, film: .Err(.Format) })
+    let now = opened(taken(mut a))
+    assert now is .Some((name, n)) && name == "Film 720p" && n != first
+    a.land(.Opened { try_number: first, file: 0, film: .Ok(playable()) })
+    assert a.watch[0].stage == .Opening
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Away) })
+    assert a.watch[0].stage is .Failed(why) && why.contains("None of the sources")
+}
+
+test "a slow add-on is not waited for once there is something to play" {
+    let a = started()
+    a.settings.addons.push(bloodstream.core.Addon { base: "https://slow", name: "Slow", streams: true })
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a")] })
+    assert a.watch[0].stage == .Finding
+    a.now += 3_500_000_000
+    a.hear(.Second)
+    assert a.watch[0].stage == .Opening
+}
+
+test "nobody has it, and it says so" {
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { video: FILM, sources: [] })
+    assert a.watch[0].stage is .Failed(why) && why.contains("add more in Settings")
+}
+
+test "the place is kept, and the next time it goes on there" {
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
+    a.follow(.Playing, 1234.0, 6000.0)
+    a.hear(.CloseFilm)
+    assert !a.is_watching() && a.library.resume_at(FILM, FILM) == 1234.0
+    assert a.jobs.any({ j => j is .SaveLibrary(_) }) && a.jobs.any({ j => j is .Rest { .. } })
+    a.hear(.Play { title: film(), video: FILM })
+    assert a.watch[0].start == 1234.0
+}
+
+test "after an episode comes the next one" {
+    let a = started()
+    a.hear(.Open(show()))
+    let episodes: Vec<bloodstream.core.Episode> = [bloodstream.core.Episode { id: "e1", season: 1, number: 1 }, bloodstream.core.Episode { id: "e2", season: 1, number: 2 }]
+    a.land(.Detail { id: SHOW, detail: .Ok(bloodstream.core.Detail { title: show(), episodes }) })
+    a.hear(.Play { title: show(), video: "e1" })
+    a.land(.Streams { video: "e1", sources: [source("Show S01E01 1080p", "a")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
+    a.follow(.Ended, 6000.0, 6000.0)
+    assert a.watch[0].video == "e2" && a.watch[0].label == "S1 E2"
+    assert a.library.watch(SHOW, "e1") is .Some(w) && w.finished
+}
+
+test "a television takes over, and gives back" {
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 2, film: .Ok(playable()) })
+    a.follow(.Playing, 100.0, 6000.0)
+    a.hear(.CastTo(bloodstream.engine.Device { name: "TV", ip: "10.0.0.2" }))
+    assert a.watch[0].stage == .Casting && a.orders.contains(.Close)
+    a.land(.Casting(.Ok(bloodstream.engine.Casting { active: true, current_time: 300.0, duration: 6000.0, state: "PLAYING" })))
+    a.hear(.StopCast)
+    assert a.watch[0].stage == .Playing && a.orders[a.orders.len() - 1] == .Open { url: playable().url, start: 300.0 }
+}
+
+test "home fills with what the add-ons have, and only once" {
+    let a = started()
+    let list = bloodstream.sources.Shown { base: a.settings.addons[0].base.clone(), kind: .Movie, id: "top", name: "Popular", genres: ["Horror"], searches: true }
+    let m = bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list] }
+    a.land(.Manifest { base: a.settings.addons[0].base.clone(), all: .Ok(m.clone()) })
+    assert [r.name.clone() for r in a.rows] == ["Popular films", "Horror films"]
+    a.land(.List { spot: .Home(0), asked: a.rows[0].asked.clone(), titles: .Ok([film()]) })
+    a.land(.Manifest { base: a.settings.addons[0].base.clone(), all: .Ok(m) })
+    assert a.rows.len() == 2 && a.rows[0].titles.len() == 1
+    a.hear(.Search("night"))
+    assert a.page == .Section(.Search) && a.found.len() == 1
+    a.hear(.Back)
+    assert a.page == .Section(.Home)
+}
+
+test "an add-on is added by its address, and nonsense is not" {
+    let a = started()
+    a.addon = ui.TextField { value: "nonsense" }
+    a.hear(.AddAddon)
+    assert a.notice.contains("no address")
+    a.addon = ui.TextField { value: "https://a.example/manifest.json" }
+    let _ = taken(mut a)
+    a.hear(.AddAddon)
+    assert taken(mut a) == [.Manifest { base: "https://a.example" }]
+    a.land(.Manifest { base: "https://a.example", all: .Ok(bloodstream.sources.Manifest { addon: bloodstream.core.Addon { base: "https://a.example", name: "A", streams: true }, lists: [] }) })
+    assert a.settings.addons.len() == 4 && a.jobs.any({ j => j is .SaveSettings(_) })
+}
+
+/// Any picture that is there.
+priv fn a_picture(n: u32) -> ui.ImageId { if ui.ExternalSlot.new(n) is .Some(s) { ui.ImageId.external(s) } else { ui.ImageId.none() } }
+
+test "pictures make room for those that show" {
+    let p = Pictures {}
+    assert p.want(["a", "b", ""]) == ["a", "b"] && p.want(["a"]).is_empty()
+    p.keep("a", a_picture(1), 100 * 1024 * 1024)
+    p.keep("b", a_picture(2), 100 * 1024 * 1024)
+    assert p.make_room().len() == 1 && p.image("a") is .Some(_) && p.image("b") is .None
+}

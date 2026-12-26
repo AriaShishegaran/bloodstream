@@ -1,0 +1,67 @@
+/// As much of HTTP as two programs on one Mac need to talk to each other.
+namespace bloodstream.engine
+
+/// The first lines of a request or an answer.
+pub struct Head {
+    /// "GET /film.mp4 HTTP/1.1" or "HTTP/1.1 206 Partial Content".
+    pub first: str
+    priv fields: Vec<(str, str)>
+}
+
+/// Nobody who means well has more to say before the point.
+priv const LONGEST_HEAD: u64 = 32 * 1024
+
+/// Reads up to the empty line. What was read after it stays in `rest`. Nothing when the other side hung up or talks nonsense.
+pub fn Head.read(from: std.os.Fd, mut rest: std.bytes.Bytes) -> Option<Head> needs { std.sys.Net } {
+    loop {
+        if end_of_head(rest) is .Some(end) {
+            let text = std.text.from_utf8_lossy(rest.view_of()[..end])
+            let after = rest.view_of()[end + 4..].to_vec()
+            rest = std.bytes.Bytes.from_vec(move after)
+            return .Some(Head.parse(text))
+        }
+        if rest.len() > LONGEST_HEAD { return .None }
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(from, mut rest, 16 * 1024)
+        if got is .Err(_) | .Ok(0) { return .None }
+    }
+}
+
+priv fn end_of_head(b: std.bytes.Bytes) -> Option<u64> {
+    let v = b.view_of()
+    if v.len() < 4 { return .None }
+    for i in 0..v.len() - 3 { if v[i] == '\r' && v[i + 1] == '\n' && v[i + 2] == '\r' && v[i + 3] == '\n' { return .Some(i) } }
+    .None
+}
+
+fn Head.parse(text: str) -> Head {
+    let lines = text.split("\r\n")
+    let h = Head { first: lines[0].clone(), fields: [] }
+    for i in 1..lines.len() {
+        if (try lines[i].find(":")) is .Ok(at) { h.fields.push((std.text.lower(lines[i][..at].clone().trim()), lines[i][at + 1..].clone().trim())) }
+    }
+    h
+}
+
+/// What a field says, whose name is written in small letters.
+pub fn Head.field(h: Head, name: str) -> Option<str> {
+    for (key, value) in h.fields { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+/// The number of an answer, or 0.
+pub fn Head.status(h: Head) -> u32 {
+    let words = h.first.split(" ")
+    if words.len() < 2 { return 0 }
+    ((try std.num.parse_u64(words[1])).ok() ?? 0).to_u32()
+}
+
+/// The method and the path of a request.
+pub fn Head.asks(h: Head) -> Option<(str, str)> {
+    let words = h.first.split(" ")
+    if words.len() == 3 { .Some((words[0].clone(), words[1].clone())) } else { .None }
+}
+
+pub fn Head.length(h: Head) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(h.field("content-length") ?? return .None)
+    n
+}

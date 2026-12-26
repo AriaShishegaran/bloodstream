@@ -1,0 +1,110 @@
+/// What the name of a release says about it: "Night.of.the.Living.Dead.1968.1080p.BluRay.x264.DTS-GROUP" is full HD, from a
+/// disc, in H.264, with sound that macOS cannot play.
+namespace bloodstream.core
+
+/// From worst to best, so that they compare.
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub enum Quality { Unknown, P480, P720, P1080, P2160 }
+
+pub fn Quality.words(q: Quality) -> str {
+    match q { .Unknown => "Unknown", .P480 => "480p", .P720 => "720p", .P1080 => "1080p", .P2160 => "4K" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Picture { Unknown, H264, H265, Av1, Vp9, Old }
+
+@derive(Copy, Eq, Show)
+pub enum Sound { Unknown, Aac, Dolby, DolbyPlus, Opus, Flac, Mp3, Dts, TrueHd }
+
+/// Where the picture was taken from.
+@derive(Copy, Eq, Show)
+pub enum Rip { Unknown, Camera, Tv, Web, Disc }
+
+@derive(Copy, Eq, Show)
+pub enum Container { Unknown, Mp4, Mkv, Other }
+
+@derive(Copy, Eq, Show)
+pub struct Facts {
+    pub quality: Quality = .Unknown
+    pub picture: Picture = .Unknown
+    pub sound: Sound = .Unknown
+    pub rip: Rip = .Unknown
+    pub container: Container = .Unknown
+    pub hdr: bool = false
+    /// Dolby Vision without a picture for other screens, which comes out green and purple.
+    pub vision_only: bool = false
+    pub dubbed: bool = false
+    pub samples: bool = false
+}
+
+/// The words of a name, in small letters. A dot between digits belongs to the word: "5.1".
+priv fn words_of(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let low = std.text.lower(name)
+    for c in low.chars() {
+        let keep = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c > 127
+        if keep { word.push_char(c) } else if !word.is_empty() { out.push(std.mem.take(mut word)) }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+pub fn Facts.from_name(name: str) -> Facts {
+    let f = Facts {}
+    let words = words_of(name)
+    let (vision, plain_hdr) = (false, false)
+    for i in 0..words.len() {
+        let next: str = if i + 1 < words.len() { words[i + 1].clone() } else { "" }
+        match words[i] {
+            "2160p" | "4k" | "uhd" => f.quality = .P2160
+            "1080p" | "1080i" | "fhd" => if f.quality != .P2160 { f.quality = .P1080 }
+            "720p" => if f.quality == .Unknown { f.quality = .P720 }
+            "480p" | "576p" | "360p" | "dvdrip" | "xvid" | "divx" => if f.quality == .Unknown { f.quality = .P480 }
+            _ => {}
+        }
+        match words[i] {
+            "x264" | "h264" | "avc" => f.picture = .H264
+            "x265" | "h265" | "hevc" => f.picture = .H265
+            "h" | "x" => if next == "264" { f.picture = .H264 } else if next == "265" { f.picture = .H265 }
+            "av1" => f.picture = .Av1
+            "vp9" => f.picture = .Vp9
+            "xvid" | "divx" => f.picture = .Old
+            "hdr" | "hdr10" | "hlg" => plain_hdr = true
+            "dv" | "dovi" => vision = true
+            "dolby" => if next == "vision" { vision = true }
+            "aac" | "aac2" | "aac5" => if f.sound == .Unknown { f.sound = .Aac }
+            "ac3" | "dd5" | "dd2" | "dd" => if f.sound == .Unknown { f.sound = .Dolby }
+            "eac3" | "ddp" | "ddp5" | "ddp2" | "ddp7" => f.sound = .DolbyPlus
+            "opus" => if f.sound == .Unknown { f.sound = .Opus }
+            "flac" => if f.sound == .Unknown { f.sound = .Flac }
+            "mp3" => if f.sound == .Unknown { f.sound = .Mp3 }
+            "dts" | "dtshd" => f.sound = .Dts
+            "truehd" => f.sound = .TrueHd
+            "cam" | "camrip" | "hdcam" | "ts" | "hdts" | "telesync" | "tc" | "telecine" | "scr" | "screener" | "dvdscr" => f.rip = .Camera
+            "hdtv" | "pdtv" | "tvrip" => if f.rip == .Unknown { f.rip = .Tv }
+            "web" | "webrip" | "webdl" => if f.rip != .Camera { f.rip = .Web }
+            "bluray" | "bdrip" | "brrip" | "bdremux" | "remux" | "dvdrip" | "dvd" => if f.rip != .Camera { f.rip = .Disc }
+            "dubbed" | "dub" => f.dubbed = true
+            "sample" | "trailer" => f.samples = true
+            _ => {}
+        }
+    }
+    f.hdr = plain_hdr || vision
+    f.vision_only = vision && !plain_hdr
+    f.container = Container.from_name(name)
+    f
+}
+
+pub fn Container.from_name(name: str) -> Container {
+    let low = std.text.lower(name.trim())
+    if low.ends_with(".mp4") || low.ends_with(".m4v") || low.ends_with(".mov") { return .Mp4 }
+    if low.ends_with(".mkv") || low.ends_with(".webm") { return .Mkv }
+    for end in [".avi", ".wmv", ".ts", ".m2ts", ".mpg", ".mpeg", ".iso", ".flv", ".vob"] { if low.ends_with(end) { return .Other } }
+    .Unknown
+}
+
+/// Whether macOS plays it as far as its name says: from an MP4 as it is, and from an MKV once it is repacked.
+pub fn Facts.plays_here(f: Facts) -> bool {
+    f.container != .Other && !(f.picture is .Old | .Vp9) && !(f.sound is .Dts | .TrueHd) && !f.vision_only
+}

@@ -1,0 +1,4 @@
+/// The settings, all on one page.
+namespace bloodstream
+
+pub fn draw_settings(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }

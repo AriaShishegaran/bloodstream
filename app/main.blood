@@ -1,0 +1,15 @@
+/// The program. It is the app, and started once more by the app, it is the torrent engine.
+namespace bloodstream
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() >= 3 && args[0] == "look" {
+        let .Some(a) = sample(args[1]) else { std.sys.Stdio.eprintln("There is no page called ${args[1]}."); return 2 }
+        if args.contains("--light") { a.settings.look = .Light }
+        if args.contains("--compact") { a.settings.density = .Compact }
+        let size: (f32, f32) = if args.contains("--small") { (900.0, 600.0) } else { (1180.0, 760.0) }
+        let good = provide { ui.WindowHost } { look(move a, args[2], size) }
+        return if good { 0 } else { 1 }
+    }
+    0
+}

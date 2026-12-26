@@ -1,0 +1,154 @@
+/// The server that the player asks. It listens on this Mac only, and answers only who knows its secret path.
+namespace bloodstream.relay
+
+pub linear struct Relay {
+    pub engine: bloodstream.engine.Engine
+    /// In every address, so that no other program and no web page can watch along.
+    priv secret: str
+    priv port: u16
+    priv films: Shared<Mutex<Vec<Film>>>
+    priv stopping: Shared<Atomic<bool>>
+}
+
+/// As many as the player asks at once, and some that still wait for pieces after a jump.
+priv const WORKERS: u64 = 16
+/// The films that can be gone back to without being read anew.
+priv const KEPT: u64 = 3
+
+/// Opens the server. `serve` answers with the listener that comes back.
+pub fn Relay.open(engine: bloodstream.engine.Engine) -> (Relay, std.os.Fd) needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let secret = std.bytes.Bytes.new()
+    for b in std.sys.Random.bytes(16)? { secret.push_hex(b.to_u64(), 2, .Lower) }
+    let words = secret.to_str() ?? ""
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+    let port = match (try std.sys.Net.local_port(listener)) { .Ok(p) => p, .Err(why) => { std.sys.Net.close_quiet(move listener); fail why } }
+    (Relay { engine: engine.clone(), secret: words, port, films: Shared.new_mutex<Vec<Film>>([]), stopping: Shared.new_atomic(false) }, listener)
+}
+
+/// The same relay, for another thread.
+pub fn Relay.share(r: Relay) -> Relay {
+    Relay { engine: r.engine.clone(), secret: r.secret.clone(), port: r.port, films: r.films.share(), stopping: r.stopping.share() }
+}
+
+pub fn Relay.release(move r: Relay) {
+    let Relay { films, stopping, .. } = move r
+    Shared.release_mutex(move films)
+    Shared.release_atomic(move stopping)
+}
+
+/// Looks at a file, and says how to play it. It waits for its beginning, and for its end where a file says there where one can
+/// jump to. `Format` means that another source, or another player, has to do.
+pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+    let first = piece(r.engine, o, 0, FIRST_LOOK)?
+    if first.len() < 12 { fail .Damaged }
+    let kind = first.view_of()[4..8]
+    if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide" {
+        return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4") }
+    }
+    if !bloodstream.media.is_matroska(first) { fail .Format }
+    let film = open_film(r.engine, o, read_header(r.engine, o, move first)?)?
+    let (sounds, captions): (Vec<Choice>, Vec<Choice>) = ([], [])
+    for t in film.header.tracks {
+        let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced }
+        if t.kind == .Audio && t.is_known() { sounds.push(c) } else if t.kind == .Subtitles && !t.packed && t.codec.starts_with("S_TEXT/") { captions.push(c) }
+    }
+    let p = Playable { key: film.key.clone(), url: r.url(film.key, "film.m3u8"), length: film.header.seconds(), sounds, sound: choose_sound(film.header, o) ?? 0, captions }
+    r.films.with_mutex { mut all =>
+        all.retain({ f => f.key != film.key })
+        if all.len() >= KEPT { let _ = all.remove(0) ?? return }
+    }
+    r.films.with_mutex { mut all => all.push(film.clone()) }
+    p
+}
+
+priv fn Relay.url(r: Relay, key: str, name: str) -> str { "http://127.0.0.1:${r.port}/${r.secret}/$key/$name" }
+
+/// What the subtitles of track `track` inside the film say at `time`.
+pub fn Relay.caption(r: Relay, key: str, track: u64, time: f64) -> str {
+    r.films.with_mutex { mut all =>
+        let out: str = ""
+        for f in all { if f.key == key { for l in f.lines { if l.0 == track { out = bloodstream.media.text_at(l.1, time) } } } }
+        out
+    }
+}
+
+/// Answers the player until `stop`.
+pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.tasks.Tasks } {
+    std.tasks.parallel_for(WORKERS) { _ =>
+        while !r.is_stopping() {
+            let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
+            match move came {
+                .Ok(caller) => {
+                    if !r.is_stopping() { r.answer(caller) }
+                    std.sys.Net.close_quiet(move caller)
+                }
+                .Err(_) => {}
+            }
+        }
+    }
+}
+
+priv fn Relay.is_stopping(r: Relay) -> bool { r.stopping.with { s => s.load(.Acquire) } }
+
+/// Ends `serve`. Each worker waits for a caller, so each gets one.
+pub fn Relay.stop(r: Relay) needs { std.sys.Net } {
+    r.stopping.with { s => s.store(true, .Release) }
+    for _ in 0..WORKERS {
+        let knock: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, r.port), .None)
+        if move knock is .Ok(fd) { std.sys.Net.close_quiet(move fd) }
+    }
+}
+
+priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net } {
+    let rest = std.bytes.Bytes.new()
+    let .Some(head) = bloodstream.engine.Head.read(caller, mut rest) else { return }
+    let .Some((method, path)) = head.asks() else { return say(caller, 400, "", []) }
+    let steps = path.split("/")
+    // Nobody is told whether it was the secret or the film that was wrong.
+    if steps.len() != 4 || !same_secret(steps[1], r.secret) { return say(caller, 404, "", []) }
+    if method != "GET" && method != "HEAD" { return say(caller, 405, "", []) }
+    if steps[3] == "film.mp4" { return r.answer_direct(caller, steps[2], head.field("range")) }
+    let part: Option<u64> = if steps[3].ends_with(".m4s") { try std.num.parse_u64(steps[3][..steps[3].len() - 4].clone()) } else { .None }
+    let (kind, body): (str, Option<Vec<u8>>) = r.films.with_mutex { mut all =>
+        let .Some(i) = all.find_index({ f => f.key == steps[2] }) else { return ("", .None) }
+        match steps[3] {
+            "film.m3u8" => ("application/vnd.apple.mpegurl", .Some(std.bytes.of_str(bloodstream.media.playlist(all[i].parts, all[i].header.tick_ns))))
+            "init.mp4" => ("video/mp4", .Some(bloodstream.media.opening(all[i].outlets)))
+            _ => ("", .None)
+        }
+    }
+    if body is .Some(b) { return say(caller, 200, kind, b) }
+    let .Some(i) = part else { return say(caller, 404, "", []) }
+    let plan: Option<Plan> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].plan(i) } else { .None } }
+    let .Some(p) = plan else { return say(caller, 404, "", []) }
+    match (try p.cut(r.engine, i.to_u32())) {
+        .Ok(cut) => {
+            r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].keep(i, cut.lines) } }
+            say(caller, 200, "video/mp4", cut.bytes)
+        }
+        .Err(_) => say(caller, 503, "", [])
+    }
+}
+
+priv fn Relay.answer_direct(r: Relay, caller: std.os.Fd, key: str, range: Option<str>) needs { bloodstream.engine.Sockets, std.sys.Net } {
+    let words = key.split("-")
+    let file: Option<u64> = if words.len() == 2 { try std.num.parse_u64(words[1]) } else { .None }
+    let .Some(n) = file else { return say(caller, 404, "", []) }
+    if (try r.engine.pass_on((words[0].clone(), n.to_u32()), range, caller)) is .Err(_) { say(caller, 503, "", []) }
+}
+
+/// Takes as long for a wrong secret as for a nearly right one.
+priv fn same_secret(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let off: u8 = 0
+    for i in 0..a.len() { off = off | (a.byte(i) ^ b.byte(i)) }
+    off == 0
+}
+
+priv fn say(to: std.os.Fd, status: u32, kind: str, body: [u8]) needs { std.sys.Net } {
+    let word = match status { 200 => "OK", 400 => "Bad Request", 404 => "Not Found", 405 => "Method Not Allowed", _ => "Unavailable" }
+    let about = if kind.is_empty() { "" } else { "Content-Type: $kind\r\n" }
+    let head = "HTTP/1.1 $status $word\r\n${about}Content-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    // When the player has hung up there is nobody to tell.
+    if (try std.sys.Net.send(to, std.bytes.of_str(head))) is .Ok(_) && !body.is_empty() { let _ = try std.sys.Net.send(to, body) }
+}

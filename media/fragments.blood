@@ -1,0 +1,198 @@
+/// Repacks a film from Matroska as HTTP Live Streaming with fragmented MP4, which AVFoundation plays. The picture and the
+/// sound stay as they are: only the wrapping changes, so it costs next to nothing.
+namespace bloodstream.media
+
+/// A few seconds of film that begin with a whole picture.
+@derive(Copy, Eq, Show)
+pub struct Part {
+    /// In ticks.
+    pub start: u64
+    pub length: u64
+    /// The cluster that it begins in, and the one that the next part begins in.
+    pub from: u64
+    pub to: Option<u64>
+}
+
+/// Shorter parts would only make more requests.
+priv const PART_SECONDS: u64 = 4
+
+/// The film in parts. None when it does not say where one can begin.
+pub fn Header.parts(h: Header) -> Vec<Part> {
+    let least = PART_SECONDS * 1_000_000_000 / h.tick_ns
+    let end = std.num.max(h.length, 0.0).to_u64()
+    let starts: Vec<Cue> = []
+    for c in h.cues {
+        if starts.is_empty() || (c.time >= starts[starts.len() - 1].time + least && c.cluster > starts[starts.len() - 1].cluster) { starts.push(c) }
+    }
+    let out: Vec<Part> = []
+    for i in 0..starts.len() {
+        let last = i + 1 == starts.len()
+        let until = if last { std.num.max(end, starts[i].time + 1) } else { starts[i + 1].time }
+        out.push(Part { start: starts[i].time, length: until - starts[i].time, from: starts[i].cluster, to: if last { .None } else { .Some(starts[i + 1].cluster) } })
+    }
+    out
+}
+
+/// The list of parts, as the player asks for it.
+pub fn playlist(parts: [Part], tick_ns: u64) -> str {
+    let longest: u64 = 1
+    let out: str = ""
+    for i in 0..parts.len() {
+        let us = parts[i].length * tick_ns / 1000
+        longest = std.num.max(longest, (us + 999_999) / 1_000_000)
+        out.push("#EXTINF:${us / 1_000_000}.${six(us % 1_000_000)},\n$i.m4s\n")
+    }
+    "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:$longest\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n$out#EXT-X-ENDLIST\n"
+}
+
+priv fn six(n: u64) -> str {
+    let s = "$n"
+    let zeros: str = ""
+    for _ in s.len()..6 { zeros.push("0") }
+    "$zeros$s"
+}
+
+/// The frames that belong to the part that starts at `start`, out of what was read from its cluster on. A block goes to one
+/// part and no other, so nothing is heard twice. Nothing comes back until the beginning of `next` was read.
+pub fn frames_between(frames: [Frame], video: u64, start: u64, next: Option<u64>) -> Option<Vec<Frame>> {
+    let .Some(from) = cut(frames, video, start) else { return .None }
+    let to: u64 = std.u64.MAX
+    if next is .Some(time) {
+        let .Some(there) = cut(frames, video, time) else { return .None }
+        to = there
+    }
+    .Some([f for f in frames if f.at >= from && f.at < to])
+}
+
+/// Where the block with the picture is that a part begins with.
+priv fn cut(frames: [Frame], video: u64, time: u64) -> Option<u64> {
+    for f in frames { if f.track == video && f.key && f.time >= time.to_i64() { return .Some(f.at) } }
+    .None
+}
+
+/// What every part needs to have been read before it.
+pub fn opening(outlets: [Outlet]) -> Vec<u8> {
+    let b = Boxes {}
+    b.box("ftyp") { mut b => b.word("iso6"); b.u32(0); b.word("iso6"); b.word("cmfc"); b.word("mp41") }
+    b.box("moov") { mut b =>
+        b.full("mvhd", 0) { mut b =>
+            b.zeros(8)
+            b.u32(1000)
+            b.u32(0)
+            b.u32(0x0001_0000)
+            b.u16(0x0100)
+            b.zeros(10)
+            b.matrix()
+            b.zeros(24)
+            b.u32(outlets.len().to_u32() + 1)
+        }
+        for i in 0..outlets.len() { b.track(outlets[i], i.to_u32() + 1) }
+        b.box("mvex") { mut b =>
+            for i in 0..outlets.len() { b.full("trex", 0) { mut b => b.u32(i.to_u32() + 1); b.u32(1); b.zeros(12) } }
+        }
+    }
+    b.into_vec()
+}
+
+priv fn Boxes.matrix(mut b: Boxes) { for n in [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000] { b.u32(n) } }
+
+priv fn Boxes.track(mut b: Boxes, o: Outlet, id: u32) {
+    let is_video = o.kind is .Video
+    b.box("trak") { mut b =>
+        b.full("tkhd", 7) { mut b =>
+            b.zeros(8)
+            b.u32(id)
+            b.zeros(4)
+            b.u32(0)
+            b.zeros(8)
+            b.u16(0)
+            b.u16(0)
+            b.u16(if is_video { 0 } else { 0x0100 })
+            b.u16(0)
+            b.matrix()
+            b.u32(o.width << 16)
+            b.u32(o.height << 16)
+        }
+        b.box("mdia") { mut b =>
+            // 0x55C4 is “und”: the player is not asked which language it is.
+            b.full("mdhd", 0) { mut b => b.zeros(8); b.u32(o.scale); b.u32(0); b.u16(0x55C4); b.u16(0) }
+            b.full("hdlr", 0) { mut b => b.u32(0); b.word(if is_video { "vide" } else { "soun" }); b.zeros(12); b.u8(0) }
+            b.box("minf") { mut b =>
+                if is_video { b.full("vmhd", 1) { mut b => b.zeros(8) } } else { b.full("smhd", 0) { mut b => b.zeros(4) } }
+                b.box("dinf") { mut b => b.full("dref", 0) { mut b => b.u32(1); b.full("url ", 1) { mut _b => () } } }
+                b.box("stbl") { mut b =>
+                    b.full("stsd", 0) { mut b => b.u32(1); b.raw(o.entry) }
+                    b.full("stts", 0) { mut b => b.u32(0) }
+                    b.full("stsc", 0) { mut b => b.u32(0) }
+                    b.full("stsz", 0) { mut b => b.u32(0); b.u32(0) }
+                    b.full("stco", 0) { mut b => b.u32(0) }
+                }
+            }
+        }
+    }
+}
+
+/// When a frame is decoded, for how long, and how much later it is shown.
+@derive(Copy)
+priv struct Turn { decode: i64, length: u32, later: i32 }
+
+/// Part `number` of the film. `bytes` is what `frames` lie in, and `end` is when the next part begins, in ticks.
+pub fn write_part(number: u32, bytes: [u8], frames: [Frame], outlets: [Outlet], clock: (u64, u64)) -> Vec<u8> {
+    let (tick_ns, end) = clock
+    let b = Boxes {}
+    let mine: Vec<Vec<Frame>> = [[f for f in frames if f.track == o.source] for o in outlets]
+    let offsets: Vec<u64> = []
+    b.box("moof") { mut b =>
+        b.full("mfhd", 0) { mut b => b.u32(number + 1) }
+        for i in 0..outlets.len() {
+            if mine[i].is_empty() { offsets.push(0); continue }
+            let turns = turns_of(outlets[i], mine[i], tick_ns, end)
+            b.box("traf") { mut b =>
+                // What lies where is counted from the beginning of this box.
+                b.full("tfhd", 0x02_0000) { mut b => b.u32(i.to_u32() + 1) }
+                b.full("tfdt", 0x0100_0000) { mut b => b.u64(std.num.max(turns[0].decode, 0).to_u64()) }
+                b.full("trun", 0x0100_0F01) { mut b =>
+                    b.u32(mine[i].len().to_u32())
+                    offsets.push(b.len())
+                    b.u32(0)
+                    for k in 0..mine[i].len() {
+                        let f = mine[i][k]
+                        b.u32(turns[k].length)
+                        b.u32((f.to - f.from + outlets[i].prefix.len()).to_u32())
+                        b.u32(if f.key || outlets[i].kind is .Audio { 0x0200_0000 } else { 0x0101_0000 })
+                        b.u32(turns[k].later.to_u32())
+                    }
+                }
+            }
+        }
+    }
+    b.box("mdat") { mut b =>
+        for i in 0..outlets.len() {
+            if mine[i].is_empty() { continue }
+            b.patch(offsets[i], b.len().to_u32())
+            for f in mine[i] { b.raw(outlets[i].prefix); b.raw(bytes[f.from..f.to]) }
+        }
+    }
+    b.into_vec()
+}
+
+priv fn turns_of(o: Outlet, frames: [Frame], tick_ns: u64, end: u64) -> Vec<Turn> {
+    if o.samples > 0 {
+        // The file rounds to a thousandth of a second. Sound is counted in samples instead, or it would crackle.
+        let first = o.scaled(frames[0].time, tick_ns)
+        return [Turn { decode: first + i.to_i64() * o.samples.to_i64(), length: o.samples, later: 0 } for i in 0..frames.len()]
+    }
+    // Matroska only says when a picture is shown. They come in the order they are decoded, so the times in order are that.
+    let shown: Vec<i64> = [o.scaled(f.time, tick_ns) for f in frames]
+    let decoded = shown.clone()
+    decoded.sort()
+    let out: Vec<Turn> = Vec.with_capacity(frames.len())
+    for i in 0..frames.len() {
+        let next: i64 = if i + 1 < frames.len() { decoded[i + 1] } else { std.num.max(o.scaled(end.to_i64(), tick_ns), decoded[i] + 1) }
+        out.push(Turn { decode: decoded[i], length: std.num.max(next - decoded[i], 1).to_u32(), later: (shown[i] - decoded[i]).to_i32() })
+    }
+    out
+}
+
+/// A time of the file on the clock of the track.
+priv fn Outlet.scaled(o: Outlet, ticks: i64, tick_ns: u64) -> i64 { ticks * tick_ns.to_i64() / 1000 * o.scale.to_i64() / 1_000_000 }

@@ -1,0 +1,28 @@
+/// How the two sides talk. The engine itself is tried with `bloodstream probe`.
+namespace bloodstream.engine
+
+test "the first lines of an answer and of a request" {
+    let h = Head.parse("HTTP/1.1 206 Partial Content\r\nContent-Length: 12\r\nContent-Range: bytes 0-11/99")
+    assert h.status() == 206 && h.length() == .Some(12) && h.field("content-range") == .Some("bytes 0-11/99")
+    assert Head.parse("GET /a HTTP/1.1").asks() == .Some(("GET", "/a")) && Head.parse("nonsense").asks() is .None
+}
+
+test "a head can come in pieces, and what follows it is kept" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let (a, b) = std.sys.Unix.pair()?
+        let sent = (try std.sys.Net.send(a, b"HTTP/1.1 200 OK\r\nContent-")) is .Ok(_)
+        sent = sent && (try std.sys.Net.send(a, b"Length: 5\r\n\r\nhello")) is .Ok(_)
+        let rest = std.bytes.Bytes.new()
+        let length: Option<u64> = match Head.read(b, mut rest) { .Some(h) => h.length(), .None => .None }
+        std.sys.Net.close_quiet(move a)
+        let after = Head.read(b, mut std.bytes.Bytes.new()) is .None
+        std.sys.Net.close_quiet(move b)
+        assert sent && after && length == .Some(5)
+        assert rest.to_str()? == "hello"
+    }
+}
+
+test "a torrent as the engine says it" {
+    let t: Torrent = decoded(std.bytes.of_str(r#"{"id":1,"info_hash":"ab","name":"N","state":"downloading","progress_pct":2.79,"eta_secs":null,"peers":{"live":11,"seeders":10,"queued":0},"output_folder":null,"main_file":5,"files":[{"index":5,"name":"F.mp4","size":9,"is_video":true,"mime":"video/mp4"}]}"#))?
+    assert t.main_file == .Some(5) && t.peers.seeders == 10 && t.files[0].name == "F.mp4"
+}

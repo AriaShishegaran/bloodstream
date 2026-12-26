@@ -1,0 +1,124 @@
+/// The film itself: the clusters of a Matroska file, and the frames in them.
+namespace bloodstream.media
+
+/// One frame, still where it lies in the bytes that were read.
+@derive(Copy, Eq, Show)
+pub struct Frame {
+    pub track: u64
+    /// In ticks of the file's clock.
+    pub time: i64
+    /// How long it lasts in ticks, when the file says so. Subtitles need that.
+    pub length: u64
+    pub key: bool
+    /// Where the block that it is in begins, in the file.
+    pub at: u64
+    pub from: u64
+    pub to: u64
+}
+
+/// The frames in `bytes`, which begin at a cluster that is at `place` in the file. It reads as far as whole blocks go, and
+/// says where in the file it stopped.
+pub fn read_frames(bytes: [u8], place: u64) -> (Vec<Frame>, u64) fails { std.Malformed } {
+    let out: Vec<Frame> = []
+    let at: u64 = 0
+    let clock: i64 = 0
+    // A cluster is stepped into and not over, so that one that goes on past the end still gives its first frames.
+    while at < bytes.len() {
+        let read: Option<Element> = try { .Some(Element.read(bytes, at)?) } catch { Short { } => .None, std.Malformed { at } => fail std.Malformed { at } }
+        let .Some(e) = read else { break }
+        if e.id == CLUSTER { at = e.from; continue }
+        if e.open { fail std.Malformed { at } }
+        if e.to > bytes.len() { break }
+        match e.id {
+            0xE7 => clock = e.whole(bytes)?.to_i64()
+            0xA3 => read_block(bytes, Block { from: e.from, to: e.to, clock, at: place + e.at }, mut out)?
+            0xA0 => read_group(bytes, e, clock, place, mut out)?
+            _ => {}
+        }
+        at = e.to
+    }
+    (out, place + std.num.min(at, bytes.len()))
+}
+
+@derive(Copy)
+priv struct Block { from: u64, to: u64, clock: i64, at: u64, length: u64 = 0, group_key: Option<bool> = .None }
+
+priv fn read_group(bytes: [u8], e: Element, clock: i64, place: u64, mut out: Vec<Frame>) fails { std.Malformed } {
+    let block: Option<Element> = .None
+    let length: u64 = 0
+    let key = true
+    let parts = Elements.within(e)
+    loop {
+        let next: Option<Element> = try { parts.next(bytes)? } catch { Short { } => fail std.Malformed { at: e.at }, std.Malformed { at } => fail std.Malformed { at } }
+        let .Some(p) = next else { break }
+        match p.id {
+            0xA1 => block = .Some(p)
+            0x9B => length = p.whole(bytes)?
+            // It leans on another picture.
+            0xFB => key = false
+            _ => {}
+        }
+    }
+    if block is .Some(b) { read_block(bytes, Block { from: b.from, to: b.to, clock, at: place + e.at, length, group_key: .Some(key) }, mut out)? }
+}
+
+priv fn read_block(bytes: [u8], b: Block, mut out: Vec<Frame>) fails { std.Malformed } {
+    let (track, len) = read_number(bytes[..b.to], b.from)?
+    let at = b.from + len
+    if at + 3 > b.to { fail std.Malformed { at } }
+    let since: i64 = ((bytes[at].to_u32() << 8) | bytes[at + 1].to_u32()).to_u16().to_i16().to_i64()
+    let flags = bytes[at + 2].to_u32()
+    let key = b.group_key ?? ((flags & 0x80) != 0)
+    let frame = Frame { track, time: b.clock + since, length: b.length, key, at: b.at, from: at + 3, to: b.to }
+    let lacing = (flags >> 1) & 3
+    if lacing == 0 { out.push(frame); return }
+    let sizes = read_lacing(bytes, frame.from, b.to, lacing)?
+    let from = sizes.0
+    for size in sizes.1 {
+        if from + size > b.to { fail std.Malformed { at: from } }
+        out.push(Frame { from, to: from + size, ..frame })
+        from += size
+    }
+}
+
+/// Several frames in one block: where the first begins, and how long each is.
+priv fn read_lacing(bytes: [u8], from: u64, to: u64, how: u32) -> (u64, Vec<u64>) fails { std.Malformed } {
+    if from >= to { fail std.Malformed { at: from } }
+    let count = bytes[from].to_u64() + 1
+    let at = from + 1
+    let sizes: Vec<u64> = []
+    if how == 2 {
+        // All the same.
+        if (to - at) % count != 0 { fail std.Malformed { at } }
+        for _ in 0..count { sizes.push((to - at) / count) }
+        return (at, sizes)
+    }
+    let total: u64 = 0
+    for i in 0..count - 1 {
+        let size: u64 = 0
+        if how == 1 {
+            loop {
+                if at >= to { fail std.Malformed { at } }
+                let b = bytes[at].to_u64()
+                size += b
+                at += 1
+                if b != 255 { break }
+            }
+        } else {
+            let (n, len) = read_number(bytes[..to], at)?
+            at += len
+            if i == 0 { size = n } else {
+                // The others are written as how much they differ from the one before.
+                let half: i64 = (1u64 << (len * 7 - 1)).to_i64() - 1
+                let now = sizes[i - 1].to_i64() + n.to_i64() - half
+                if now < 0 { fail std.Malformed { at } }
+                size = now.to_u64()
+            }
+        }
+        sizes.push(size)
+        total += size
+    }
+    if at + total > to { fail std.Malformed { at } }
+    sizes.push(to - at - total)
+    (at, sizes)
+}

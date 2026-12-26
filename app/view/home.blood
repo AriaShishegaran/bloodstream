@@ -1,0 +1,14 @@
+/// The navigation, the first page, the grids of films and shows, and the search.
+namespace bloodstream
+
+pub fn draw_side(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    v.col("side", ui.Box { w: .Fixed { pt: SIDEBAR }, h: .Fill, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(ink.side) }) }) { mut v => heading(mut v, "name", "Bloodstream", ink) }
+}
+
+pub fn draw_home(a: App, mut v: ui.View<Msg>) {
+    v.row("posters", ui.Box { gap: GAP, pad: ui.Insets.all(MARGIN) }) { mut v => if !a.rows.is_empty() { for i in 0..std.num.min(a.across(), a.rows[0].titles.len()) { poster(mut v, i, a, a.rows[0].titles[i]) } } }
+}
+
+pub fn draw_grid(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }
+pub fn draw_search(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }

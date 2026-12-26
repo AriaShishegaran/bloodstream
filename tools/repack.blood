@@ -1,0 +1,42 @@
+/// Repacks a Matroska file into a folder that any player of HTTP Live Streaming can open, as the app does while it plays:
+/// `blood run bloodstream.tools.repack.main -- film.mkv folder`.
+namespace bloodstream.tools.repack
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 2 { std.sys.Stdio.eprintln("usage: repack <film.mkv> <folder>"); return 2 }
+    try { repack(args[0], args[1])? } catch {
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: $kind"); return 1 }
+        std.Malformed { at } => { std.sys.Stdio.eprintln("${args[0]} is damaged at byte $at"); return 1 }
+        bloodstream.media.Short { } => { std.sys.Stdio.eprintln("${args[0]} ends too early"); return 1 }
+        why => { std.sys.Stdio.eprintln("macOS cannot play it: $why"); return 1 }
+    }
+    0
+}
+
+priv fn repack(film: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bloodstream.media.Short, bloodstream.media.Refusal } {
+    let bytes = std.sys.Fs.read(film)?
+    let h = bloodstream.media.Header.read(bytes)?
+    if h.cues_at is .Some(at) { h.read_cues(bytes.view_of()[at..])? }
+    for t in h.tracks { std.sys.Stdio.eprintln("track ${t.number}: ${t.kind} ${t.codec} ${t.language} ${t.width}x${t.height} ${t.rate}") }
+    let parts = h.parts()
+    std.sys.Stdio.eprintln("${h.seconds()} seconds in ${parts.len()} parts, ${h.cues.len()} cues")
+    let .Some(first) = h.first_cluster else { fail std.Malformed { at: 0 } }
+    let (frames, _) = bloodstream.media.read_frames(bytes.view_of()[first..], first)?
+    let outlets: Vec<bloodstream.media.Outlet> = []
+    for kind in [bloodstream.media.TrackKind.Video, .Audio] {
+        for t in h.tracks {
+            if t.kind != kind { continue }
+            for f in frames { if f.track == t.number { outlets.push(bloodstream.media.Outlet.from_track(t, bytes.view_of()[first + f.from..first + f.to])?); break } }
+            break
+        }
+    }
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write("$folder/init.mp4", bloodstream.media.opening(outlets))?
+    std.sys.Fs.write("$folder/film.m3u8", std.bytes.of_str(bloodstream.media.playlist(parts, h.tick_ns)))?
+    for i in 0..parts.len() {
+        let next: Option<u64> = if i + 1 < parts.len() { .Some(parts[i + 1].start) } else { .None }
+        let mine = bloodstream.media.frames_between(frames, outlets[0].source, parts[i].start, next) ?? []
+        std.sys.Fs.write("$folder/$i.m4s", bloodstream.media.write_part(i.to_u32(), bytes.view_of()[first..], mine, outlets, (h.tick_ns, parts[i].start + parts[i].length)))?
+    }
+}

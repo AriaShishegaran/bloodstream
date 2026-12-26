@@ -1,0 +1,54 @@
+# Bloodstream
+
+A native Mac app in Blood: find a film or a show, press Play, and watch it while it downloads.
+
+## How it fits together
+
+| Folder | What it does |
+|---|---|
+| `core` | Titles, release names, ranking, the library, the settings. Pure |
+| `media` | Reads Matroska, writes fragmented MP4 and playlists, reads subtitles. Pure |
+| `sources` | Asks add-ons (Stremio's protocol) and keeps their answers |
+| `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
+| `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays |
+| `player` | AVFoundation. Hands out pictures, which the app draws as a texture |
+| `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
+| `tools` | Programs for whoever works on this |
+
+`App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
+
+## Commands
+
+```sh
+export BLOOD_CACHE_DIR=/tmp/claude-501/cache-NAME BLOOD_PKG_CACHE=/tmp/claude-501/blood-pkgs   # in a sandbox that hides /tmp
+blood pkg fetch                                         # once in a new checkout. Needs /tmp/blood-locks-501
+blood test app                                          # one package, while you work
+blood build bloodstream.main --dev -o build/bloodstream
+build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small. Needs the graphics card
+scripts/check                                           # everything, at the end
+```
+
+A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
+
+`look` knows: `home films search library settings film sources show finding opening playing captions cast casting failed`. Look at the picture after each change to a view, dark and light, large and `--small`.
+
+## Rules
+
+- Blood only. No C, Objective-C, Swift or Python in the repository, and shell only in `scripts/`.
+- The Blood skill comes first: `~/.claude/skills/blood/SKILL.md`, then `references/language.md` and `references/traps.md`. Bloodshot is the model for style: `/tmp/claude-501/ref/anomalyco_bloodshot/docs/style.md`.
+- `blood-lint.json` allows nothing. No file over 750 lines, no `util`, no public function with six parameters, no public item in a test.
+- Every file begins with a `///` that says what it is for. Comments say why, in short, plain, friendly words.
+- What the app says to a person is a sentence they can act on. No jargon: not “torrent”, “seeders” or “HLS” where “source”, “people have it” or nothing does.
+- Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`.
+- Tests say what a user of the code can see.
+- What an add-on, a torrent or a file says is untrusted. A reader of bytes has a test with damaged bytes.
+- It is somebody's Mac. Never open a window on it, take the focus, play a sound, or touch files outside the checkout and your own temporary folder. Test with films that belong to everybody or are Creative Commons, such as Blender's.
+- Requests to servers never say who asks or what this project is called.
+
+## Traps
+
+- What is in an `Option` cannot be changed where it is. That is why `App.desk` and `App.watch` are lists of at most one.
+- `(try f()) is .Ok(x)` needs the parentheses. `for x in move xs` hands over what is in `xs`.
+- A closure that captures goes straight into a call. It cannot be kept in a `let`.
+- `std.sys.Unix` cannot cross threads. `bloodstream.engine.Sockets` can.
+- The sandbox hides the video decoder, the graphics card and sockets, and each looks like a bug: “Cannot Decode”, or a `look` that ends with 1. Run that one command outside it.

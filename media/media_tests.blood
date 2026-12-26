@@ -1,0 +1,137 @@
+/// A small Matroska file made by hand, read and repacked, and subtitles as people write them.
+namespace bloodstream.media
+
+/// An element with a length of eight bytes, which is always allowed.
+priv fn el(id: u32, body: [u8]) -> Vec<u8> {
+    let b = Boxes {}
+    if id > 0xFF_FFFF { b.u32(id) } else if id > 0xFFFF { b.u8(id >> 16); b.u16(id & 0xFFFF) } else if id > 0xFF { b.u16(id) } else { b.u8(id) }
+    b.u8(1)
+    b.u8(0)
+    b.u16(0)
+    b.u32(body.len().to_u32())
+    b.raw(body)
+    b.into_vec()
+}
+
+priv fn all(parts: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { out.push_bytes(p) }
+    out
+}
+
+priv fn n(id: u32, value: u32) -> Vec<u8> { el(id, [(value >> 24).to_u8(), (value >> 16).to_u8(), (value >> 8).to_u8(), value.to_u8()]) }
+
+/// A block of track `track`, `since` ticks into its cluster.
+priv fn block(track: u8, since: u8, key: bool, body: [u8]) -> Vec<u8> { el(0xA3, all([[0x80 | track, 0, since, if key { 0x80 } else { 0 }], body.to_vec()])) }
+
+/// A cue that says: at `time`, the picture is in the cluster at `place`.
+priv fn cue(time: u32, place: u32) -> Vec<u8> { el(0xBB, all([n(0xB3, time), el(0xB7, all([n(0xF7, 1), n(0xF1, place)]))])) }
+
+priv struct Made { bytes: Vec<u8>, second: u64 }
+
+/// Two clusters: at 0 and at 5000 ticks. The pictures are decoded in another order than they are shown, and the second
+/// cluster begins with a sound that still belongs to the first part.
+priv fn made() -> Made {
+    let video = el(0xAE, all([n(0xD7, 1), n(0x83, 1), el(0x86, "V_MPEG4/ISO/AVC"), el(0x63A2, [1, 2, 3]), el(0xE0, all([n(0xB0, 64), n(0xBA, 36)]))]))
+    let sound = el(0xAE, all([n(0xD7, 2), n(0x83, 2), el(0x86, "A_AAC"), el(0x63A2, [0x11, 0x90]), el(0xE1, all([el(0xB5, [0x47, 0x3B, 0x80, 0x00]), n(0x9F, 2)]))]))
+    let first = el(CLUSTER, all([n(0xE7, 0), block(1, 0, true, [10]), block(2, 0, true, [20]), block(1, 80, false, [11]), block(1, 40, false, [12])]))
+    let second = el(CLUSTER, all([n(0xE7, 5000), block(2, 0, true, [21]), block(1, 0, true, [13]), block(1, 40, false, [14])]))
+    let info = el(0x1549A966, all([n(0x2AD7B1, 1_000_000), el(0x4489, [0x46, 0x1C, 0x40, 0x00])]))
+    // Cues have a length that does not depend on what they say, so the places are known before they are written.
+    let cues_len = el(0x1C53BB6B, all([cue(0, 0), cue(0, 0)])).len()
+    let head = all([info, el(0x1654AE6B, all([video, sound]))])
+    let at = (head.len() + cues_len).to_u32()
+    let body = all([head, el(0x1C53BB6B, all([cue(0, at), cue(5000, at + first.len().to_u32())])), first.clone(), second])
+    let top = el(0x1A45DFA3, [])
+    Made { second: top.len() + 12 + at.to_u64() + first.len(), bytes: all([top, el(0x18538067, body)]) }
+}
+
+test "a header says what is in the film and where it can begin" {
+    let m = made()
+    let h = Header.read(m.bytes)?
+    assert h.tracks.len() == 2 && h.tracks[1].rate == 48_000.0 && h.seconds() == 10.0
+    let parts = h.parts()
+    assert parts.len() == 2
+    assert parts[1] == Part { start: 5000, length: 5000, from: m.second, to: .None }
+}
+
+test "too little of a file asks for more, at every length" {
+    let m = made()
+    let h = Header.read(m.bytes)?
+    let upto = h.first_cluster ?? 0
+    for len in 0..upto {
+        let r: Result<Header, bool> = try { .Ok(Header.read(m.bytes.view_of()[..len])?) } catch { Short { } => .Err(true), std.Malformed { .. } => .Err(false) }
+        assert r is .Err(short) && short
+    }
+}
+
+test "a block belongs to one part, even when it lies in the next cluster" {
+    let m = made()
+    let h = Header.read(m.bytes)?
+    let parts = h.parts()
+    let (frames, _) = read_frames(m.bytes.view_of()[parts[0].from..], parts[0].from)?
+    let one = frames_between(frames, 1, 0, .Some(5000)) ?? []
+    let two = frames_between(frames, 1, 5000, .None) ?? []
+    assert one.len() == 5 && two.len() == 2 && one.len() + two.len() == frames.len()
+    assert one[4].track == 2 && one[4].time == 5000
+    // Before the next beginning was read, nobody can say where this part ends.
+    assert frames_between(one, 1, 0, .Some(5000)) is .None
+}
+
+test "pictures are decoded in order and shown when the file says" {
+    let m = made()
+    let h = Header.read(m.bytes)?
+    let o = Outlet.from_track(h.tracks[0], [])?
+    let (frames, _) = read_frames(m.bytes.view_of()[h.parts()[0].from..], h.parts()[0].from)?
+    let mine = [f for f in frames if f.track == 1 && f.time < 5000]
+    let turns = turns_of(o, mine, 1_000_000, 5000)
+    assert [t.decode for t in turns] == [0, 3600, 7200]
+    assert [t.later for t in turns] == [0, 3600, -3600]
+}
+
+test "damaged files are refused and never stop the program" {
+    let m = made()
+    let r = std.rand.seeded(7)
+    for _ in 0..3000u64 {
+        let bad = m.bytes.clone()
+        for _ in 0..3u64 { bad[r.below(bad.len())] = r.below(256).to_u8() }
+        let h: Option<Header> = try { .Some(Header.read(bad)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+        if h is .Some(good) {
+            let _ = good.parts()
+            for t in good.tracks { let _ = try Outlet.from_track(t, [11, 119, 1, 2, 3, 4, 5, 6]) }
+        }
+        let _ = try read_frames(bad.view_of()[std.num.min(m.second, bad.len())..], m.second)
+    }
+}
+
+test "several frames in one block" {
+    // Three frames: of 1 and 2 bytes, and what is left.
+    let xiph: Vec<u8> = [0x81, 0, 0, 0x82, 2, 1, 2, 7, 8, 8, 9, 9, 9]
+    let (frames, _) = read_frames(el(0xA3, xiph), 0)?
+    assert [f.to - f.from for f in frames] == [1, 2, 3]
+}
+
+test "Dolby Digital says how it is made" {
+    let d = Dolby.read([0x0B, 0x77, 0, 0, 0x1C, 0x40, 0xE1, 0])?
+    assert d.rate == 48_000 && d.layout == 7 && d.samples == 1536
+}
+
+test "a list of parts" {
+    let text = playlist([Part { start: 0, length: 5005, from: 0, to: .Some(9) }, Part { start: 5005, length: 1000, from: 9, to: .None }], 1_000_000)
+    assert text.contains("#EXT-X-TARGETDURATION:6\n") && text.contains("#EXTINF:5.005000,\n0.m4s\n") && text.ends_with("1.m4s\n#EXT-X-ENDLIST\n")
+}
+
+test "subtitles as people write them" {
+    let srt = "\u{FEFF}1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hello</i>\r\n- you\r\n\r\n2\r\n00:01:00,000 --> 00:01:02,000 align:start\r\n{\\an8}Tom &amp; Ann\r\n"
+    let lines = read_subtitles(srt)
+    assert lines.len() == 2 && lines[0].text == "Hello\n- you" && lines[1].text == "Tom & Ann" && lines[1].from == 60.0
+    assert text_at(lines, 1.5) == "Hello\n- you" && text_at(lines, 3.0) == ""
+    assert read_subtitles("WEBVTT\n\n01:02.000 --> 01:03.000\nHi")[0].from == 62.0
+}
+
+test "a file from before UTF-8" { assert read_subtitles(b"1\n00:00:01,000 --> 00:00:02,000\ncaf\xE9\n")[0].text == "café" }
+
+test "subtitles from inside a film" {
+    let l = line_from_frame("S_TEXT/ASS", "4,0,Default,,0,0,0,,{\\i1}Well,\\Nyes", 1.0, 2.0)
+    assert l is .Some(line) && line.text == "Well,\nyes"
+}

@@ -1,0 +1,223 @@
+/// Stremio's add-on protocol: a server with a `manifest.json` that answers questions at addresses made of what is asked.
+namespace bloodstream.sources
+
+/// A list of titles that an add-on has.
+@derive(Eq)
+pub struct Shown {
+    pub base: str
+    pub kind: bloodstream.core.Kind
+    pub id: str
+    pub name: str
+    pub genres: Vec<str> = []
+    pub searches: bool = false
+}
+
+/// What an add-on says of itself.
+pub struct Manifest { pub addon: bloodstream.core.Addon, pub lists: Vec<Shown> }
+
+/// Which part of a list is wanted.
+@derive(Eq)
+pub struct Asked { pub genre: str = "", pub search: str = "", pub skip: u32 = 0 }
+
+/// Subtitles that an add-on has for a film.
+@derive(Eq)
+pub struct Caption { pub language: str, pub url: str, pub name: str = "" }
+
+pub fn manifest_url(base: str) -> str { "$base/manifest.json" }
+
+pub fn list_url(list: Shown, asked: Asked) -> str {
+    let extra: Vec<str> = []
+    if !asked.genre.is_empty() { extra.push("genre=${escaped(asked.genre)}") }
+    if !asked.search.is_empty() { extra.push("search=${escaped(asked.search)}") }
+    if asked.skip > 0 { extra.push("skip=${asked.skip}") }
+    let tail = if extra.is_empty() { "" } else { "/${std.text.join(extra, "&")}" }
+    "${list.base}/catalog/${list.kind.word()}/${escaped(list.id)}$tail.json"
+}
+
+pub fn detail_url(base: str, kind: bloodstream.core.Kind, id: str) -> str { "$base/meta/${kind.word()}/${escaped(id)}.json" }
+pub fn streams_url(base: str, kind: bloodstream.core.Kind, video: str) -> str { "$base/stream/${kind.word()}/${escaped(video)}.json" }
+pub fn captions_url(base: str, kind: bloodstream.core.Kind, video: str) -> str { "$base/subtitles/${kind.word()}/${escaped(video)}.json" }
+
+priv fn escaped(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(s) {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~' || b == ':' { out.push_byte(b) } else {
+            out.push_byte('%')
+            out.push_hex(b.to_u64(), 2, .Upper)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+// ---- reading answers. Whatever is missing or of another kind counts as not said, since anybody can write an add-on.
+
+priv fn said(c: std.json.Cursor, key: str) -> str { plain((try c.str_or(key, "")).ok() ?? "") }
+
+priv fn number(c: std.json.Cursor, key: str) -> u64 { (try c.u64_or(key, 0)).ok() ?? 0 }
+
+/// Hands over the members of a list, one after the other.
+priv fn each(c: std.json.Cursor, key: str, see: std.json.Cursor -> () from { see }) {
+    let .Ok(.Some(list)) = (try c.opt_field(key)) else { return }
+    while (try list.next_elem()) is .Ok(.Some(one)) { see(one) }
+}
+
+priv fn texts(c: std.json.Cursor, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    each(c, key) { one => if (try one.as_str()) is .Ok(s) { out.push(plain(s)) } }
+    out
+}
+
+/// Some answers are written for a web page.
+priv fn plain(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    s.replace("&apos;", "'").replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// Whether the answer is a JSON object at all.
+priv fn check_object(c: std.json.Cursor) fails { Trouble } { if !((try c.kind()) is .Ok(.Object)) { fail .Strange } }
+
+pub fn read_manifest(base: str, body: [u8]) -> Manifest fails { Trouble } {
+    let c = std.json.Cursor.new(body)
+    check_object(c)?
+    let addon = bloodstream.core.Addon { base: base.clone(), name: said(c, "name") }
+    if addon.name.is_empty() { fail .Strange }
+    let lists: Vec<Shown> = []
+    each(c, "resources") { r =>
+        // Either its name, or an object with that and more.
+        let name = (try r.as_str()).ok() ?? said(r, "name")
+        if name == "stream" { addon.streams = true }
+        if name == "subtitles" { addon.subtitles = true }
+    }
+    each(c, "catalogs") { l => if read_shown(base, addon.name, l) is .Some(list) { lists.push(list) } }
+    addon.catalogs = !lists.is_empty()
+    Manifest { addon, lists }
+}
+
+/// One of its lists. Nothing for one that shows only once more is asked.
+priv fn read_shown(base: str, addon: str, l: std.json.Cursor) -> Option<Shown> {
+    let kind = bloodstream.core.Kind.from_word(said(l, "type"))?
+    let list = Shown { base: base.clone(), kind, id: said(l, "id"), name: said(l, "name") }
+    let needs_more = list.id.is_empty()
+    each(l, "extra") { e =>
+        let name = said(e, "name")
+        if name == "genre" { list.genres = texts(e, "options") }
+        if name == "search" { list.searches = true } else if (try e.bool_or("isRequired", false)).ok() ?? false { needs_more = true }
+    }
+    if list.name.is_empty() { list.name = addon.clone() }
+    if needs_more { .None } else { .Some(list) }
+}
+
+priv fn read_title(c: std.json.Cursor) -> Option<bloodstream.core.Title> {
+    let id = said(c, "id")
+    if id.is_empty() { id = said(c, "imdb_id") }
+    let name = said(c, "name")
+    let kind = bloodstream.core.Kind.from_word(said(c, "type"))?
+    if id.is_empty() || name.is_empty() { return .None }
+    let year = said(c, "releaseInfo")
+    if year.is_empty() { year = said(c, "year") }
+    let genres = texts(c, "genres")
+    if genres.is_empty() { genres = texts(c, "genre") }
+    .Some(bloodstream.core.Title { id, kind, name, year, poster: said(c, "poster"), rating: tenths(said(c, "imdbRating")), genres })
+}
+
+/// "7.8" as 78.
+priv fn tenths(s: str) -> u32 {
+    let n = (try std.num.parse_f64(s)).ok() ?? 0.0
+    if n > 0.0 && n <= 10.0 { (n * 10.0 + 0.5).to_u32() } else { 0 }
+}
+
+pub fn read_list(body: [u8]) -> Vec<bloodstream.core.Title> fails { Trouble } {
+    let c = std.json.Cursor.new(body)
+    check_object(c)?
+    let out: Vec<bloodstream.core.Title> = []
+    each(c, "metas") { m => if read_title(m) is .Some(t) { out.push(t) } }
+    out
+}
+
+pub fn read_detail(body: [u8]) -> bloodstream.core.Detail fails { Trouble } {
+    let c = std.json.Cursor.new(body)
+    check_object(c)?
+    let .Ok(.Some(m)) = (try c.opt_field("meta")) else { fail .Strange }
+    let .Some(title) = read_title(m) else { fail .Strange }
+    let d = bloodstream.core.Detail { title, backdrop: said(m, "background"), synopsis: said(m, "description"), runtime: said(m, "runtime"), cast: texts(m, "cast"), directors: texts(m, "director") }
+    each(m, "videos") { v => if read_episode(v) is .Some(e) { d.episodes.push(e) } }
+    d
+}
+
+priv fn read_episode(v: std.json.Cursor) -> Option<bloodstream.core.Episode> {
+    let id = said(v, "id")
+    if id.is_empty() { return .None }
+    let day = first_said(v, "released", "firstAired")
+    if day.len() >= 10 && day.is_char_boundary(10) { day = day[..10].clone() }
+    let n = number(v, "episode")
+    if n == 0 { n = number(v, "number") }
+    .Some(bloodstream.core.Episode { id, season: number(v, "season").to_u32(), number: n.to_u32(), name: first_said(v, "name", "title"), released: day, still: said(v, "thumbnail"), synopsis: first_said(v, "overview", "description") })
+}
+
+/// The first of two that says anything: add-ons have both names for some things.
+priv fn first_said(c: std.json.Cursor, a: str, b: str) -> str {
+    let s = said(c, a)
+    if s.is_empty() { said(c, b) } else { s }
+}
+
+pub fn read_streams(from: str, body: [u8]) -> Vec<bloodstream.core.Source> fails { Trouble } {
+    let c = std.json.Cursor.new(body)
+    check_object(c)?
+    let out: Vec<bloodstream.core.Source> = []
+    each(c, "streams") { s => if read_stream(from, s) is .Some(one) { out.push(one) } }
+    out
+}
+
+priv fn read_stream(from: str, s: std.json.Cursor) -> Option<bloodstream.core.Source> {
+    let (hash, url) = (std.text.lower(said(s, "infoHash")), said(s, "url"))
+    let is_torrent = hash.len() == 40 && std.bytes.of_str(hash).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') })
+    if !is_torrent && !url.starts_with("https://") { return .None }
+    let (label, about) = (said(s, "name"), first_said(s, "title", "description"))
+    let (file_name, size): (str, u64) = ("", 0)
+    if (try s.opt_field("behaviorHints")) is .Ok(.Some(h)) { file_name = said(h, "filename"); size = number(h, "videoSize") }
+    if size == 0 { size = marked_size(about) }
+    let lines = about.lines()
+    let name = label.replace("\n", " ")
+    if !lines.is_empty() && !lines[0].contains("💾") && !lines[0].trim().is_empty() { name = lines[0].trim() }
+    if !file_name.is_empty() { name = file_name.clone() }
+    // What the quality is can be in any of them.
+    let facts = bloodstream.core.Facts.from_name("$label $about $file_name")
+    facts.container = bloodstream.core.Container.from_name(name)
+    let trackers = [t[8..].clone() for t in texts(s, "sources") if t.starts_with("tracker:")]
+    let file: Option<u32> = match (try s.opt_u64("fileIdx")) { .Ok(.Some(n)) => .Some(n.to_u32()), _ => .None }
+    .Some(bloodstream.core.Source { name, from: from.clone(), hash: if is_torrent { hash } else { "" }, file, file_name, url: if is_torrent { "" } else { url }, trackers, seeders: marked_seeders(about), bytes: size, facts })
+}
+
+/// Add-ons say how many have a torrent, and how big it is, behind little pictures.
+priv fn marked_seeders(s: str) -> Option<u32> {
+    let word = after(s, "👤")?
+    let n: Option<u64> = try std.num.parse_u64(word)
+    if n is .Some(many) { .Some(many.to_u32()) } else { .None }
+}
+
+priv fn marked_size(s: str) -> u64 {
+    let .Some(word) = after(s, "💾") else { return 0 }
+    let n = (try std.num.parse_f64(word)).ok() ?? 0.0
+    if n <= 0.0 || n > 1_000_000.0 { return 0 }
+    let low = std.text.lower(s)
+    let unit: f64 = if low.contains("$word tb") { 1e12 } else if low.contains("$word gb") { 1e9 } else if low.contains("$word mb") { 1e6 } else { 0.0 }
+    (n * unit).to_u64()
+}
+
+/// The word that follows `mark`.
+priv fn after(s: str, mark: str) -> Option<str> {
+    let .Ok(at) = (try s.find(mark)) else { return .None }
+    let words = std.text.split_whitespace(s[at + mark.len()..].clone())
+    if words.is_empty() { .None } else { .Some(words[0].clone()) }
+}
+
+pub fn read_captions(body: [u8]) -> Vec<Caption> fails { Trouble } {
+    let c = std.json.Cursor.new(body)
+    check_object(c)?
+    let out: Vec<Caption> = []
+    each(c, "subtitles") { s =>
+        let one = Caption { language: said(s, "lang"), url: said(s, "url"), name: said(s, "subtitleFileName") }
+        if one.url.starts_with("https://") && !one.language.is_empty() { out.push(one) }
+    }
+    out
+}

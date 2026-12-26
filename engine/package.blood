@@ -1,0 +1,7 @@
+/// How to talk to the torrent engine, which is a process of its own: see `engine/host`.
+Package {
+    name: "bloodstream.engine"
+    caps: [.Net]
+    deps: [Dep { name: "bloodstream.core" }]
+    ffi: Ffi { symbols: ["connect", "socket"] }
+}

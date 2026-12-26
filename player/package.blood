@@ -1,0 +1,16 @@
+/// Plays films with AVFoundation, and hands out the pictures one by one for the app to draw.
+Package {
+    name: "bloodstream.player"
+    caps: []
+    deps: [Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "AVPlayer", "AVPlayerItem", "AVPlayerItemVideoOutput", "CVPixelBufferGetHeight", "CVPixelBufferGetWidth", "NSProcessInfo"
+            "addOutput:", "beginActivityWithOptions:reason:", "copyPixelBufferForItemTime:itemTimeForDisplay:", "currentTime", "duration"
+            "endActivity:", "error", "hasNewPixelBufferForItemTime:", "initWithOutputSettings:", "pause", "play", "playerItemWithURL:"
+            "playerWithPlayerItem:", "processInfo", "removeOutput:", "replaceCurrentItemWithPlayerItem:", "seekToTime:toleranceBefore:toleranceAfter:"
+            "setMuted:", "setPreferredForwardBufferDuration:", "setRate:", "setVolume:", "status", "timeControlStatus"
+        ]
+        macos: Link { frameworks: ["AVFoundation", "CoreMedia", "CoreVideo", "Foundation"] }
+    }
+}

@@ -1,0 +1,64 @@
+/// What the person can choose. Everything has a value from the start, so nobody has to open the settings.
+namespace bloodstream.core
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Look { Dark, Light }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Density { Cozy, Compact }
+
+/// Where a title plays. Another player opens the stream, and then the place is not kept.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Screen { Here, Iina, Vlc, Mpv }
+
+/// An add-on: a server that speaks Stremio's add-on protocol. It tells of titles, sources or subtitles.
+@derive(Eq, std.Json)
+pub struct Addon {
+    /// Where its `manifest.json` is, without that name.
+    pub base: str
+    pub name: str = ""
+    pub on: bool = true
+    pub catalogs: bool = false
+    pub streams: bool = false
+    pub subtitles: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct Settings {
+    pub version: u32 = 1
+    pub quality: Quality = .P1080
+    /// The language of subtitles as three letters, "eng", or nothing for none.
+    pub subtitles: str = "eng"
+    /// The language to hear when a release has more than one.
+    pub speech: str = "eng"
+    pub screen: Screen = .Here
+    pub look: Look = .Dark
+    pub density: Density = .Cozy
+    /// Where films go while they are watched. Nothing for the app's own folder.
+    pub folder: str = ""
+    /// How much they may take up, in gigabytes.
+    pub room: u32 = 20
+    pub addons: Vec<Addon> = Addon.defaults()
+}
+
+/// What Bloodstream starts with: who is in what, subtitles, and films that belong to everybody. Any other source is the
+/// person's to add.
+pub fn Addon.defaults() -> Vec<Addon> {
+    [
+        Addon { base: "https://v3-cinemeta.strem.io", name: "Cinemeta", catalogs: true }
+        Addon { base: "https://caching.stremio.net/publicdomainmovies.now.sh", name: "Public Domain Movies", catalogs: true, streams: true }
+        Addon { base: "https://opensubtitles-v3.strem.io", name: "OpenSubtitles", subtitles: true }
+    ]
+}
+
+/// The place of an add-on from what somebody pasted: with or without `/manifest.json`, or as a `stremio://` link.
+pub fn Addon.base_from(typed: str) -> Option<str> {
+    let t = typed.trim()
+    if t.starts_with("stremio://") { t = "https://${t[10..]}" }
+    let scheme: u64 = if t.starts_with("https://") { 8 } else if t.starts_with("http://") { 7 } else { return .None }
+    if t.ends_with("/manifest.json") { t = t[..t.len() - 14].clone() }
+    while t.len() > scheme && t.ends_with("/") { t = t[..t.len() - 1].clone() }
+    // It has to name a computer at least.
+    if t.len() <= scheme || t.contains(" ") { return .None }
+    .Some(t)
+}

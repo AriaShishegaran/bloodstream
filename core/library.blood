@@ -1,0 +1,155 @@
+/// What the person saved, what they are in the middle of, and what they have seen. It is all on this Mac, in one file.
+namespace bloodstream.core
+
+/// How far somebody got in one film or episode.
+@derive(Eq, std.Json)
+pub struct Watch {
+    /// The film's id, or the episode's.
+    pub video: str
+    /// "S1 E2", or nothing for a film.
+    pub label: str = ""
+    /// In seconds.
+    pub position: f64 = 0.0
+    pub length: f64 = 0.0
+    pub finished: bool = false
+    /// When it was last watched, in seconds since 1970.
+    pub at: i64 = 0
+    /// What it was played from, to go on with the same release.
+    pub source: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct Entry {
+    pub title: Title
+    pub saved: bool = false
+    pub saved_at: i64 = 0
+    pub watches: Vec<Watch> = []
+}
+
+@derive(Eq, std.Json)
+pub struct Library {
+    pub version: u32 = 1
+    pub entries: Vec<Entry> = []
+}
+
+/// One poster under Continue Watching.
+@derive(Eq)
+pub struct Going {
+    pub title: Title
+    pub watch: Watch
+}
+
+/// Less than this is a look, and nobody wants to be asked to go on with it.
+priv const LOOK_SECONDS: f64 = 60.0
+
+/// Whether what is left is only the credits.
+pub fn is_finished(position: f64, length: f64) -> bool { length > 0.0 && (position >= length * 0.95 || (length > 1200.0 && length - position < 120.0)) }
+
+pub fn Library.entry(l: Library, id: str) -> Option<u64> { l.entries.find_index({ e => e.title.id == id }) }
+
+priv fn Library.entry_for(mut l: Library, title: Title) -> u64 {
+    if l.entry(title.id) is .Some(i) {
+        // A name or a poster can have changed since.
+        if !title.name.is_empty() { l.entries[i].title = title.clone() }
+        return i
+    }
+    l.entries.push(Entry { title: title.clone() })
+    l.entries.len() - 1
+}
+
+priv fn Entry.watch_for(mut e: Entry, video: str, label: str) -> u64 {
+    if e.watches.find_index({ w => w.video == video }) is .Some(i) { return i }
+    e.watches.push(Watch { video: video.clone(), label: label.clone() })
+    e.watches.len() - 1
+}
+
+/// Notes where somebody is in `video`. `source` is what they watch it from.
+pub fn Library.note(mut l: Library, title: Title, now: Watch) {
+    let i = l.entry_for(title)
+    let k = l.entries[i].watch_for(now.video, now.label)
+    let seen = l.entries[i].watches[k].finished
+    l.entries[i].watches[k] = Watch { finished: is_finished(now.position, now.length) || (seen && now.position < LOOK_SECONDS), ..now.clone() }
+}
+
+/// Marks a film or an episode as seen. `video` says which, and when that was.
+pub fn Library.mark_seen(mut l: Library, title: Title, video: Watch) {
+    let i = l.entry_for(title)
+    let k = l.entries[i].watch_for(video.video, video.label)
+    l.entries[i].watches[k].finished = true
+    l.entries[i].watches[k].position = 0.0
+    l.entries[i].watches[k].at = video.at
+}
+
+/// Marks it as not seen, which forgets the place in it too.
+pub fn Library.mark_unseen(mut l: Library, id: str, video: str) {
+    let .Some(i) = l.entry(id) else { return }
+    l.entries[i].watches.retain({ w => w.video != video })
+    l.sweep()
+}
+
+/// Saves a title, or lets go of it. Says whether it is saved now.
+pub fn Library.toggle_saved(mut l: Library, title: Title, at: i64) -> bool {
+    let i = l.entry_for(title)
+    let on = !l.entries[i].saved
+    l.entries[i].saved = on
+    l.entries[i].saved_at = if on { at } else { 0 }
+    l.sweep()
+    on
+}
+
+pub fn Library.is_saved(l: Library, id: str) -> bool { if l.entry(id) is .Some(i) { l.entries[i].saved } else { false } }
+
+/// Drops what nothing is known of any more.
+priv fn Library.sweep(mut l: Library) { l.entries.retain({ e => e.saved || !e.watches.is_empty() }) }
+
+pub fn Library.watch(l: Library, id: str, video: str) -> Option<Watch> {
+    let .Some(i) = l.entry(id) else { return .None }
+    for w in l.entries[i].watches { if w.video == video { return .Some(w.clone()) } }
+    .None
+}
+
+/// Where to go on in `video`: the beginning when it was finished or only looked at.
+pub fn Library.resume_at(l: Library, id: str, video: str) -> f64 {
+    let .Some(w) = l.watch(id, video) else { return 0.0 }
+    if w.finished || w.position < LOOK_SECONDS { 0.0 } else { w.position }
+}
+
+/// What somebody is in the middle of, the latest first. A show is there once, with the episode they watched last.
+pub fn Library.going(l: Library) -> Vec<Going> {
+    let out: Vec<Going> = []
+    for e in l.entries {
+        let .Some(w) = e.latest() else { continue }
+        // A finished episode stays, because the next one follows it. A finished film is done.
+        if w.finished && e.title.kind is .Movie { continue }
+        if !w.finished && w.position < LOOK_SECONDS { continue }
+        out.push(Going { title: e.title.clone(), watch: w })
+    }
+    out.sort_by { a, b => b.watch.at.cmp(a.watch.at) }
+    out
+}
+
+pub fn Entry.latest(e: Entry) -> Option<Watch> {
+    let best: Option<u64> = .None
+    for i in 0..e.watches.len() { if best is .Some(b) && e.watches[b].at >= e.watches[i].at { continue } else { best = .Some(i) } }
+    if best is .Some(b) { .Some(e.watches[b].clone()) } else { .None }
+}
+
+pub fn Library.saved(l: Library) -> Vec<Title> {
+    let kept = l.entries.filter { e => e.saved }
+    kept.sort_by { a, b => b.saved_at.cmp(a.saved_at) }
+    [e.title.clone() for e in kept]
+}
+
+/// Everything that was watched, the latest first.
+pub fn Library.history(l: Library) -> Vec<Going> {
+    let out: Vec<Going> = []
+    for e in l.entries { for w in e.watches { out.push(Going { title: e.title.clone(), watch: w.clone() }) } }
+    out.sort_by { a, b => b.watch.at.cmp(a.watch.at) }
+    out
+}
+
+/// Forgets what was watched, and keeps what was saved.
+pub fn Library.forget_history(mut l: Library) {
+    for e in mut l.entries { e.watches = [] }
+    l.sweep()
+}

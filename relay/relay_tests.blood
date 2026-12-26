@@ -1,0 +1,23 @@
+/// The relay against an engine that is only a folder of bytes would test the engine's stand-in. What it decides by itself is
+/// tried here, and the whole way with `bloodstream probe`.
+namespace bloodstream.relay
+
+priv fn sound(number: u64, codec: str, language: str, first: bool) -> bloodstream.media.Track {
+    bloodstream.media.Track { number, kind: .Audio, codec: codec.clone(), language: language.clone(), is_default: first }
+}
+
+test "the sound is in the language that was asked for, if macOS plays it" {
+    let h = bloodstream.media.Header { tracks: [sound(1, "A_DTS", "eng", true), sound(2, "A_AC3", "ger", true), sound(3, "A_AAC", "en", false)] }
+    let o = Order { hash: "a", file: 0, size: 1 }
+    assert choose_sound(h, o) == .Some(3)
+    assert choose_sound(h, Order { language: "deu", ..o.clone() }) == .Some(2)
+    assert choose_sound(h, Order { language: "jpn", ..o.clone() }) == .Some(2)
+    assert choose_sound(h, Order { sound: .Some(3), language: "deu", ..o.clone() }) == .Some(3)
+    assert choose_sound(bloodstream.media.Header { tracks: [sound(1, "A_DTS", "eng", true)] }, o) is .None
+}
+
+test "languages under all their names" {
+    assert same_language("fre", "fra") && same_language("en-US", "eng") && !same_language("und", "und") && !same_language("eng", "ger")
+}
+
+test "a secret is all or nothing" { assert same_secret("abcd", "abcd") && !same_secret("abcd", "abce") && !same_secret("abc", "abcd") }

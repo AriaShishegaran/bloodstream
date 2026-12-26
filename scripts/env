@@ -1,0 +1,3 @@
+# Sourced by the other scripts. The packages that are Bloodstream's own: a bare `blood check` would also check the program that
+# comes with the engine's package, which only its own repository can.
+OURS="core media sources engine engine/host relay player app tools"

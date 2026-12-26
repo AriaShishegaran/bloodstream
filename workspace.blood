@@ -1,0 +1,10 @@
+/// Bloodstream: find a film or a show, press Play, and watch it while it downloads.
+Workspace {
+    members: ["core", "media", "sources", "engine", "engine/host", "relay", "player", "app", "tools"]
+    toolchain: "0.0.23"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

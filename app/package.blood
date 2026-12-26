@@ -1,0 +1,21 @@
+/// Bloodstream itself: the window, what it shows, and the workers behind it. The program is `bloodstream.main`.
+Package {
+    name: "bloodstream"
+    entry: "bloodstream.main"
+    deps: [
+        Dep { name: "bloodstream.core" }
+        Dep { name: "bloodstream.media" }
+        Dep { name: "bloodstream.sources", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
+        Dep { name: "bloodstream.engine.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty], allow_ffi: true }
+        Dep { name: "bloodstream.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "bloodstream.player", allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+        Dep { name: "torr", source: .Git { url: "https://github.com/Illyism/bloodtorrent.git", branch: "main" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

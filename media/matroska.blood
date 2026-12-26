@@ -1,0 +1,245 @@
+/// What a Matroska file says before its film begins: how long it is, its tracks, and where one can jump to.
+namespace bloodstream.media
+
+@derive(Copy, Eq, Show)
+pub enum TrackKind { Video, Audio, Subtitles, Other }
+
+pub struct Track {
+    pub number: u64
+    pub kind: TrackKind = .Other
+    /// "V_MPEG4/ISO/AVC"
+    pub codec: str = ""
+    /// What the decoder has to know first.
+    pub setup: Vec<u8> = []
+    pub language: str = "eng"
+    pub name: str = ""
+    pub is_default: bool = true
+    pub forced: bool = false
+    /// How long one frame is, in nanoseconds, or 0.
+    pub frame_ns: u64 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub shown_width: u32 = 0
+    pub shown_height: u32 = 0
+    pub rate: f64 = 8000.0
+    pub channels: u32 = 1
+    /// Bytes that every frame begins with, and that the file leaves out.
+    pub prefix: Vec<u8> = []
+    /// Its frames are packed in a way that is not read here.
+    pub packed: bool = false
+    pub colors: Option<Colors> = .None
+}
+
+/// How the numbers of a picture become light, by the tables of ITU-T H.273.
+@derive(Copy, Eq, Show)
+pub struct Colors { pub primaries: u16 = 2, pub transfer: u16 = 2, pub matrix: u16 = 2, pub full: bool = false }
+
+/// A place to begin from: a picture that needs none before it.
+@derive(Copy, Eq, Show)
+pub struct Cue { pub time: u64, pub cluster: u64 }
+
+pub struct Header {
+    /// Where the places in the file are counted from.
+    pub base: u64 = 0
+    /// How many nanoseconds one tick of its clock is.
+    pub tick_ns: u64 = 1_000_000
+    /// In ticks.
+    pub length: f64 = 0.0
+    pub tracks: Vec<Track> = []
+    pub cues: Vec<Cue> = []
+    /// Where the list of cues is, when it was not among the bytes read so far.
+    pub cues_at: Option<u64> = .None
+    pub first_cluster: Option<u64> = .None
+}
+
+priv const SEGMENT: u32 = 0x18538067
+priv const SEEK_HEAD: u32 = 0x114D9B74
+priv const INFO: u32 = 0x1549A966
+priv const TRACKS: u32 = 0x1654AE6B
+priv const CUES: u32 = 0x1C53BB6B
+const CLUSTER: u32 = 0x1F43B675
+
+/// Whether these are the first bytes of a Matroska or WebM file.
+pub fn is_matroska(bytes: [u8]) -> bool { bytes.len() >= 4 && bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3 }
+
+/// Reads the beginning of a file. `Short` means that more of it is needed: ask again with twice as much.
+pub fn Header.read(bytes: [u8]) -> Header fails { Short, std.Malformed } {
+    if bytes.len() < 4 { fail Short {} }
+    if !is_matroska(bytes) { fail std.Malformed { at: 0 } }
+    let top = Element.read(bytes, 0)?
+    let segment = Element.read(bytes, top.to)?
+    if segment.id != SEGMENT { fail std.Malformed { at: segment.at } }
+    let h = Header { base: segment.from }
+    let parts = Elements.within(segment)
+    while parts.next(bytes)? is .Some(e) {
+        if e.id == CLUSTER { h.first_cluster = .Some(e.at); break }
+        match e.id {
+            SEEK_HEAD => { h.need(e, bytes)?; h.read_seeks(e, bytes)? }
+            INFO => { h.need(e, bytes)?; h.read_info(e, bytes)? }
+            TRACKS => { h.need(e, bytes)?; h.read_tracks(e, bytes)? }
+            CUES => { h.need(e, bytes)?; h.read_cues(bytes[e.at..e.to])? }
+            // Fonts and covers can be large, and the film does not need them.
+            _ => {}
+        }
+    }
+    if h.tracks.is_empty() { fail std.Malformed { at: segment.from } }
+    if !h.cues.is_empty() { h.cues_at = .None }
+    h
+}
+
+priv fn Header.need(_h: Header, e: Element, bytes: [u8]) fails { Short } { if e.to > bytes.len() { fail Short {} } }
+
+priv fn Header.read_seeks(mut h: Header, list: Element, bytes: [u8]) fails { Short, std.Malformed } {
+    let seeks = Elements.within(list)
+    while seeks.next(bytes)? is .Some(seek) {
+        if seek.id != 0x4DBB { continue }
+        let (what, place): (u64, u64) = (0, 0)
+        let parts = Elements.within(seek)
+        while parts.next(bytes)? is .Some(p) {
+            if p.id == 0x53AB { what = p.whole(bytes)? }
+            if p.id == 0x53AC { place = p.whole(bytes)? }
+        }
+        if what == CUES.to_u64() { h.cues_at = .Some(h.base + place) }
+    }
+}
+
+priv fn Header.read_info(mut h: Header, info: Element, bytes: [u8]) fails { Short, std.Malformed } {
+    let parts = Elements.within(info)
+    while parts.next(bytes)? is .Some(p) {
+        if p.id == 0x2AD7B1 { h.tick_ns = std.num.max(p.whole(bytes)?, 1) }
+        if p.id == 0x4489 { h.length = p.real(bytes)? }
+    }
+}
+
+priv fn Header.read_tracks(mut h: Header, list: Element, bytes: [u8]) fails { Short, std.Malformed } {
+    let all = Elements.within(list)
+    while all.next(bytes)? is .Some(one) { if one.id == 0xAE { h.tracks.push(Track.read(one, bytes)?) } }
+}
+
+/// Reads the list of cues, from bytes that begin with it. `Short` when it goes on.
+pub fn Header.read_cues(mut h: Header, bytes: [u8]) fails { Short, std.Malformed } {
+    let list = Element.read(bytes, 0)?
+    if list.id != CUES { fail std.Malformed { at: 0 } }
+    if list.to > bytes.len() { fail Short {} }
+    let video = h.video()
+    let out: Vec<Cue> = []
+    let points = Elements.within(list)
+    while points.next(bytes)? is .Some(point) {
+        if point.id != 0xBB { continue }
+        let time: u64 = 0
+        let place: Option<u64> = .None
+        let parts = Elements.within(point)
+        while parts.next(bytes)? is .Some(p) {
+            if p.id == 0xB3 { time = p.whole(bytes)? }
+            if p.id != 0xB7 { continue }
+            let (track, cluster): (u64, u64) = (0, 0)
+            let inner = Elements.within(p)
+            while inner.next(bytes)? is .Some(q) {
+                if q.id == 0xF7 { track = q.whole(bytes)? }
+                if q.id == 0xF1 { cluster = q.whole(bytes)? }
+            }
+            // A cue of the sound or of a subtitle is no place where a picture can begin.
+            if video is .None || (video is .Some(v) && h.tracks[v].number == track) { place = .Some(h.base + cluster) }
+        }
+        if place is .Some(cluster) {
+            // Two in the same tick, or one before the other, would make an empty part.
+            if out.is_empty() || (out[out.len() - 1].time < time && out[out.len() - 1].cluster <= cluster) { out.push(Cue { time, cluster }) }
+        }
+    }
+    h.cues = out
+    h.cues_at = .None
+}
+
+/// Where the track to show is in `tracks`.
+pub fn Header.video(h: Header) -> Option<u64> { h.tracks.find_index({ t => t.kind == .Video }) }
+
+/// The length of the film in seconds.
+pub fn Header.seconds(h: Header) -> f64 { h.length * h.tick_ns.to_f64() / 1_000_000_000.0 }
+
+priv fn Track.read(one: Element, bytes: [u8]) -> Track fails { Short, std.Malformed } {
+    let t = Track { number: 0 }
+    let parts = Elements.within(one)
+    while parts.next(bytes)? is .Some(p) {
+        match p.id {
+            0xD7 => t.number = p.whole(bytes)?
+            0x83 => t.kind = match p.whole(bytes)? { 1 => .Video, 2 => .Audio, 17 => .Subtitles, _ => .Other }
+            0x86 => t.codec = p.text(bytes)?
+            0x63A2 => t.setup = p.bytes(bytes)?
+            0x22B59C => t.language = p.text(bytes)?
+            0x536E => t.name = p.text(bytes)?
+            0x88 => t.is_default = p.whole(bytes)? != 0
+            0x55AA => t.forced = p.whole(bytes)? != 0
+            0x23E383 => t.frame_ns = p.whole(bytes)?
+            0xE0 => t.read_picture(p, bytes)?
+            0xE1 => t.read_sound(p, bytes)?
+            0x6D80 => t.read_packing(p, bytes)?
+            _ => {}
+        }
+    }
+    if t.shown_width == 0 { t.shown_width = t.width }
+    if t.shown_height == 0 { t.shown_height = t.height }
+    t
+}
+
+priv fn Track.read_picture(mut t: Track, e: Element, bytes: [u8]) fails { Short, std.Malformed } {
+    let parts = Elements.within(e)
+    let unit: u64 = 0
+    while parts.next(bytes)? is .Some(p) {
+        match p.id {
+            0xB0 => t.width = p.whole(bytes)?.to_u32()
+            0xBA => t.height = p.whole(bytes)?.to_u32()
+            0x54B0 => t.shown_width = p.whole(bytes)?.to_u32()
+            0x54BA => t.shown_height = p.whole(bytes)?.to_u32()
+            0x54B2 => unit = p.whole(bytes)?
+            0x55B0 => t.read_colors(p, bytes)?
+            _ => {}
+        }
+    }
+    // Then the shown size is a shape or centimeters, and no pixels.
+    if unit != 0 { t.shown_width = t.width; t.shown_height = t.height }
+}
+
+priv fn Track.read_colors(mut t: Track, e: Element, bytes: [u8]) fails { Short, std.Malformed } {
+    let c = Colors {}
+    let parts = Elements.within(e)
+    while parts.next(bytes)? is .Some(p) {
+        match p.id {
+            0x55B1 => c.matrix = p.whole(bytes)?.to_u16()
+            0x55B9 => c.full = p.whole(bytes)? == 2
+            0x55BA => c.transfer = p.whole(bytes)?.to_u16()
+            0x55BB => c.primaries = p.whole(bytes)?.to_u16()
+            _ => {}
+        }
+    }
+    t.colors = .Some(c)
+}
+
+priv fn Track.read_sound(mut t: Track, e: Element, bytes: [u8]) fails { Short, std.Malformed } {
+    let parts = Elements.within(e)
+    while parts.next(bytes)? is .Some(p) {
+        match p.id {
+            0xB5 => t.rate = p.real(bytes)?
+            0x9F => t.channels = p.whole(bytes)?.to_u32()
+            _ => {}
+        }
+    }
+}
+
+priv fn Track.read_packing(mut t: Track, e: Element, bytes: [u8]) fails { Short, std.Malformed } {
+    let list = Elements.within(e)
+    while list.next(bytes)? is .Some(one) {
+        if one.id != 0x6240 { continue }
+        let parts = Elements.within(one)
+        while parts.next(bytes)? is .Some(p) {
+            if p.id == 0x5035 { t.packed = true }
+            if p.id != 0x5034 { continue }
+            let how: u64 = 0
+            let inner = Elements.within(p)
+            while inner.next(bytes)? is .Some(q) {
+                if q.id == 0x4254 { how = q.whole(bytes)? }
+                if q.id == 0x4255 { t.prefix = q.bytes(bytes)? }
+            }
+            if how != 3 { t.packed = true }
+        }
+    }
+}

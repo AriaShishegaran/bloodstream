@@ -1,0 +1,203 @@
+/// A file of a torrent, looked at closely enough to play it.
+namespace bloodstream.relay
+
+/// A track that somebody can choose.
+@derive(Eq)
+pub struct Choice { pub number: u64, pub language: str, pub name: str = "", pub forced: bool = false }
+
+/// What the player needs to begin.
+@derive(Eq)
+pub struct Playable {
+    /// Tells this film and this sound from every other.
+    pub key: str
+    pub url: str
+    /// In seconds, or 0 when only the player will know.
+    pub length: f64 = 0.0
+    pub sounds: Vec<Choice> = []
+    pub sound: u64 = 0
+    pub captions: Vec<Choice> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// The engine does not answer, or nobody had these bytes.
+    Away
+    /// It is of a kind that macOS does not play.
+    Format
+    /// It cannot be begun anywhere but at its beginning.
+    NoCues
+    Damaged
+}
+
+/// Which file, and what it should sound like.
+@derive(Eq)
+pub struct Order { pub hash: str, pub file: u32, pub size: u64, pub language: str = "eng", pub sound: Option<u64> = .None }
+
+/// A Matroska file that is being repacked.
+struct Film {
+    key: str
+    hash: str
+    file: u32
+    size: u64
+    header: bloodstream.media.Header
+    parts: Vec<bloodstream.media.Part>
+    outlets: Vec<bloodstream.media.Outlet>
+    video: u64
+    /// What the parts that were played so far say, by track.
+    lines: Vec<(u64, Vec<bloodstream.media.Line>)> = []
+    /// The parts whose lines are in there already.
+    heard: Set<u64> = Set.new()
+}
+
+/// What a file begins with is looked for in pieces that double.
+priv const FIRST_LOOK: u64 = 512 * 1024
+priv const LAST_LOOK: u64 = 32 * 1024 * 1024
+/// How far into the next part one has to read to see where it begins.
+priv const LEAD: u64 = 256 * 1024
+
+/// A piece of a file from the engine.
+fn piece(e: bloodstream.engine.Engine, o: Order, from: u64, to: u64) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+    let end = if o.size == 0 { to } else { std.num.min(to, o.size) }
+    if end <= from { return [] }
+    try { e.read(o.hash, o.file, from, end)? } catch { bloodstream.engine.Trouble.Away => fail Trouble.Away, bloodstream.engine.Trouble.Refused(_) => fail Trouble.Away }
+}
+
+/// Reads what a Matroska file says before it begins, and where one can jump to in it.
+fn read_header(e: bloodstream.engine.Engine, o: Order, move first: Vec<u8>) -> bloodstream.media.Header needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+    let bytes = first
+    loop {
+        let read: Option<bloodstream.media.Header> = try { .Some(bloodstream.media.Header.read(bytes)?) } catch { bloodstream.media.Short { } => .None, std.Malformed { .. } => fail Trouble.Damaged }
+        if read is .Some(h) {
+            if h.cues_at is .Some(at) { find_cues(e, o, mut h, at)? }
+            return h
+        }
+        if bytes.len() >= LAST_LOOK || (o.size > 0 && bytes.len() >= o.size) { fail .Damaged }
+        bytes.push_bytes(piece(e, o, bytes.len(), bytes.len() * 2)?)
+    }
+}
+
+priv fn find_cues(e: bloodstream.engine.Engine, o: Order, mut h: bloodstream.media.Header, at: u64) needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+    let look = FIRST_LOOK
+    while look <= LAST_LOOK {
+        let bytes = piece(e, o, at, at + look)?
+        let done = try { h.read_cues(bytes)?; true } catch { bloodstream.media.Short { } => false, std.Malformed { .. } => fail Trouble.Damaged }
+        if done { return }
+        look *= 2
+    }
+    fail .Damaged
+}
+
+/// The sound to begin with: what was asked for, or else the language, or else what the file prefers. One that macOS does not
+/// play is never chosen.
+fn choose_sound(h: bloodstream.media.Header, o: Order) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most: u32 = 0
+    for t in h.tracks {
+        if t.kind != .Audio || !t.is_known() { continue }
+        let score: u32 = 1
+        if o.sound == .Some(t.number) { score += 100 }
+        if same_language(t.language, o.language) { score += 10 }
+        if t.is_default { score += 2 }
+        if std.text.lower(t.name).contains("commentary") { score -= 1 }
+        if score > most { most = score; best = .Some(t.number) }
+    }
+    best
+}
+
+/// Files say "eng", "en" or "en-US", and "fre" or "fra".
+pub fn same_language(a: str, b: str) -> bool {
+    let (x, y) = (short_language(a), short_language(b))
+    !x.is_empty() && x == y
+}
+
+priv fn short_language(code: str) -> str {
+    let c = std.text.lower(code.split("-")[0].trim())
+    match c {
+        "eng" => "en", "fre" | "fra" => "fr", "ger" | "deu" => "de", "spa" => "es", "ita" => "it", "por" | "pob" => "pt", "dut" | "nld" => "nl"
+        "swe" => "sv", "nor" | "nob" => "no", "dan" => "da", "fin" => "fi", "ice" | "isl" => "is", "pol" => "pl", "rus" => "ru", "ukr" => "uk"
+        "cze" | "ces" => "cs", "slo" | "slk" => "sk", "hun" => "hu", "rum" | "ron" => "ro", "gre" | "ell" => "el", "tur" => "tr", "ara" => "ar"
+        "heb" => "he", "hin" => "hi", "jpn" => "ja", "kor" => "ko", "chi" | "zho" => "zh", "und" => "", _ => c
+    }
+}
+
+/// Makes a film ready to be repacked: which tracks go in, and what they are.
+fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.Header) -> Film needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+    let .Some(v) = h.video() else { fail .Format }
+    let .Some(first) = h.first_cluster else { fail .Damaged }
+    let parts = h.parts()
+    if parts.is_empty() { fail .NoCues }
+    let video = h.tracks[v].number
+    let wanted: Vec<u64> = [video]
+    if choose_sound(h, o) is .Some(n) { wanted.push(n) }
+    let outlets: Vec<bloodstream.media.Outlet> = []
+    // Some sounds say only in their first frame what they are.
+    let look: u64 = 1024 * 1024
+    let bytes = piece(e, o, first, first + look)?
+    for number in wanted {
+        let .Some(t) = h.tracks.find_index({ t => t.number == number }) else { continue }
+        let made = try { bloodstream.media.Outlet.from_track(h.tracks[t], first_frame(bytes, first, number))? } catch { _ => fail Trouble.Format }
+        outlets.push(made)
+    }
+    Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets, video }
+}
+
+priv fn first_frame(bytes: [u8], at: u64, track: u64) -> Vec<u8> {
+    let .Ok((frames, _)) = (try bloodstream.media.read_frames(bytes, at)) else { return [] }
+    for f in frames { if f.track == track { return bytes[f.from..f.to].to_vec() } }
+    []
+}
+
+/// One part of the film, and what its subtitles say.
+struct Cut { bytes: Vec<u8>, lines: Vec<(u64, bloodstream.media.Line)> }
+
+/// What cutting out a part needs to know of the film. It is a copy, so that nobody waits for a slow swarm.
+struct Plan { order: Order, tick_ns: u64, zero: u64, video: u64, part: bloodstream.media.Part, next: Option<u64>, outlets: Vec<bloodstream.media.Outlet>, texts: Vec<(u64, str)> }
+
+fn Film.plan(f: Film, i: u64) -> Option<Plan> {
+    if i >= f.parts.len() { return .None }
+    let texts = [(t.number, t.codec.clone()) for t in f.header.tracks if t.kind == .Subtitles && !t.packed]
+    let next: Option<u64> = if i + 1 < f.parts.len() { .Some(f.parts[i + 1].start) } else { .None }
+    .Some(Plan { order: Order { hash: f.hash.clone(), file: f.file, size: f.size }, tick_ns: f.header.tick_ns, zero: f.parts[0].start, video: f.video, part: f.parts[i], next, outlets: f.outlets.clone(), texts })
+}
+
+fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32) -> Cut needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+    let from = p.part.from
+    let end = match p.part.to { .Some(to) => to, .None => p.order.size }
+    let bytes = piece(e, p.order, from, end + LEAD)?
+    let grown = LEAD
+    let mine: Vec<bloodstream.media.Frame> = []
+    loop {
+        let frames = try { bloodstream.media.read_frames(bytes, from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged }
+        if bloodstream.media.frames_between(frames, p.video, p.part.start, p.next) is .Some(these) { mine = these; break }
+        // The next beginning is not where the cues say. Then the cluster is the border, which is nearly as good.
+        if grown > LAST_LOOK || from + bytes.len() >= p.order.size { mine = [f for f in frames if f.at < end]; break }
+        let more = piece(e, p.order, from + bytes.len(), from + bytes.len() + grown)?
+        if more.is_empty() { fail .Damaged }
+        bytes.push_bytes(more)
+        grown *= 2
+    }
+    if mine.is_empty() { fail .Damaged }
+    let lines: Vec<(u64, bloodstream.media.Line)> = []
+    for f in mine {
+        for (track, codec) in p.texts {
+            if f.track != track { continue }
+            let (a, b) = (p.seconds(f.time), p.seconds(f.time + f.length.to_i64()))
+            if bloodstream.media.line_from_frame(codec, bytes.view_of()[f.from..f.to], a, b) is .Some(line) { lines.push((track, line)) }
+        }
+    }
+    Cut { bytes: bloodstream.media.write_part(number, bytes, mine, p.outlets, (p.tick_ns, p.part.start + p.part.length)), lines }
+}
+
+/// A time of the file as the player counts it.
+priv fn Plan.seconds(p: Plan, ticks: i64) -> f64 { (ticks - p.zero.to_i64()).to_f64() * p.tick_ns.to_f64() / 1_000_000_000.0 }
+
+/// Keeps the lines of part `i`, in the order of the film.
+fn Film.keep(mut f: Film, i: u64, lines: Vec<(u64, bloodstream.media.Line)>) {
+    if !f.heard.insert(i) { return }
+    for (track, line) in lines {
+        let at = f.lines.find_index({ l => l.0 == track }) ?? f.lines.len()
+        if at == f.lines.len() { f.lines.push((track, [])) }
+        f.lines[at].1.push(line.clone())
+    }
+    for one in mut f.lines { one.1.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } } }
+}

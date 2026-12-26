@@ -1,0 +1,98 @@
+/// What every page is made of: words that fit, buttons, choices and posters.
+namespace bloodstream
+
+/// `text` cut to `width`, with three dots when some of it is missing.
+pub fn fitted(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32) -> str {
+    if v.measure_text(text, f) <= width { return text.clone() }
+    let (low, high): (u64, u64) = (0, text.len())
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if v.measure_text("${text[..text.floor_char_boundary(middle)]}…", f) <= width { low = middle } else { high = middle }
+    }
+    "${text[..text.floor_char_boundary(low)].clone().trim()}…"
+}
+
+/// One line of text, cut to `width`.
+pub fn line(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Color), width: f32) {
+    let shown = fitted(mut v, text, look.0, width)
+    v.text(key, shown, v.style(ui.Style { color: .Some(look.1), font: look.0 }))
+}
+
+/// Text over at most `most` lines of `width`.
+pub fn paragraph(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Color), room: (f32, u64)) {
+    let (width, most) = room
+    let st = v.style(ui.Style { color: .Some(look.1), font: look.0 })
+    let lines: Vec<str> = []
+    let now: str = ""
+    let words = std.text.split_whitespace(text)
+    for i in 0..words.len() {
+        let next = if now.is_empty() { words[i].clone() } else { "$now ${words[i]}" }
+        if v.measure_text(next, look.0) <= width || now.is_empty() { now = next; continue }
+        if lines.len() + 1 == most { now = fitted(mut v, "$next ${std.text.join(words[i + 1..].to_vec(), " ")}", look.0, width); break }
+        lines.push(std.mem.replace(mut now, words[i].clone()))
+    }
+    if !now.is_empty() { lines.push(now) }
+    v.col(key, ui.Box { w: .Fixed { pt: width }, gap: look.0.line_height - look.0.size_pt * 1.2 }) { mut v => for i in 0..lines.len() { v.item_styled(i, lines[i], st) } }
+}
+
+@derive(Copy, Eq)
+pub enum Weight { Main, Plain, Quiet }
+
+/// A button with a symbol, words, or both. `symbol` is a name of SF Symbols, or nothing.
+pub fn button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, weight: Weight, ink: Ink, move msg: Msg) {
+    let (fill, over, words) = match weight { .Main => (ink.accent, ui.Color.over_srgb(ink.accent, ink.on_accent, 0.12), ink.on_accent), .Plain => (ink.lifted, ui.Color.over_srgb(ink.lifted, ink.text, 0.10), ink.text), .Quiet => (ink.back.with_alpha(0.0), ink.lifted, ink.soft) }
+    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(over), pressed_bg: .Some(ui.Color.over_srgb(over, ink.back, 0.2)), radius: ROUND, color: .Some(words), font: NAME })
+    let sides: f32 = if label.is_empty() { 10.0 } else { 14.0 }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, gap: 7.0, align: .Center, justify: .Center, pad: ui.Insets.xy(sides, 0.0), style: st }) { mut v =>
+        v.on_click(move msg)
+        if !symbol.is_empty() { v.system_symbol("symbol", symbol, 16.0, 14.0, 2, .Color { color: words }) }
+        if !label.is_empty() { v.text("label", label, v.style(ui.Style { color: .Some(words), font: NAME })) }
+    }
+}
+
+/// One of several things to choose from.
+pub fn chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, ink: Ink, move msg: Msg) {
+    let (fill, words) = if on { (ink.text, ink.back) } else { (ink.card, ink.soft) }
+    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if on { fill } else { ink.lifted }), border: .Some(if on { fill } else { ink.line }), border_w: 1.0, radius: 15.0 })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("label", label, v.style(ui.Style { color: .Some(words), font: NAME }))
+    }
+}
+
+/// A picture with round corners, or an empty card until it is there.
+pub fn picture(mut v: ui.View<Msg>, key: str, a: App, url: str, size: ui.Size) {
+    let ink = a.ink()
+    let st = v.style(ui.Style { bg: .Some(ink.card), radius: ROUND, clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: st }) { mut v =>
+        if a.pictures.image(url) is .Some(id) { v.image_styled("image", size, id, v.style(ui.Style { fade_enter: true })) }
+    }
+}
+
+/// A title as a poster with its name under it. Pressing it opens the title.
+pub fn poster(mut v: ui.View<Msg>, ix: u64, a: App, t: bloodstream.core.Title) {
+    let (ink, w) = (a.ink(), a.poster_width())
+    let st = v.style(ui.Style { radius: ROUND, hover_opacity: .Some(0.86) })
+    v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: st }) { mut v =>
+        v.on_click(.Open(t.clone()))
+        picture(mut v, "poster", a, t.poster, ui.Size { w, h: w * 1.5 })
+        v.spacer("space", .Fill, .Fixed { pt: 4.0 })
+        line(mut v, "name", t.name, (NAME, ink.text), w)
+        line(mut v, "about", if t.stars().is_empty() { t.year.clone() } else { "${t.year}  ★ ${t.stars()}" }, (SMALL, ink.faint), w)
+    }
+}
+
+/// How high `poster` is.
+pub fn App.poster_height(a: App) -> f32 { a.poster_width() * 1.5 + 48.0 }
+
+/// The name of a part of a page.
+pub fn heading(mut v: ui.View<Msg>, key: str, text: str, ink: Ink) { v.text(key, text, v.style(ui.Style { color: .Some(ink.text), font: HEADING })) }
+
+/// What a page says when there is nothing on it: what is the matter, and what one can do about it.
+pub fn empty(mut v: ui.View<Msg>, a: App, title: str, about: str) {
+    let ink = a.ink()
+    v.col("empty", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(0.0, 90.0) }) { mut v =>
+        v.text("title", title, v.style(ui.Style { color: .Some(ink.text), font: HEADING }))
+        paragraph(mut v, "about", about, (BODY, ink.soft), (std.num.min(a.content_width(), 460.0), 4))
+    }
+}

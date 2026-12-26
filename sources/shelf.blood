@@ -1,0 +1,90 @@
+/// Fetches from the web, and keeps what came. A kept answer is used while it is fresh, and an old one when the web is out
+/// of reach, so that what was seen once can be seen again on a train.
+namespace bloodstream.sources
+
+/// Why something did not come.
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// No answer at all: no network, or no such server.
+    Offline
+    Late
+    /// The server said no, with this number.
+    Refused(u16)
+    /// It answered with something that is not what add-ons say.
+    Strange
+}
+
+/// A folder of answers.
+pub struct Shelf { pub folder: str }
+
+/// For what hardly changes, such as a poster.
+pub const MONTH: i64 = 2_592_000
+/// For lists of titles.
+pub const HOURS: i64 = 21_600
+/// For sources, which come and go.
+pub const MINUTES: i64 = 900
+/// Nothing that an add-on says is longer.
+priv const MOST_BYTES: u64 = 24 * 1024 * 1024
+
+/// What is at `url`. It is asked for again once the kept answer is older than `fresh` seconds.
+pub fn Shelf.fetch(s: Shelf, url: str, fresh: i64) -> Vec<u8> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let place = s.place(url)
+    if s.age(place) is .Some(age) && age <= fresh { if (try std.sys.Fs.read(place)) is .Ok(kept) { return kept } }
+    match (try download(url)) {
+        .Ok(body) => {
+            // A full disk is no reason not to show what came.
+            let _ = try std.sys.Fs.write_atomic(place, body)
+            body
+        }
+        .Err(why) => {
+            if why is .Refused(_) | .Strange { fail why }
+            (try std.sys.Fs.read(place)).ok() ?? fail why
+        }
+    }
+}
+
+/// Drops the answer that is kept for `url`.
+pub fn Shelf.forget(s: Shelf, url: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(s.place(url)) }
+
+/// Removes what was kept longest ago, until no more than `most` bytes are left.
+pub fn Shelf.trim(s: Shelf, most: u64) needs { std.sys.Fs } {
+    let kept: Vec<(i64, u64, str)> = []
+    let total: u64 = 0
+    for e in (try std.sys.Fs.list(s.folder)).ok() ?? [] {
+        let path = std.path.join(s.folder, e.name)
+        let .Ok(about) = (try std.sys.Fs.stat(path)) else { continue }
+        kept.push((about.modified.ns, about.len, path))
+        total += about.len
+    }
+    if total <= most { return }
+    kept.sort_by { a, b => a.0.cmp(b.0) }
+    for (_, len, path) in kept {
+        if total <= most { break }
+        if (try std.sys.Fs.remove(path)) is .Ok(_) { total -= len }
+    }
+}
+
+/// An address can be longer than a file name may be, and it can hold somebody's key.
+priv fn Shelf.place(s: Shelf, url: str) -> str {
+    let h = std.hash.Blake3.new()
+    h.update(std.bytes.of_str(url))
+    let name = std.bytes.Bytes.new()
+    for b in h.finish()[..16] { name.push_hex(b.to_u64(), 2, .Lower) }
+    std.path.join(s.folder, name.to_str() ?? "")
+}
+
+/// How many seconds ago the file was written.
+priv fn Shelf.age(_s: Shelf, place: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(about) = (try std.sys.Fs.stat(place)) else { return .None }
+    .Some((std.time.wall_ns() - about.modified.ns) / 1_000_000_000)
+}
+
+priv fn download(url: str) -> Vec<u8> needs { http.Client } fails { Trouble } {
+    let req = http.ClientRequest.get(url).with_max_response_bytes(MOST_BYTES).with_timeout(http.ClientTimeout { connect_ms: 6_000, headers_ms: 15_000, total_ms: 40_000 })
+    let answer = try { http.Client.execute(req)? } catch {
+        http.ClientError.Request { kind, .. } => fail if kind is .Timeout { .. } { Trouble.Late } else { Trouble.Offline }
+        http.ClientError.Response { status, .. } => fail Trouble.Refused(status)
+    }
+    if !answer.is_ok() { fail .Refused(answer.status) }
+    answer.body.clone()
+}

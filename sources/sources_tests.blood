@@ -1,0 +1,52 @@
+/// Add-ons that behave, add-ons that do not, and a web that goes away.
+namespace bloodstream.sources
+
+test "a kept answer is used while it is fresh, and when the web is gone" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, http.Client.Stub(.empty()) } {
+        let s = Shelf { folder: "/kept" }
+        std.sys.Fs.make_dir_all(s.folder)?
+        http.ClientStubCtrl.on_get("/a", 200, "one")
+        assert s.fetch("https://x.example/a", HOURS)? == std.bytes.of_str("one")
+        http.ClientStubCtrl.on_error(.Get, .Exact("/a"), .Connect("gone"))
+        assert s.fetch("https://x.example/a", HOURS)? == std.bytes.of_str("one")
+        assert s.fetch("https://x.example/a", -1)? == std.bytes.of_str("one")
+        let gone: Result<Vec<u8>, Trouble> = try s.fetch("https://x.example/b", HOURS)
+        assert gone is .Err(_)
+    }
+}
+
+test "a manifest says what an add-on can do" {
+    let m = read_manifest("https://a", r#"{"name":"A","resources":["catalog",{"name":"stream","types":["movie"]}],"catalogs":[{"type":"movie","id":"top","name":"Popular","extra":[{"name":"genre","options":["Drama"]},{"name":"search"}]},{"type":"tv","id":"x"},{"type":"series","id":"cal","extra":[{"name":"ids","isRequired":true}]}]}"#)?
+    assert m.addon.streams && !m.addon.subtitles && m.addon.catalogs
+    assert m.lists.len() == 1 && m.lists[0].genres == ["Drama"] && m.lists[0].searches
+}
+
+test "addresses are made of what is asked" {
+    let l = Shown { base: "https://a", kind: .Movie, id: "top", name: "Popular" }
+    assert list_url(l, Asked {}) == "https://a/catalog/movie/top.json"
+    assert list_url(l, Asked { genre: "Sci-Fi", skip: 50 }) == "https://a/catalog/movie/top/genre=Sci-Fi&skip=50.json"
+    assert list_url(l, Asked { search: "tom & ann" }) == "https://a/catalog/movie/top/search=tom%20%26%20ann.json"
+    assert streams_url("https://a", .Series, "tt1:1:2") == "https://a/stream/series/tt1:1:2.json"
+}
+
+test "a title page, with what is missing left out" {
+    let d = read_detail(r#"{"meta":{"id":"tt1","type":"series","name":"Judith O&apos;Dea","imdbRating":"7.8","releaseInfo":"1959–1964","cast":["A","B"],"director":null,"videos":[{"id":"tt1:1:1","season":1,"episode":1,"name":"One","released":"1959-10-02T00:00:00.000Z"},{"season":2}]}}"#)?
+    assert d.title.name == "Judith O'Dea" && d.title.rating == 78 && d.directors.is_empty()
+    assert d.episodes.len() == 1 && d.episodes[0].released == "1959-10-02"
+}
+
+test "streams in the ways that add-ons write them" {
+    let hash = "11ea02584fa6351956f35671962ab46354d99060"
+    let all = read_streams("A", "{\"streams\":[{\"infoHash\":\"$hash\",\"title\":\"💾 1.51 GB\",\"fileIdx\":0,\"name\":\"1080p\"},{\"infoHash\":\"${std.text.upper(hash)}\",\"name\":\"A\\n4k\",\"title\":\"Film.2160p.x265\\n👤 89 💾 12.5 GB ⚙️ X\",\"behaviorHints\":{\"filename\":\"Film.mkv\"},\"sources\":[\"tracker:udp://t:1\",\"dht:x\"]},{\"infoHash\":\"zz\"},{\"url\":\"http://plain\"},{\"ytId\":\"q\"}]}")?
+    assert all.len() == 2
+    assert all[0].name == "1080p" && all[0].bytes == 1_510_000_000 && all[0].file == .Some(0) && all[0].facts.quality == .P1080
+    assert all[1].hash == hash && all[1].seeders == .Some(89) && all[1].facts.quality == .P2160 && all[1].facts.container == .Mkv && all[1].trackers == ["udp://t:1"]
+}
+
+test "an answer that is no answer" {
+    for bad in ["", "[]", "<html>", "{\"meta\":3}", "{\"meta\":{\"name\":1}}"] {
+        let r: Result<bloodstream.core.Detail, Trouble> = try read_detail(bad)
+        assert r is .Err(why) && why == .Strange
+    }
+    assert read_list("{\"metas\":[1,null,{\"id\":\"a\"}]}")?.is_empty()
+}

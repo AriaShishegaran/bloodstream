@@ -1,0 +1,81 @@
+/// The posters that are on the screen or were just now. Each is fetched once, and those not seen for longest make room.
+namespace bloodstream
+
+/// A picture that came, in rows of red, green, blue and opacity.
+@derive(Eq)
+pub struct Pixels { pub width: u32, pub height: u32, pub bytes: Vec<u8> }
+
+@derive(Copy, Eq)
+priv enum Fetched { Waiting, Here(ui.ImageId), Missing }
+
+priv struct Held { fetched: Fetched, seen: u64, bytes: u64 }
+
+pub struct Pictures {
+    priv held: Map<str, Held> = Map.new()
+    /// Counts the turns, to know which was seen last.
+    priv turn: u64 = 0
+    pub arrived: Vec<(str, Pixels)> = []
+}
+
+/// A screen full of posters takes a tenth of this.
+priv const ROOM: u64 = 160 * 1024 * 1024
+
+/// The picture at `url`, once it is there.
+pub fn Pictures.image(p: Pictures, url: str) -> Option<ui.ImageId> {
+    let h = p.held.get_view(url)?
+    match h.fetched { .Here(id) => .Some(id), _ => .None }
+}
+
+/// Says which pictures the page shows now. Those that have to be fetched come back.
+pub fn Pictures.want(mut p: Pictures, urls: [str]) -> Vec<str> {
+    p.turn += 1
+    let out: Vec<str> = []
+    for url in urls {
+        if url.is_empty() { continue }
+        let before = p.held.lookup(url)
+        match before {
+            .Some(h) => p.held.insert(url.clone(), Held { seen: p.turn, ..h })
+            .None => {
+                p.held.insert(url.clone(), Held { fetched: .Waiting, seen: p.turn, bytes: 0 })
+                out.push(url.clone())
+            }
+        }
+    }
+    out
+}
+
+/// One came, or it did not. One that did not is not asked for again until it was let go of.
+pub fn Pictures.land(mut p: Pictures, url: str, move pixels: Option<Pixels>) {
+    let .Some(h) = p.held.lookup(url) else { return }
+    match move pixels {
+        .Some(px) => p.arrived.push((url.clone(), px))
+        .None => p.held.insert(url.clone(), Held { fetched: .Missing, ..h })
+    }
+}
+
+/// It is on the graphics card now.
+pub fn Pictures.keep(mut p: Pictures, url: str, id: ui.ImageId, bytes: u64) {
+    let seen = match p.held.lookup(url) { .Some(h) => h.seen, .None => p.turn }
+    p.held.insert(url.clone(), Held { fetched: if id.is_none() { .Missing } else { .Here(id) }, seen, bytes })
+}
+
+/// Lets go of what was not seen for longest, until the rest has room. The images that come back are to be freed.
+pub fn Pictures.make_room(mut p: Pictures) -> Vec<ui.ImageId> {
+    let total: u64 = 0
+    let old: Vec<(u64, str)> = []
+    for (url, h) in move p.held.entries() {
+        total += h.bytes
+        if h.seen < p.turn { old.push((h.seen, url)) }
+    }
+    let out: Vec<ui.ImageId> = []
+    if total <= ROOM { return out }
+    old.sort_by { a, b => a.0.cmp(b.0) }
+    for (_, url) in old {
+        if total <= ROOM { break }
+        if p.held.remove(url) is .Some(h) {
+            total -= h.bytes
+            if h.fetched is .Here(id) { out.push(id) }
+        }
+    }
+    out
+}

@@ -1,0 +1,4 @@
+/// What the person saved, and what they watched.
+namespace bloodstream
+
+pub fn draw_library(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }

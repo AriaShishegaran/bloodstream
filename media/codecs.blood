@@ -1,0 +1,254 @@
+/// How each kind of picture and sound is announced in an MP4, for those that macOS plays.
+namespace bloodstream.media
+
+/// A track of the MP4 that is written.
+pub struct Outlet {
+    /// Its number in the file that is read.
+    pub source: u64
+    pub kind: TrackKind
+    /// The box that says what its samples are.
+    priv entry: Vec<u8>
+    /// How many parts a second has on its clock.
+    priv scale: u32
+    /// Of a sound, how many samples each frame has. 0 for a picture.
+    priv samples: u32 = 0
+    priv width: u32 = 0
+    priv height: u32 = 0
+    priv frame_ns: u64 = 0
+    priv prefix: Vec<u8> = []
+}
+
+/// Why a track cannot be played here.
+@derive(Copy, Eq, Show)
+pub enum Refusal { Codec, Packed, Broken }
+
+/// `t` as a track of an MP4. `first` is its first frame, which says of some sounds what the file does not.
+pub fn Outlet.from_track(t: Track, first: [u8]) -> Outlet fails { Refusal } {
+    if t.packed { fail .Packed }
+    let out = Outlet { source: t.number, kind: t.kind, entry: [], scale: 90_000, width: t.shown_width, height: t.shown_height, frame_ns: t.frame_ns, prefix: t.prefix.clone() }
+    match t.codec {
+        "V_MPEG4/ISO/AVC" => out.entry = picture(t, "avc1", "avcC")?
+        "V_MPEGH/ISO/HEVC" => out.entry = picture(t, "hvc1", "hvcC")?
+        "V_AV1" => out.entry = picture(t, "av01", "av1C")?
+        "A_AC3" => { let d = Dolby.read(first)?; out.sound(t, d.rate, d.samples, "ac-3", d.ac3()) }
+        "A_EAC3" => { let d = Dolby.read(first)?; out.sound(t, d.rate, d.samples, "ec-3", d.ec3()) }
+        "A_OPUS" => out.sound(t, 48_000, opus_samples(first)?, "Opus", opus(t)?)
+        "A_FLAC" => out.sound(t, t.rate.to_u32(), flac_samples(t)?, "fLaC", flac(t)?)
+        "A_MPEG/L3" => out.sound(t, t.rate.to_u32(), if t.rate < 32_000.0 { 576 } else { 1152 }, "mp4a", descriptor(0x6B, []))
+        _ => {
+            if !t.codec.starts_with("A_AAC") { fail .Codec }
+            let setup = if t.setup.is_empty() { aac_setup(t) } else { t.setup.clone() }
+            out.sound(t, t.rate.to_u32(), 1024, "mp4a", descriptor(0x40, setup))
+        }
+    }
+    out
+}
+
+/// Whether a sound is of a kind that macOS plays, before any of it was read.
+pub fn Track.is_known(t: Track) -> bool {
+    !t.packed && (t.codec.starts_with("A_AAC") || t.codec.starts_with("V_MPEG4/ISO/AVC") || t.codec == "V_MPEGH/ISO/HEVC" || t.codec == "V_AV1"
+        || t.codec == "A_AC3" || t.codec == "A_EAC3" || t.codec == "A_OPUS" || t.codec == "A_FLAC" || t.codec == "A_MPEG/L3")
+}
+
+/// No picture is larger, so a file that says so is damaged.
+priv const LARGEST: u32 = 16_384
+
+priv fn picture(t: Track, kind: str, setup: str) -> Vec<u8> fails { Refusal } {
+    if t.setup.is_empty() || t.width == 0 || t.height == 0 { fail .Broken }
+    for side in [t.width, t.height, t.shown_width, t.shown_height] { if side > LARGEST { fail .Broken } }
+    let b = Boxes {}
+    b.box(kind) { mut b =>
+        b.zeros(6)
+        b.u16(1)
+        b.zeros(16)
+        b.u16(t.width)
+        b.u16(t.height)
+        b.u32(0x0048_0000)
+        b.u32(0x0048_0000)
+        b.u32(0)
+        b.u16(1)
+        b.zeros(32)
+        b.u16(24)
+        b.u16(0xFFFF)
+        b.box(setup) { mut b => b.raw(t.setup) }
+        if t.colors is .Some(c) {
+            b.box("colr") { mut b =>
+                b.word("nclx")
+                b.u16(c.primaries.to_u32())
+                b.u16(c.transfer.to_u32())
+                b.u16(c.matrix.to_u32())
+                b.u8(if c.full { 0x80 } else { 0 })
+            }
+        }
+        // Pixels that are not square, as on a DVD.
+        let (across, down) = (t.shown_width * t.height, t.shown_height * t.width)
+        if across != down && across > 0 && down > 0 { b.box("pasp") { mut b => b.u32(across); b.u32(down) } }
+    }
+    b.into_vec()
+}
+
+priv fn Outlet.sound(mut o: Outlet, t: Track, rate: u32, samples: u32, kind: str, setup: Vec<u8>) {
+    let b = Boxes {}
+    b.box(kind) { mut b =>
+        b.zeros(6)
+        b.u16(1)
+        b.zeros(8)
+        b.u16(t.channels)
+        b.u16(16)
+        b.u32(0)
+        b.u32(if rate < 65_536 { rate << 16 } else { 0 })
+        b.raw(setup)
+    }
+    o.entry = b.into_vec()
+    o.scale = std.num.max(rate, 1)
+    o.samples = std.num.max(samples, 1)
+}
+
+/// The `esds` box: what kind of MPEG sound it is, and what its decoder has to know.
+priv fn descriptor(object: u32, setup: [u8]) -> Vec<u8> {
+    let n = setup.len().to_u32()
+    let inner: u32 = if n > 0 { n + 2 } else { 0 }
+    let b = Boxes {}
+    b.full("esds", 0) { mut b =>
+        b.u8(3)
+        b.u8(3 + 2 + 13 + inner + 3)
+        b.u16(0)
+        b.u8(0)
+        b.u8(4)
+        b.u8(13 + inner)
+        b.u8(object)
+        b.u8(0x15)
+        b.zeros(3)
+        b.u32(0)
+        b.u32(0)
+        if n > 0 { b.u8(5); b.u8(n); b.raw(setup) }
+        b.u8(6)
+        b.u8(1)
+        b.u8(2)
+    }
+    b.into_vec()
+}
+
+/// Plain AAC, for a file that does not say more.
+priv fn aac_setup(t: Track) -> Vec<u8> {
+    let rates: [u32; 13] = [96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350]
+    let which: u32 = 4
+    for i in 0..13u64 { if rates[i] == t.rate.to_u32() { which = i.to_u32() } }
+    let bits = (2u32 << 11) | (which << 7) | (t.channels << 3)
+    [(bits >> 8).to_u8(), bits.to_u8()]
+}
+
+priv fn opus(t: Track) -> Vec<u8> fails { Refusal } {
+    // `OpusHead`, and then the same numbers the other way round.
+    if t.setup.len() < 19 { fail .Broken }
+    let s = t.setup.clone()
+    let b = Boxes {}
+    b.box("dOps") { mut b =>
+        b.u8(0)
+        b.u8(s[9].to_u32())
+        b.u8(s[11].to_u32())
+        b.u8(s[10].to_u32())
+        for i in [15u64, 14, 13, 12, 17, 16] { b.u8(s[i].to_u32()) }
+        b.raw(s.view_of()[18..])
+    }
+    b.into_vec()
+}
+
+priv fn opus_samples(frame: [u8]) -> u32 fails { Refusal } {
+    if frame.is_empty() { fail .Broken }
+    let kind = (frame[0] >> 3).to_u32()
+    let one: u32 = if kind < 12 { [480u32, 960, 1920, 2880][(kind & 3).to_u64()] } else if kind < 16 { [480u32, 960][(kind & 1).to_u64()] } else { [120u32, 240, 480, 960][(kind & 3).to_u64()] }
+    match frame[0].to_u32() & 3 { 0 => one, 3 => if frame.len() > 1 { one * (frame[1].to_u32() & 63) } else { one }, _ => one * 2 }
+}
+
+/// Where the block that says how the sound is made begins: some files put the letters `fLaC` before it.
+priv fn flac_info(t: Track) -> u64 fails { Refusal } {
+    let from: u64 = if t.setup.len() >= 4 && t.setup[0] == 'f' && t.setup[1] == 'L' { 4 } else { 0 }
+    if t.setup.len() < from + 38 { fail .Broken }
+    from
+}
+
+priv fn flac(t: Track) -> Vec<u8> fails { Refusal } {
+    let from = flac_info(t)?
+    let b = Boxes {}
+    b.full("dfLa", 0) { mut b =>
+        // Only this one, so it is the last one too.
+        b.u8(0x80)
+        b.raw(t.setup.view_of()[from + 1..from + 38])
+    }
+    b.into_vec()
+}
+
+priv fn flac_samples(t: Track) -> u32 fails { Refusal } {
+    let from = flac_info(t)?
+    (t.setup[from + 6].to_u32() << 8) | t.setup[from + 7].to_u32()
+}
+
+/// What the first bytes of a frame of Dolby Digital say.
+@derive(Copy, Eq, Show)
+struct Dolby { rate_code: u32, rate: u32, version: u32, mode: u32, layout: u32, low: u32, size_code: u32, samples: u32, kbps: u32 }
+
+/// Reads bits from the left.
+priv struct Bits { at: u64 = 0 }
+priv fn Bits.take(mut b: Bits, bytes: [u8], n: u64) -> u32 fails { Refusal } {
+    let out: u32 = 0
+    for _ in 0..n {
+        if b.at / 8 >= bytes.len() { fail .Broken }
+        out = (out << 1) | ((bytes[b.at / 8].to_u32() >> (7 - b.at % 8).to_u32()) & 1)
+        b.at += 1
+    }
+    out
+}
+
+fn Dolby.read(frame: [u8]) -> Dolby fails { Refusal } {
+    let b = Bits {}
+    if b.take(frame, 16)? != 0x0B77 { fail .Broken }
+    // The version is at the same place in both kinds, and tells them apart.
+    let ahead = Bits { at: 40 }
+    let version = ahead.take(frame, 5)?
+    let rates: [u32; 3] = [48_000, 44_100, 32_000]
+    if version <= 10 {
+        let _ = b.take(frame, 16)?
+        let rate_code = b.take(frame, 2)?
+        let size_code = b.take(frame, 6)?
+        let _ = b.take(frame, 5)?
+        let mode = b.take(frame, 3)?
+        let layout = b.take(frame, 3)?
+        if (layout & 1) != 0 && layout != 1 { let _ = b.take(frame, 2)? }
+        if (layout & 4) != 0 { let _ = b.take(frame, 2)? }
+        if layout == 2 { let _ = b.take(frame, 2)? }
+        let low = b.take(frame, 1)?
+        if rate_code == 3 { fail .Broken }
+        return Dolby { rate_code, rate: rates[rate_code.to_u64()], version, mode, layout, low, size_code: size_code >> 1, samples: 1536, kbps: 0 }
+    }
+    let _ = b.take(frame, 5)?
+    let size = (b.take(frame, 11)? + 1) * 2
+    let rate_code = b.take(frame, 2)?
+    let (rate, blocks): (u32, u32) = (0, 6)
+    if rate_code == 3 {
+        let half = b.take(frame, 2)?
+        if half == 3 { fail .Broken }
+        rate = rates[half.to_u64()] / 2
+    } else {
+        rate = rates[rate_code.to_u64()]
+        blocks = [1u32, 2, 3, 6][b.take(frame, 2)?.to_u64()]
+    }
+    let layout = b.take(frame, 3)?
+    let low = b.take(frame, 1)?
+    let samples = blocks * 256
+    Dolby { rate_code, rate, version, mode: 0, layout, low, size_code: 0, samples, kbps: size * 8 * rate / samples / 1000 }
+}
+
+fn Dolby.ac3(d: Dolby) -> Vec<u8> {
+    let bits = (d.rate_code << 22) | (d.version << 17) | (d.mode << 14) | (d.layout << 11) | (d.low << 10) | (d.size_code << 5)
+    let b = Boxes {}
+    b.box("dac3") { mut b => b.u8(bits >> 16); b.u16(bits & 0xFFFF) }
+    b.into_vec()
+}
+
+fn Dolby.ec3(d: Dolby) -> Vec<u8> {
+    let bits = (d.rate_code << 22) | (d.version << 17) | (d.mode << 12) | (d.layout << 9) | (d.low << 8)
+    let b = Boxes {}
+    b.box("dec3") { mut b => b.u16((d.kbps & 0x1FFF) << 3); b.u8(bits >> 16); b.u16(bits & 0xFFFF) }
+    b.into_vec()
+}

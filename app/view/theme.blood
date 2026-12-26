@@ -1,0 +1,43 @@
+/// The colors and the sizes of type that everything is drawn with. Nothing else in the app names a color.
+namespace bloodstream
+
+@derive(Copy)
+pub struct Ink {
+    pub theme: ui.tokens.Theme
+    /// Behind everything, behind the navigation, and behind a card.
+    pub back: ui.Color
+    pub side: ui.Color
+    pub card: ui.Color
+    /// What the pointer is over, or what is chosen.
+    pub lifted: ui.Color
+    pub line: ui.Color
+    /// To read, to read when interested, and only to find when looked for.
+    pub text: ui.Color
+    pub soft: ui.Color
+    pub faint: ui.Color
+    pub accent: ui.Color
+    pub on_accent: ui.Color
+}
+
+pub const DARK: Ink = Ink {
+    theme: .Dark, back: ui.Color.from_rgb(0x0C0C0F, 1.0), side: ui.Color.from_rgb(0x121216, 1.0), card: ui.Color.from_rgb(0x1A1A20, 1.0), lifted: ui.Color.from_rgb(0x26262E, 1.0), line: ui.Color.from_rgb(0x2A2A33, 1.0)
+    text: ui.Color.from_rgb(0xF5F5F7, 1.0), soft: ui.Color.from_rgb(0xB4B4BF, 1.0), faint: ui.Color.from_rgb(0x85858F, 1.0), accent: ui.Color.from_rgb(0xE5283B, 1.0), on_accent: ui.Color.from_rgb(0xFFFFFF, 1.0)
+}
+
+pub const LIGHT: Ink = Ink {
+    theme: .Light, back: ui.Color.from_rgb(0xFAFAFB, 1.0), side: ui.Color.from_rgb(0xF0F0F3, 1.0), card: ui.Color.from_rgb(0xFFFFFF, 1.0), lifted: ui.Color.from_rgb(0xE6E6EB, 1.0), line: ui.Color.from_rgb(0xDCDCE2, 1.0)
+    text: ui.Color.from_rgb(0x17171A, 1.0), soft: ui.Color.from_rgb(0x4E4E58, 1.0), faint: ui.Color.from_rgb(0x6C6C77, 1.0), accent: ui.Color.from_rgb(0xC91F32, 1.0), on_accent: ui.Color.from_rgb(0xFFFFFF, 1.0)
+}
+
+pub fn App.ink(a: App) -> Ink { if a.settings.look is .Light { LIGHT } else { DARK } }
+
+pub fn font(size: f32, face: u8) -> ui.Font { ui.Font { size_pt: size, face, explicit_face: true, line_height: size * 1.4 } }
+
+/// The name of a film on its page, of a part of a page, of a card, and what is said about them.
+pub const HUGE: ui.Font = font(34.0, ui.FACE_BOLD)
+pub const HEADING: ui.Font = font(19.0, ui.FACE_SEMIBOLD)
+pub const NAME: ui.Font = font(13.0, ui.FACE_MEDIUM)
+pub const BODY: ui.Font = font(14.0, ui.FACE_REGULAR)
+pub const SMALL: ui.Font = font(12.0, ui.FACE_REGULAR)
+
+pub const ROUND: f32 = 10.0

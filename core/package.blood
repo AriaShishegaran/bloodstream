@@ -1,0 +1,6 @@
+/// What every part of Bloodstream shares: titles, sources and how they rank, the library, and the settings. It reads no
+/// file, no clock and no network.
+Package {
+    name: "bloodstream.core"
+    caps: []
+}

@@ -1,0 +1,192 @@
+/// A film that plays. Only the main thread may touch it.
+namespace bloodstream.player
+
+/// `CMTime`: a time as a fraction.
+@repr(C) @derive(Copy)
+priv struct Moment { value: i64, scale: i32, flags: u32, epoch: i64 }
+
+priv fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 1000.0).to_i64(), scale: 1000, flags: 1, epoch: 0 } }
+
+/// In seconds. 0 for a time that is none, or that nobody knows.
+priv fn Moment.seconds(m: Moment) -> f64 { if (m.flags & 1) == 0 || (m.flags & 0x1C) != 0 || m.scale <= 0 { 0.0 } else { m.value.to_f64() / m.scale.to_f64() } }
+
+@target(os: "macos")
+pub extern service Av {
+    @objc_class("AVPlayer") priv fn c_player() -> mackit.base.Ref
+    @objc_class("AVPlayerItem") priv fn c_item() -> mackit.base.Ref
+    @objc_class("AVPlayerItemVideoOutput") priv fn c_output() -> mackit.base.Ref
+    @objc("playerItemWithURL:") priv fn item(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
+    @objc("playerWithPlayerItem:") priv fn player(c: mackit.base.Ref, item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("initWithOutputSettings:") priv fn init_output(o: mackit.base.Ref, settings: Option<mackit.base.Ref>) -> mackit.base.Ref
+    @objc("addOutput:") priv fn add_output(item: mackit.base.Ref, o: mackit.base.Ref)
+    @objc("removeOutput:") priv fn remove_output(item: mackit.base.Ref, o: mackit.base.Ref)
+    @objc("setPreferredForwardBufferDuration:") priv fn read_ahead(item: mackit.base.Ref, seconds: f64)
+    @objc("replaceCurrentItemWithPlayerItem:") priv fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
+    @objc("play") priv fn play(p: mackit.base.Ref)
+    @objc("pause") priv fn pause(p: mackit.base.Ref)
+    @objc("setRate:") priv fn set_rate(p: mackit.base.Ref, rate: f32)
+    @objc("setVolume:") priv fn set_volume(p: mackit.base.Ref, volume: f32)
+    @objc("setMuted:") priv fn set_muted(p: mackit.base.Ref, on: u8)
+    @objc("timeControlStatus") priv fn control(p: mackit.base.Ref) -> i64
+    @objc("currentTime") priv fn now(p: mackit.base.Ref) -> Moment
+    @objc("duration") priv fn length(item: mackit.base.Ref) -> Moment
+    @objc("status") priv fn status(item: mackit.base.Ref) -> i64
+    @objc("error") priv fn error(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("seekToTime:toleranceBefore:toleranceAfter:") priv fn seek(p: mackit.base.Ref, move to: Moment, move before: Moment, move after: Moment)
+    @objc("hasNewPixelBufferForItemTime:") priv fn has_new(o: mackit.base.Ref, move at: Moment) -> u8
+    @objc("copyPixelBufferForItemTime:itemTimeForDisplay:") priv fn copy(o: mackit.base.Ref, move at: Moment, shown: Option<mackit.base.Ref>) -> Option<mackit.base.Ref>
+    priv fn width(b: mackit.base.Ref) -> u64 = "CVPixelBufferGetWidth"
+    priv fn height(b: mackit.base.Ref) -> u64 = "CVPixelBufferGetHeight"
+    @objc_class("NSProcessInfo") priv fn c_process() -> mackit.base.Ref
+    @objc("processInfo") priv fn process(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("beginActivityWithOptions:reason:") priv fn begin(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
+    @objc("endActivity:") priv fn end(p: mackit.base.Ref, activity: mackit.base.Ref)
+}
+
+/// Everything this package asks of macOS.
+pub bundle Native = { Av, mackit.base.Cf }
+
+@derive(Eq, Show)
+pub enum State {
+    Loading
+    Playing
+    /// It wants to play and waits for more of the film.
+    Waiting
+    Paused
+    Ended
+    /// In macOS's words.
+    Failed(str)
+}
+
+/// One picture of the film, which stays good until the next one is taken.
+@derive(Copy, Eq)
+pub struct Picture { pub buffer: u64, pub width: u64, pub height: u64 }
+
+pub struct Player {
+    priv player: mackit.base.Ref
+    priv item: mackit.base.Ref
+    priv output: mackit.base.Ref
+    /// Where to begin once it can.
+    priv start: f64
+    priv started: bool = false
+    priv wants_play: bool = true
+    priv shown: Option<mackit.base.Ref> = .None
+    /// Keeps the display awake.
+    priv awake: Option<mackit.base.Ref> = .None
+}
+
+/// A film is read this far ahead. More would have the swarm fetch what may never be watched.
+priv const AHEAD_SECONDS: f64 = 40.0
+/// `NSActivityUserInitiated` and `NSActivityIdleDisplaySleepDisabled`.
+priv const STAY_AWAKE: u64 = 0xFF_FFFF | (1u64 << 40)
+
+/// Opens what is at `url`, and plays it from `start` seconds on.
+pub fn Player.open(url: str, start: f64) -> Option<Player> needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let at = mackit.base.url(mackit.base.pooled(url))?
+    let item = mackit.base.Cf.retain(Av.item(Av.c_item(), at))
+    let output = Av.init_output(mackit.base.Cf.alloc(Av.c_output()), .Some(picture_settings()))
+    Av.add_output(item, output)
+    Av.read_ahead(item, AHEAD_SECONDS)
+    let player = mackit.base.Cf.retain(Av.player(Av.c_player(), item))
+    .Some(Player { player, item, output, start })
+}
+
+/// Pictures that Metal can draw as they are. High dynamic range is brought down to what every display shows.
+priv fn picture_settings() -> mackit.base.Ref needs { mackit.base.Cf } {
+    let colors = mackit.base.dictionary()
+    for key in ["ColorPrimaries", "TransferFunction", "YCbCrMatrix"] { colors.set(mackit.base.pooled("ITU_R_709_2"), mackit.base.pooled(key)) }
+    let s = mackit.base.dictionary()
+    // “BGRA”
+    s.set(mackit.base.whole(0x4247_5241), mackit.base.pooled("PixelFormatType"))
+    s.set(mackit.base.flag(true), mackit.base.pooled("MetalCompatibility"))
+    s.set(colors, mackit.base.pooled("AVVideoColorPropertiesKey"))
+    s
+}
+
+pub fn Player.state(p: Player) -> State needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    match Av.status(p.item) {
+        2 => .Failed(match Av.error(p.item) { .Some(why) => mackit.base.text_of(mackit.base.Cf.says(why)) ?? "", .None => "" })
+        1 => {
+            let length = p.length()
+            if length > 0.0 && p.time() >= length - 0.3 { return .Ended }
+            match Av.control(p.player) { 2 => .Playing, 1 => .Waiting, _ => if p.wants_play { .Waiting } else { .Paused } }
+        }
+        _ => .Loading
+    }
+}
+
+/// Goes on with what could not be done before it was known what the film is. Call it now and then.
+pub fn Player.tend(mut p: Player) needs { Av, mackit.base.Cf } {
+    if p.started || Av.status(p.item) != 1 { return }
+    p.started = true
+    if p.start > 0.0 { p.seek(p.start) }
+    if p.wants_play { p.play() }
+}
+
+pub fn Player.play(mut p: Player) needs { Av, mackit.base.Cf } {
+    p.wants_play = true
+    if p.started { Av.play(p.player) }
+    if p.awake is .None {
+        let pool = mackit.base.Cf.push()
+        defer mackit.base.Cf.pop(pool)
+        p.awake = .Some(mackit.base.Cf.retain(Av.begin(Av.process(Av.c_process()), STAY_AWAKE, mackit.base.pooled("A film plays"))))
+    }
+}
+
+pub fn Player.pause(mut p: Player) needs { Av, mackit.base.Cf } {
+    p.wants_play = false
+    Av.pause(p.player)
+    p.let_sleep()
+}
+
+priv fn Player.let_sleep(mut p: Player) needs { Av, mackit.base.Cf } {
+    if p.awake is .Some(a) {
+        Av.end(Av.process(Av.c_process()), a)
+        mackit.base.Cf.release(a)
+        p.awake = .None
+    }
+}
+
+pub fn Player.is_wanted(p: Player) -> bool { p.wants_play }
+
+/// Jumps to `to` seconds, or to the nearest place from which it can go on at once.
+pub fn Player.seek(mut p: Player, to: f64) needs { Av } {
+    if !p.started { p.start = to; return }
+    let near = moment(1.0)
+    Av.seek(p.player, moment(std.num.max(to, 0.0)), near, near)
+}
+
+/// Where it is, in seconds.
+pub fn Player.time(p: Player) -> f64 needs { Av } { if p.started { Av.now(p.player).seconds() } else { p.start } }
+
+/// How long the film is, in seconds, or 0 while nobody knows.
+pub fn Player.length(p: Player) -> f64 needs { Av } { Av.length(p.item).seconds() }
+
+/// From 0 to 1.
+pub fn Player.set_volume(p: Player, volume: f64) needs { Av } { Av.set_volume(p.player, volume.to_f32()) }
+pub fn Player.set_muted(p: Player, on: bool) needs { Av } { Av.set_muted(p.player, if on { 1 } else { 0 }) }
+
+/// The picture to show now, if there is a new one.
+pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.Cf } {
+    let now = Av.now(p.player)
+    if Av.has_new(p.output, now) == 0 { return .None }
+    let b = Av.copy(p.output, now, .None)?
+    if p.shown is .Some(old) { mackit.base.Cf.release(old) }
+    p.shown = .Some(b)
+    .Some(Picture { buffer: b.address(), width: Av.width(b), height: Av.height(b) })
+}
+
+/// Lets go of the film and of all that belongs to it.
+pub fn Player.close(mut p: Player) needs { Av, mackit.base.Cf } {
+    Av.pause(p.player)
+    p.let_sleep()
+    Av.remove_output(p.item, p.output)
+    Av.replace(p.player, .None)
+    if p.shown is .Some(b) { mackit.base.Cf.release(b) }
+    p.shown = .None
+    for o in [p.output, p.item, p.player] { mackit.base.Cf.release(o) }
+}

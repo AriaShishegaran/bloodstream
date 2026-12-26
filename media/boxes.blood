@@ -1,0 +1,41 @@
+/// The boxes within boxes that an MP4 file is made of.
+namespace bloodstream.media
+
+pub struct Boxes { priv out: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// A box called `kind`, with what `fill` puts into it.
+pub fn Boxes.box(mut b: Boxes, kind: str, fill: (mut Boxes) -> () from { fill }) {
+    let at = b.out.len()
+    b.out.push_u32_be(0)
+    b.out.push_str(kind)
+    fill(mut b)
+    b.patch(at, (b.out.len() - at).to_u32())
+}
+
+/// A box that begins with its version and its flags.
+pub fn Boxes.full(mut b: Boxes, kind: str, version_flags: u32, fill: (mut Boxes) -> () from { fill }) {
+    b.box(kind) { mut b =>
+        b.u32(version_flags)
+        fill(mut b)
+    }
+}
+
+pub fn Boxes.u8(mut b: Boxes, n: u32) { b.out.push_byte(n.to_u8()) }
+pub fn Boxes.u16(mut b: Boxes, n: u32) { b.out.push_u16_be(n.to_u16()) }
+pub fn Boxes.u32(mut b: Boxes, n: u32) { b.out.push_u32_be(n) }
+pub fn Boxes.u64(mut b: Boxes, n: u64) { b.out.push_u64_be(n) }
+pub fn Boxes.word(mut b: Boxes, s: str) { b.out.push_str(s) }
+pub fn Boxes.raw(mut b: Boxes, bytes: [u8]) { b.out.push_bytes(bytes) }
+pub fn Boxes.zeros(mut b: Boxes, n: u64) { for _ in 0..n { b.out.push_byte(0) } }
+pub fn Boxes.len(b: Boxes) -> u64 { b.out.len() }
+
+/// Writes `n` over the four bytes at `at`.
+pub fn Boxes.patch(mut b: Boxes, at: u64, n: u32) {
+    let four = b.out.slice_mut(at, at + 4)
+    four[0] = (n >> 24).to_u8()
+    four[1] = (n >> 16).to_u8()
+    four[2] = (n >> 8).to_u8()
+    four[3] = n.to_u8()
+}
+
+pub fn Boxes.into_vec(move b: Boxes) -> Vec<u8> { std.bytes.Bytes.into_vec(move b.out) }

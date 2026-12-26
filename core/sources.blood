@@ -1,0 +1,110 @@
+/// The places a title can be watched from, and which one Play takes.
+namespace bloodstream.core
+
+/// One release of a film or an episode that an add-on knows of.
+@derive(Eq)
+pub struct Source {
+    /// The name of the release, on one line.
+    pub name: str
+    /// The add-on that said so.
+    pub from: str = ""
+    /// The torrent, as 40 letters and digits, or nothing for an address.
+    pub hash: str = ""
+    /// Which file of the torrent it is. The engine takes the biggest video when nobody says.
+    pub file: Option<u32> = .None
+    pub file_name: str = ""
+    /// An address to play from, for what is no torrent.
+    pub url: str = ""
+    pub trackers: Vec<str> = []
+    pub seeders: Option<u32> = .None
+    pub bytes: u64 = 0
+    pub facts: Facts = Facts {}
+}
+
+/// What the person wants of a source.
+@derive(Eq)
+pub struct Wants {
+    /// The best quality to take on its own.
+    pub quality: Quality = .P1080
+    /// The add-ons in the order that the person gave them. The first is trusted most.
+    pub order: Vec<str> = []
+    /// Those that failed just now, by `Source.key`.
+    pub failed: Vec<str> = []
+}
+
+/// Tells one source from every other.
+pub fn Source.key(s: Source) -> str {
+    if s.hash.is_empty() { return s.url.clone() }
+    match s.file { .Some(n) => "${s.hash}/$n", .None => s.hash.clone() }
+}
+
+/// Why a source is where it is in the list. Every place decides only between those that all earlier ones leave equal, and
+/// a smaller number goes first.
+priv fn places(s: Source, wants: Wants) -> [u64; 8] {
+    let failed: u64 = if wants.failed.contains(s.key()) { 1 } else { 0 }
+    let plays: u64 = if s.facts.plays_here() && !s.facts.samples { 0 } else { 1 }
+    // Nobody has it. Without a number it may well be alive.
+    let dead: u64 = if s.seeders is .Some(0) { 1 } else { 0 }
+    let camera: u64 = if s.facts.rip is .Camera { 1 } else { 0 }
+    // With fewer than five it stops now and then.
+    let thin: u64 = if s.seeders is .Some(n) && n < 5 { 1 } else { 0 }
+    let trust = wants.order.find_index({ o => o == s.from }) ?? wants.order.len()
+    [failed, plays, dead, camera, thin, quality_place(s.facts.quality, wants.quality), trust, std.u64.MAX - crowd(s)]
+}
+
+/// What was asked for goes first, then the next one down, and what is better only after that: it may be too much for the line.
+priv fn quality_place(has: Quality, wants: Quality) -> u64 {
+    if has is .Unknown { return 8 }
+    let (h, w) = (rank(has), rank(wants))
+    if h <= w { w - h } else { 4 + h - w }
+}
+
+priv fn rank(q: Quality) -> u64 { match q { .Unknown => 0, .P480 => 1, .P720 => 2, .P1080 => 3, .P2160 => 4 } }
+
+/// How many have it, for each gigabyte that has to come: a crowd of 100 at 2 GB starts before one of 120 at 30 GB.
+priv fn crowd(s: Source) -> u64 {
+    let n = (s.seeders ?? 0).to_u64()
+    let gigabytes = s.bytes / 1_000_000_000 + 1
+    n * 100 / gigabytes
+}
+
+/// Puts the source that Play takes first.
+pub fn Wants.rank(wants: Wants, mut sources: Vec<Source>) {
+    sources.sort_by { a, b =>
+        let (x, y) = (places(a, wants), places(b, wants))
+        let out: Ordering = .Equal
+        for i in 0..8u64 { if x[i] != y[i] { out = x[i].cmp(y[i]); break } }
+        out
+    }
+}
+
+/// Two add-ons can know the same torrent. The one that says more about it stays.
+pub fn Source.distinct(move sources: Vec<Source>) -> Vec<Source> {
+    let out: Vec<Source> = []
+    for s in move sources {
+        let key = s.key()
+        match out.find_index({ o => o.key() == key }) {
+            .Some(i) => if out[i].seeders is .None && s.seeders is .Some(_) { out[i] = s }
+            .None => out.push(s)
+        }
+    }
+    out
+}
+
+/// "1080p · Disc · H.265 · HDR".
+pub fn Source.summary(s: Source) -> str {
+    let parts: Vec<str> = []
+    if s.facts.quality != .Unknown { parts.push(s.facts.quality.words()) }
+    match s.facts.rip { .Camera => parts.push("Filmed in a cinema"), .Tv => parts.push("TV"), .Web => parts.push("Web"), .Disc => parts.push("Disc"), .Unknown => {} }
+    match s.facts.picture { .H264 => parts.push("H.264"), .H265 => parts.push("H.265"), .Av1 => parts.push("AV1"), .Vp9 => parts.push("VP9"), .Old => parts.push("Old format"), .Unknown => {} }
+    if s.facts.hdr { parts.push("HDR") }
+    std.text.join(parts, " · ")
+}
+
+/// "2.1 GB".
+pub fn size_words(bytes: u64) -> str {
+    if bytes == 0 { return "" }
+    if bytes >= 1_000_000_000 { return "${bytes / 1_000_000_000}.${bytes / 100_000_000 % 10} GB" }
+    if bytes >= 1_000_000 { return "${bytes / 1_000_000} MB" }
+    "${bytes / 1000 + 1} KB"
+}

@@ -1,0 +1,111 @@
+/// Films and shows as the app knows them, whichever add-on they came from.
+namespace bloodstream.core
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Movie, Series }
+
+/// The word that add-ons have for it, in addresses and answers.
+pub fn Kind.word(k: Kind) -> str { match k { .Movie => "movie", .Series => "series" } }
+
+pub fn Kind.from_word(word: str) -> Option<Kind> {
+    match word { "movie" => .Some(.Movie), "series" => .Some(.Series), _ => .None }
+}
+
+/// What a poster in a row needs. It is also what the library keeps, so that it shows without a network.
+@derive(Eq, std.Json)
+pub struct Title {
+    pub id: str
+    pub kind: Kind = .Movie
+    pub name: str = ""
+    /// As it is written: "1968", or "1959–1964" for a show.
+    pub year: str = ""
+    pub poster: str = ""
+    /// In tenths: 78 is 7.8. Nobody rated it when it is 0.
+    pub rating: u32 = 0
+    pub genres: Vec<str> = []
+}
+
+@derive(Eq, std.Json)
+pub struct Episode {
+    /// What add-ons call it: "tt0052520:1:2".
+    pub id: str
+    pub season: u32 = 0
+    pub number: u32 = 0
+    pub name: str = ""
+    /// The day it was first shown, "1959-10-02", or nothing.
+    pub released: str = ""
+    pub still: str = ""
+    pub synopsis: str = ""
+}
+
+/// All that a title's own page shows.
+@derive(Eq, std.Json)
+pub struct Detail {
+    pub title: Title
+    pub backdrop: str = ""
+    pub synopsis: str = ""
+    pub runtime: str = ""
+    pub cast: Vec<str> = []
+    pub directors: Vec<str> = []
+    pub episodes: Vec<Episode> = []
+}
+
+/// The year it came out, or 0 when nobody says.
+pub fn Title.first_year(t: Title) -> u32 {
+    let n: u32 = 0
+    let digits: u32 = 0
+    for i in 0..t.year.len() {
+        let b = t.year.byte(i)
+        if b < '0' || b > '9' { break }
+        n = n * 10 + (b - '0').to_u32()
+        digits += 1
+        if digits == 4 { return n }
+    }
+    0
+}
+
+/// "7.8", or nothing when nobody rated it.
+pub fn Title.stars(t: Title) -> str { if t.rating == 0 { "" } else { "${t.rating / 10}.${t.rating % 10}" } }
+
+/// The seasons there are, in order. The specials, season 0, come last.
+pub fn Detail.seasons(d: Detail) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for e in d.episodes { if !out.contains(e.season) { out.push(e.season) } }
+    out.sort_by { a, b => season_order(a).cmp(season_order(b)) }
+    out
+}
+
+priv fn season_order(n: u32) -> u32 { if n == 0 { std.u32.MAX } else { n } }
+
+/// Where in `episodes` a season's are, in order.
+pub fn Detail.season(d: Detail, season: u32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..d.episodes.len() { if d.episodes[i].season == season { out.push(i) } }
+    out.sort_by { a, b => d.episodes[a].number.cmp(d.episodes[b].number) }
+    out
+}
+
+pub fn Detail.episode(d: Detail, id: str) -> Option<u64> { d.episodes.find_index({ e => e.id == id }) }
+
+/// The one after `id`, into the next season if need be. `today` is "2026-12-26": what is not out yet is not next.
+pub fn Detail.after(d: Detail, id: str, today: str) -> Option<u64> {
+    let .Some(at) = d.episode(id) else { return .None }
+    let (season, number) = (d.episodes[at].season, d.episodes[at].number)
+    let best: Option<u64> = .None
+    for i in 0..d.episodes.len() {
+        let e = d.episodes[i]
+        // The specials are nobody's next episode, except after another special.
+        if e.season == 0 && season != 0 { continue }
+        if season == 0 && e.season != 0 { continue }
+        if (e.season, e.number) <= (season, number) || !e.is_out(today) { continue }
+        if best is .Some(b) && (d.episodes[b].season, d.episodes[b].number) <= (e.season, e.number) { continue }
+        best = .Some(i)
+    }
+    best
+}
+
+/// Whether it has been shown by `today`. An episode without a date is taken to be out.
+pub fn Episode.is_out(e: Episode, today: str) -> bool { e.released.is_empty() || e.released <= today }
+
+/// "S1 E2".
+pub fn Episode.short(e: Episode) -> str { if e.season == 0 { "Special ${e.number}" } else { "S${e.season} E${e.number}" } }
