@@ -1,4 +1,6 @@
-/// The engine's keeper: starts it, says when it answers, starts it again when it falls, and stops it at the end.
+/// The engine's keeper: starts it, says when it answers, starts it again when it falls, and stops it at the end. While it answers,
+/// the keeper is also the one owner of the torrents: once a second it makes the engine have what is wanted, as `torrents.blood`
+/// decides, and it is the only one that lets go of films in the folder.
 ///
 /// The engine is this same program, started once more as `bloodstream engine CONFIG`. It holds a pipe from the app and
 /// ends when that closes, so it goes when the app goes, however the app went: a second one is never left over.
@@ -10,18 +12,27 @@ pub shareable service Ignition {
     fn start(home: str, films: str) -> std.sys.IoChild fails { std.sys.IoError };
 }
 
-/// It is started again after a fall, but not more often than this.
+/// It is started again after a fall, but not more often than this in a row. An engine that ran this long and then fell did not
+/// fall in a row.
 priv const MOST_FALLS: u64 = 3
+priv const STEADY_NS: u64 = 300_000_000_000
+/// What a person reads when the engine came back after a fall.
+priv const CAME_BACK: str = "Bloodstream had to restart the part that fetches films. What you watch goes on in a moment."
+/// How often the folder is kept within its room, besides when a film is closed.
+priv const TRIM_EVERY_NS: u64 = 300_000_000_000
 /// How long a start may take until it answers.
 priv const ANSWER_NS: u64 = 20_000_000_000
 
 /// Keeps the engine until `hands` says stop. Tells the window through `out` whenever it comes or goes.
-pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs { Ignition, bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Process } {
+pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs { Ignition, bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let e = tools.engine
     // An engine that answers in our home before we started one was left by a Bloodstream that did not end well. Nobody else
     // can have our home, since a second Bloodstream does not get this far.
     if e.is_up() { e.stop(); let _ = until(ANSWER_NS / 4, hands) { !e.is_up() } }
     let falls: u64 = 0
+    // What the owner of the torrents remembers, also across a fall: what it has to add again.
+    let owned = Owned {}
+    let answered_before = false
     while !hands.is_stopping() {
         let started: Result<std.sys.IoChild, std.sys.IoError> = try Ignition.start(tools.places.engine(), tools.films.folder)
         let .Ok(child) = started else {
@@ -30,15 +41,24 @@ pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs {
         }
         let since = std.sys.Clock.now()
         let up = false
-        // Waits for it to answer, or to end, or for the end of everything. Once it answers, waits for it to end, and looks less
-        // often, since an engine that answers needs nothing.
+        let up_since: u64 = 0
+        // Waits for it to answer, or to end, or for the end of everything. Once it answers, it looks once a second, and tends the
+        // torrents each time.
         while !hands.is_stopping() && (try child.wait_within(if up { 1_000_000_000 } else { 100_000_000 })) is .Ok(.None) {
-            if !up && e.is_up() { up = true; tell(out, tools.bell, .Engine { up: true }) }
+            if !up && e.is_up() {
+                up = true
+                up_since = std.sys.Clock.now()
+                tell(out, tools.bell, .Engine { up: true })
+                if answered_before { tell(out, tools.bell, .Trouble(CAME_BACK)) }
+                answered_before = true
+            }
             if !up && std.sys.Clock.now() - since > ANSWER_NS { break }
+            if up { tend_torrents(tools, hands, out, mut owned) }
         }
         if hands.is_stopping() || !up { let _ = stop(e, move child) } else { child.abort() }
         if hands.is_stopping() { return }
         tell(out, tools.bell, .Engine { up: false })
+        if up && std.sys.Clock.now() - up_since > STEADY_NS { falls = 0 }
         falls += 1
         if falls > MOST_FALLS {
             tell(out, tools.bell, .Trouble("The part of Bloodstream that fetches films keeps stopping. Open Bloodstream again to try once more."))
@@ -70,3 +90,74 @@ priv fn until(most: u64, hands: Hands, done: () -> bool from { done }) -> bool n
 
 /// Hands the window an answer, and wakes it.
 pub fn tell(out: std.sync.Sink<Done>, bell: i32, move d: Done) needs { std.sys.Net } { if out.send(d).is_ok() { let _ = ring_bell(bell) } }
+
+// ---- the torrents and the folder
+
+/// One look at the engine as the owner of the torrents: it is made to have what is wanted, and what was asked of the folder is done.
+priv fn tend_torrents(tools: Tools, hands: Hands, out: std.sync.Sink<Done>, mut owned: Owned) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let e = tools.engine
+    let seen: Option<Vec<bloodstream.engine.Torrent>> = (try e.torrents()).ok()
+    let .Some(have) = seen else { return }
+    // What the engine did not do is seen at the next look, and asked again.
+    for step in plan(hands.wanted(), have, std.sys.Clock.now(), mut owned) {
+        match step {
+            .Add(s) => { let _added = (try e.add(s, 0)).is_ok() }
+            .Resume(h) => { let _resumed = (try e.resume(h)).is_ok() }
+            // Somebody can begin with it just while it is being paused, and then it goes on.
+            .Pause(h) => if !hands.spares(h) && (try e.pause(h)).is_ok() && hands.spares(h) { let _resumed = (try e.resume(h)).is_ok() }
+            .Note(h) => tools.films.note(h, std.time.wall_ns() / 1_000_000_000)
+            .Say(words) => tell(out, tools.bell, .Trouble(words.clone()))
+        }
+    }
+    let (asked, empty) = hands.take_asks()
+    if empty { tell(out, tools.bell, .Trouble(empty_folder(tools, hands, owned))); return }
+    // Kept within its room when somebody closed a film, and again from time to time: what was just closed may go later.
+    let now = std.sys.Clock.now()
+    let due = asked is .Some(_) || owned.room is .Some(_) && now.saturating_sub(owned.trimmed_at) >= TRIM_EVERY_NS
+    if asked is .Some(most) { owned.room = .Some(most) }
+    if due && owned.room is .Some(most) { owned.trimmed_at = now; trim_folder(tools, hands, owned, most) }
+}
+
+/// Whether the film of `s` may be let go of now: it is not what plays, what comes next, or what was closed in the last minutes.
+/// It is asked again before each one, since to look at the folder takes a while and somebody can have opened one meanwhile.
+priv fn may_go(hands: Hands, owned: Owned, s: Shelved) -> bool needs { std.sys.Clock } {
+    !keep_list(hands.wanted(), owned, std.sys.Clock.now()).any({ k => k.starts_with(s.hash8) })
+}
+
+/// Keeps the folder within `room` bytes, letting go of what was watched longest ago first.
+priv fn trim_folder(tools: Tools, hands: Hands, owned: Owned, room: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let known = (try tools.engine.torrents()).ok() ?? []
+    for s in move plan_trim(tools.films.list(), room, keep_list(hands.wanted(), owned, std.sys.Clock.now())) {
+        if may_go(hands, owned, s) { let _ = forget_film(tools, known, s) }
+    }
+}
+
+/// Lets go of every film that may go. Says what was done.
+priv fn empty_folder(tools: Tools, hands: Hands, owned: Owned) -> str needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let known = (try tools.engine.torrents()).ok() ?? []
+    let (count, bytes, stayed): (u64, u64, u64) = (0, 0, 0)
+    for s in move tools.films.list() {
+        if !may_go(hands, owned, s) { stayed += 1; continue }
+        let size = s.bytes
+        if forget_film(tools, known, s) { bytes += size; count += 1 }
+    }
+    // Torrents that have nothing on the disk yet.
+    let kept = keep_list(hands.wanted(), owned, std.sys.Clock.now())
+    for t in known { if !kept.contains(t.info_hash) { let _dropped = (try tools.engine.drop(t.info_hash)).is_ok() } }
+    let stays = if stayed > 0 { " What plays and what was watched in the last minutes stays." } else { "" }
+    if count == 0 { return "There were no films to remove.$stays" }
+    "${count} ${if count == 1 { "film" } else { "films" }} removed, ${gigabytes(bytes)} GB made free.$stays"
+}
+
+/// One decimal of gigabytes: "4.2".
+pub fn gigabytes(bytes: u64) -> str {
+    let tenths = (bytes + 50_000_000) / 100_000_000
+    "${tenths / 10}.${tenths % 10}"
+}
+
+/// Lets go of a torrent: the engine forgets it first, so that it writes no more there, and then its folder goes. A folder that
+/// the engine still holds and will not let go of stays. Says whether the folder went.
+priv fn forget_film(tools: Tools, known: [bloodstream.engine.Torrent], s: Shelved) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs } {
+    for t in known { if t.info_hash.starts_with(s.hash8) && (try tools.engine.drop(t.info_hash)).is_err() { return false } }
+    tools.films.remove(s)
+}

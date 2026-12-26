@@ -85,17 +85,20 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
             let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-a", app.clone(), url.clone()], ..std.sys.command("/usr/bin/open") })
             .Some(.Outside { app: app.clone(), worked: ran.is_some() })
         }
-        .Rest { hash, room } => { rest_folder(tools, hands, hash, room); .None }
-        .Empty => .Some(.Trouble(empty_folder(tools, hands)))
-        .SaveLibrary(_) => { write_unsaved(tools, hands, .Library); .None }
-        .SaveSettings(_) => { write_unsaved(tools, hands, .Settings); .None }
+        // The owner of the torrents, in `keeper.blood`, is the only one that lets go of films: it is asked, and says what it did.
+        .Rest { room, .. } => { hands.ask_room(room); .None }
+        .Empty => { hands.ask_empty(); .None }
+        .SaveLibrary(_) => write_unsaved(tools, hands, .Library)
+        .SaveSettings(_) => write_unsaved(tools, hands, .Settings)
     }
 }
 
-/// Writes the newest text of a file, if one waits.
-priv fn write_unsaved(tools: Tools, hands: Hands, which: Saved) needs { std.sys.Fs } {
-    let .Some(text) = hands.take_unsaved(which) else { return }
-    let _ = save_whole(tools.places.of(which), text)
+/// Writes the newest text of a file, if one waits, and says so when it could not. The next change writes all of it again.
+priv fn write_unsaved(tools: Tools, hands: Hands, which: Saved) -> Option<Done> needs { std.sys.Fs } {
+    let .Some(text) = hands.take_unsaved(which) else { return .None }
+    if save_whole(tools.places.of(which), text) { return .None }
+    let what = match which { .Library => "your library", .Settings => "your settings" }
+    .Some(.Trouble("Bloodstream couldn’t save $what, maybe because the disk is full. It tries again the next time something changes."))
 }
 
 // ---- what add-ons say
@@ -173,8 +176,8 @@ priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, 
         return (0, bloodstream.relay.Playable { key: source.url.clone(), url: source.url.clone() })
     }
     let e = tools.engine
-    // Only what is watched is fetched.
-    pause_others(e, hands)
+    // What else is fetched, the owner of the torrents pauses once the window says that this one plays.
+    hands.know(source)
     let added: Option<bloodstream.engine.Torrent> = try e.add(source, RESOLVE_MS)
     let .Some(t) = move added else { fail .Away }
     let f = file_of(e, source, t, { => hands.wants(try_number) })?
@@ -211,18 +214,6 @@ pub fn pick_file(s: bloodstream.core.Source, t: bloodstream.engine.Torrent) -> O
     if best is .Some(i) { .Some(t.files[i].clone()) } else { .None }
 }
 
-/// Stops every torrent but the one that plays, and the next episode while it is fetched: what nobody watches is not fetched.
-/// Somebody can begin with one just while it is being stopped, so that is asked anew each time, and that one goes on. Says how many
-/// were stopped.
-priv fn pause_others(e: bloodstream.engine.Engine, hands: Hands) -> u64 needs { bloodstream.engine.Sockets, std.sys.Net } {
-    let paused: u64 = 0
-    for t in (try e.torrents()).ok() ?? [] {
-        if hands.spares(t.info_hash) || t.state == "paused" || t.finished || (try e.pause(t.info_hash)).is_err() { continue }
-        if hands.spares(t.info_hash) { let _ = try e.resume(t.info_hash) } else { paused += 1 }
-    }
-    paused
-}
-
 // ---- the next episode
 
 /// How much of the next episode is fetched before the one that plays is over, in seconds: its first minute, and a little more.
@@ -242,9 +233,10 @@ priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, jo
     // plays. So all of what plays has to be here before anything of the next one is asked for.
     if !rest_is_here(e, playing, { => hands.wants_coming(try_number) }) { return }
     let own = source.hash != playing.hash
-    // While it is fetched, nobody pauses it or lets go of its folder.
+    // While it is fetched, the owner of the torrents keeps it running and its folder. Afterwards it pauses it, unless it plays by then.
+    hands.know(source)
     hands.fetch_ahead(try_number, source.hash)
-    defer settle(e, hands, (try_number, source.hash), own)
+    defer hands.fetch_ahead(try_number, "")
     let found: Option<bloodstream.engine.Torrent> = if own { (try e.add(source, RESOLVE_MS)).ok() } else { (try e.torrent(source.hash)).ok() }
     let .Some(t) = move found else { return }
     let file: Option<bloodstream.engine.File> = (try file_of(e, source, t, { => hands.wants_coming(try_number) })).ok()
@@ -268,61 +260,3 @@ priv fn rest_is_here(e: bloodstream.engine.Engine, playing: Played, keep: () -> 
     e.fetch_while((playing.hash.clone(), playing.file), (std.num.min(from, size), size), keep)
 }
 
-/// The `Ahead` of the try and the torrent in `which` is through. A torrent of its own that nobody watches is paused. One that began
-/// to play meanwhile goes on, also when that happened while it was being paused.
-priv fn settle(e: bloodstream.engine.Engine, hands: Hands, which: (u64, str), own: bool) needs { bloodstream.engine.Sockets, std.sys.Net } {
-    let (try_number, hash) = which
-    hands.fetch_ahead(try_number, "")
-    if !own || hands.spares(hash) { return }
-    let _ = try e.pause(hash)
-    if hands.spares(hash) { let _ = try e.resume(hash) }
-}
-
-// ---- the folder of films
-
-/// Somebody stopped watching `hash`. Nothing but what plays now is fetched any more, and the folder is kept within `room`.
-priv fn rest_folder(tools: Tools, hands: Hands, hash: str, room: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
-    tools.films.note(hash, std.time.wall_ns() / 1_000_000_000)
-    let _ = pause_others(tools.engine, hands)
-    let known = (try tools.engine.torrents()).ok() ?? []
-    for s in move plan_trim(tools.films.list(), room, hands.spared()) {
-        // To look at the folder takes a while, and somebody can have opened this one meanwhile.
-        if !hands.spared().any({ kept => kept.starts_with(s.hash8) }) { let _ = forget_film(tools, known, s) }
-    }
-}
-
-/// Removes all films but the one that plays. Says what was done.
-priv fn empty_folder(tools: Tools, hands: Hands) -> str needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs } {
-    let playing = hands.playing()
-    let known = (try tools.engine.torrents()).ok() ?? []
-    let (count, bytes): (u64, u64) = (0, 0)
-    for s in move tools.films.list() {
-        if !playing.is_empty() && playing.starts_with(s.hash8) { continue }
-        let size = s.bytes
-        if forget_film(tools, known, s) { bytes += size; count += 1 }
-    }
-    // Torrents that have nothing on the disk yet.
-    let _ = drop_others(tools.engine, known, playing)
-    if count == 0 { return "There were no films to remove." }
-    "${count} ${if count == 1 { "film" } else { "films" }} removed, ${gigabytes(bytes)} GB made free."
-}
-
-/// One decimal of gigabytes: "4.2".
-pub fn gigabytes(bytes: u64) -> str {
-    let tenths = (bytes + 50_000_000) / 100_000_000
-    "${tenths / 10}.${tenths % 10}"
-}
-
-/// Lets go of a torrent: the engine forgets it first, so that it writes no more there, and then its folder goes. A folder that
-/// the engine still holds and will not let go of stays. Says whether the folder went.
-priv fn forget_film(tools: Tools, known: [bloodstream.engine.Torrent], s: Shelved) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs } {
-    for t in known { if t.info_hash.starts_with(s.hash8) && (try tools.engine.drop(t.info_hash)).is_err() { return false } }
-    tools.films.remove(s)
-}
-
-/// Has the engine forget every torrent in `known` but `playing`, with what it fetched. Says how many it forgot.
-priv fn drop_others(e: bloodstream.engine.Engine, known: [bloodstream.engine.Torrent], playing: str) -> u64 needs { bloodstream.engine.Sockets, std.sys.Net } {
-    let dropped: u64 = 0
-    for t in known { if t.info_hash != playing && (try e.drop(t.info_hash)).is_ok() { dropped += 1 } }
-    dropped
-}

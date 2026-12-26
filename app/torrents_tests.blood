@@ -1,0 +1,143 @@
+/// The one owner of the torrents against a made-up engine: films opened, closed and switched, the next episode fetched, and the
+/// engine falling, in any order. Once it is quiet, exactly what is wanted runs.
+namespace bloodstream
+
+/// A made-up engine: the torrents it has, as the owner sees them.
+priv struct MadeUp { have: Vec<bloodstream.engine.Torrent> = [] }
+
+priv fn MadeUp.obey(mut m: MadeUp, steps: [Step]) {
+    for s in steps {
+        match s {
+            .Add(source) => {
+                let found = m.have.find_index({ t => t.info_hash == source.hash })
+                // As `Engine.add` does it: one that is there and paused goes on.
+                if found is .Some(i) { if m.have[i].state == "paused" { m.have[i].state = "downloading" } }
+                if found is .None { m.have.push(bloodstream.engine.Torrent { info_hash: source.hash.clone(), state: "downloading", peers: bloodstream.engine.Peers { live: 3 } }) }
+            }
+            .Resume(h) => for i in 0..m.have.len() { if m.have[i].info_hash == h { m.have[i].state = "downloading"; m.have[i].error = .None } }
+            .Pause(h) => for i in 0..m.have.len() { if m.have[i].info_hash == h { m.have[i].state = "paused" } }
+            _ => {}
+        }
+    }
+}
+
+/// The owner looks once.
+priv fn MadeUp.look(mut m: MadeUp, wanted: Wanted, now: u64, mut owned: Owned) -> Vec<Step> {
+    let steps = plan(wanted, m.have, now, mut owned)
+    m.obey(steps)
+    steps
+}
+
+priv fn MadeUp.runs(m: MadeUp) -> Vec<str> {
+    let out = [t.info_hash.clone() for t in m.have if t.state != "paused"]
+    out.sort()
+    out
+}
+
+priv fn by_name(hash: str) -> bloodstream.core.Source { bloodstream.core.Source { name: hash.clone(), hash: hash.clone() } }
+
+priv const SECOND: u64 = 1_000_000_000
+
+test "after films are opened, closed and switched, and the engine falls, in any order, what is wanted runs once it is quiet" {
+    let r = std.rand.seeded(11)
+    let films = ["a", "b", "c", "d"]
+    for _ in 0..300u64 {
+        let (m, owned, wanted) = (MadeUp {}, Owned {}, Wanted {})
+        let now = SECOND
+        for _ in 0..30u64 {
+            match r.below(6) {
+                0 | 1 => wanted.playing = .Some(by_name(films[r.below(4)]))
+                2 => wanted.playing = .None
+                3 => wanted.next = .Some(by_name(films[r.below(4)]))
+                4 => wanted.next = .None
+                _ => m.have = []
+            }
+            now += r.below(5) * SECOND
+            let _ = m.look(wanted, now, mut owned)
+        }
+        // A minute in which nothing happens, and the owner looks once a second.
+        for _ in 0..60u64 { now += SECOND; let _ = m.look(wanted, now, mut owned) }
+        let want = wanted.hashes()
+        want.sort()
+        assert m.runs() == want
+    }
+}
+
+test "a film that was closed keeps its people for half a minute, unless another one plays, and keeps them when opened again" {
+    let (m, owned) = (MadeUp {}, Owned {})
+    let _ = m.look(Wanted { playing: .Some(by_name("a")) }, SECOND, mut owned)
+    assert m.look(Wanted {}, 2 * SECOND, mut owned) == [.Note("a")] && m.runs() == ["a"]
+    let _ = m.look(Wanted {}, 20 * SECOND, mut owned)
+    assert m.runs() == ["a"]
+    let _ = m.look(Wanted {}, 33 * SECOND, mut owned)
+    assert m.runs().is_empty()
+    // Opened again in time: it never stopped.
+    let _ = m.look(Wanted { playing: .Some(by_name("a")) }, 40 * SECOND, mut owned)
+    let _ = m.look(Wanted {}, 41 * SECOND, mut owned)
+    assert m.look(Wanted { playing: .Some(by_name("a")) }, 50 * SECOND, mut owned).is_empty() && m.runs() == ["a"]
+    // Another film needs the line at once.
+    let _ = m.look(Wanted { playing: .Some(by_name("b")) }, 51 * SECOND, mut owned)
+    let _ = m.look(Wanted { playing: .Some(by_name("b")) }, 52 * SECOND, mut owned)
+    assert m.runs() == ["b"]
+}
+
+test "after a fall the film is added again as it was begun, with the people that its source named" {
+    let (m, owned) = (MadeUp {}, Owned {})
+    let begun = bloodstream.core.Source { name: "A", hash: "a", trackers: ["udp://tracker.example:1337"] }
+    let _ = m.look(Wanted { playing: .Some(begun.clone()) }, SECOND, mut owned)
+    m.have = []
+    assert m.look(Wanted { playing: .Some(begun.clone()) }, 2 * SECOND, mut owned) == [.Add(begun.clone())] && m.runs() == ["a"]
+}
+
+test "a wanted film whose people went away is woken every half minute, and one that has people or never had any is left alone" {
+    let owned = Owned {}
+    let dry = [bloodstream.engine.Torrent { info_hash: "a", state: "downloading" }]
+    let busy = [bloodstream.engine.Torrent { info_hash: "a", state: "downloading", peers: bloodstream.engine.Peers { live: 2 } }]
+    let wanted = Wanted { playing: .Some(by_name("a")) }
+    // Nobody was ever there: it is looked for already.
+    assert plan(wanted, dry, SECOND, mut owned).is_empty() && plan(wanted, dry, 100 * SECOND, mut owned).is_empty()
+    // People came, and went, as when the network went away.
+    let _ = plan(wanted, busy, 110 * SECOND, mut owned)
+    assert plan(wanted, dry, 111 * SECOND, mut owned).is_empty() && plan(wanted, dry, 130 * SECOND, mut owned).is_empty()
+    assert plan(wanted, dry, 141 * SECOND, mut owned) == [.Resume("a")] && plan(wanted, dry, 150 * SECOND, mut owned).is_empty()
+    assert plan(wanted, dry, 171 * SECOND, mut owned) == [.Resume("a")] && plan(wanted, busy, 300 * SECOND, mut owned).is_empty()
+}
+
+test "a full disk is said at once, and tried again every half minute, as long as the film is wanted" {
+    let owned = Owned {}
+    let full = [bloodstream.engine.Torrent { info_hash: "a", state: "error", error: .Some("disk write failed (check free space)") }]
+    let wanted = Wanted { playing: .Some(by_name("a")) }
+    let first = plan(wanted, full, SECOND, mut owned)
+    assert first.len() == 1 && first[0] is .Say(words) && words.contains("disk is full") && words.contains("Settings")
+    assert plan(wanted, full, 10 * SECOND, mut owned).is_empty()
+    let again = plan(wanted, full, 32 * SECOND, mut owned)
+    assert again.len() == 2 && again[1] == .Resume("a")
+    let other = [bloodstream.engine.Torrent { info_hash: "a", state: "error", error: .Some("could not open torrent files on disk") }]
+    let later = plan(wanted, other, 70 * SECOND, mut owned)
+    assert later[0] is .Say(words) && words.contains("can’t write") && plan(Wanted {}, full, 80 * SECOND, mut owned) == [.Note("a")]
+}
+
+test "what plays, what comes next, and what was closed in the last ten minutes are never let go of" {
+    let owned = Owned {}
+    let _ = plan(Wanted { playing: .Some(by_name("old")) }, [], SECOND, mut owned)
+    let _ = plan(Wanted { playing: .Some(by_name("a")), next: .Some(by_name("b")) }, [], 2 * SECOND, mut owned)
+    let kept = keep_list(Wanted { playing: .Some(by_name("a")), next: .Some(by_name("b")) }, owned, 100 * SECOND)
+    assert kept == ["a", "b", "old"]
+    assert keep_list(Wanted { playing: .Some(by_name("a")) }, owned, 700 * SECOND) == ["a"]
+}
+
+test "the window and the jobs tell what is wanted, with the sources as they were begun, and what to do with the folder" {
+    let h = Hands.open()
+    let begun = bloodstream.core.Source { name: "A", hash: "a", trackers: ["udp://tracker.example:1337"] }
+    h.know(begun)
+    h.tell(3, "a")
+    h.fetch_ahead(4, "b")
+    let w = h.wanted()
+    assert w.playing == .Some(begun) && w.next is .Some(n) && n.hash == "b" && n.trackers.is_empty()
+    h.tell(0, "")
+    assert h.wanted().playing is .None
+    h.ask_room(5_000)
+    h.ask_empty()
+    assert h.take_asks() == (.Some(5_000), true) && h.take_asks() == (.None, false)
+    h.release()
+}

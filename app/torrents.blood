@@ -1,0 +1,122 @@
+/// One owner for the torrents. The window says what plays, the job of the next episode says what it fetches, and one worker makes
+/// the engine match that: what is wanted is there and runs, and all else is paused. A film that was just closed keeps its people
+/// a little while, for whoever opens it again. The owner adds them again when the engine came back, wakes one whose people went
+/// away, and says why one stopped. What to do is decided here and nothing is done: `keeper.blood` does it.
+namespace bloodstream
+
+/// What is wanted of the engine now: the film that plays, and the next episode while its beginning is fetched.
+@derive(Eq)
+pub struct Wanted { pub playing: Option<bloodstream.core.Source> = .None, pub next: Option<bloodstream.core.Source> = .None }
+
+/// What the owner remembers from one look to the next.
+pub struct Owned {
+    /// What was wanted at the last look.
+    priv before: Vec<str> = []
+    /// What stopped being wanted, and when.
+    pub closed: Vec<(str, u64)> = []
+    /// Wanted torrents that had people, and those of them that nobody sends anything to now, and since when.
+    priv had_people: Vec<str> = []
+    priv dry: Vec<(str, u64)> = []
+    /// Wanted torrents that stopped because of an error, and when that was last said.
+    priv failing: Vec<(str, u64)> = []
+    /// How many bytes the folder may hold, as the window last said, and when it was last kept within that.
+    pub room: Option<u64> = .None
+    pub trimmed_at: u64 = 0
+}
+
+/// What the engine is told, and what the window is told.
+@derive(Eq)
+pub enum Step {
+    Add(bloodstream.core.Source)
+    Resume(str)
+    Pause(str)
+    /// It stopped being wanted: when it was watched last says which films the folder lets go of first.
+    Note(str)
+    Say(str)
+}
+
+/// A film that was closed keeps its people this long, unless another one plays.
+priv const LINGER_NS: u64 = 30_000_000_000
+/// A film that was closed this recently is not deleted, however full the folder is.
+priv const KEEP_CLOSED_NS: u64 = 600_000_000_000
+/// How long a wanted torrent may have nobody to fetch from before it is woken, and how often one that stopped is tried again.
+priv const DRY_NS: u64 = 30_000_000_000
+
+/// What a person reads when the disk is full, and when it cannot be written for another reason.
+priv const DISK_FULL: str = "Your disk is full, so the film stopped coming in. Free up some space, or empty the folder in Settings, and it goes on by itself."
+priv const CANNOT_WRITE: str = "Bloodstream can’t write the film to your disk. Check that the disk is still there and has room, and it goes on by itself."
+
+/// The torrents of what is wanted, each once.
+pub fn Wanted.hashes(w: Wanted) -> Vec<str> { [s.hash.clone() for s in w.sources()] }
+
+priv fn Wanted.sources(w: Wanted) -> Vec<bloodstream.core.Source> {
+    let out: Vec<bloodstream.core.Source> = []
+    for s in [w.playing.clone(), w.next.clone()] { if s is .Some(x) && !x.hash.is_empty() && !out.any({ o => o.hash == x.hash }) { out.push(x.clone()) } }
+    out
+}
+
+/// What to do so that the engine has what is wanted, from what it `have`s, at `now` in nanoseconds. `owned` is what the owner
+/// remembers, which this brings up to date.
+pub fn plan(wanted: Wanted, have: [bloodstream.engine.Torrent], now: u64, mut owned: Owned) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    let wants = wanted.hashes()
+    for h in owned.before {
+        if wants.contains(h) { continue }
+        owned.closed.retain({ c => c.0 != h })
+        owned.closed.push((h.clone(), now))
+        steps.push(.Note(h.clone()))
+    }
+    owned.closed.retain({ c => !wants.contains(c.0) && now.saturating_sub(c.1) < KEEP_CLOSED_NS })
+    owned.before = wants.clone()
+    owned.dry.retain({ d => wants.contains(d.0) })
+    owned.had_people.retain({ h => wants.contains(h) })
+    owned.failing.retain({ f => wants.contains(f.0) })
+    for s in wanted.sources() {
+        let .Some(i) = have.find_index({ t => t.info_hash == s.hash }) else {
+            // Not there: it was never added, or the engine fell and came back without it.
+            steps.push(.Add(s.clone()))
+            continue
+        }
+        let t = have[i]
+        if t.error is .Some(why) {
+            // The engine paused it. It is said at once, and tried again from time to time, as when somebody made room on the disk.
+            let last = owned.failing.find_index({ f => f.0 == s.hash })
+            if last is .None { owned.failing.push((s.hash.clone(), now)); steps.push(.Say(trouble_with(why))) }
+            if last is .Some(k) && now.saturating_sub(owned.failing[k].1) >= DRY_NS {
+                owned.failing[k].1 = now
+                steps.push(.Say(trouble_with(why)))
+                steps.push(.Resume(s.hash.clone()))
+            }
+            continue
+        }
+        owned.failing.retain({ f => f.0 != s.hash })
+        if t.state == "paused" { steps.push(.Resume(s.hash.clone())); continue }
+        // After the network went away or the Mac slept, the engine calls only people it never called. Waking it calls them all.
+        // One that never had anybody is looked for all the time already.
+        if t.peers.live > 0 && !owned.had_people.contains(s.hash) { owned.had_people.push(s.hash.clone()) }
+        if t.finished || t.peers.live > 0 || !owned.had_people.contains(s.hash) { owned.dry.retain({ d => d.0 != s.hash }); continue }
+        let .Some(k) = owned.dry.find_index({ d => d.0 == s.hash }) else { owned.dry.push((s.hash.clone(), now)); continue }
+        if now.saturating_sub(owned.dry[k].1) >= DRY_NS {
+            owned.dry[k].1 = now
+            steps.push(.Resume(s.hash.clone()))
+        }
+    }
+    for t in have {
+        if wants.contains(t.info_hash) || t.state == "paused" || t.finished || t.error is .Some(_) { continue }
+        // What was just closed keeps its people, unless another film needs the line.
+        let lingers = wanted.playing is .None && owned.closed.any({ c => c.0 == t.info_hash && now.saturating_sub(c.1) < LINGER_NS })
+        if !lingers { steps.push(.Pause(t.info_hash.clone())) }
+    }
+    steps
+}
+
+/// The torrents whose films are never deleted, however full the folder is: what plays, what comes next, and what was closed in
+/// the last minutes.
+pub fn keep_list(wanted: Wanted, owned: Owned, now: u64) -> Vec<str> {
+    let out = wanted.hashes()
+    for c in owned.closed { if now.saturating_sub(c.1) < KEEP_CLOSED_NS && !out.contains(c.0) { out.push(c.0.clone()) } }
+    out
+}
+
+/// What a person reads when the engine stopped a film because of `why`.
+priv fn trouble_with(why: str) -> str { if why.contains("space") || why.contains("disk write") { DISK_FULL.clone() } else { CANNOT_WRITE.clone() } }
