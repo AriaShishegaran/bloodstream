@@ -1,0 +1,68 @@
+/// With `--cast PORT`: the film goes to the stand-in television at 127.0.0.1:PORT (`tools/television`) as the app sends it, from
+/// `--from` seconds, and every control is used, while somebody asks how it goes once a second, as the app does. Never a real
+/// television. With `--slow` the film is still coming in while it goes.
+namespace bloodstream.tools.stream
+
+/// What is done with the film on the television, and how long to wait before each.
+priv const ORDERS_GAP_NS: u64 = 2_000_000_000
+
+/// Sends the film of `path`, a torrent and a file of it, to the stand-in, and uses every control. Whether it played there.
+fn cast_trial(e: bloodstream.engine.Engine, path: (str, u32), log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, bloodstream.engine.Sockets } {
+    let (port, from) = (log.cast_port, log.cast_from)
+    let tv = bloodstream.engine.Device { name: "stand-in", ip: "127.0.0.1", port: port.to_u32() }
+    let asked_at = std.perf.now_ns()
+    let sent = try e.cast(path.0, path.1, tv, from)
+    log.say("sent from ${tenths(from)} s, after ${tenths_ms((std.perf.now_ns() - asked_at) / 1_000_000)} s: ${said_cast(sent)}")
+    if !(sent is .Ok(c)) || !c.active { return false }
+    let back = if from > 60.0 { from - 60.0 } else { 0.0 }
+    let orders: Vec<(str, f64)> = [("pause", 0.0), ("resume", 0.0), ("volume", 0.3), ("seek", from + 120.0), ("seek", back), ("stop", 0.0)]
+    for (action, value) in orders {
+        // Somebody asks how it goes once a second meanwhile, as the app does.
+        let until = std.perf.now_ns() + ORDERS_GAP_NS
+        while std.perf.now_ns() < until {
+            std.time.sleep(std.time.millis(1000))
+            log.say("  how it goes: ${said_cast(try e.casting())}")
+        }
+        let told_at = std.perf.now_ns()
+        let done = try e.order(action, value)
+        log.say("$action ${if action == "seek" || action == "volume" { tenths(value) } else { "" }} after ${tenths_ms((std.perf.now_ns() - told_at) / 1_000_000)} s: ${said_cast(done)}")
+    }
+    true
+}
+
+/// What the engine said of the film on the television.
+priv fn said_cast(c: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble>) -> str {
+    match c {
+        .Ok(x) => "${x.state} at ${tenths(x.current_time)} s of ${tenths(x.duration)} s${if x.error is .Some(why) { ", $why" } else { "" }}"
+        .Err(.Refused { status, why }) => "refused with $status: $why"
+        .Err(why) => "$why"
+    }
+}
+
+/// Plays an address with macOS's own player from `log.cast_from` seconds, without a window and without sound, until pictures come and
+/// the clock goes on: the list that the engine hands a television, for one, from where it tells the television to begin. Whether it
+/// played with a sound that macOS plays.
+fn play_address(url: str, log: Log) -> bool needs { std.sys.Stdio, bloodstream.player.Native } fails { Stop } {
+    // A list that still grows is begun at its end unless a place is asked for, and a television is always told one.
+    let from = log.cast_from
+    let .Some(player) = bloodstream.player.Player.open(url, if from > 0.0 { from } else { 0.001 }) else { fail Stop { why: "the player would not open it" } }
+    player.set_muted(true)
+    player.set_volume(0.0)
+    player.play()
+    let seen = try { looks(mut player, from, log)? } catch { why => { player.close(); fail why } }
+    player.close()
+    log.say("in short: the first picture after ${tenths_ms(seen.0)} s, playing after ${tenths_ms(seen.1)} s")
+    seen.2
+}
+
+/// The first pictures, whether the sound is one that macOS plays, and a jump a minute on. How long the first picture took and the
+/// film played on from it, and whether there is sound.
+priv fn looks(mut player: bloodstream.player.Player, from: f64, log: Log) -> (u64, u64, bool) needs { std.sys.Stdio, bloodstream.player.Native } fails { Stop } {
+    let seen = sees(mut player, from, "what the television gets", log)?
+    // The player is mute, so whether there is sound is asked of it.
+    let hears = player.hears()
+    log.say(if hears { "the sound is one that macOS plays" } else { "there is no sound that macOS plays" })
+    player.seek(from + 60.0)
+    let _jumped = sees(mut player, from + 60.0, "after a jump of a minute", log)?
+    (seen.0, seen.1, hears)
+}
