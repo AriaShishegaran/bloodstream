@@ -46,6 +46,14 @@ priv fn moov_of(handler: str, entry: str) -> Vec<u8> {
     b.into_vec()
 }
 
+test "an MP4 says how long it is" {
+    let b = Boxes {}
+    b.box("moov") { mut b => b.full("mvhd", 0) { mut b => b.zeros(8); b.u32(600); b.u32(600 * 5796); b.zeros(80) } }
+    let v1 = Boxes {}
+    v1.box("moov") { mut b => b.full("mvhd", 0x0100_0000) { mut b => b.zeros(16); b.u32(1000); b.u64(1_500); b.zeros(80) } }
+    assert seconds_in(b.into_vec()) == 5796.0 && seconds_in(v1.into_vec()) == 1.5 && seconds_in(moov_of("soun", "mp4a")) == 0.0
+}
+
 test "an MP4 says what kinds of sound it has, and which of them macOS plays" {
     assert sounds_in(moov_of("soun", "dtsc")) == ["dtsc"] && sounds_in(moov_of("soun", "mp4a")) == ["mp4a"] && sounds_in(moov_of("vide", "avc1")).is_empty()
     assert !plays_sound("dtsc") && !plays_sound("mlpa") && plays_sound("mp4a") && plays_sound("ec-3")

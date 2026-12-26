@@ -240,12 +240,15 @@ priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) -> 
     let pictures: u64 = 0
     let was = bloodstream.player.State.Loading
     let told = std.perf.now_ns()
+    // Every picture that came, near `at` or not, and the time of the last: to tell a player that shows nothing from one whose pictures
+    // are elsewhere.
+    let (all, last_time): (u64, f64) = (0, -1.0)
     while std.perf.now_ns() < until {
         bloodstream.player.idle(0.01)
         // Every five seconds of waiting, what the player says.
         if std.perf.now_ns() - told > 5_000_000_000 {
             told = std.perf.now_ns()
-            log.say("  still waiting: the player is ${p.state()} at ${tenths(p.time())} s of ${tenths(p.length())} s")
+            log.say("  still waiting: the player is ${p.state()} at ${tenths(p.time())} s of ${tenths(p.length())} s; $all pictures came, the last of ${tenths(last_time)} s")
         }
         p.tend()
         let state = p.state()
@@ -255,6 +258,8 @@ priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) -> 
             was = state
         }
         let .Some(pic) = p.picture() else { continue }
+        all += 1
+        last_time = pic.time
         // A picture of before the jump does not count: just after one, the clock is at the new place before the pictures are.
         if pic.time < at - 2.0 || pic.time > at + 30.0 { continue }
         pictures += 1

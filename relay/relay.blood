@@ -59,8 +59,14 @@ pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.
     let kind = first.view_of()[4..8]
     if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide" {
         // AVPlayer reads the same box before its first picture, so this costs it no time.
-        if read_moov(r.engine, o, first)? is .Some(moov) { if !plays_sound(bloodstream.media.sounds_in(moov)) { fail .Format } }
-        return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4") }
+        let length: f64 = match read_moov(r.engine, o, first)? {
+            .Some(moov) => {
+                if !plays_sound(bloodstream.media.sounds_in(moov)) { fail .Format }
+                bloodstream.media.seconds_in(moov)
+            }
+            .None => 0.0
+        }
+        return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4"), length }
     }
     if !bloodstream.media.is_matroska(first) { fail .Format }
     let film = open_film(r.engine, o, read_header(r.engine, o)?)?

@@ -79,3 +79,16 @@ pub fn plays_sound(kind: str) -> bool {
         _ => false
     }
 }
+
+/// How long the film of a `moov` box is, in seconds, by its `mvhd`: 0 when it does not say. The player knows it only once it has
+/// read the same box, and an app that shows 0 until then looks broken.
+pub fn seconds_in(bytes: [u8]) -> f64 {
+    let moov: Option<Atom> = try { .Some(Atom.read(bytes, 0)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+    let .Some(m) = moov else { return 0.0 }
+    let .Some(mvhd) = first(bytes, m, "mvhd") else { return 0.0 }
+    let at = mvhd.from
+    if at + 32 > bytes.len() { return 0.0 }
+    // Version 1 counts in 64 bits, after times of 64 bits.
+    let (scale, length) = if bytes[at] == 1 { (be(bytes, at + 20, 4), be(bytes, at + 24, 8)) } else { (be(bytes, at + 12, 4), be(bytes, at + 16, 4)) }
+    if scale == 0 || length == std.u64.MAX || length == 0xFFFF_FFFF { 0.0 } else { length.to_f64() / scale.to_f64() }
+}
