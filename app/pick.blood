@@ -110,7 +110,8 @@ pub fn App.meant(a: App) -> Option<(bloodstream.core.Title, str)> {
     match a.means {
         .Some(.Open(t)) => .Some((t.clone(), ""))
         .Some(.Play { title, video }) => .Some((title.clone(), video.clone()))
-        _ => if a.page is .Title(t) { .Some((t.clone(), "")) } else { .None }
+        // The desk knows more of it than the list it was opened from.
+        _ => if a.page is .Title(t) { .Some((if a.desk.any({ d => d.title.id == t.id }) { a.desk[0].title.clone() } else { t.clone() }, "")) } else { .None }
     }
 }
 

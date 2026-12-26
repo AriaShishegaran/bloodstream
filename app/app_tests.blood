@@ -208,3 +208,35 @@ test "a list that comes late goes to its own row, and not to one that asked the 
     assert [r.name.clone() for r in a.rows] == ["Popular films", "Old movies"]
     assert a.rows[0].titles.is_empty() && a.rows[1].titles.len() == 1
 }
+
+test "a film found by searching has all its keys, though the search says less of it than its page" {
+    let a = started()
+    let brief = bloodstream.core.Title { id: FILM.clone(), name: "Film" }
+    a.hear(.Open(brief))
+    a.land(.Detail { id: FILM, detail: .Ok(bloodstream.core.Detail { title: film() }) })
+    a.means = .Some(.Play { title: a.desk[0].title.clone(), video: FILM })
+    assert a.other() is .Some((word, _)) && word == "Choose a source"
+    a.hear(.PressOther)
+    assert a.desk[0].listing
+    a.hear(.CloseSources)
+    // Opened once more from a list, it is still the page that is there.
+    let before = a.back.len()
+    a.hear(.Open(film()))
+    assert a.back.len() == before
+    a.means = .None
+    a.hear(.SavePicked)
+    assert a.library.saved()[0].genres == ["Drama"]
+}
+
+test "a source that nobody sends is given up sooner than one that is only slow" {
+    for (live, waits) in [(0u32, false), (3, true)] {
+        let a = started()
+        a.hear(.Play { title: film(), video: FILM })
+        a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
+        let first = a.watch[0].try_number
+        a.land(.Status { try_number: first, torrent: bloodstream.engine.Torrent { state: "resolving", peers: bloodstream.engine.Peers { live } } })
+        a.now += 20_000_000_000
+        a.hear(.Second)
+        assert (a.watch[0].try_number == first) == waits
+    }
+}
