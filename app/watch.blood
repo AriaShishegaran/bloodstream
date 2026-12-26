@@ -189,7 +189,7 @@ priv fn App.leave_player(mut a: App) {
 
 /// This source is no good. The next one, unless enough were tried.
 pub fn App.give_up(mut a: App, why: str) {
-    if !a.is_watching() { return }
+    if !a.is_watching() || a.waits_for_engine() { return }
     a.leave_player()
     let key: Option<str> = match a.watch[0].source { .Some(s) => .Some(s.key()), .None => .None }
     if key is .Some(k) { a.watch[0].failed.push(k.clone()) }
@@ -200,6 +200,29 @@ pub fn App.give_up(mut a: App, why: str) {
     a.watch[0].stage = .Finding
     a.tell("$why Trying another source.")
     a.choose()
+}
+
+/// So long nobody blames a source for an engine that is not there.
+priv const ENGINE_COMES: u64 = 60_000_000_000
+
+/// The engine is not there: Bloodstream has only just opened, or it fell and is being started again. Then no source is to blame for not
+/// playing, and it opens again when the engine is back. A film from an address does not need the engine.
+priv fn App.waits_for_engine(a: App) -> bool { !a.engine_up && a.now < a.engine_gone_at + ENGINE_COMES && a.watch[0].source is .Some(s) && !s.hash.is_empty() }
+
+/// The engine came, or it went away.
+pub fn App.take_engine(mut a: App, up: bool) {
+    let back = up && !a.engine_up
+    if !up && a.engine_up { a.engine_gone_at = a.now }
+    a.engine_up = up
+    if back { a.open_again() }
+}
+
+/// What was playing, or about to, opens again from the same source, with the same sound and where it was.
+priv fn App.open_again(mut a: App) {
+    if !a.is_watching() || !(a.watch[0].stage is .Playing | .Opening) { return }
+    let .Some(s) = a.watch[0].source.clone() else { return }
+    if s.hash.is_empty() { return }
+    a.open_with(s, match a.watch[0].playable { .Some(p) => .Some(p.sound), .None => .None })
 }
 
 /// The engine has looked at the file, or could not.
@@ -436,8 +459,7 @@ pub fn App.stop_watching(mut a: App) {
     if a.watch[0].stage is .Playing | .Casting { a.note_place() }
     if a.watch[0].stage is .Casting { a.jobs.push(.CastOrder { action: "stop", value: 0.0 }) }
     a.orders.push(.Close)
-    let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
-    if !hash.is_empty() { a.jobs.push(.Rest { hash, room: a.settings.room.to_u64() * 1_000_000_000 }) }
+    if a.watch[0].source is .Some(s) && !s.hash.is_empty() { a.jobs.push(.Rest { room: a.settings.room.to_u64() * 1_000_000_000 }) }
     a.watch.clear()
 }
 

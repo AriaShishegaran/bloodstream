@@ -1,0 +1,87 @@
+/// What the workers and the window share: which try is still wanted, which torrents nobody pauses, and which questions go out once.
+/// And when the next episode is fetched before the one that plays is over.
+namespace bloodstream
+
+test "the next episode is wanted while its try is the one the window says, and its torrent is spared while it is fetched" {
+    let h = Hands.open()
+    h.tell(4, "playing")
+    h.tell_coming(7)
+    let ahead = Job.Ahead { source: bloodstream.core.Source { name: "n", hash: "next" }, video: "v", language: "eng", playing: Played { hash: "playing", file: 0, share: 0.9 }, try_number: 7 }
+    assert h.wants_coming(7) && !h.wants_coming(6) && !h.is_old(ahead) && h.wants(4) && !h.wants(3)
+    assert h.spared() == ["playing"] && !h.spares("next")
+    h.fetch_ahead(7, "next")
+    assert h.spares("next") && h.spares("playing") && !h.spares("other") && !h.spares("")
+    // An older job that is through does not take away the mark of the newer one.
+    h.fetch_ahead(5, "")
+    assert h.spares("next")
+    h.fetch_ahead(7, "")
+    assert !h.spares("next")
+    // Another try, or none, and the job gives up.
+    h.tell_coming(8)
+    assert !h.wants_coming(7) && h.is_old(ahead)
+    h.stop()
+    assert !h.wants_coming(8) && !h.wants(4)
+    h.release()
+}
+
+test "the television is asked about once while the last question is out, and what somebody tells it is never held back" {
+    provide { std.sys.Host } {
+        let l = Lanes.open()?
+        let h = Hands.open()
+        for _ in 0..5u64 { l.hand_out([.CastStatus, .CastOrder { action: "pause", value: 0.0 }], h) }
+        let (questions, orders): (u64, u64) = (0, 0)
+        while l.status.try_recv() is .Ok(j) { if j is .CastStatus { questions += 1 } else { orders += 1 } }
+        assert questions == 1 && orders == 5
+        // Once it is answered, the next one goes.
+        h.asked()
+        l.hand_out([.CastStatus, .CastStatus], h)
+        let again: u64 = 0
+        while l.status.try_recv() is .Ok(_) { again += 1 }
+        assert again == 1
+        h.release()
+        l.close()
+    }
+}
+
+/// An episode of an hour that plays `left` seconds before its end, with what is here reaching `ahead` seconds on from where it is,
+/// and the sources of the next one in.
+priv fn near_the_end(left: f64, ahead: f64) -> App {
+    let a = sample("episode") ?? App {}
+    a.settings.goes_on = true
+    a.watch[0].length = 3600.0
+    a.watch[0].time = 3600.0 - left
+    a.watch[0].ahead = ahead
+    a.coming = [Coming { video: a.next_episode() ?? "", sources: [bloodstream.core.Source { name: "S01E03", hash: "next" }], try_number: 9 }]
+    a
+}
+
+test "the next episode is fetched no sooner than five minutes before the end, and once all that plays is here, or all of it" {
+    assert near_the_end(290.0, 300.0).may_fetch_next() is .Some((s, n)) && s.hash == "next" && n == 9
+    // After a jump back macOS can say that all is here when it is not, so not earlier, even when it says so.
+    assert near_the_end(400.0, 400.0).may_fetch_next() is .None && near_the_end(290.0, 100.0).may_fetch_next() is .None
+    let whole = near_the_end(2000.0, 0.0)
+    whole.watch[0].torrent = .Some(bloodstream.engine.Torrent { finished: true })
+    assert whole.may_fetch_next() is .Some(_)
+    let asking = near_the_end(290.0, 300.0)
+    asking.coming[0].asking = ["Somewhere"]
+    let refused = near_the_end(290.0, 300.0)
+    refused.coming[0].refused = true
+    let off = near_the_end(290.0, 300.0)
+    off.settings.goes_on = false
+    assert asking.may_fetch_next() is .None && refused.may_fetch_next() is .None && off.may_fetch_next() is .None
+}
+
+test "the next episode is asked for once, in the language of the show, with where the one that plays is" {
+    let a = near_the_end(290.0, 300.0)
+    let mine = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
+    a.jobs = []
+    for _ in 0..3u64 { a.tend_coming() }
+    let (count, right): (u64, bool) = (0, false)
+    for j in a.jobs {
+        if j is .Ahead { source, language, playing, try_number, .. } {
+            count += 1
+            right = source.hash == "next" && try_number == 9 && language == a.wants_sound() && playing.hash == mine && playing.share > 0.91 && playing.share < 0.93
+        }
+    }
+    assert count == 1 && right
+}

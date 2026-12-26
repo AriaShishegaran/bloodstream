@@ -81,7 +81,7 @@ pub fn is_matroska(bytes: [u8]) -> bool { bytes.len() >= 4 && bytes[0] == 0x1A &
 /// it is needed: ask again with twice as much.
 pub fn Header.read(bytes: [u8]) -> Header fails { Short, std.Malformed } {
     // What lies past the bytes at hand may be there in the file: asking for it means that more is needed.
-    try { Header.fetch<Past>({ from, to => if from >= bytes.len() { fail Past {} } else { bytes[from..std.num.min(to, bytes.len())].to_vec() } })? } catch {
+    try { Header.fetch<Past>({ from, to, _ => if from >= bytes.len() { fail Past {} } else { bytes[from..std.num.min(to, bytes.len())].to_vec() } }, { => true })? } catch {
         Past { } => fail Short {}
         _ => ?
     }
@@ -93,25 +93,26 @@ priv struct Past {}
 
 /// The same, from a file that is not all here: `ask` hands over its bytes from one place to another, fewer only at its end. Only
 /// what is needed is asked for. What a file keeps before its film that the film does not need, such as fonts and covers, is
-/// stepped over. `Short` means that the file ended too early.
-pub fn Header.fetch<E>(ask: (u64, u64) -> Vec<u8> fails E) -> Header fails { E, Short, std.Malformed } {
-    let w = Window { at: 0, bytes: ask(0, GLANCE)? }
+/// stepped over. `Short` means that the file ended too early. `keep` goes along with each question, for a reader that waits for
+/// the bytes and asks it whether they are still wanted.
+pub fn Header.fetch<E>(ask: (u64, u64, () -> bool) -> Vec<u8> fails E, keep: () -> bool) -> Header fails { E, Short, std.Malformed } {
+    let w = Window { at: 0, bytes: ask(0, GLANCE, keep)? }
     if w.bytes.len() < 4 { fail Short {} }
     if !is_matroska(w.bytes) { fail std.Malformed { at: 0 } }
-    let top = w.element<E>(0, ask)?
+    let top = w.element<E>(0, ask, keep)?
     if top.open { fail std.Malformed { at: 0 } }
-    let segment = w.element<E>(top.to, ask)?
+    let segment = w.element<E>(top.to, ask, keep)?
     if segment.id != SEGMENT { fail std.Malformed { at: segment.at } }
     let h = Header { base: segment.from }
     let at = segment.from
     while at < segment.to {
-        let e = w.element<E>(at, ask)?
+        let e = w.element<E>(at, ask, keep)?
         if e.id == CLUSTER { h.first_cluster = .Some(e.at); break }
         if e.open { fail std.Malformed { at: e.at } }
         if e.id == SEEK_HEAD || e.id == INFO || e.id == TRACKS || e.id == CUES {
             let longest = if e.id == CUES { LONGEST_CUES } else { LONGEST_LIST }
             if e.to - e.at > longest { fail std.Malformed { at: e.at } }
-            let whole = w.span<E>(e.at, e.to, ask)?
+            let whole = w.span<E>(e.at, e.to, ask, keep)?
             let inner = Element.read(whole, 0)?
             match e.id {
                 SEEK_HEAD => h.read_seeks(inner, whole)?
@@ -122,7 +123,7 @@ pub fn Header.fetch<E>(ask: (u64, u64) -> Vec<u8> fails E) -> Header fails { E, 
         }
         // Chapters before the film come with its beginning. Damaged ones are left out, and the film plays without them.
         if e.id == CHAPTERS && e.to - e.at <= LONGEST_CHAPTERS {
-            let whole = w.span<E>(e.at, e.to, ask)?
+            let whole = w.span<E>(e.at, e.to, ask, keep)?
             let read: Option<()> = try h.read_chapters(whole)
             if read is .None { h.chapters_at = .None }
         }
@@ -131,12 +132,12 @@ pub fn Header.fetch<E>(ask: (u64, u64) -> Vec<u8> fails E) -> Header fails { E, 
     }
     if h.tracks.is_empty() { fail std.Malformed { at: segment.from } }
     if h.cues.is_empty() && h.cues_at is .Some(place) {
-        let list = w.element<E>(place, ask)?
+        let list = w.element<E>(place, ask, keep)?
         if list.id != CUES || list.open || list.to - list.at > LONGEST_CUES { fail std.Malformed { at: place } }
         // Chapters near the cues come with them: one question brings both, and the film does not wait longer for it.
         let (from, to) = h.with_chapters(list)
-        w.reach<E>(from, to, ask)?
-        h.read_cues(w.span<E>(list.at, list.to, ask)?)?
+        w.reach<E>(from, to, ask, keep)?
+        h.read_cues(w.span<E>(list.at, list.to, ask, keep)?)?
     }
     // Chapters that lie elsewhere are not fetched here: see `chapters_at`.
     if h.chapters_at is .Some(place) { h.chapters_at_hand(w, place) }
@@ -169,9 +170,9 @@ priv fn Header.chapters_at_hand(mut h: Header, w: Window, place: u64) {
 priv struct Window { at: u64, bytes: Vec<u8> }
 
 /// The bytes from `from` to `to`, from what is at hand when they are in it.
-priv fn Window.span<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64) -> Vec<u8> fails E) -> Vec<u8> fails { E, Short } {
+priv fn Window.span<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64, () -> bool) -> Vec<u8> fails E, keep: () -> bool) -> Vec<u8> fails { E, Short } {
     if from < w.at || to > w.at + w.bytes.len() {
-        w.bytes = ask(from, to)?
+        w.bytes = ask(from, to, keep)?
         w.at = from
     }
     if to > w.at + w.bytes.len() { fail Short {} }
@@ -179,18 +180,18 @@ priv fn Window.span<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64) -> Vec
 }
 
 /// Fetches from `from` to `to` unless it is at hand. The file may end before `to`.
-priv fn Window.reach<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64) -> Vec<u8> fails E) fails E {
+priv fn Window.reach<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64, () -> bool) -> Vec<u8> fails E, keep: () -> bool) fails E {
     if from < w.at || to > w.at + w.bytes.len() {
-        w.bytes = ask(from, to)?
+        w.bytes = ask(from, to, keep)?
         w.at = from
     }
 }
 
 /// The name and the length of the element at `at` in the file, with its places counted in the file.
-priv fn Window.element<E>(mut w: Window, at: u64, ask: (u64, u64) -> Vec<u8> fails E) -> Element fails { E, Short, std.Malformed } {
+priv fn Window.element<E>(mut w: Window, at: u64, ask: (u64, u64, () -> bool) -> Vec<u8> fails E, keep: () -> bool) -> Element fails { E, Short, std.Malformed } {
     // A name and a length take twelve bytes at most.
     if at < w.at || at.saturating_add(12) > w.at + w.bytes.len() {
-        w.bytes = ask(at, at.saturating_add(GLANCE))?
+        w.bytes = ask(at, at.saturating_add(GLANCE), keep)?
         w.at = at
     }
     let e = Element.read(w.bytes, at - w.at)?

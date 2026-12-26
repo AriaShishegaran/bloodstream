@@ -15,7 +15,7 @@ priv fn source(name: str, letter: str) -> bloodstream.core.Source {
 
 /// Has one add-on for each thing, whichever ones the app starts with.
 priv fn started() -> App {
-    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26" }
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true }
     a.settings.addons = [
         bloodstream.core.Addon { base: "https://titles", name: "Titles", catalogs: true }
         bloodstream.core.Addon { base: "https://sources", name: "Sources", streams: true }
@@ -451,4 +451,54 @@ test "when something comes again after nothing did, all that is missing is asked
     assert a.jobs.any({ j => j is .Detail { id, .. } && id == "tt5" })
     a.land(.Detail { id: "tt5", detail: .Ok(bloodstream.core.Detail { title: t }) })
     assert a.rows.all({ r => r.load == .Waiting }) && a.jobs.filter({ j => j is .List { spot: .Home, .. } }).len() == a.rows.len() && !a.missed
+}
+
+/// A film that plays from the source "a", with another one there.
+priv fn playing_a() -> App {
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: "https://sources", video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(bloodstream.relay.Playable { key: "k", url: "http://film", length: 6000.0 }) })
+    a.follow(.Playing, 1200.0, 6000.0)
+    a
+}
+
+priv fn hash_playing(a: App) -> str { match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" } }
+
+test "when the engine falls, the film goes on from the same source and the same place, and nobody is blamed" {
+    let a = playing_a()
+    let from = hash_playing(a)
+    a.land(.Engine { up: false })
+    a.now += 2_000_000_000
+    // The player has lost the film by now, more than once.
+    for _ in 0..3u64 { a.follow(.Failed("gone"), 1200.0, 6000.0) }
+    assert a.watch[0].failed.is_empty() && hash_playing(a) == from
+    let before = a.watch[0].try_number
+    a.land(.Engine { up: true })
+    assert a.watch[0].try_number > before && a.watch[0].stage is .Opening && a.watch[0].start == 1200.0 && hash_playing(a) == from
+}
+
+test "somebody who presses Play before the engine is up gets the best source, once it is" {
+    let a = started()
+    a.engine_up = false
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: "https://sources", video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
+    let from = hash_playing(a)
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Away) })
+    assert a.watch[0].failed.is_empty()
+    a.land(.Engine { up: true })
+    assert hash_playing(a) == from && a.watch[0].stage is .Opening && a.jobs.any({ j => j is .Open { try_number, .. } && try_number == a.watch[0].try_number })
+}
+
+test "an engine that does not come back is not waited for without an end, and a film from an address does not need it" {
+    let a = playing_a()
+    a.land(.Engine { up: false })
+    a.now += 61_000_000_000
+    a.follow(.Failed("gone"), 1200.0, 6000.0)
+    assert a.watch[0].failed.len() == 1
+    let b = playing_a()
+    b.watch[0].source = .Some(bloodstream.core.Source { name: "Film", hash: "", url: "https://film" })
+    b.land(.Engine { up: false })
+    b.follow(.Failed("gone"), 1200.0, 6000.0)
+    assert b.watch[0].failed.len() == 1
 }

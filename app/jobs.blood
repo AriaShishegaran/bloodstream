@@ -20,8 +20,8 @@ pub enum Job {
     /// Has the first minute of the next episode here before the one that plays is over: see `App.may_fetch_next`. What the relay
     /// makes of it depends on the language of the person, and what is left of the episode that plays comes first.
     Ahead { source: bloodstream.core.Source, video: str, language: str, playing: Played, try_number: u64 }
-    /// Stops fetching what is not watched any more, and keeps the folder within its limit.
-    Rest { hash: str, room: u64 }
+    /// A film was closed: the owner of the torrents keeps the folder within `room` bytes. It sees by itself which one was closed.
+    Rest { room: u64 }
     Empty
     Devices
     Cast { hash: str, file: u32, to: bloodstream.engine.Device, start: f64 }

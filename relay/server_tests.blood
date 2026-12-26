@@ -1,5 +1,6 @@
 /// The relay as a server, in front of an engine that takes every question and answers none, as one that waits for a piece that
-/// nobody has. A caller who hangs up, says nothing, or does not know the secret holds no worker, and `stop` stops at once.
+/// nobody has. A caller who hangs up, says nothing, or does not know the secret holds no worker, nor does a film that nobody
+/// waits for any more, and `stop` stops at once.
 namespace bloodstream.relay
 
 /// An engine at `home` that is there and never says a word.
@@ -104,5 +105,23 @@ test "the relay stops at once, while callers wait for the engine" {
         let questions = held.len()
         held.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
         assert questions == 3 && took < 1_000_000_000
+    }
+}
+
+test "a film that nobody waits for any more lets go of the engine at once, though the engine would wait a minute" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets } {
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let engine = silent_engine(dir.path())?
+        defer std.sys.Net.close_quiet(move engine)
+        let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+        defer r.release()
+        defer std.sys.Net.close_quiet(move listener)
+        let began = std.perf.now_ns()
+        let until = began + 300_000_000
+        let looked = try r.prepare_while(Order { hash: "abc", file: 0, size: 1_000_000 }, { => std.perf.now_ns() < until })
+        // It waited for the engine while the film was wanted, and not long after.
+        let took = std.perf.now_ns() - began
+        assert looked is .Err(.Away) && took >= 300_000_000 && took < 1_500_000_000
     }
 }

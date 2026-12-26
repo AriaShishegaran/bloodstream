@@ -25,6 +25,8 @@ test "a head can come in pieces, and what follows it is kept" {
 test "a torrent as the engine says it" {
     let t: Torrent = decoded(std.bytes.of_str(r#"{"id":1,"info_hash":"ab","name":"N","state":"downloading","progress_pct":2.79,"eta_secs":null,"peers":{"live":11,"seeders":10,"queued":0},"output_folder":null,"main_file":5,"files":[{"index":5,"name":"F.mp4","size":9,"is_video":true,"mime":"video/mp4"}]}"#))?
     assert t.main_file == .Some(5) && t.peers.seeders == 10 && t.files[0].name == "F.mp4"
+    let full: Torrent = decoded(std.bytes.of_str(r#"{"info_hash":"ab","state":"error","paused":true,"error":"disk write failed (check free space)"}"#))?
+    assert full.error == .Some("disk write failed (check free space)") && t.error is .None
 }
 
 /// Reads what came on `fd` up to the empty line of a request, and says the request.

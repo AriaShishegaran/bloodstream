@@ -81,8 +81,8 @@ fn piece_while(e: bloodstream.engine.Engine, o: Order, span: (u64, u64), keep: (
 
 /// Reads what a Matroska file says before it begins, and where one can jump to in it. Only the pieces that say so are fetched:
 /// the beginning, and the list of cues, which can be at the end.
-fn read_header(e: bloodstream.engine.Engine, o: Order) -> bloodstream.media.Header needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
-    try { bloodstream.media.Header.fetch<Trouble>({ from, to => piece(e, o, from, to)? })? } catch {
+fn read_header(e: bloodstream.engine.Engine, o: Order, keep: () -> bool) -> bloodstream.media.Header needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    try { bloodstream.media.Header.fetch<Trouble>({ from, to, k => piece_while(e, o, (from, to), k)? }, keep)? } catch {
         bloodstream.media.Short { } => fail Trouble.Damaged
         std.Malformed { .. } => fail Trouble.Damaged
         _ => ?
@@ -91,11 +91,11 @@ fn read_header(e: bloodstream.engine.Engine, o: Order) -> bloodstream.media.Head
 
 /// Finds the `moov` box of an MP4, which says what is in it, by stepping from box to box. Nothing when it is not there, or
 /// is too large to be one.
-fn read_moov(e: bloodstream.engine.Engine, o: Order, first: [u8]) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn read_moov(e: bloodstream.engine.Engine, o: Order, first: [u8], keep: () -> bool) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let (at, window, window_at): (u64, Vec<u8>, u64) = (0, first.to_vec(), 0)
     for _ in 0..64u64 {
         if at < window_at || at.saturating_add(16) > window_at + window.len() {
-            window = piece(e, o, at, at.saturating_add(FIRST_LOOK))?
+            window = piece_while(e, o, (at, at.saturating_add(FIRST_LOOK)), keep)?
             window_at = at
         }
         let read: Option<bloodstream.media.Atom> = try { .Some(bloodstream.media.Atom.read(window, at - window_at)?) } catch { bloodstream.media.Short { } => .None, std.Malformed { .. } => .None }
@@ -103,7 +103,7 @@ fn read_moov(e: bloodstream.engine.Engine, o: Order, first: [u8]) -> Option<Vec<
         let (from, to) = (a.at + window_at, std.num.min(a.to, std.u64.MAX - window_at) + window_at)
         if a.kind == 0x6D6F6F76 {
             if to - from > LAST_LOOK * 2 { return .None }
-            return .Some(piece(e, o, from, to)?)
+            return .Some(piece_while(e, o, (from, to), keep)?)
         }
         if to <= at || (o.size > 0 && to >= o.size) { return .None }
         at = to
@@ -145,7 +145,7 @@ priv fn short_language(code: str) -> str {
 }
 
 /// Makes a film ready to be repacked: which tracks go in, and what they are.
-fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.Header) -> Film needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.Header, keep: () -> bool) -> Film needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let .Some(v) = h.video() else { fail .Format }
     let .Some(first) = h.first_cluster else { fail .Damaged }
     let parts = h.parts()
@@ -158,7 +158,7 @@ fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.H
     for number in wanted {
         let .Some(t) = h.tracks.find_index({ t => t.number == number }) else { continue }
         // Some sounds say only in their first frame what they are. For the others it is not fetched.
-        let frame = if needs_first_frame(h.tracks[t].codec) { first_frame(e, o, first, number)? } else { [] }
+        let frame = if needs_first_frame(h.tracks[t].codec) { first_frame(e, o, (first, number), keep)? } else { [] }
         let made = try { bloodstream.media.Outlet.from_track(h.tracks[t], frame)? } catch { _ => fail Trouble.Format }
         outlets.push(made)
     }
@@ -175,11 +175,12 @@ fn sound_for(h: bloodstream.media.Header, o: Order) -> Option<u64> fails { Troub
 
 priv fn needs_first_frame(codec: str) -> bool { codec == "A_AC3" || codec == "A_EAC3" || codec == "A_OPUS" }
 
-/// The first frame of `track`, from the cluster at `at` on, in pieces that double until it is there.
-priv fn first_frame(e: bloodstream.engine.Engine, o: Order, at: u64, track: u64) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+/// The first frame of `track`, from the cluster at `at` on, in pieces that double until it is there. `place` is `at` and `track`.
+priv fn first_frame(e: bloodstream.engine.Engine, o: Order, place: (u64, u64), keep: () -> bool) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let (at, track) = place
     let look = FIRST_LOOK
     while look <= LAST_LOOK {
-        let bytes = piece(e, o, at, at.saturating_add(look))?
+        let bytes = piece_while(e, o, (at, at.saturating_add(look)), keep)?
         if (try bloodstream.media.read_frames(bytes, at)) is .Ok((frames, _)) {
             for f in frames { if f.track == track { return bytes[f.from..f.to].to_vec() } }
         }

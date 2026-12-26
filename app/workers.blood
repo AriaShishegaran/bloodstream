@@ -15,14 +15,28 @@ pub struct Tools {
 /// What plays now, as the window last said, and the try of the next episode that is wanted, or 0. And the torrent that an `Ahead`
 /// fetches now, with its try.
 @derive(Eq)
-priv struct Now { try_number: u64 = 0, hash: str = "", coming: u64 = 0, ahead_try: u64 = 0, ahead: str = "" }
+priv struct Now {
+    try_number: u64 = 0
+    hash: str = ""
+    coming: u64 = 0
+    ahead_try: u64 = 0
+    ahead: str = ""
+    /// The sources that were begun with lately, to add them again as they were when the engine fell.
+    sources: Vec<bloodstream.core.Source> = []
+    /// What was asked of the folder: to keep it within so many bytes, or to empty it.
+    room: Option<u64> = .None
+    empty: bool = false
+}
+
+/// So many sources are remembered: what plays, what comes next, and some that were closed.
+priv const KNOWN_SOURCES: u64 = 8
 
 /// What the workers and the window share. Each thread has a share of its own, and gives it back at the end.
 pub linear struct Hands {
     priv now: Shared<Mutex<Now>>
     priv unsaved: Shared<Mutex<Unsaved>>
     priv stopping: Shared<Atomic<bool>>
-    /// A question about the torrent is out, and one is enough.
+    /// A question about what plays is out, and one is enough.
     priv asking: Shared<Atomic<bool>>
 }
 
@@ -45,7 +59,8 @@ pub fn Hands.release(move h: Hands) {
 /// Says which try plays now, and from which torrent. Answers for older tries are not wanted any more.
 pub fn Hands.tell(h: Hands, try_number: u64, hash: str) { h.now.with_mutex { mut n => n.try_number = try_number; n.hash = hash.clone() } }
 
-pub fn Hands.playing(h: Hands) -> str { h.now.with_mutex { mut n => n.hash.clone() } }
+/// Whether the film of the try `try_number` is still waited for, and the app goes on.
+pub fn Hands.wants(h: Hands, try_number: u64) -> bool { !h.is_stopping() && h.now.with_mutex { mut n => n.try_number == try_number } }
 
 /// Says which try of the next episode is wanted, or 0 when none is. An `Ahead` of any other gives up.
 pub fn Hands.tell_coming(h: Hands, try_number: u64) { h.now.with_mutex { mut n => n.coming = try_number } }
@@ -59,9 +74,37 @@ pub fn Hands.fetch_ahead(h: Hands, try_number: u64, hash: str) {
 }
 
 /// The torrents that are neither paused nor let go of: the one that plays, and the one of the next episode while it is fetched.
-pub fn Hands.spared(h: Hands) -> Vec<str> { h.now.with_mutex { mut n => [x.clone() for x in [n.hash.clone(), n.ahead.clone()] if !x.is_empty()] } }
+pub fn Hands.spared(h: Hands) -> Vec<str> { h.wanted().hashes() }
 
 pub fn Hands.spares(h: Hands, hash: str) -> bool { h.spared().contains(hash) }
+
+/// Remembers a source that somebody begins with, or that is fetched ahead.
+pub fn Hands.know(h: Hands, s: bloodstream.core.Source) {
+    h.now.with_mutex { mut n =>
+        n.sources.retain({ k => k.hash != s.hash })
+        n.sources.push(s.clone())
+        if n.sources.len() > KNOWN_SOURCES { let _ = n.sources.remove(0) ?? return }
+    }
+}
+
+/// What is wanted of the engine now. A torrent whose source was never seen here is added by its name alone.
+pub fn Hands.wanted(h: Hands) -> Wanted {
+    h.now.with_mutex { mut n => Wanted { playing: source_of(n.sources, n.hash), next: source_of(n.sources, n.ahead) } }
+}
+
+/// The source of the torrent `hash` among those that are `known`, or one by its name alone, or none for no torrent.
+priv fn source_of(known: [bloodstream.core.Source], hash: str) -> Option<bloodstream.core.Source> {
+    if hash.is_empty() { return .None }
+    for s in known { if s.hash == hash { return .Some(s.clone()) } }
+    .Some(bloodstream.core.Source { name: hash.clone(), hash: hash.clone() })
+}
+
+/// Asks the owner of the torrents to keep the folder within `room` bytes, or to empty it.
+pub fn Hands.ask_room(h: Hands, room: u64) { h.now.with_mutex { mut n => n.room = .Some(room) } }
+pub fn Hands.ask_empty(h: Hands) { h.now.with_mutex { mut n => n.empty = true } }
+
+/// What was asked of the folder since the last time, which is then no longer asked.
+pub fn Hands.take_asks(h: Hands) -> (Option<u64>, bool) { h.now.with_mutex { mut n => (std.mem.take(mut n.room), std.mem.take(mut n.empty)) } }
 
 /// An `Open`, a `Status` or an `Ahead` for a try that nobody waits for any more.
 pub fn Hands.is_old(h: Hands, job: Job) -> bool {
@@ -78,10 +121,15 @@ pub fn Hands.unsaved(h: Hands, which: Saved, move text: str) -> bool { h.unsaved
 /// Takes the newest text of a file, to write it.
 pub fn Hands.take_unsaved(h: Hands, which: Saved) -> Option<str> { h.unsaved.with_mutex { mut u => u.take(which) } }
 
-/// Whether a question about the torrent may go out now. Then it is out until a worker has the answer.
+/// Whether a question about what plays may go out now. Then it is out until a worker has the answer.
 pub fn Hands.may_ask(h: Hands) -> bool { h.asking.with { s => s.compare_exchange(false, true, .AcqRel, .Acquire).1 } }
 
 pub fn Hands.asked(h: Hands) { h.asking.with { s => s.store(false, .Release) } }
+
+/// A question about what plays: how far the torrent is, or what the television does. The window asks every second, and the engine
+/// can take longer to answer, as it takes 4 s for a television that does not answer. So one is out until a worker has the answer,
+/// or they pile up in their lane, and an order for the television waits behind them.
+priv fn asks_once(j: Job) -> bool { j is .Status { .. } || j is .CastStatus }
 
 /// A queue for each lane, the answers, and the bell.
 pub linear struct Lanes {
@@ -127,13 +175,13 @@ priv fn Lanes.send(l: Lanes, move job: Job) {
 }
 
 /// Hands every job of the turn to its lane. Saves only say that there is something to write, and the newest text waits in
-/// `hands`, so that many saves become one. A question about the torrent that is still out is not asked twice.
+/// `hands`, so that many saves become one. A question about what plays that is still out is not asked twice.
 pub fn Lanes.hand_out(l: Lanes, move jobs: Vec<Job>, hands: Hands) {
     for job in move jobs {
         match move job {
             .SaveLibrary(text) => if hands.unsaved(.Library, text) { l.send(.SaveLibrary("")) }
             .SaveSettings(text) => if hands.unsaved(.Settings, text) { l.send(.SaveSettings("")) }
-            other => if !(other is .Status { .. }) || hands.may_ask() { l.send(other) }
+            other => if !asks_once(other) || hands.may_ask() { l.send(other) }
         }
     }
 }

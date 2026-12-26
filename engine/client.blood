@@ -21,12 +21,14 @@ pub struct File { pub index: u32 = 0, pub name: str = "", pub rel_path: str = ""
 @derive(Copy, Eq, std.Json)
 pub struct Peers { pub live: u32 = 0, pub seeders: u32 = 0, pub seen: u32 = 0 }
 
-/// A torrent as the engine knows it. `state` is "resolving" until it knows what is in it.
+/// A torrent as the engine knows it. `state` is "resolving" until it knows what is in it, and "error" when it stopped because of
+/// what `error` says, as when the disk is full.
 @derive(Eq, std.Json)
 pub struct Torrent {
     pub info_hash: str = ""
     pub name: str = ""
     pub state: str = ""
+    pub error: Option<str> = .None
     pub finished: bool = false
     pub progress_pct: f64 = 0.0
     pub downloaded_bytes: u64 = 0

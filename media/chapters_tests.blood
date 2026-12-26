@@ -61,23 +61,23 @@ priv fn chapters_at_end(apart: bool) -> (Vec<u8>, u64) {
 test "chapters at the end come with the cues, and lying elsewhere they are not fetched before the film begins" {
     let (near, _) = chapters_at_end(false)
     let asked: u64 = 0
-    let h = Header.fetch<Short>({ from, to =>
+    let h = Header.fetch<Short>({ from, to, _ =>
         let end = std.num.min(to, near.len())
         if from >= end { [] } else {
             asked += end - from
             near.view_of()[from..end].to_vec()
         }
-    })?
+    }, { => true })?
     assert h.cues.len() == 1 && h.chapters.len() == 2 && h.chapters[1].names == [("eng", "Story")] && asked < 700_000
     let (far, _) = chapters_at_end(true)
     let asked_far: u64 = 0
-    let g = Header.fetch<Short>({ from, to =>
+    let g = Header.fetch<Short>({ from, to, _ =>
         let end = std.num.min(to, far.len())
         if from >= end { [] } else {
             asked_far += end - from
             far.view_of()[from..end].to_vec()
         }
-    })?
+    }, { => true })?
     // Then the relay knows where they are, and fetches them once the film plays.
     assert g.cues.len() == 1 && g.chapters.is_empty() && g.chapters_at is .Some(_) && asked_far < 400_000
 }
@@ -135,10 +135,10 @@ test "chapters that say they lie at the end of all numbers are not looked for, a
     for place in [std.u64.MAX, std.u64.MAX - 100, std.u64.MAX - 1_000_000, std.u64.MAX / 2] {
         let body = all([seek_to(head + film.len(), place), info.clone(), tracks.clone(), film.clone(), cues.clone()])
         let whole = all([el(0x1A45DFA3, []), el(0x18538067, body)])
-        let h = Header.fetch<Short>({ from, to =>
+        let h = Header.fetch<Short>({ from, to, _ =>
             let end = std.num.min(to, whole.len())
             if from >= end { [] } else { whole.view_of()[from..end].to_vec() }
-        })?
+        }, { => true })?
         assert h.cues.len() == 1 && h.chapters.is_empty()
     }
 }

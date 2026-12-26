@@ -111,7 +111,7 @@ pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second |
 pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
 
 /// The first things to do: who the add-ons are.
-pub fn App.begin(mut a: App) { for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
+pub fn App.begin(mut a: App) { a.engine_gone_at = a.now; for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
 
 pub fn App.hear(mut a: App, msg: Msg) {
     // A question before a delete is answered by the next press, whatever it is.
@@ -577,7 +577,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on this Mac. You can choose another player in Settings.") }
         .Channel { name, found } => a.take_channel(name, found)
         .Clips { channel, clips } => a.take_clips(channel, clips)
-        .Engine { up } => a.engine_up = up
+        .Engine { up } => a.take_engine(up)
         .Trouble(why) => a.tell(why)
     }
 }
