@@ -19,6 +19,6 @@ test "a torrent of a file on disk is the torrent of its bytes" {
         let bytes: Vec<u8> = [(i % 251).to_u8() for i in 0..700_000u64]
         let path = std.path.join(dir.path(), "a.mkv")
         std.sys.Fs.write(path, bytes)?
-        assert torrent_of_file(path)?.hash == torrent_of("a.mkv", bytes, 256 * 1024).hash
+        assert torrent_of_file(path, 0)?.hash == torrent_of("a.mkv", bytes, 256 * 1024).hash && torrent_of_file(path, 65_536)?.hash == torrent_of("a.mkv", bytes, 65_536).hash
     }
 }

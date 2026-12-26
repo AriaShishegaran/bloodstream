@@ -17,7 +17,13 @@ pub linear struct Relay {
 /// What the relay did with one question of the player that it handed on to the engine: which bytes were asked for, when, and how
 /// the answer went. For whoever wants to know why a film waits.
 @derive(Eq, Show)
-pub struct Note { pub range: str, pub at_ms: u64, pub passed: bloodstream.engine.Passed }
+pub struct Note {
+    pub range: str
+    pub at_ms: u64
+    /// When it was asked, by `std.perf.now_ns`, to set beside what else happened in the program.
+    pub asked_ns: u64 = 0
+    pub passed: bloodstream.engine.Passed
+}
 
 /// The notes that are kept, the latest.
 priv const NOTES: u64 = 256
@@ -202,10 +208,14 @@ priv fn Relay.answer_direct(r: Relay, caller: std.os.Fd, key: str, range: Option
     let words = key.split("-")
     let file: Option<u64> = if words.len() == 2 { try std.num.parse_u64(words[1]) } else { .None }
     let .Some(n) = file else { return say(caller, 404, "", []) }
-    let asked_at = (std.perf.now_ns() - r.began) / 1_000_000
+    let asked_ns = std.perf.now_ns()
+    let asked_at = (asked_ns - r.began) / 1_000_000
     let path = (words[0].clone(), n.to_u32())
-    let id = r.begin(key, start_of(range))
-    let passed = match (try r.engine.pass_on(path, range, caller, { got => r.steer(id, got, caller, path) })) {
+    let id = r.begin(key, range)
+    // A long question asked while a short one waits is often dropped by the player before it would have gone to the engine.
+    let held = r.hold(id, caller)
+    let tried: Result<bloodstream.engine.Passed, bloodstream.engine.Trouble> = if held { try r.engine.pass_on(path, range, caller, { got => r.steer(id, got, caller, path) }) } else { .Ok(bloodstream.engine.Passed { ending: .PlayerGone }) }
+    let passed = match tried {
         .Ok(p) => p
         .Err(_) => {
             say(caller, 503, "", [])
@@ -213,7 +223,7 @@ priv fn Relay.answer_direct(r: Relay, caller: std.os.Fd, key: str, range: Option
         }
     }
     r.end(id)
-    let note = Note { range: match range { .Some(asked) => asked.clone(), .None => "all" }, at_ms: asked_at, passed }
+    let note = Note { range: match range { .Some(asked) => asked.clone(), .None => "all" }, at_ms: asked_at, asked_ns, passed }
     r.notes.with_mutex { mut all =>
         if all.len() >= NOTES { let _gone = all.remove(0) ?? return }
         all.push(note.clone())
