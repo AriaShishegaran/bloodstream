@@ -1,0 +1,193 @@
+/// The change from one episode to the next, as the app makes it when one ends: with the beginning of the next one fetched before,
+/// as `Job.Ahead` has it, or without. The episodes are two files of one torrent, as in a season pack, or each a torrent of its own.
+///
+///     stream season.torrent --files dir --next [--ahead] [--slow kB/s] [--wait s]
+///     stream --seed first.mkv --then second.mkv --next [--ahead] [--slow kB/s] [--wait s]
+///
+/// The first episode plays from shortly before its end, for `--wait` seconds, and then the next one opens as the app opens it.
+namespace bloodstream.tools.stream
+
+/// How long before the end the first episode plays from: the app fetches the next one no sooner than five minutes before.
+priv const BEFORE_END: f64 = 280.0
+/// As the app has it: the first minute of the next one and a little more, after what is left of the one that plays, from a
+/// little before where it is.
+priv const AHEAD_SECONDS: f64 = 75.0
+priv const AHEAD_BEHIND: f64 = 0.03
+
+/// Hands the episodes out from a second engine, and has the first engine change from one to the next. Whether the next one played.
+fn change_trial(program: str, folder: str, a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    let home = std.path.join(folder, "seeder")
+    let films = std.path.join(home, "films")
+    let made: Vec<bloodstream.engine.host.Made> = []
+    match (a.files, a.seed, a.then) {
+        (.Some(dir), _, _) => made.push(season_of(a.source, dir, films)?)
+        (.None, .Some(first), .Some(second)) => {
+            made.push(own_of(first, films, a.piece_mb)?)
+            made.push(own_of(second, films, a.piece_mb)?)
+        }
+        _ => fail Stop { why: "--next needs a torrent and --files, or --seed and --then" }
+    }
+    let port = io(try free_port())?
+    let child = io(try bloodstream.engine.host.start_trial(program, home, films, bloodstream.engine.host.Trial { port }))?
+    let seeder = bloodstream.engine.Engine.at(home)
+    let out = try {
+        for i in 0..made.len() {
+            let torrent = std.path.join(folder, "$i.torrent")
+            io(try std.sys.Fs.write(torrent, made[i].bytes))?
+            seed(seeder, torrent, made[i].hash, log)?
+        }
+        through_peer(program, folder, (made, port), a, log)?
+    }
+    end(move child, seeder)
+    out?
+}
+
+/// The torrent of a season, with its files from `dir` where the second engine looks for them.
+priv fn season_of(torrent: str, dir: str, films: str) -> bloodstream.engine.host.Made needs { std.sys.Fs } fails { Stop } {
+    let bytes = io(try std.sys.Fs.read(torrent))?
+    let read: Option<torr.metainfo.Metainfo> = (try torr.metainfo.parse_torrent(bytes)).ok()
+    let .Some(meta) = read else { fail Stop { why: "$torrent is no torrent" } }
+    let place = std.path.join(films, "${torr.sys.slug_name(meta.name)}-${meta.info_hash.short8()}")
+    for f in meta.files {
+        if f.padding { continue }
+        let parts = f.rel_path.split("/")
+        let within = std.text.join(parts[..parts.len() - 1].to_vec(), "/")
+        io(try std.sys.Fs.make_dir_all(std.path.join(place, within)))?
+        let _copied = io(try std.sys.Fs.copy_file_with(std.path.join(dir, f.rel_path), std.path.join(place, f.rel_path), std.sys.CopyOptions { mode: .Default }))?
+    }
+    bloodstream.engine.host.Made { bytes, hash: meta.info_hash.to_hex() }
+}
+
+/// A torrent of its own for the film `film`, which the second engine finds where it looks.
+priv fn own_of(film: str, films: str, piece_mb: u64) -> bloodstream.engine.host.Made needs { std.sys.Fs } fails { Stop } {
+    let name = std.path.file_name(film) ?? "film.mkv"
+    let made = io(try bloodstream.engine.host.torrent_of_file(film, piece_mb * 1024 * 1024))?
+    let place = std.path.join(films, "${torr.sys.slug_name(name)}-${made.hash[..8]}")
+    io(try std.sys.Fs.make_dir_all(place))?
+    let _copied = io(try std.sys.Fs.copy_file_with(film, std.path.join(place, name), std.sys.CopyOptions { mode: .Default }))?
+    made
+}
+
+/// Starts the first engine, which knows the second as its one peer: through a slow peer with `--slow`. `given` is what the second
+/// engine hands out, and its port.
+priv fn through_peer(program: str, folder: str, given: (Vec<bloodstream.engine.host.Made>, u16), a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    let (made, seeder) = given
+    if a.slow_kbps == 0 { return watch_change(program, folder, [m.link("127.0.0.1:$seeder") for m in made], a, log)? }
+    let listener = io(try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {}))?
+    let named: Result<u16, std.sys.IoError> = try std.sys.Net.local_port(listener)
+    let .Ok(port) = named else {
+        std.sys.Net.close_quiet(move listener)
+        fail Stop { why: "the slow peer could not listen" }
+    }
+    let bps = a.slow_kbps * 1000
+    log.say("the second engine hands the films on at most ${a.slow_kbps} kB a second")
+    let stop = Shared.new_atomic(false)
+    let out = scope {
+        let peer = fork { hand_on_slowly(listener, seeder, bps, stop) }
+        let watched = try watch_change(program, folder, [m.link("127.0.0.1:$port") for m in made], a, log)
+        stop.with { s => s.store(true, .Release) }
+        knock_all(port)
+        std.tasks.Task.join_ok(move peer)
+        watched
+    }
+    Shared.release_atomic(move stop)
+    std.sys.Net.close_quiet(move listener)
+    out?
+}
+
+/// The first engine and the relay, as the app has them, and the change between the episodes in `links`.
+priv fn watch_change(program: str, folder: str, links: Vec<str>, a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    let home = std.path.join(folder, "engine")
+    let child = io(try bloodstream.engine.host.start_trial(program, home, std.path.join(home, "films"), bloodstream.engine.host.Trial {}))?
+    let e = bloodstream.engine.Engine.at(home)
+    let out = try {
+        wait_up(e)?
+        let (relay, listener) = try { bloodstream.relay.Relay.open(e)? } catch {
+            std.sys.IoError { .. } => fail Stop { why: "the relay could not listen" }
+            std.os.Errno { .. } => fail Stop { why: "the relay could not listen" }
+        }
+        let played: Result<bool, Stop> = relay.serve_while(listener, { => try episodes(relay, e, links, (a.ahead, a.wait.to_f64()), log) })
+        relay.release()
+        std.sys.Net.close_quiet(move listener)
+        played?
+    }
+    end(move child, e)
+    out?
+}
+
+/// The first episode near its end, what `Job.Ahead` fetches when `how.0` says so, and after `how.1` seconds the next episode as the
+/// app opens it. Says how long the change took.
+priv fn episodes(relay: bloodstream.relay.Relay, e: bloodstream.engine.Engine, links: [str], how: (bool, f64), log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    let (ahead, wait) = how
+    let first_t = known(e, links[0], log)?
+    let films = episodes_in(first_t)
+    let first = films.get_cloned(0) ?? fail Stop { why: "there is no episode in the torrent" }
+    let o1 = bloodstream.relay.Order { hash: first_t.info_hash.clone(), file: first.index, size: first.size }
+    let p1 = try { relay.prepare(o1)? } catch { why => fail Stop { why: "the relay said $why of the first episode" } }
+    let at = std.f64.max(p1.length - BEFORE_END, 0.0)
+    let .Some(player) = bloodstream.player.Player.open(p1.url, at) else { fail Stop { why: "the player would not open the first episode" } }
+    player.set_muted(true)
+    player.set_volume(0.0)
+    player.play()
+    let _seen = try { sees(mut player, at, "the first episode, ${tenths(BEFORE_END)} s before its end", log)? } catch { why => { player.close(); fail why } }
+    let began = std.perf.now_ns()
+    // The next one: in the same torrent in a season pack, or in one of its own that is added when it is wanted.
+    let own = links.len() > 1
+    let next_link = if own { links[1].clone() } else { links[0].clone() }
+    if ahead {
+        let share = if p1.length > 0.0 { at / p1.length } else { 0.0 }
+        let from = (first.size.to_f64() * std.f64.clamp(share - AHEAD_BEHIND, 0.0, 1.0)).to_u64()
+        let rest = e.fetch_while((o1.hash.clone(), o1.file), (from, first.size), { => true })
+        log.say("ahead: the rest of the first episode ${if rest { "is here" } else { "did not come" }}")
+        let t = known(e, next_link, log)?
+        let next = if own { episodes_in(t).get_cloned(0) } else { films.get_cloned(1) }
+        let .Some(n) = next else { player.close(); fail Stop { why: "there is no next episode" } }
+        let came = relay.fetch_ahead(bloodstream.relay.Order { hash: t.info_hash.clone(), file: n.index, size: n.size }, AHEAD_SECONDS, { => true })
+        log.say("ahead: the first minute of the next episode ${if came { "is here" } else { "did not come" }}")
+        if own { asked(try e.pause(t.info_hash))? }
+    }
+    let waited = (std.perf.now_ns() - began).to_f64() / 1_000_000_000.0
+    if waited < wait { let _ = plays_on(mut player, wait - waited) }
+    log.say("the first episode ends")
+    player.close()
+    let change = std.perf.now_ns()
+    // As `opening_job` does it: only what is watched is fetched, and a torrent that was paused goes on, as `Engine.add` has it.
+    if own { asked(try e.pause(o1.hash))? }
+    let t = known(e, next_link, log)?
+    if t.state == "paused" { asked(try e.resume(t.info_hash))? }
+    let next = if own { episodes_in(t).get_cloned(0) } else { films.get_cloned(1) }
+    let .Some(n) = next else { fail Stop { why: "there is no next episode" } }
+    let p2 = try { relay.prepare(bloodstream.relay.Order { hash: t.info_hash.clone(), file: n.index, size: n.size })? } catch { why => fail Stop { why: "the relay said $why of the next episode" } }
+    log.say("the relay looked at the next episode")
+    let .Some(second) = bloodstream.player.Player.open(p2.url, 0.0) else { fail Stop { why: "the player would not open the next episode" } }
+    second.set_muted(true)
+    second.set_volume(0.0)
+    second.play()
+    let asked_at = std.perf.now_ns()
+    let seen = try { sees(mut second, 0.0, "the next episode", log)? } catch { why => { second.close(); fail why } }
+    second.close()
+    let before = (asked_at - change) / 1_000_000
+    log.say("in short: ${if ahead { "with" } else { "without" }} the first minute fetched ahead, the change took ${tenths_ms(before + seen.0)} s to the first picture of the next episode, and ${tenths_ms(before + seen.1)} s until it played")
+    true
+}
+
+/// Adds the torrent at `link`, or finds it when it is there, and waits until it is known what is in it.
+priv fn known(e: bloodstream.engine.Engine, link: str, log: Log) -> bloodstream.engine.Torrent needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, bloodstream.engine.Sockets } fails { Stop } {
+    let added = asked(try e.add_link(link, 0))?
+    let until = std.perf.now_ns() + 120_000_000_000
+    let t = added.clone()
+    while t.files.is_empty() {
+        if std.perf.now_ns() > until { fail Stop { why: "nobody said what is in the torrent" } }
+        std.time.sleep(std.time.millis(50))
+        t = asked(try e.torrent(added.info_hash))?
+    }
+    log.say("contents known: ${t.name}, ${t.state}, ${t.peers.live} people have it")
+    t
+}
+
+/// The films in a torrent in the order of their names, which is the order of the episodes of a season.
+priv fn episodes_in(t: bloodstream.engine.Torrent) -> Vec<bloodstream.engine.File> {
+    let all = [f.clone() for f in t.files if f.is_video]
+    all.sort_by { x, y => x.rel_path.cmp(y.rel_path) }
+    all
+}

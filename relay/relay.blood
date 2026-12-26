@@ -277,3 +277,23 @@ pub fn Relay.chapters(r: Relay, key: str) -> Vec<Chapter> needs { bloodstream.en
     }
     r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(i) { all[i].chapters() } else { [] } }
 }
+
+/// How much of each end of a file is fetched before it plays: there a film says what it is, and there `prepare` looks.
+priv const ENDS: u64 = 4_000_000
+/// How much of a film that does not say how long it is makes its first minutes.
+priv const FIRST_BYTES: u64 = 64_000_000
+
+/// Gets a film ready that is to play later, so that it begins from what is here: both ends of its file first, then `prepare`, which
+/// then reads what is here, and then its first `seconds`. A few megabytes at a time, for as long as `keep` says. Whether all of it
+/// came.
+pub fn Relay.fetch_ahead(r: Relay, o: Order, seconds: f64, keep: () -> bool) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    if o.size == 0 { return false }
+    let path = (o.hash.clone(), o.file)
+    let ends = std.num.min(ENDS, o.size)
+    if !r.engine.fetch_while(path, (0, ends), keep) || !r.engine.fetch_while(path, (o.size - ends, o.size), keep) { return false }
+    let looked: Option<Playable> = try r.prepare(o)
+    let .Some(p) = looked else { return false }
+    // A share of the bytes is about that share of the time. A file can say that it is as short as it likes.
+    let first = if p.length > 0.0 { std.f64.min(o.size.to_f64() * seconds / p.length, o.size.to_f64()).to_u64() } else { FIRST_BYTES }
+    r.engine.fetch_while(path, (ends, std.num.min(first, o.size)), keep)
+}

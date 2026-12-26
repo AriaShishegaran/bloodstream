@@ -168,6 +168,21 @@ pub fn Engine.read_while(e: Engine, path: (str, u32), span: (u64, u64), keep: ()
     std.bytes.Bytes.into_vec(move rest)
 }
 
+/// Has the engine fetch the bytes in `span` of a file, a few megabytes at a time so that memory never holds more, for as long as
+/// `keep` says. Whether all of them came. They are not kept here: the engine has them on its disk.
+pub fn Engine.fetch_while(e: Engine, path: (str, u32), span: (u64, u64), keep: () -> bool) -> bool needs { Sockets, std.sys.Net, std.sys.Poll } {
+    let at = span.0
+    while at < span.1 {
+        let got: Option<Vec<u8>> = (try e.read_while(path, (at, std.num.min(at.saturating_add(FETCH_PIECE), span.1)), keep)).ok()
+        let .Some(bytes) = got else { return false }
+        if bytes.is_empty() { return false }
+        at += bytes.len()
+    }
+    true
+}
+
+priv const FETCH_PIECE: u64 = 4_000_000
+
 /// How an answer of the engine went on its way to the player.
 @derive(Copy, Eq, Show)
 pub enum Ending {

@@ -354,7 +354,9 @@ pub fn App.tend_coming(mut a: App) {
     let .Some(video) = next else { return }
     if a.coming.any({ c => !c.begun }) && a.may_fetch_next() is .Some((source, try_number)) {
         a.coming[0].begun = true
-        a.jobs.push(.Ahead { source, video: video.clone(), try_number })
+        let w = a.watch[0]
+        let playing = Played { hash: match w.source { .Some(s) => s.hash.clone(), .None => "" }, file: w.file, share: if w.length > 0.0 { w.time / w.length } else { 0.0 } }
+        a.jobs.push(.Ahead { source, video: video.clone(), language: a.wants_sound(), playing, try_number })
     }
     let w = a.watch[0]
     if !a.coming.is_empty() || !(w.stage is .Playing) || w.length <= 0.0 || w.length - w.time > ASK_BEFORE { return }
@@ -368,11 +370,14 @@ pub fn App.tend_coming(mut a: App) {
 }
 
 /// The source that the next episode will play from, and its try, once it may be fetched: every add-on has answered, and all of what
-/// plays now is here to its end.
+/// plays now is here to its end. The job makes sure of that last one, before it fetches anything else.
 pub fn App.may_fetch_next(a: App) -> Option<(bloodstream.core.Source, u64)> {
     if a.coming.is_empty() || !a.coming[0].asking.is_empty() || !a.goes_on() || !a.is_watching() { return .None }
     let w = a.watch[0]
-    if !(w.stage is .Playing) || !(w.torrent is .Some(t) && t.finished) && w.ahead < w.length - w.time { return .None }
+    let left = w.length - w.time
+    // After a jump back macOS says that more is here than is. So no more than five minutes before the end, unless all of it is here.
+    let whole = w.torrent is .Some(t) && t.finished
+    if !(w.stage is .Playing) || !whole && (w.length <= 0.0 || w.ahead < left || left > 300.0) { return .None }
     let all = a.coming[0].sources.clone()
     a.wants().rank(mut all)
     let i = all.find_index({ s => a.settings.screen != .Here || s.facts.plays_here() })?

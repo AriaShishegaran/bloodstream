@@ -130,3 +130,22 @@ test "a film that was paused goes on when somebody opens it again, and one that 
         }
     }
 }
+
+test "a film is fetched ahead a few megabytes at a time, and nothing is waited for once nobody wants it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sockets } {
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all(std.path.join(dir.path(), ".local/state/torr"))?
+        let e = Engine.at(dir.path())
+        let engine = std.sys.Unix.listen(e.socket, 8)?
+        defer std.sys.Net.close_quiet(move engine)
+        let body: Vec<u8> = [(i % 251).to_u8() for i in 0..10_000_000u64]
+        let (asked, whole) = scope {
+            let answering = fork { [answer_once(engine, body, body.len()) for _ in 0..3u64] }
+            let whole = e.fetch_while(("h", 0), (1_000_000, 10_000_000), { => true })
+            (std.tasks.Task.join_ok(move answering), whole)
+        }
+        assert whole && [a.split("|")[1].clone() for a in asked] == ["bytes=1000000-4999999", "bytes=5000000-8999999", "bytes=9000000-9999999"]
+        assert !e.fetch_while(("h", 0), (0, 10_000_000), { => false })
+    }
+}
