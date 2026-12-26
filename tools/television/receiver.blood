@@ -15,13 +15,15 @@ pub struct Ways {
     pub never_fetches: bool = false
     /// It is gone for good a few seconds into the film.
     pub hangs_up: bool = false
+    /// Somebody starts another app a few seconds into the film.
+    pub taken: bool = false
 }
 
 @derive(Copy, Eq, Show)
 pub enum Runs { Nothing, Other, Ours }
 
 @derive(Copy, Eq, Show)
-pub enum State { Loading, Waiting, Playing, Finished, Failed }
+pub enum State { Loading, Waiting, Playing, Finished, Failed, Replaced }
 
 /// The film in it.
 @derive(Eq, Show)
@@ -48,6 +50,9 @@ pub struct Loaded {
 }
 
 pub const APP: str = "CC1AD845"
+/// The session of the other app, and after how many thousandths of a second of the film somebody starts it.
+priv const OTHER: str = "session-of-another"
+priv const TAKEN: u64 = 3000
 /// How long an app takes to start, and another one to close, in thousandths of a second.
 priv const STARTS: u64 = 1000
 priv const CLOSES: u64 = 3000
@@ -77,6 +82,7 @@ pub struct Television {
     priv closing: Option<u64> = .None
     priv starting: Option<(u64, u64, i64)> = .None
     priv refused: bool = false
+    priv plays_since: Option<u64> = .None
     priv linked: Vec<(u64, str)> = []
 }
 
@@ -116,7 +122,7 @@ priv fn Television.hear_set(mut t: Television, line: u64, what: (str, i64), aske
             t.tell_set(.Some(line), number)
         }
         "STOP" => {
-            t.note("STOP")
+            t.note(if t.runs is .Other { "STOP, for the app of somebody else" } else { "STOP" })
             if t.runs is .Other { if t.closing is .None { t.closing = .Some(t.now + CLOSES) }; return }
             t.end_app()
             t.tell_set(.None, number)
@@ -140,6 +146,13 @@ priv fn Television.hear_set(mut t: Television, line: u64, what: (str, i64), aske
 
 priv fn Television.hear_film(mut t: Television, line: u64, what: (str, i64, str), asked: std.json.Value) {
     let (kind, number, to) = (what.0.clone(), what.1, what.2.clone())
+    if t.runs is .Other && to == OTHER {
+        // It has a film of its own, and does not say whose. The number may well be the same as that of ours.
+        if kind != "GET_STATUS" { t.note("$kind for the film of somebody else") }
+        let theirs = Loaded { number: 1, url: "theirs", kind: "video/mp4", state: .Playing, time: 1234.0, length: 4321.0 }
+        t.say(line, (to, FILM), object([("type", quoted("MEDIA_STATUS")), ("requestId", "$number"), ("status", "[${theirs.status(t.volume, t.muted)}]")]))
+        return
+    }
     if !(t.runs is .Ours) || to != t.session() { t.note("$kind went to $to, and nothing of that name runs"); return }
     if kind == "LOAD" { t.load(number, asked); return }
     if kind == "GET_STATUS" {
@@ -176,6 +189,8 @@ priv fn Television.hear_film(mut t: Television, line: u64, what: (str, i64, str)
 priv fn Television.load(mut t: Television, number: i64, asked: std.json.Value) {
     let .Some(media) = asked.get_view("media") else { t.note("LOAD without a film in it"); return }
     let from = std.f64.max(number_of(asked, "currentTime") ?? 0.0, 0.0)
+    // The one before hears that it has to go, and so does everybody else.
+    if !t.film.is_empty() && !(t.film[0].state is .Finished | .Failed) { t.film[0].state = .Replaced; t.tell_film(.None, 0) }
     t.films += 1
     let f = Loaded { number: t.films, url: word_of(media, "contentId"), kind: word_of(media, "contentType"), time: from, reach: from, from, asked: number, last: t.now, on: numbers_of(asked, "activeTrackIds") }
     if media.get_view("tracks") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { f.words.push(((number_of(x, "trackId") ?? 0.0).to_u64(), word_of(x, "trackContentId"))) } } }
@@ -197,6 +212,13 @@ pub fn Television.tick(mut t: Television, now: u64) {
         t.note("the film app runs")
         t.tell_set(.Some(line), number)
     }
+    if t.ways.taken && t.plays_since is .Some(at) && now >= at + TAKEN {
+        t.plays_since = .None
+        t.note("somebody starts another app on it")
+        t.end_app()
+        t.runs = .Other
+        t.tell_set(.None, 0)
+    }
     if t.film.is_empty() { return }
     let was = t.film[0].state
     if was is .Finished | .Failed { return }
@@ -212,6 +234,7 @@ pub fn Television.tick(mut t: Television, now: u64) {
     }
     if left >= ENOUGH * std.f64.max(t.speed, 1.0) || whole && left > 0.0 {
         t.film[0].state = .Playing
+        if !t.played { t.plays_since = .Some(now) }
         t.played = true
         t.note("it plays, from ${tenths(t.film[0].time)} s")
         t.tell_film(.None, t.film[0].asked)
@@ -255,7 +278,7 @@ priv fn Television.say_all(mut t: Television, from: (str, str), says: str) {
 priv fn Television.tell_set(mut t: Television, line: Option<u64>, number: i64) {
     let status: Vec<(str, str)> = [("volume", object([("controlType", quoted("attenuation")), ("level", hundredths(t.volume)), ("muted", "${t.muted}"), ("stepInterval", "0.05")])), ("isActiveInput", "true"), ("isStandBy", "false")]
     if !(t.runs is .Nothing) {
-        let (app, name, session) = if t.runs is .Ours { (APP, "Default Media Receiver", t.session()) } else { ("233637DE", "YouTube", "session-of-another") }
+        let (app, name, session) = if t.runs is .Ours { (APP, "Default Media Receiver", t.session()) } else { ("233637DE", "YouTube", OTHER) }
         let one = object([("appId", quoted(app)), ("displayName", quoted(name)), ("isIdleScreen", "false"), ("sessionId", quoted(session)), ("transportId", quoted(session)), ("statusText", quoted(name)), ("namespaces", "[{\"name\":\"$FILM\"}]")])
         status.push(("applications", "[$one]"))
     }
@@ -271,13 +294,14 @@ priv fn Television.tell_film(mut t: Television, line: Option<u64>, number: i64) 
 }
 
 fn Loaded.status(f: Loaded, volume: f64, muted: bool) -> str {
-    let state = match f.state { .Loading | .Finished | .Failed => "IDLE", .Waiting => "BUFFERING", .Playing => if f.paused { "PAUSED" } else { "PLAYING" } }
+    let state = match f.state { .Loading | .Finished | .Failed | .Replaced => "IDLE", .Waiting => "BUFFERING", .Playing => if f.paused { "PAUSED" } else { "PLAYING" } }
     let out: Vec<(str, str)> = [
         ("mediaSessionId", "${f.number}"), ("playbackRate", "1"), ("playerState", quoted(state)), ("currentTime", tenths(f.time)), ("supportedMediaCommands", "274447")
         ("volume", object([("level", hundredths(volume)), ("muted", "$muted")])), ("activeTrackIds", "[${std.text.join(["$n" for n in f.on], ",")}]")
     ]
     if f.state is .Finished { out.push(("idleReason", quoted("FINISHED"))) }
     if f.state is .Failed { out.push(("idleReason", quoted("ERROR"))) }
+    if f.state is .Replaced { out.push(("idleReason", quoted("INTERRUPTED"))) }
     // A Chromecast calls itself idle while it opens a film, and says only here that it is at it.
     if f.state is .Loading { out.push(("extendedStatus", object([("playerState", quoted("LOADING")), ("mediaSessionId", "${f.number}")]))) }
     let media: Vec<(str, str)> = [("contentId", quoted(f.url)), ("contentType", quoted(f.kind)), ("streamType", quoted("BUFFERED"))]
