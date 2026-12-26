@@ -1,0 +1,88 @@
+/// The address of a file on a disk, as Finder keeps it: an alias, Apple's form from before there were paths. It has the numbers that
+/// the file and its folder have on the disk, so it is found under whatever name the disk is mounted.
+namespace bloodstream.icon
+
+/// A file in a folder at the top of a disk. The numbers are what `stat` calls inodes, and the times are in seconds since 1970.
+pub struct Address {
+    pub disk: str
+    pub made: u64
+    pub folder: str
+    pub folder_number: u32
+    pub file: str
+    pub file_number: u32
+    pub file_made: u64
+}
+
+/// From 1904, where the clock of the Macintosh begins, to 1970.
+priv const BEFORE_1970: u64 = 2_082_844_800
+
+pub fn Address.alias(a: Address) -> Vec<u8> {
+    let (made, file_made) = (a.made + BEFORE_1970, a.file_made + BEFORE_1970)
+    let out: Vec<u8> = []
+    // No program made it, its length comes last, and it is of the second form. 0 is a file.
+    put(mut out, 0, 4)
+    put(mut out, 0, 2)
+    put(mut out, 2, 2)
+    put(mut out, 0, 2)
+    short_name(mut out, a.disk, 28)
+    put(mut out, made, 4)
+    spell(mut out, "H+")
+    // A disk that is ejected, as an image is.
+    put(mut out, 5, 2)
+    put(mut out, a.folder_number.to_u64(), 4)
+    short_name(mut out, a.file, 64)
+    put(mut out, a.file_number.to_u64(), 4)
+    put(mut out, file_made, 4)
+    // Whose file it is and of which kind, which nobody says any more, and that it is not told from where to go.
+    put(mut out, 0, 8)
+    put(mut out, 0xffff_ffff, 4)
+    put(mut out, 0, 16)
+    part(mut out, 0, std.bytes.of_str(a.folder))
+    part(mut out, 16, long_time(made))
+    part(mut out, 17, long_time(file_made))
+    let number: Vec<u8> = []
+    put(mut number, a.folder_number.to_u64(), 4)
+    part(mut out, 1, number)
+    part(mut out, 2, std.bytes.of_str("${a.disk}:${a.folder}:\0${a.file}"))
+    part(mut out, 14, wide_name(a.file))
+    part(mut out, 15, wide_name(a.disk))
+    part(mut out, 18, std.bytes.of_str("/${a.folder}/${a.file}"))
+    part(mut out, 19, std.bytes.of_str("/Volumes/${a.disk}"))
+    put(mut out, 0xffff, 2)
+    put(mut out, 0, 2)
+    let n = out.len()
+    out[4] = (n >> 8).to_u8()
+    out[5] = (n & 255).to_u8()
+    out
+}
+
+/// A part that says what it is and how long, and ends at an even place.
+priv fn part(mut out: Vec<u8>, what: u64, data: [u8]) {
+    put(mut out, what, 2)
+    put(mut out, data.len(), 2)
+    for b in data { out.push(b) }
+    if data.len() % 2 == 1 { out.push(0) }
+}
+
+/// A name in a place of `room` bytes, after how long it is.
+priv fn short_name(mut out: Vec<u8>, name: str, room: u64) {
+    let b = std.bytes.of_str(name)
+    let n = std.num.min(b.len(), room - 1)
+    out.push(n.to_u8())
+    for x in b[0..n] { out.push(x) }
+    put(mut out, 0, room - 1 - n)
+}
+
+/// A name with two bytes to a letter, after how many letters it has.
+priv fn wide_name(name: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    put(mut out, name.len(), 2)
+    wide(mut out, name)
+    out
+}
+
+/// Plain letters, two bytes each.
+priv fn wide(mut out: Vec<u8>, name: str) { for b in std.bytes.of_str(name) { put(mut out, b.to_u64(), 2) } }
+
+/// In parts of a second, of which there are 65536.
+priv fn long_time(seconds: u64) -> Vec<u8> { let out: Vec<u8> = []; put(mut out, seconds << 16, 8); out }

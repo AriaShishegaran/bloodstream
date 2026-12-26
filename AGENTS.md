@@ -16,6 +16,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `wishes` | Media keys, headsets, Control Center, and the app's menu |
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
+| `icon` | What is drawn when Bloodstream is packed: the icon, and how the disk image opens. `scripts/bundle` runs it |
 | `tools` | Programs for whoever works on this |
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
@@ -35,7 +36,7 @@ scripts/check                                           # everything, at the end
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast casting failed`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
+`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast casting failed episode ending float beside`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
 
 ## Rules
 
@@ -55,5 +56,6 @@ A bare `blood check` also checks the program inside the engine's package, which 
 - What is in an `Option` cannot be changed where it is. That is why `App.desk` and `App.watch` are lists of at most one.
 - `(try f()) is .Ok(x)` needs the parentheses. `for x in move xs` hands over what is in `xs`.
 - A closure that captures goes straight into a call. It cannot be kept in a `let`.
+- A `pub fn` that only its own file uses sends `blood lint` through the whole workspace, where it stumbles over the engine's program. Make it `priv`.
 - `std.sys.Unix` cannot cross threads. `bloodstream.engine.Sockets` can.
 - The sandbox hides the video decoder, the graphics card and sockets, and each looks like a bug: “Cannot Decode”, or a `look` that ends with 1. Run that one command outside it.

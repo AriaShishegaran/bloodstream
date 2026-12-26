@@ -1,0 +1,106 @@
+/// A `.DS_Store`: where Finder keeps how a folder looks. Apple never wrote down how it is made up. It is a store of blocks whose
+/// sizes are powers of two, and in it a tree of records in order. A disk image needs so few of them that the tree is one leaf.
+namespace bloodstream.icon
+
+/// One thing that Finder knows of a file, or of the folder itself, which is called ".".
+pub struct Record { pub name: str, pub code: str, pub value: Kept }
+@derive(Eq)
+pub enum Kept { Number(u32), Word(str), Bytes(Vec<u8>) }
+
+// Where the blocks are, and how large, as powers of two. The table of all blocks, how large the tree is, and the leaf.
+priv const TABLE: (u64, u64) = (2048, 11)
+priv const TREE: (u64, u64) = (32, 5)
+priv const LEAF: (u64, u64) = (4096, 12)
+/// Everything counts from here, and not from the beginning of the file.
+priv const FROM: u64 = 4
+
+/// The file with these records. They have to be few enough for one leaf, which is some 4000 bytes.
+pub fn store(all: [Record]) -> Option<Vec<u8>> {
+    let order: Vec<u64> = [i for i in 0..all.len()]
+    order.sort_by({ a, b => key_of(all[a]).cmp(key_of(all[b])) })
+    let leaf: Vec<u8> = []
+    put(mut leaf, 0, 4)
+    put(mut leaf, all.len(), 4)
+    for i in order { write_record(mut leaf, all[i]) }
+    if leaf.len() > size_of(LEAF) { return .None }
+
+    let tree: Vec<u8> = []
+    // The leaf is block 2, there is nothing above it, so many records, one block of them, and how large those are.
+    for n in [2u64, 0, all.len(), 1, size_of(LEAF)] { put(mut tree, n, 4) }
+
+    let table: Vec<u8> = []
+    put(mut table, 3, 4)
+    put(mut table, 0, 4)
+    for b in [TABLE, TREE, LEAF] { put(mut table, b.0 | b.1, 4) }
+    for _ in 3..256u64 { put(mut table, 0, 4) }
+    // The tree has a name, and is block 1.
+    put(mut table, 1, 4)
+    table.push(4)
+    spell(mut table, "DSDB")
+    put(mut table, 1, 4)
+    // What is free, for each size: the blocks above lie in the first of each size that they need, and all others are whole.
+    for w in 0..32u64 { if w < 6 || w == TABLE.1 || w == LEAF.1 || w == 31 { put(mut table, 0, 4) } else { put(mut table, 1, 4); put(mut table, 1u64 << w, 4) } }
+
+    let out: Vec<u8> = []
+    put(mut out, 1, 4)
+    spell(mut out, "Bud1")
+    for n in [TABLE.0, size_of(TABLE), TABLE.0] { put(mut out, n, 4) }
+    for (block, data) in [(TREE, tree), (TABLE, table), (LEAF, leaf)] {
+        put(mut out, 0, FROM + block.0 - out.len())
+        out.append_cloned(data)
+    }
+    put(mut out, 0, FROM + LEAF.0 + size_of(LEAF) - out.len())
+    .Some(out)
+}
+
+priv fn size_of(block: (u64, u64)) -> u64 { 1u64 << block.1 }
+/// Finder looks a name up without minding large letters, and then the code as it is.
+priv fn key_of(r: Record) -> str { "${r.name.lower()}\0${r.code}" }
+
+priv fn write_record(mut out: Vec<u8>, r: Record) {
+    put(mut out, r.name.len(), 4)
+    wide(mut out, r.name)
+    spell(mut out, r.code)
+    match r.value {
+        .Number(n) => { spell(mut out, "long"); put(mut out, n.to_u64(), 4) }
+        .Word(w) => { spell(mut out, "type"); spell(mut out, w) }
+        .Bytes(b) => { spell(mut out, "blob"); put(mut out, b.len(), 4); out.append_cloned(b) }
+    }
+}
+
+/// The records of a file with one leaf, found the way Finder finds them: over the table, the name of the tree, and the tree.
+priv fn records(data: [u8]) -> Option<Vec<Record>> {
+    if data.len() < 36 || take(data, 0, 4) != 1 || letters(data, 4) != "Bud1" || take(data, 8, 4) != take(data, 16, 4) { return .None }
+    let table = take(data, 8, 4) + FROM
+    let names = table + 8 + 256 * 4
+    if take(data, names, 4) != 1 || letters(data, names + 5) != "DSDB" { return .None }
+    let tree = block_at(data, table, take(data, names + 9, 4))
+    if take(data, tree + 4, 4) != 0 { return .None }
+    let at = block_at(data, table, take(data, tree, 4))
+    let count = take(data, at + 4, 4)
+    if count != take(data, tree + 8, 4) { return .None }
+    at += 8
+    let out: Vec<Record> = []
+    for _ in 0..count {
+        let n = take(data, at, 4)
+        if at + 4 + n * 2 + 12 > data.len() { return .None }
+        let name: Vec<u8> = [data[at + 5 + k * 2] for k in 0..n]
+        at += 4 + n * 2
+        let (code, kind) = (letters(data, at), letters(data, at + 4))
+        at += 8
+        let value: Kept = match kind {
+            "long" => .Number(take(data, at, 4).to_u32())
+            "type" => .Word(letters(data, at))
+            "blob" => { let size = take(data, at, 4); if at + 4 + size > data.len() { return .None }; at += size; .Bytes(data[at + 4 - size..at + 4].to_vec()) }
+            _ => return .None
+        }
+        at += 4
+        out.push(Record { name: std.text.from_utf8_lossy(name), code, value })
+    }
+    .Some(out)
+}
+
+/// Where block `n` begins. The last five bits of what the table says of it are its size.
+priv fn block_at(data: [u8], table: u64, n: u64) -> u64 { (take(data, table + 8 + n * 4, 4) & 0xffff_ffe0) + FROM }
+
+priv fn letters(data: [u8], at: u64) -> str { if at + 4 > data.len() { "" } else { std.text.from_utf8_lossy(data[at..at + 4]) } }

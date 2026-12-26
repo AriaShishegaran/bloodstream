@@ -1,15 +1,42 @@
-/// The program that writes the icon's pictures: `icon FOLDER` fills an iconset for `iconutil`.
+/// The program that `scripts/bundle` runs for all that is drawn when Bloodstream is packed.
+///
+///     icon FOLDER                  the icon's pictures: an iconset, for `iconutil`
+///     icon disk FOLDER             the background of the disk image, for screens of both kinds, as stream.png and stream@2x.png
+///     icon view FILE DISK MADE FOLDER-NUMBER PICTURE-NUMBER PICTURE-MADE
+///                                  how the disk image opens, for Finder, on a disk of that name. Times and numbers are those of
+///                                  `stat -f '%B %i'`
 namespace bloodstream.icon
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
-    if args.len() != 1 { std.sys.Stdio.eprintln("Say which folder the pictures go into: icon FOLDER"); return 2 }
-    if (try std.sys.Fs.make_dir_all(args[0])) is .Err(why) { std.sys.Stdio.eprintln("Could not make the folder ${args[0]}: $why"); return 1 }
-    for (name, px) in iconset() {
-        let path = std.path.join(args[0], name)
-        let png: Result<Vec<u8>, image.Error> = try image.png_encode(image.Image { w: px, h: px, pixels: draw(px) })
-        let .Ok(bytes) = png else { std.sys.Stdio.eprintln("Could not draw $name."); return 1 }
-        if (try std.sys.Fs.write(path, bytes)) is .Err(why) { std.sys.Stdio.eprintln("Could not write $path: $why"); return 1 }
+    if args.len() == 1 {
+        if (try std.sys.Fs.make_dir_all(args[0])) is .Err(why) { std.sys.Stdio.eprintln("Could not make the folder ${args[0]}: $why"); return 1 }
+        for (name, px) in iconset() { if !drawn(std.path.join(args[0], name), (px, px), draw(px)) { return 1 } }
+        return 0
     }
-    0
+    if args.len() == 2 && args[0] == "disk" {
+        for (name, scale) in [("stream.png", 1u32), ("stream@2x.png", 2)] { if !drawn(std.path.join(args[1], name), (WIDE * scale, HIGH * scale), backdrop(scale)) { return 1 } }
+        return 0
+    }
+    if args.len() == 7 && args[0] == "view" {
+        let numbers: Vec<u64> = []
+        for word in args[3..] { let n: Option<u64> = try std.num.parse_u64(word); match n { .Some(n) => numbers.push(n), .None => { std.sys.Stdio.eprintln("$word is no number."); return 2 } } }
+        let picture = Address { disk: args[2].clone(), made: numbers[0], folder: FOLDER.clone(), folder_number: numbers[1].to_u32(), file: PICTURE.clone(), file_number: numbers[2].to_u32(), file_made: numbers[3] }
+        let .Some(bytes) = store(window(picture)) else { std.sys.Stdio.eprintln("That is too much for one file."); return 1 }
+        return if written(args[1], bytes) { 0 } else { 1 }
+    }
+    std.sys.Stdio.eprintln("Say what to make: icon FOLDER, icon disk FOLDER, or icon view FILE DISK MADE FOLDER-NUMBER PICTURE-NUMBER PICTURE-MADE")
+    2
+}
+
+/// A picture so many pixels wide and high, as a PNG.
+priv fn drawn(path: str, size: (u32, u32), move pixels: Vec<u8>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let png: Result<Vec<u8>, image.Error> = try image.png_encode(image.Image { w: size.0, h: size.1, pixels })
+    let .Ok(bytes) = png else { std.sys.Stdio.eprintln("Could not draw $path."); return false }
+    written(path, bytes)
+}
+
+priv fn written(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if (try std.sys.Fs.write(path, bytes)) is .Err(why) { std.sys.Stdio.eprintln("Could not write $path: $why"); return false }
+    true
 }

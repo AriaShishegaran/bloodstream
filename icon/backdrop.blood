@@ -1,0 +1,79 @@
+/// What is behind the two icons of the disk image: a stream that flows from Bloodstream to Applications. The names under the icons
+/// stand on it, it comes apart into dots at its end, as what is picked does in the app, and three arrows between the icons brighten
+/// the way it flows.
+namespace bloodstream.icon
+
+/// How large the picture is, in points. The window is as wide and shows less of its height, since the bar at its top takes some, and
+/// how much differs between versions of macOS. Whatever is cut off is ground.
+pub const WIDE: u32 = 640
+pub const HIGH: u32 = 424
+/// The part of it that is meant to be seen.
+pub const SHOWN: u32 = 384
+/// How large the icons are, and the middle of each.
+pub const ICON: u32 = 128
+pub const APP: (u32, u32) = (164, 172)
+pub const APPLICATIONS: (u32, u32) = (476, 172)
+/// How large the letters of the names are, and where the middle of them is: Finder writes them right under the icon.
+pub const LETTERS: u32 = 13
+pub const NAMES: u32 = 252
+
+/// The side of a dot, in points.
+pub const DOT: u32 = 4
+
+/// The red of the stream. Finder writes the names in white or in black, as the Mac is dark or light, and nobody can tell it which. On
+/// this red both can be read equally well: 4.6 to 1.
+pub const STREAM: u32 = 0xd2404f
+/// What it lights around it.
+priv const EMBER: u32 = 0x4a0f1c
+
+/// The picture with `scale` pixels to a point: four bytes to a pixel, row by row from the top.
+pub fn backdrop(scale: u32) -> Vec<u8> {
+    let (w, h) = (WIDE / DOT, HIGH / DOT)
+    let out: Vec<u8> = Vec.with_capacity((WIDE * HIGH * scale * scale * 4).to_u64())
+    for j in 0..h {
+        let row: Vec<u8> = Vec.with_capacity((WIDE * scale * 4).to_u64())
+        for i in 0..w {
+            let ink = ink_at(i, j)
+            for _ in 0..DOT * scale { for shift in [16u32, 8, 0] { row.push((ink >> shift & 255).to_u8()) }; row.push(255) }
+        }
+        for _ in 0..DOT * scale { out.append_cloned(row) }
+    }
+    out
+}
+
+/// The color of the dot at column `i` of row `j`.
+priv fn ink_at(i: u32, j: u32) -> u32 {
+    let (x, y) = ((i * DOT + DOT / 2).to_f64(), (j * DOT + DOT / 2).to_f64())
+    if arrow_at(i, j) is .Some(ink) { return ink }
+    let turn = ordered(i.to_i64(), j.to_i64())
+    // Whole up to the last name, and then fewer and fewer dots of it.
+    let left = 1.0 - std.f64.clamp((x - WHOLE) / (WIDE.to_f64() - WHOLE), 0.0, 1.0) * 1.1
+    // How far this is from the stream, in dots.
+    let away = ((y - NAMES.to_f64()).abs() - REACH) / DOT.to_f64()
+    if away <= 0.0 && left > turn { return STREAM }
+    // Some of its light falls on what is beside it.
+    if (if away <= 0.0 { 1.0 } else { 0.8 - away / 4.0 }) * (0.35 + 0.65 * std.f64.max(left, 0.0)) > turn { return EMBER }
+    // The ground of the icon.
+    mixed(TOP, BOTTOM, y / HIGH.to_f64())
+}
+
+/// Where the stream begins to come apart, and how far it reaches up and down from the middle of the names.
+priv const WHOLE: f64 = 528.0
+priv const REACH: f64 = 18.0
+
+/// The arrows between the icons, each a corner of dots that points to Applications, from ember to light.
+priv fn arrow_at(i: u32, j: u32) -> Option<u32> {
+    let down = (j.to_i64() - (APP.1 / DOT).to_i64()).abs()
+    if down > ARM { return .None }
+    let first = (WIDE / DOT / 2).to_i64() - (2 * APART + ARM + THICK) / 2
+    for k in 0..3i64 {
+        let from = first + k * APART + ARM - down
+        if i.to_i64() >= from && i.to_i64() < from + THICK { return .Some([0x7a1a2cu32, STREAM, HOT][k.to_u64()]) }
+    }
+    .None
+}
+
+/// How many dots an arrow reaches up and down from its tip, how thick it is, and how far it is to the next.
+priv const ARM: i64 = 4
+priv const THICK: i64 = 2
+priv const APART: i64 = 6

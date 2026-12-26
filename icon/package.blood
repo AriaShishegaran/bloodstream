@@ -1,4 +1,5 @@
-/// Bloodstream's icon, drawn anew for every size that macOS asks for. `scripts/bundle` runs its program to make the pictures.
+/// What is made when Bloodstream is packed: its icon, drawn anew for every size that macOS asks for, and how its disk image opens,
+/// with a background and a place for each icon. `scripts/bundle` runs its program. Nothing of it is in the app.
 Package {
     name: "bloodstream.icon"
     entry: "bloodstream.icon.main"
