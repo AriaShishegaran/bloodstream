@@ -147,8 +147,8 @@ priv fn draw_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
             button(mut v, "save", if saved { "checkmark" } else { "plus" }, save_words, .Plain, ink, save)
             if film { button(mut v, "seen", if seen { "eye.fill" } else { "eye" }, seen_words, .Plain, ink, mark) }
         } else {
-            icon_button(mut v, "save", if saved { "checkmark" } else { "plus" }, if saved { "Saved. Press to remove it from your library" } else { "Save to your library" }, ink, save)
-            if film { icon_button(mut v, "seen", if seen { "eye.fill" } else { "eye" }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, ink, mark) }
+            icon_button(mut v, "save", if saved { "checkmark" } else { "plus" }, if saved { "Saved. Press to remove it from your library" } else { "Save to your library" }, .Plain, ink, save)
+            if film { icon_button(mut v, "seen", if seen { "eye.fill" } else { "eye" }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, .Plain, ink, mark) }
         }
         button(mut v, "sources", "list.bullet", "Choose a source", .Quiet, ink, .Sources { video: video_now(a) })
     }

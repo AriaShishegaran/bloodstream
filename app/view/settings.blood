@@ -183,8 +183,8 @@ priv fn draw_addon(a: App, mut v: ui.View<Msg>, i: u64, wide: f32) {
             }
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             // The first has no way up. Its place is kept, so that the buttons of all line up.
-            if i > 0 { icon_button(mut v, "up", "arrow.up", "Move $name up", ink, .RaiseAddon(i)) } else { v.spacer("up", .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }) }
-            icon_button(mut v, "remove", "trash", "Remove $name", ink, .Sure(.RemoveAddon(i)))
+            if i > 0 { icon_button(mut v, "up", "arrow.up", "Move $name up", .Quiet, ink, .RaiseAddon(i)) } else { v.spacer("up", .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }) }
+            icon_button(mut v, "remove", "trash", "Remove $name", .Quiet, ink, .Sure(.RemoveAddon(i)))
             v.spacer("gap", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
             switch(mut v, "on", "Use $name", x.on, ink, .SwitchAddon(i))
         }

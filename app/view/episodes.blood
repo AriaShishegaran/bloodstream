@@ -73,7 +73,7 @@ priv fn draw_episode(a: App, mut v: ui.View<Msg>, d: bloodstream.core.Detail, i:
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
         if out {
             let mark: Msg = .Seen { title: t.clone(), video: e.id.clone(), label: e.short(), seen: !seen }
-            icon_button(mut v, "seen", if seen { "checkmark.circle.fill" } else { "checkmark.circle" }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, ink, mark)
+            icon_button(mut v, "seen", if seen { "checkmark.circle.fill" } else { "checkmark.circle" }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, .Quiet, ink, mark)
             button(mut v, "play", "play.fill", if going { "Go on" } else { "Play" }, if next { .Main } else { .Plain }, ink, .Play { title: t.clone(), video: e.id.clone() })
         } else {
             v.text("comes", out_words(e, "Comes out"), v.style(ui.Style { color: .Some(ink.faint), font: SMALL }))

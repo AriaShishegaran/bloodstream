@@ -115,7 +115,7 @@ priv fn draw_sheet_head(a: App, mut v: ui.View<Msg>, wide: f32) {
                 v.describe_heading()
                 line(mut v, "for", listed_for(desk), (SMALL, ink.soft), wide - 90.0)
             }
-            icon_button(mut v, "close", "xmark", "Close", ink, .CloseSources)
+            icon_button(mut v, "close", "xmark", "Close", .Quiet, ink, .CloseSources)
         }
         v.spacer("gap", .Fill, .Fixed { pt: 2.0 })
         if offers_qualities(desk) { chips_labelled(mut v, "qualities", ("Quality", quality_choices(desk)), wide - 34.0, ink) }
