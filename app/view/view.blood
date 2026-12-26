@@ -3,9 +3,10 @@ namespace bloodstream
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
-    let root = v.style(ui.Style { bg: .Some(ink.back), color: .Some(ink.text), font: BODY })
+    // Where macOS shows the film on a layer under this, nothing may lie over it.
+    let root = v.style(ui.Style { bg: if a.is_clear() { .None } else { .Some(ink.back) }, color: .Some(ink.text), font: BODY })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        if a.is_watching() { draw_film(a, mut v) } else {
+        if a.shows_film() { draw_film(a, mut v) } else {
             v.row("window", ui.Box { h: .Fill }) { mut v =>
                 draw_side(a, mut v)
                 v.col("page", ui.Box { h: .Fill }) { mut v =>
@@ -23,11 +24,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         }
         if !a.notice.is_empty() { draw_notice(a, mut v) }
     }
-    if !a.is_watching() { page_keys(mut v) }
+    if !a.shows_film() { page_keys(a, mut v) }
 }
 
 /// The keys of every page. What is typed goes to the search field, which has the focus: see `search_field`.
-priv fn page_keys(mut v: ui.View<Msg>) {
+priv fn page_keys(a: App, mut v: ui.View<Msg>) {
     let (plain, cmd) = (ui.Mods {}, ui.Mods { cmd: true })
     arrows(mut v)
     v.key(.Enter, plain, .Press)
@@ -37,6 +38,7 @@ priv fn page_keys(mut v: ui.View<Msg>) {
     v.key(.Backspace, plain, .Back)
     let letters: Vec<(str, Msg)> = [("[", .Back), ("f", .Go(.Search)), (",", .Go(.Settings)), ("1", .Go(.Home)), ("2", .Go(.Films)), ("3", .Go(.Shows)), ("4", .Go(.Library)), ("s", .SavePicked), ("e", .SeenPicked)]
     for (letter, msg) in move letters { v.key(.Char { ch: letter.byte(0).to_u32() }, cmd, move msg) }
+    if a.floats() { v.key(.Char { ch: 'p' }, cmd, .Float) }
 }
 
 /// The arrows take the pick along, on a page and in a menu over a film.

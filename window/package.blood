@@ -9,9 +9,14 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "NSCursor", "NSNotificationCenter", "blood_mac_nswindow", "bloodstream_window_*", "bounds", "convertRect:toView:", "defaultCenter", "frame"
+            "AVPlayerLayer", "CGColor", "NSApplication", "NSColor", "NSCursor", "NSEvent", "NSNotificationCenter", "NSScreen", "NSView", "activateIgnoringOtherApps:"
+            "addSubview:positioned:relativeTo:", "blackColor", "blood_mac_nswindow", "bloodstream_window_*", "bounds", "contentView", "convertRect:toView:"
+            "defaultCenter", "deminiaturize:", "frame", "initWithFrame:", "isKindOfClass:", "isMiniaturized", "isReadyForDisplay", "layer"
+            "makeKeyAndOrderFront:", "mouseLocation", "playerLayerWithPlayer:", "removeFromSuperview", "screens", "setAutoresizingMask:", "setBackgroundColor:"
+            "setCanHide:", "setCornerRadius:", "setHasShadow:", "setLayer:", "setMasksToBounds:", "setPlayer:", "setWantsLayer:"
+            "sharedApplication", "subviews", "visibleFrame"
             "isKeyWindow", "name", "postNotificationName:object:", "removeObserver:", "setHiddenUntilMouseMoves:", "standardWindowButton:", "styleMask"
         ]
-        macos: Link { frameworks: ["AppKit"] }
+        macos: Link { frameworks: ["AppKit", "AVFoundation", "QuartzCore"] }
     }
 }

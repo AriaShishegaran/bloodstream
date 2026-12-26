@@ -4,15 +4,15 @@ namespace bloodstream
 priv const MENU_W: f32 = 250.0
 priv const ROW_H: f32 = 34.0
 /// The menus stand on the bar's line, above the buttons.
-priv const MENU_ABOVE: f32 = 84.0
+priv const MENU_ABOVE: f32 = 88.0
 
 /// The menu that is open: at the bottom right, over the buttons, or in the middle before the film plays.
 priv fn draw_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
     let over = w.stage is .Playing | .Casting
-    let place = ui.Insets { left: SIDE, top: 64.0, right: if over { SIDE - 6.0 } else { SIDE }, bottom: if over { MENU_ABOVE } else { 40.0 } }
+    let place = ui.Insets { left: SIDE, top: 64.0, right: if over { SIDE - AROUND } else { SIDE }, bottom: if over { MENU_ABOVE } else { 40.0 } }
     v.col("menus", ui.Box { h: .Fill, align: if over { .End } else { .Center }, justify: if over { .End } else { .Center }, pad: place }) { mut v =>
         // Over everything, words too, and with what lies under it blurred.
-        let panel = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.72)), overlay: true, blocks_input: false, frost: 1.0, radius: 14.0, border_w: 1.0, border: .Some(CINEMA.line), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, clip_children: true })
+        let panel = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(if a.is_clear() { 0.9 } else { 0.72 })), overlay: true, blocks_input: false, frost: 1.0, radius: 14.0, border_w: 1.0, border: .Some(CINEMA.line), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, clip_children: true })
         v.row("panel", ui.Box { w: .Hug, gap: 6.0, pad: ui.Insets.all(6.0), style: panel }) { mut v =>
             // A press on the panel between its rows only keeps the controls there, and does not reach the film below.
             v.on_click(.Moved)

@@ -240,3 +240,14 @@ test "a source that nobody sends is given up sooner than one that is only slow" 
         assert (a.watch[0].try_number == first) == waits
     }
 }
+
+test "what was looked for is in the field on the page that shows it, and typing elsewhere begins anew" {
+    let a = sample("search") ?? App {}
+    a.hear(.Go(.Settings))
+    assert a.typed.value.is_empty()
+    a.hear(.Back)
+    assert a.page == .Section(.Search) && a.typed.value == "night" && !a.found.is_empty()
+    a.hear(.Go(.Home))
+    a.hear(.Search("dawn"))
+    assert a.page == .Section(.Search) && a.typed.value == "dawn"
+}

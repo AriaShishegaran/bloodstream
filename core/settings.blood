@@ -32,6 +32,8 @@ pub struct Settings {
     /// The language to hear when a release has more than one.
     pub speech: str = "eng"
     pub screen: Screen = .Here
+    /// The next episode plays by itself when one ends.
+    pub goes_on: bool = true
     pub look: Look = .Dark
     pub density: Density = .Cozy
     /// Where films go while they are watched. Nothing for the app's own folder.

@@ -135,7 +135,7 @@ test "the pointer goes with the controls, and only then" {
 test "dragging the bar shows where it goes, and jumps once when let go" {
     let a = film_at("playing")
     let w = film_scene(a)
-    let bar = film_node(["controls", "bottom", "seek", "scrub", "bar"])
+    let bar = film_node(["controls", "bottom", "scrub", "bar"])
     assert w.rect_of(bar) is .Some(_)
     let .Some(r) = w.rect_of(bar) else { return }
     let y = r.y + r.h / 2.0
@@ -151,7 +151,7 @@ test "dragging the bar shows where it goes, and jumps once when let go" {
 test "a press on the bar jumps there" {
     let a = film_at("playing")
     let w = film_scene(a)
-    let .Some(r) = w.rect_of(film_node(["controls", "bottom", "seek", "scrub", "bar"])) else { assert false; return }
+    let .Some(r) = w.rect_of(film_node(["controls", "bottom", "scrub", "bar"])) else { assert false; return }
     act(mut w, mut a, .Down { x: r.x + r.w * 0.1, y: r.y + r.h / 2.0 })
     act(mut w, mut a, .Up { x: r.x + r.w * 0.1, y: r.y + r.h / 2.0 })
     let all = jumps(a)
@@ -268,8 +268,8 @@ test "a button is lit for as long as the pointer is on it, also when it rests, a
     for name in ["playing", "casting"] {
         let a = film_at(name)
         let w = film_scene(a)
-        for key in ["play", "later", "full"] {
-            let here = film_node(["controls", "bottom", "buttons"]).child(key).child("action")
+        for (group, key) in [("middle", "play"), ("middle", "later"), ("right", "full"), ("left", "mute")] {
+            let here = film_node(["controls", "bottom", "buttons"]).child(group).child(key).child("action")
             point_at(mut w, mut a, here)
             assert "$name $key ${turns(mut w, mut a, 30, 16_000_000).all({ id => id == here })}" == "$name $key true"
         }
@@ -281,7 +281,7 @@ test "a button is lit for as long as the pointer is on it, also when it rests, a
 
 test "the controls do not go from under a pointer that is on one of them, unless it was left there" {
     let bottom = film_node(["controls", "bottom"])
-    let places: Vec<(ui.Id, u64)> = [(film_node(["screen"]), CONTROLS_STAY), (bottom.child("buttons").child("full").child("action"), CONTROLS_STAY_UNDER), (bottom.child("seek").child("scrub").child("bar"), CONTROLS_STAY_UNDER)]
+    let places: Vec<(ui.Id, u64)> = [(film_node(["screen"]), CONTROLS_STAY), (bottom.child("buttons").child("right").child("full").child("action"), CONTROLS_STAY_UNDER), (bottom.child("scrub").child("bar"), CONTROLS_STAY_UNDER)]
     for (id, stay) in places {
         let a = film_at("playing")
         let w = film_scene(a)
@@ -310,7 +310,7 @@ priv fn looks(a: App) -> Vec<f64> {
 test "while the bar is held the film shows the place under the pointer, and taking the pointer away goes back" {
     let a = film_at("playing")
     let w = film_scene(a)
-    let r = w.rect_of(film_node(["controls", "bottom", "seek", "scrub", "bar"])) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let r = w.rect_of(film_node(["controls", "bottom", "scrub", "bar"])) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     let y = r.y + r.h / 2.0
     act(mut w, mut a, .Down { x: r.x + r.w * 0.25, y })
     act(mut w, mut a, .Move { x: r.x + r.w * 0.5, y })
@@ -334,4 +334,124 @@ test "quick skips add up from where the last one goes, playing or paused" {
         }
         assert jumps(a) == [2410.0, 2420.0, 2430.0, 2440.0, 2450.0]
     }
+}
+
+priv fn place_of(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect { w.rect_of(id) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+
+test "Play is in the middle of the window, and all at the bottom ends on the lines of the bar" {
+    for (name, width) in [("playing", 1180.0f32), ("episode", 1180.0), ("casting", 1180.0), ("playing", 860.0), ("ending", 860.0)] {
+        let a = film_at(name)
+        a.width = width
+        let w = film_scene(a)
+        let bottom = film_node(["controls", "bottom"])
+        let play = place_of(w, bottom.child("buttons").child("middle").child("play"))
+        let bar = place_of(w, bottom.child("scrub").child("bar"))
+        let first = place_of(w, bottom.child("buttons").child("left").child("mute").child("symbol").child("drawing"))
+        let last = place_of(w, bottom.child("buttons").child("right").child("full").child("symbol").child("drawing"))
+        assert "$name $width ${play.x + play.w / 2.0}" == "$name $width ${width / 2.0}"
+        assert "$name ${bar.x} ${bar.x + bar.w}" == "$name ${first.x} ${last.x + last.w}"
+        assert bar.x == width - (bar.x + bar.w)
+    }
+}
+
+test "what a lit button does stands over it, with its key" {
+    let a = film_at("episode")
+    let w = film_scene(a)
+    let row = film_node(["controls", "bottom", "buttons"])
+    for (group, key, says, cap) in [("left", "mute", "Mute", "M"), ("middle", "episode before", "Episode before", "⇧N"), ("middle", "play", "Pause", "Space"), ("middle", "next", "Next episode", "N"), ("right", "float", "Picture in picture", "P"), ("right", "cast", "Play on a television", "T")] {
+        a.pick = row.child(group).child(key).child("action")
+        let place = place_of(w, a.pick)
+        let next = a.next_episode() is .Some(_)
+        let said = lit_tool(a, a.watch[0], next, a.width - 2.0 * SIDE)
+        assert said is .Some((words, k, middle)) && "$words $k" == "$says $cap" && (middle + SIDE - place.x - place.w / 2.0).abs() < 0.6
+    }
+}
+
+test "P has the film float and the pages come back, and P or Escape there brings it back" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    press(mut w, mut a, .Char { ch: 'p' })
+    assert a.floats() && !a.shows_film() && a.is_watching() && a.controls() is .Gone && !a.hides_pointer()
+    // The pages have the window again, and typing on them looks for something, and does nothing to the film.
+    let time = a.watch[0].time
+    a.hear(.Search("night"))
+    assert a.page == .Section(.Search) && a.watch[0].time == time && a.floats()
+    a.hear(.Float)
+    assert a.shows_film() && last_order(a) == .Some(.Forward)
+}
+
+test "a page that is asked for while a film plays opens, and the film comes along" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    a.hear(.Full)
+    act(mut w, mut a, .Key { key: .Char { ch: ',' }, mods: ui.Mods { cmd: true } })
+    assert a.floats() && a.page == .Section(.Settings) && !a.full
+}
+
+test "a film that is played from a page fills the window, and what follows in the small one stays there" {
+    let a = film_at("ending")
+    a.hear(.Float)
+    a.hear(.NextEpisode)
+    assert a.floats() && a.watch[0].video.ends_with(":1:3") && a.watch[0].stage is .Finding
+    let t = a.watch[0].title.clone()
+    a.hear(.Play { title: t.clone(), video: t.id.clone() })
+    assert a.shows_film()
+    // One that cannot be played says so in the large window.
+    a.hear(.Float)
+    a.watch[0].stage = .Failed("No.")
+    assert a.shows_film()
+    a.tick_watch()
+    a.watch[0].stage = .Playing
+    assert a.shows_film()
+}
+
+test "the next episode begins when one ends, unless the person says no to it or to all of them" {
+    for (how, goes) in [("nothing", true), ("no", false), ("never", false), ("no, and now", true)] {
+        let a = film_at("ending")
+        a.watch[0].time = a.watch[0].length - 700.0
+        if how == "never" { a.settings.goes_on = false }
+        // Not a word of it before the end is near, but its sources are asked for in time.
+        a.tend_coming()
+        assert a.up_next() is .None && a.coming.is_empty()
+        a.watch[0].time = a.watch[0].length - 500.0
+        a.tend_coming()
+        assert a.coming.len() == 1 && a.coming[0].asking > 0 && a.up_next() is .None
+        a.take_sources(a.coming[0].video.clone(), a.watch[0].sources.clone())
+        a.watch[0].time = a.watch[0].length - 24.0
+        assert a.up_next() is .Some((i, left)) && i == 2 && left == 24.0
+        if how.starts_with("no,") || how == "no" { a.hear(.RefuseNext); assert a.up_next() is .None }
+        if how == "no, and now" { a.hear(.NextEpisode) } else { a.follow(.Ended, a.watch[0].length, a.watch[0].length) }
+        assert "$how ${a.is_watching() && a.watch[0].video.ends_with(":1:3")}" == "$how $goes"
+        // It knows its sources from the start, and nothing is left of what was said to the one before.
+        if goes { assert !a.watch[0].sources.is_empty() && a.coming.is_empty() } else { assert !a.is_watching() }
+    }
+}
+
+test "the next episode may be fetched once the one that plays needs nothing more" {
+    let a = film_at("ending")
+    a.tend_coming()
+    assert a.may_fetch_next() is .None
+    a.coming[0].asking = 0
+    a.coming[0].sources = a.watch[0].sources.clone()
+    a.watch[0].ahead = 10.0
+    assert a.may_fetch_next() is .None
+    a.watch[0].ahead = 24.5
+    assert a.may_fetch_next() is .Some((_, n)) && n == a.coming[0].try_number && n != a.watch[0].try_number
+    // The engine hears of it once.
+    a.jobs = []
+    for _ in 0..3u64 { a.tend_coming() }
+    let n: u64 = 0
+    for j in a.jobs { if j is .Ahead { .. } { n += 1 } }
+    assert n == 1
+    a.coming[0].refused = true
+    assert a.may_fetch_next() is .None
+}
+
+test "Shift and N goes to the episode before, out of the season before too" {
+    let a = film_at("episode")
+    let w = film_scene(a)
+    act(mut w, mut a, .Key { key: .Char { ch: 'N' }, mods: ui.Mods { shift: true } })
+    assert a.watch[0].video.ends_with(":1:1") && a.episode_before() is .None
+    a.watch[0].video = "${a.watch[0].title.id}:2:1"
+    assert a.episode_before() is .Some(v) && v.ends_with(":1:8")
 }

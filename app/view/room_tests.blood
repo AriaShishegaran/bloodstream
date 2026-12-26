@@ -6,9 +6,9 @@ namespace bloodstream
 priv const NEAR: f32 = 6.0
 priv const NEAR_LIGHTS: f32 = 8.0
 
-priv const PAGES: [str; 18] = [
+priv const PAGES: [str; 21] = [
     "home", "home-waiting", "home-failed", "films", "films-years", "films-all-years", "search", "library", "settings", "film", "sources", "many", "show"
-    "playing", "captions", "cast", "casting", "failed"
+    "playing", "episode", "ending", "captions", "cast", "casting", "failed", "beside"
 ]
 
 /// How far apart two boxes are, or 0 when they touch or lie over each other.

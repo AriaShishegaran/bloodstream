@@ -17,6 +17,8 @@ pub enum Job {
     /// Has the engine begin with a source, and looks at its file.
     Open { source: bloodstream.core.Source, language: str, sound: Option<u64>, try_number: u64 }
     Status { hash: str, try_number: u64 }
+    /// Has the first minutes of the next episode here before the one that plays is over: see `App.may_fetch_next`.
+    Ahead { source: bloodstream.core.Source, video: str, try_number: u64 }
     /// Stops fetching what is not watched any more, and keeps the folder within its limit.
     Rest { hash: str, room: u64 }
     Empty
@@ -54,7 +56,7 @@ pub enum Lane { Web, Pictures, Engine, Status, Disk }
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } => .Pictures
-        .Open { .. } | .Cast { .. } | .Devices => .Engine
+        .Open { .. } | .Ahead { .. } | .Cast { .. } | .Devices => .Engine
         .Status { .. } | .CastStatus | .CastOrder { .. } | .Outside { .. } => .Status
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk
         _ => .Web

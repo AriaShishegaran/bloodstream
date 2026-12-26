@@ -1,0 +1,83 @@
+/// The film on a layer of its own, under everything that the ui draws. macOS puts its pictures there by itself, each at its time. So the
+/// film goes on while somebody pulls at the window or it goes to full screen, when the app hardly gets a turn, and no picture of it goes
+/// through the ui, which only leaves its place clear.
+namespace bloodstream.window
+
+@target(os: "macos")
+pub shareable extern service Layers {
+    @objc_class("AVPlayerLayer") priv fn c_film() -> mackit.base.Ref
+    @objc("playerLayerWithPlayer:") priv fn film(c: mackit.base.Ref, player: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setPlayer:") priv fn give(layer: mackit.base.Ref, player: Option<mackit.base.Ref>)
+    @objc("isReadyForDisplay") priv fn is_ready(layer: mackit.base.Ref) -> u8
+    @objc_class("NSView") priv fn c_view() -> mackit.base.Ref
+    @objc("initWithFrame:") priv fn framed(view: mackit.base.Ref, move at: Rect) -> mackit.base.Ref
+    @objc("setLayer:") priv fn put_layer(view: mackit.base.Ref, layer: mackit.base.Ref)
+    @objc("setWantsLayer:") priv fn layered(view: mackit.base.Ref, on: u8)
+    @objc("layer") priv fn layer(view: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setAutoresizingMask:") priv fn follow(view: mackit.base.Ref, how: u64)
+    @objc("contentView") priv fn content(window: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("subviews") priv fn views(view: mackit.base.Ref) -> mackit.base.Ref
+    @objc("isKindOfClass:") priv fn is_kind(o: mackit.base.Ref, class: mackit.base.Ref) -> u8
+    @objc("addSubview:positioned:relativeTo:") priv fn add(view: mackit.base.Ref, new: mackit.base.Ref, where_: i64, other: Option<mackit.base.Ref>)
+    @objc("removeFromSuperview") priv fn remove(view: mackit.base.Ref)
+    @objc_class("NSColor") priv fn c_color() -> mackit.base.Ref
+    @objc("blackColor") priv fn black(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("CGColor") priv fn plain(color: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setBackgroundColor:") priv fn ground(layer: mackit.base.Ref, color: mackit.base.Ref)
+    @objc("setCornerRadius:") priv fn round(layer: mackit.base.Ref, by: f64)
+    @objc("setMasksToBounds:") priv fn clip(layer: mackit.base.Ref, on: u8)
+}
+
+/// `NSViewWidthSizable` and `NSViewHeightSizable`, and `NSWindowBelow`.
+priv const FOLLOWS: u64 = 2 | 16
+priv const BELOW: i64 = -1
+
+/// The film in a window, until `close`.
+@derive(Copy)
+pub struct Plane { priv view: mackit.base.Ref, priv film: mackit.base.Ref, pub host: u64 }
+
+/// Puts what `player`, an `AVPlayer`, plays under what the ui draws in its window `host`. None without a window, or when the ui is not
+/// made as this knows it: then its pictures have to go through the ui.
+pub fn Plane.open(host: u64, player: mackit.base.Ref) -> Option<Plane> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } { plane_in(AppKit.window_of(host)?, host, player) }
+
+fn plane_in(window: mackit.base.Ref, host: u64, player: mackit.base.Ref) -> Option<Plane> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let root = Layers.content(window)?
+    let drawn = ui_view(root)?
+    let film = mackit.base.Cf.retain(Layers.film(Layers.c_film(), player))
+    // Beside a film that is narrower than the window, or lower.
+    Layers.ground(film, Layers.plain(Layers.black(Layers.c_color())))
+    let view = Layers.framed(mackit.base.Cf.alloc(Layers.c_view()), AppKit.bounds(root))
+    Layers.put_layer(view, film)
+    Layers.layered(view, 1)
+    Layers.follow(view, FOLLOWS)
+    Layers.add(root, view, BELOW, .Some(drawn))
+    .Some(Plane { view, film, host })
+}
+
+/// The view that the ui draws in.
+priv fn ui_view(root: mackit.base.Ref) -> Option<mackit.base.Ref> needs { mackit.base.Cf, mackit.base.Runtime, Layers } {
+    let class = mackit.base.Runtime.find_class(c"UiMetalView")?
+    let all = Layers.views(root)
+    for i in 0..all.count() { if Layers.is_kind(all.at(i), class) != 0 { return .Some(all.at(i)) } }
+    .None
+}
+
+/// Whether the first picture is there.
+pub fn Plane.is_ready(p: Plane) -> bool needs { Layers } { Layers.is_ready(p.film) != 0 }
+
+pub fn Plane.close(p: Plane) needs { mackit.base.Cf, Layers } {
+    Layers.remove(p.view)
+    Layers.give(p.film, .None)
+    mackit.base.Cf.release(p.view)
+    mackit.base.Cf.release(p.film)
+}
+
+/// Rounds the corners of all that is in a window.
+fn round_corners(window: mackit.base.Ref, by: f64) needs { Layers } {
+    if Layers.content(window) is .Some(root) && Layers.layer(root) is .Some(l) {
+        Layers.round(l, by)
+        Layers.clip(l, 1)
+    }
+}

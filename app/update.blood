@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Subtitles, Speech, Screen, Look, Density, Room }
+pub enum Setting { Quality, Subtitles, Speech, Screen, Next, Look, Density, Room }
 
 pub enum Msg {
     /// A worker has something.
@@ -51,7 +51,18 @@ pub enum Msg {
     CastTo(bloodstream.engine.Device)
     StopCast
     NextEpisode
+    EpisodeBefore
+    /// The next episode shall not play by itself, this once.
+    RefuseNext
+    /// The film into its small window, or back from there.
+    Float
+    /// The same, and to a page: whoever asks for one while a film plays keeps the film.
+    FloatTo(Section)
+    /// The pointer takes hold of the small window, or lets go of it, and is over it or not.
+    FloatHeld(Option<bloodstream.window.Grip>)
+    FloatOver(bool)
     CloseFilm
+    CloseAll
     // Settings
     Choose { which: Setting, word: str }
     AddonTyped(ui.FieldChange)
@@ -80,7 +91,7 @@ pub enum Msg {
 }
 
 /// Whether the person did it, rather than time or a worker.
-pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_)) }
+pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_)) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
 pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
@@ -96,7 +107,11 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Woke | .Ready | .Frame => {}
         .Second => { a.tick_watch(); if a.now > a.notice_until { a.notice = "" } }
         .Resized { width, height } => { a.width = width; a.height = height }
-        .Go(s) => a.go(.Section(s))
+        .Go(s) => {
+            // Asked for by its key, the search begins anew.
+            if s == .Search && a.page != .Section(.Search) { a.searched = ""; a.found = [] }
+            a.go(.Section(s))
+        }
         .Back => a.step_back()
         .Open(t) => a.open_title(t)
         .Turn { row, on } => a.turn(row, on)
@@ -107,6 +122,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .AllGenres => a.genres_open = !a.genres_open
         .Unfold(which) => a.unfolded = if a.unfolded == .Some(which) { .None } else { .Some(which) }
         .Typed(c) => {
+            // On every other page the field is empty, and what is typed there begins anew.
             let was = a.typed.value.trim()
             let _ = a.typed.apply_change(c)
             let words = a.typed.value.trim()
@@ -119,10 +135,10 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .SavePicked => if a.meant() is .Some((t, _)) { a.hear(.Save(t)) }
         .SeenPicked => if a.seen_meant() is .Some(m) { a.hear(m) }
         .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
-        .Play { title, video } => a.watch_video(title, video)
+        .Play { title, video } => { a.float.on = false; a.watch_video(title, video) }
         .Sources { video } => a.list_sources(video)
         .CloseSources => a.close_sources()
-        .PlaySource(s) => a.play_source(s)
+        .PlaySource(s) => { if !a.shows_film() { a.float.on = false }; a.play_source(s) }
         .Save(t) => { let on = a.library.toggle_saved(t, a.wall); a.save_library(); a.tell(if on { "Saved to your library." } else { "Removed from your library." }) }
         .Seen { title, video, label, seen } => {
             if seen { a.library.mark_seen(title, bloodstream.core.Watch { video: video.clone(), label: label.clone(), at: a.wall }) } else { a.library.mark_unseen(title.id, video) }
@@ -135,13 +151,21 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Aim { at, held } => a.aim(at, held)
         .Volume(v) => { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume); a.cast_order("volume", a.volume) }
         .Mute => { a.muted = !a.muted; a.orders.push(.Volume) }
-        .Full => a.fill_screen(!a.full)
+        // From the small window it is the way back, and to all of the screen at once.
+        .Full => if a.floats() { a.take_float(false); a.fill_screen(true) } else { a.fill_screen(!a.full) }
         .OpenMenu(m) => a.open_menu(m)
         .PickCaptions(c) => { a.pick_captions(c); if c == .Off && a.is_watching() { a.watch[0].menu = .Closed } }
         .PickSound(n) => a.pick_sound(n)
         .CastTo(d) => a.cast_to(d)
         .StopCast => a.stop_cast()
         .NextEpisode => if a.next_episode() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
+        .EpisodeBefore => if a.episode_before() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
+        .RefuseNext => { a.tend_coming(); if !a.coming.is_empty() { a.coming[0].refused = true } }
+        .Float => a.take_float(!a.floats())
+        .FloatTo(s) => { a.take_float(true); a.go(.Section(s)) }
+        .FloatHeld(grip) => a.float.grip = grip
+        .FloatOver(over) => a.float.over = over
+        .CloseAll => a.orders.push(.Quit)
         .CloseFilm => a.close_film()
         .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
@@ -187,6 +211,8 @@ priv fn App.step_back(mut a: App) {
 
 priv fn App.enter(mut a: App, to: Page) {
     a.page = to.clone()
+    // The field has the words of the page that shows what they found, and is empty on every other.
+    if to != .Section(.Search) { a.typed = ui.TextField {} } else if a.typed.value.is_empty() { a.typed = ui.TextField { value: a.searched.clone() } }
     a.unfolded = .None
     a.want = ui.Id.none()
     a.settle = true
@@ -425,6 +451,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
         .Subtitles => a.settings.subtitles = word.clone()
         .Speech => a.settings.speech = word.clone()
         .Screen => a.settings.screen = match word { "IINA" => .Iina, "VLC" => .Vlc, "mpv" => .Mpv, _ => .Here }
+        .Next => a.settings.goes_on = word != "When I say so"
         .Look => a.settings.look = if word == "Light" { .Light } else { .Dark }
         .Density => a.settings.density = if word == "Compact" { .Compact } else { .Cozy }
         .Room => a.settings.room = ((try std.num.parse_u64(word.split(" ")[0])).ok() ?? 20).to_u32()
@@ -586,7 +613,8 @@ priv fn App.take_casting(mut a: App, now: Result<bloodstream.engine.Casting, blo
 /// Every picture that the page shows now.
 pub fn App.pictures_shown(a: App) -> Vec<str> {
     let out = a.own_pictures()
-    if a.is_watching() { return [a.watch[0].title.poster.clone(), a.watch[0].backdrop()] }
+    if a.up_next() is .Some((i, _)) && a.watch[0].detail is .Some(d) { out.push(d.episodes[i].still.clone()) }
+    if a.shows_film() { out.push(a.watch[0].title.poster.clone()); out.push(a.watch[0].backdrop()); return out }
     let step = a.across()
     match a.page {
         .Section(.Home) => {

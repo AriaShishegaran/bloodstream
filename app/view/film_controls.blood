@@ -1,18 +1,25 @@
 /// The controls over a film: the way back and the name at the top, and at the bottom the bar to jump with and the buttons.
 namespace bloodstream
 
-/// How high the shade at the bottom is. The subtitles stand above what is in it.
-priv const CONTROLS_HIGH: f32 = 140.0
-/// What the subtitles leave free at the bottom while the controls are there.
-priv const CONTROLS_TOP: f32 = 118.0
-priv const SIDE: f32 = 22.0
-priv const CLOCK_W: f32 = 64.0
+/// Everything at the bottom keeps this far from the window's edges: the bar with its ends, and the buttons with their symbols.
+priv const SIDE: f32 = 24.0
+/// So much of a button is around its symbol. It shows only while it is lit, and may reach over that line.
+priv const AROUND: f32 = 10.0
 priv const BAR_H: f32 = 22.0
+priv const ROW: f32 = 44.0
+priv const TIP_H: f32 = 28.0
+/// From the bottom to the lower end of the buttons.
+priv const BELOW: f32 = 10.0
+/// How high the shade at the bottom is, and what the subtitles leave free there while the controls are there.
+priv const CONTROLS_HIGH: f32 = 150.0
+priv const CONTROLS_TOP: f32 = BELOW + ROW + 2.0 + BAR_H + TIP_H + 14.0
 priv const KNOB: f32 = 12.0
-priv const TIP_W: f32 = 68.0
-priv const VOLUME_W: f32 = 84.0
+priv const VOLUME_W: f32 = 72.0
 
 priv const CLOCK: ui.Font = font(12.0, ui.FACE_MEDIUM)
+
+/// One of the buttons: its symbol, what it does, the key that does it too, and whether its menu is open.
+priv struct Tool { key: str, mark: Mark, name: str, cap: str, msg: Msg, open: bool = false }
 
 priv fn draw_controls(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.col("controls", ui.Box { h: .Fill, justify: .SpaceBetween, style: v.style(ui.Style { fade_enter: true, fade_exit: true }) }) { mut v =>
@@ -26,7 +33,7 @@ priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
     let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.72), to: CINEMA.back.with_alpha(0.0), vertical: true }) })
     // The window's own three lights are at the top left, except in full screen. All of the bar is on their line, and the button keeps
     // clear of them when it is lit too.
-    let (left, middle): (f32, f32) = match a.lights { .Some(l) => (l.end + 12.0, l.middle), .None => (SIDE - 8.0, 28.0) }
+    let (left, middle): (f32, f32) = match a.lights { .Some(l) => (l.end + 12.0, l.middle), .None => (SIDE - AROUND, SIDE + 8.0) }
     let width = a.width - left - SIDE - 56.0
     v.col("top", ui.Box { h: .Fixed { pt: 96.0 }, pad: ui.Insets { left, top: middle - 20.0, right: SIDE, bottom: 0.0 }, style: shade }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center }) { mut v =>
@@ -41,42 +48,40 @@ priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_bottom(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
-    let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.0), to: CINEMA.back.with_alpha(0.8), vertical: true }) })
-    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, gap: 4.0, pad: ui.Insets { left: SIDE - 8.0, top: 0.0, right: SIDE - 8.0, bottom: 10.0 }, style: shade }) { mut v =>
-        draw_seek(a, w, mut v)
-        draw_buttons(a, w, next, mut v)
+    let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.0), to: CINEMA.back.with_alpha(0.84), vertical: true }) })
+    let track = std.num.max(a.width - 2.0 * SIDE, 80.0)
+    let gone = if w.length > 0.0 { std.num.clamp((time_shown(w) / w.length).to_f32(), 0.0, 1.0) } else { 0.0 }
+    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, pad: ui.Insets { left: SIDE - AROUND, top: 0.0, right: SIDE - AROUND, bottom: BELOW }, style: shade }) { mut v =>
+        v.col("scrub", ui.Box { pad: ui.Insets.xy(AROUND, 0.0) }) { mut v =>
+            draw_tip(a, w, next, track, mut v)
+            draw_bar(w, track, (gone, here_part(w)), mut v)
+        }
+        v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
+        // Three groups on one line: sound and time, what moves the film, with Play in the middle of the window, and the rest.
+        v.stack("buttons", ui.Box { h: .Fixed { pt: ROW } }) { mut v =>
+            v.row("left", ui.Box { h: .Fill, align: .Center }) { mut v => draw_sound_and_time(a, w, mut v) }
+            v.row("middle", ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .Center }) { mut v => draw_moving(a, w, next, mut v) }
+            v.row("right", ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .End }) { mut v => for t in move right_tools(a, w) { draw_tool(mut v, a, t) } }
+        }
     }
 }
 
 // ---- the bar
 
-/// Time gone, the bar, and time left. While the bar is held, all of it shows where it will jump to.
-priv fn draw_seek(a: App, w: Watching, mut v: ui.View<Msg>) {
-    let track = std.num.max(a.width - 2.0 * (SIDE - 8.0) - 2.0 * (CLOCK_W + 10.0), 80.0)
-    let length = w.length
-    let at = if w.held && w.aim is .Some(r) { r.to_f64() * length } else { w.time }
-    let gone = if length > 0.0 { std.num.clamp((at / length).to_f32(), 0.0, 1.0) } else { 0.0 }
-    let clock_look = v.style(ui.Style { color: .Some(CINEMA.soft), font: CLOCK })
-    v.row("seek", ui.Box { gap: 10.0, align: .End }) { mut v =>
-        v.row("gone", ui.Box { w: .Fixed { pt: CLOCK_W }, h: .Fixed { pt: BAR_H }, align: .Center, justify: .End }) { mut v => v.text("time", clock(at), clock_look) }
-        v.col("scrub", ui.Box { w: .Fixed { pt: track } }) { mut v =>
-            draw_tip(w, track, mut v)
-            draw_bar(w, track, (gone, here_part(w)), mut v)
-        }
-        v.row("left", ui.Box { w: .Fixed { pt: CLOCK_W }, h: .Fixed { pt: BAR_H }, align: .Center }) { mut v => if length > 0.0 { v.text("time", "−${clock(length - at)}", clock_look) } }
-    }
-}
+/// The time that shows: where the film is, or while the bar is held, where that will jump to.
+priv fn time_shown(w: Watching) -> f64 { if w.held && w.aim is .Some(r) { r.to_f64() * w.length } else { w.time } }
 
-/// The time under the pointer, over the bar.
-priv fn draw_tip(w: Watching, track: f32, mut v: ui.View<Msg>) {
-    v.row("tip", ui.Box { h: .Fixed { pt: 28.0 }, align: .Start }) { mut v =>
-        if w.length > 0.0 && w.aim is .Some(r) {
-            let left = std.num.max(std.num.min(r * track - TIP_W / 2.0, track - TIP_W), 0.0)
-            v.spacer("before", .Fixed { pt: left }, .Fixed { pt: 1.0 })
-            let back = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.78)), radius: 6.0 })
-            v.row("label", ui.Box { w: .Fixed { pt: TIP_W }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: back }) { mut v =>
-                v.text("time", clock(r.to_f64() * w.length), v.style(ui.Style { color: .Some(CINEMA.text), font: CLOCK }))
-            }
+/// Over the bar: the time under the pointer, or what the lit button does, and its key.
+priv fn draw_tip(a: App, w: Watching, next: bool, track: f32, mut v: ui.View<Msg>) {
+    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), "", r * track)) } else { lit_tool(a, w, next, track) }
+    v.row("tip", ui.Box { h: .Fixed { pt: TIP_H }, align: .Start }) { mut v =>
+        let .Some((words, cap, middle)) = said else { return }
+        let wide = std.f32.ceil(v.measure_text(words, CLOCK)) + 18.0 + if cap.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(cap, CLOCK)) + 9.0 }
+        v.spacer("before", .Fixed { pt: std.num.max(std.num.min(middle - wide / 2.0, track - wide), 0.0) }, .Fixed { pt: 1.0 })
+        let back = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.86)), radius: 6.0 })
+        v.row("label", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 22.0 }, gap: 9.0, align: .Center, justify: .Center, style: back }) { mut v =>
+            v.text("words", words, v.style(ui.Style { color: .Some(CINEMA.text), font: CLOCK }))
+            if !cap.is_empty() { v.text("key", cap, v.style(ui.Style { color: .Some(CINEMA.faint), font: CLOCK })) }
         }
     }
 }
@@ -89,18 +94,14 @@ priv fn draw_bar(w: Watching, track: f32, parts: (f32, f32), mut v: ui.View<Msg>
     v.stack("bar", ui.Box { h: .Fixed { pt: BAR_H } }) { mut v =>
         v.on_drag { ev => bar_drag(ev, aim) }
         draw_line(mut v, (track, if near { 6.0 } else { 4.0 }), (here, gone), CINEMA.bright)
-        let size = if near { KNOB + 3.0 } else { KNOB }
-        let x = std.num.max(std.num.min(gone * track - size / 2.0, track - size), 0.0)
-        v.row("knob", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.rect("dot", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(CINEMA.text), radius: 3.0, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.45 }) })
-        }
+        knob(mut v, gone, track, if near { KNOB + 3.0 } else { KNOB })
     }
     v.on_input { move e => bar_input(e, aim, held) }
 }
 
 /// A thin line of `size`: in `ink` as far as `parts.1`, whole and quiet as far as `parts.0`, and every second dot after that.
 priv fn draw_line(mut v: ui.View<Msg>, size: (f32, f32), parts: (f32, f32), ink: ui.Color) {
-    v.col("track", ui.Box { h: .Fill, justify: .Center }) { mut v => line_of_dots(mut v, "line", size, parts, (ink, CINEMA.text.with_alpha(0.42))) }
+    v.col("track", ui.Box { h: .Fill, justify: .Center }) { mut v => line_of_dots(mut v, "line", size, parts, (ink, CINEMA.text.with_alpha(0.3))) }
 }
 
 /// Pressing the bar holds it, and letting go jumps. Steps of less than a point say nothing.
@@ -147,27 +148,87 @@ priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 // ---- the buttons
 
-priv fn draw_buttons(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
+/// What moves the film, from the left to the right, around Play. A show has its episodes at the ends, and where there is none before or
+/// after, its place stays free, so that Play is always in the middle.
+priv fn moving_tools(a: App, w: Watching, next: bool) -> Vec<Option<Tool>> {
     let casting = w.stage is .Casting
     let playing = if casting { w.casting is .Some(c) && c.state == "PLAYING" } else { !w.paused }
-    v.row("buttons", ui.Box { h: .Fixed { pt: 40.0 }, gap: 2.0, align: .Center }) { mut v =>
-        icon_button(mut v, "play", if playing { .Pause } else { .Play }, if playing { "Pause" } else { "Play" }, .Quiet, a.cinema(), .PlayPause)
-        icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, a.cinema(), .Skip(-10.0))
-        icon_button(mut v, "later", .On10, "Forward 10 seconds", .Quiet, a.cinema(), .Skip(10.0))
-        v.spacer("gap", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
-        icon_button(mut v, "mute", speaker(a), if a.muted { "Turn the sound on" } else { "Mute" }, .Quiet, a.cinema(), .Mute)
-        draw_volume(a, mut v)
-        v.spacer("middle", .Fill, .Fixed { pt: 1.0 })
-        if next { button(mut v, "next", .Some(.Next), "Next episode", .Quiet, a.cinema(), .NextEpisode) }
-        if !casting && has_choices(w) { icon_button(mut v, "captions", if w.captions == .Off { .Words } else { .WordsOn }, "Subtitles", menu_weight(w, .Captions), a.cinema(), .OpenMenu(.Captions)) }
-        icon_button(mut v, "cast", .Screen, "Play on a television", menu_weight(w, .Cast), a.cinema(), .OpenMenu(.Cast))
-        if w.sources.len() > 1 { icon_button(mut v, "sources", .Stack, "Other sources", menu_weight(w, .Sources), a.cinema(), .OpenMenu(.Sources)) }
-        icon_button(mut v, "full", if a.full { .Smaller } else { .Larger }, if a.full { "Leave full screen" } else { "Full screen" }, .Quiet, a.cinema(), .Full)
+    let show = w.title.kind is .Series
+    let out: Vec<Option<Tool>> = []
+    if show { out.push(if a.episode_before() is .Some(_) { .Some(Tool { key: "episode before", mark: .Before, name: "Episode before", cap: "⇧N", msg: .EpisodeBefore }) } else { .None }) }
+    out.push(.Some(Tool { key: "earlier", mark: .Back10, name: "Back 10 seconds", cap: "←", msg: .Skip(-10.0) }))
+    out.push(.Some(Tool { key: "play", mark: if playing { .Pause } else { .Play }, name: if playing { "Pause" } else { "Play" }, cap: "Space", msg: .PlayPause }))
+    out.push(.Some(Tool { key: "later", mark: .On10, name: "Forward 10 seconds", cap: "→", msg: .Skip(10.0) }))
+    if show { out.push(if next { .Some(Tool { key: "next", mark: .Next, name: "Next episode", cap: "N", msg: .NextEpisode }) } else { .None }) }
+    out
+}
+
+priv fn draw_moving(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
+    let all = moving_tools(a, w, next)
+    for i in 0..all.len() {
+        match all[i] {
+            .Some(t) => if t.key == "play" { draw_play(mut v, a, t) } else { draw_tool(mut v, a, t) }
+            .None => v.spacer("free $i", .Fixed { pt: BUTTON }, .Fixed { pt: 1.0 })
+        }
     }
 }
 
-/// The button of the menu that is open looks pressed.
-priv fn menu_weight(w: Watching, m: Menu) -> Weight { if w.menu == m { .Plain } else { .Quiet } }
+/// Subtitles, the television, the sources, the small window and the whole screen.
+priv fn right_tools(a: App, w: Watching) -> Vec<Tool> {
+    let casting = w.stage is .Casting
+    let out: Vec<Tool> = []
+    if !casting && has_choices(w) { out.push(Tool { key: "captions", mark: if w.captions == .Off { .Words } else { .WordsOn }, name: "Subtitles", cap: "C", msg: .OpenMenu(.Captions), open: w.menu == .Captions }) }
+    out.push(Tool { key: "cast", mark: .Screen, name: "Play on a television", cap: "T", msg: .OpenMenu(.Cast), open: w.menu == .Cast })
+    if w.sources.len() > 1 { out.push(Tool { key: "sources", mark: .Stack, name: "Other sources", cap: "S", msg: .OpenMenu(.Sources), open: w.menu == .Sources }) }
+    if !casting { out.push(Tool { key: "float", mark: .Float, name: "Picture in picture", cap: "P", msg: .Float }) }
+    out.push(Tool { key: "full", mark: if a.full { .Smaller } else { .Larger }, name: if a.full { "Leave full screen" } else { "Full screen" }, cap: "F", msg: .Full })
+    out
+}
+
+priv fn mute_tool(a: App) -> Tool { Tool { key: "mute", mark: speaker(a), name: if a.muted { "Turn the sound on" } else { "Mute" }, cap: "M", msg: .Mute } }
+
+/// The outer groups begin and end with a symbol on the line of the bar's ends, so their buttons reach over it.
+priv fn draw_tool(mut v: ui.View<Msg>, a: App, t: Tool) { icon_button(mut v, t.key, t.mark, t.name, if t.open { .Plain } else { .Quiet }, a.cinema(), t.msg.clone()) }
+
+/// Play is what one looks for first, so it is half as large again.
+priv fn draw_play(mut v: ui.View<Msg>, a: App, t: Tool) {
+    let ink = a.cinema()
+    v.stack(t.key, ui.Box { w: .Fixed { pt: ROW }, h: .Fixed { pt: ROW } }) { mut v =>
+        let lit = ink.lights(v, "action")
+        let st = v.style(ui.Style { bg: .Some(if lit { ink.lifted } else { ink.back.with_alpha(0.0) }), border: .Some(if lit { ink.bright } else { ink.bright.with_alpha(0.0) }), border_w: LIT, radius: ROUND + 1.0, font: ui.Font.sized(0.0, 0) })
+        v.button_box("action", t.name, .Fill, .Fill, st, t.msg.clone())
+        v.row("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => symbol_at(mut v, "drawing", t.mark, ink.text, 1.5) }
+    }
+}
+
+/// The speaker, how loud, and where the film is of how much.
+priv fn draw_sound_and_time(a: App, w: Watching, mut v: ui.View<Msg>) {
+    draw_tool(mut v, a, mute_tool(a))
+    draw_volume(a, mut v)
+    v.spacer("gap", .Fixed { pt: 18.0 }, .Fixed { pt: 1.0 })
+    v.text("time", clock(time_shown(w)), v.style(ui.Style { color: .Some(CINEMA.text), font: CLOCK }))
+    if w.length > 0.0 { v.text("of", "  /  ${clock(w.length)}", v.style(ui.Style { color: .Some(CINEMA.faint), font: CLOCK })) }
+}
+
+/// What the lit button does, its key, and how far along the bar its middle is.
+priv fn lit_tool(a: App, w: Watching, next: bool, track: f32) -> Option<(str, str, f32)> {
+    if a.pick.is_none() { return .None }
+    let row = ui.key("root").child("film").child("controls").child("bottom").child("buttons")
+    let mute = mute_tool(a)
+    if a.pick == row.child("left").child(mute.key).child("action") { return .Some((mute.name.clone(), mute.cap.clone(), BUTTON / 2.0 - AROUND)) }
+    let right = right_tools(a, w)
+    for i in 0..right.len() {
+        if a.pick == row.child("right").child(right[i].key).child("action") { return .Some((right[i].name.clone(), right[i].cap.clone(), track + AROUND - BUTTON / 2.0 - (right.len() - 1 - i).to_f32() * (BUTTON + 4.0))) }
+    }
+    let moving = moving_tools(a, w, next)
+    for i in 0..moving.len() {
+        if moving[i] is .Some(t) && a.pick == row.child("middle").child(t.key).child("action") {
+            let from = i.to_f32() - (moving.len() - 1).to_f32() / 2.0
+            return .Some((t.name.clone(), t.cap.clone(), track / 2.0 + from * (BUTTON + 4.0) + (if from > 0.0 { 4.0 } else if from < 0.0 { -4.0 } else { 0.0 })))
+        }
+    }
+    .None
+}
 
 /// There are subtitles, or more than one sound, to choose from.
 priv fn has_choices(w: Watching) -> bool {
@@ -180,12 +241,21 @@ priv fn speaker(a: App) -> Mark {
     if a.volume < 0.5 { .Low } else { .Loud }
 }
 
-/// How loud: a short line to press or drag.
+/// How loud: a short line to press or drag, with a knob as the bar has one.
 priv fn draw_volume(a: App, mut v: ui.View<Msg>) {
     let level = if a.muted { 0.0 } else { std.num.clamp(a.volume.to_f32(), 0.0, 1.0) }
     v.stack("volume", ui.Box { w: .Fixed { pt: VOLUME_W }, h: .Fixed { pt: 28.0 } }) { mut v =>
         v.on_drag { ev => volume_drag(ev, level) }
-        draw_line(mut v, (VOLUME_W, 4.0), (0.0, level), CINEMA.text)
+        draw_line(mut v, (VOLUME_W, 4.0), (0.0, level), CINEMA.soft)
+        knob(mut v, level, VOLUME_W, 9.0)
+    }
+}
+
+/// The square to hold, at `part` of a line `wide` points long.
+priv fn knob(mut v: ui.View<Msg>, part: f32, wide: f32, size: f32) {
+    let x = std.num.max(std.num.min(part * wide - size / 2.0, wide - size), 0.0)
+    v.row("knob", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(CINEMA.text), radius: 2.5, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.45 }) })
     }
 }
 

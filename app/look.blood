@@ -53,6 +53,19 @@ pub fn sample(name: str) -> Option<App> {
         }
         "show" => a.open_sample(show)
         "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "failed" => a.watch_sample(film, name)
+        // An episode, its end with the card of the next one, the film in its small window, and the pages beside that.
+        "episode" | "ending" | "float" | "beside" => {
+            a.watch_sample(if name == "episode" || name == "ending" { show } else { film }, name)
+            if name == "episode" || name == "ending" {
+                a.watch[0].video = "${a.watch[0].title.id}:1:2"
+                a.watch[0].label = "S1 E2"
+                if name == "ending" { a.watch[0].time = a.watch[0].length - 24.0 }
+            }
+            if name == "float" || name == "beside" {
+                a.float = Floating { on: true, over: name == "float", at: .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: 236.0 }) }
+                a.page = .Section(.Home)
+            }
+        }
         _ => return .None
     }
     .Some(a)
@@ -103,6 +116,7 @@ priv fn App.open_sample(mut a: App, t: bloodstream.core.Title) {
 
 priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     a.open_sample(t)
+    a.tries = 1
     let source = a.desk[0].sources[0].clone()
     let w = Watching { title: t.clone(), detail: a.desk[0].detail.clone(), video: t.id.clone(), try_number: 1, since: a.now, moved: a.now, time: 2400.0, length: 5760.0, source: .Some(source), sources: a.desk[0].sources.clone(), file: 0, picture: .Some((1920, 1080)) }
     let choices: Vec<bloodstream.relay.Choice> = [bloodstream.relay.Choice { number: 3, language: "eng" }, bloodstream.relay.Choice { number: 4, language: "ger", name: "Full" }]
@@ -120,18 +134,23 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
 }
 
 /// Draws a sample, and saves it as a PNG. `width` and `height` are in points, and the picture has twice as many pixels.
-pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowHost } {
+pub fn look(move a: App, path: str, large: (f32, f32)) -> bool needs { ui.WindowHost } {
+    let size = large
     a.width = size.0
     a.height = size.1
-    let r = ui.app.Runner.open_headless<ui.app.Main, Msg>()
+    let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
     let saved = false
     let theme = a.ink().theme
+    // The small window is photographed for its own sake, and not when it is beside the pages.
+    let win: Win = if a.floats() && a.float.over { .Float } else { .Main }
+    if win == .Float && a.float.at is .Some(at) { size = (at.w.to_f32(), at.h.to_f32()) }
+    let kind: ui.app.WindowKind = if win == .Float { .FloatingPanel { size: ui.app.Size { w: size.0, h: size.1 } } } else { .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, toolbar: .Unified { sidebar_w: SIDEBAR } } }
     // The first turn opens the window, the pictures come in the second, and by the last one all that fades in is there.
     for turn in 0..40u64 {
-        let _ = r.next(mut a, { _a, mut sh => sh.window_with(ui.app.MAIN, "Bloodstream", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, toolbar: .Unified { sidebar_w: SIDEBAR } }, theme, motion: .Instant }) }, { _id, a, mut v => draw(a, mut v) }, { mut a, move m, mut _c => a.hear(m) })
+        let _ = r.next(mut a, { _a, mut sh => sh.window_with(win, "Bloodstream", ui.app.WindowSpec { kind, theme, motion: .Instant }) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut _c => a.hear(m) })
         if turn == 1 {
-            r.with_window(ui.app.MAIN) { mut w =>
+            r.with_window(win) { mut w =>
                 let urls = a.pictures_shown()
                 let _ = a.pictures.want(urls)
                 a.pictures.arrived = []
@@ -140,11 +159,11 @@ pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowH
             }
         }
         // The pick settles as it does in the window. What it says is for somebody to hear, and there is nobody.
-        if r.find_slot(ui.app.MAIN) is .Some(ix) && move r.take_slot(ix) is .Some(slot) { let _ = a.tend_pick(mut slot.session.scene); r.restore_slot(ix, move slot) }
+        if win == .Main && r.find_slot(win) is .Some(ix) && move r.take_slot(ix) is .Some(slot) { let _ = a.tend_pick(mut slot.session.scene); r.restore_slot(ix, move slot) }
         r.invalidate_all()
         r.wake_now()
     }
-    r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
+    r.with_window(win) { mut w => saved = w.screenshot(path) }
     saved
 }
 

@@ -62,7 +62,7 @@ priv fn row_posters(i: u64) -> ui.Id { page_id().child("home").child("rows").ind
 
 /// The part of the window that the pick stays in: a sheet or a menu when one is open, or else all of it.
 pub fn App.pick_room(a: App) -> ui.Id {
-    if a.is_watching() {
+    if a.shows_film() {
         if a.watch[0].menu != .Closed { return menu_id() }
         let film = ui.key("root").child("film")
         return match a.watch[0].stage { .Finding | .Opening => film.child("waiting"), .Failed(_) => film.child("failed"), .Playing | .Casting => film }
@@ -71,11 +71,11 @@ pub fn App.pick_room(a: App) -> ui.Id {
 }
 
 /// A film that plays, with nothing open over it. Its keys are its own, and only the pointer picks something.
-pub fn App.is_film_bare(a: App) -> bool { a.is_watching() && a.watch[0].menu == .Closed && a.watch[0].stage is .Playing | .Casting }
+pub fn App.is_film_bare(a: App) -> bool { a.shows_film() && a.watch[0].menu == .Closed && a.watch[0].stage is .Playing | .Casting }
 
 /// What a person most likely wants on this page, the likeliest first.
 pub fn App.likely(a: App) -> Vec<ui.Id> {
-    if a.is_watching() { return a.likely_in_menu() }
+    if a.shows_film() { return a.likely_in_menu() }
     let p = page_id()
     match a.page {
         .Section(.Home) => { let b = p.child("home").child("hero").child("words").child("buttons"); [b.child("play"), b.child("details"), row_posters(0).index(0)] }
@@ -118,7 +118,7 @@ pub fn App.meant(a: App) -> Option<(bloodstream.core.Title, str)> {
 
 /// What Command-Return does, and what it is called: a poster plays right away, and what would play lets one choose the source.
 pub fn App.other(a: App) -> Option<(str, Msg)> {
-    if a.is_watching() { return .None }
+    if a.shows_film() { return .None }
     if a.desk.any({ d => d.listing }) { return .Some(("Close", .CloseSources)) }
     match a.means {
         .Some(.Open(t)) => .Some(("Play", a.play_soon(t)))
@@ -286,7 +286,7 @@ priv fn App.likeliest(a: App, spots: [Target]) -> ui.Id {
     for id in likely { if spots.any({ s => s.id == id }) { return id } }
     if spots.is_empty() || a.is_film_bare() || a.pick_room() == ui.key("root").child("window") { return ui.Id.none() }
     // What a sheet waits for comes later, and then the pick goes there.
-    if likely.is_empty() && !a.is_watching() { ui.Id.none() } else { spots[0].id }
+    if likely.is_empty() && !a.shows_film() { ui.Id.none() } else { spots[0].id }
 }
 
 /// One step of an arrow.
@@ -300,7 +300,7 @@ priv fn App.stepped(mut a: App, w: ui.Scene<Msg>, spots: [Target], way: Way) -> 
     if in_side && way == .Right { a.want = a.before_side; a.settle = true; return .Lit }
     if nearest(near, at, way) is .Some(id) { a.pick = chosen_beside(w, a.pick, id); return .Lit }
     if a.row_turned(w, way) is .Some(turn) { return .Say(turn) }
-    if way == .Left && !in_side && !side.is_empty() && !a.is_watching() && a.pick_room() == ui.key("root").child("window") {
+    if way == .Left && !in_side && !side.is_empty() && !a.shows_film() && a.pick_room() == ui.key("root").child("window") {
         a.before_side = a.pick
         a.pick = section_id(a.marked() ?? .Home)
     }

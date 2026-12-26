@@ -18,7 +18,7 @@ pub fn draw_film(a: App, mut v: ui.View<Msg>) { if a.is_watching() { film_page(a
 priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
     let shown = a.shows_controls()
     let next = a.next_episode() is .Some(_)
-    let root = v.style(ui.Style { bg: .Some(CINEMA.back), color: .Some(CINEMA.text), clip_children: true })
+    let root = v.style(ui.Style { bg: if a.is_clear() { .None } else { .Some(CINEMA.back) }, color: .Some(CINEMA.text), clip_children: true })
     v.stack("film", ui.Box { h: .Fill, style: root }) { mut v =>
         draw_screen(a, w, mut v)
         match w.stage {
@@ -29,6 +29,7 @@ priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
                 if is_stalled(a, w) { draw_stalled(mut v) }
                 if w.stage is .Playing { draw_said(a, w, shown, mut v) }
                 if shown { draw_controls(a, w, next, mut v) }
+                if a.up_next() is .Some(what) { draw_up_next(a, w, what, shown, mut v) }
             }
         }
         if w.menu != .Closed { draw_menu(a, w, mut v) }
@@ -47,12 +48,16 @@ priv fn is_stalled(a: App, w: Watching) -> bool { w.stage is .Playing && w.stall
 
 // ---- the picture
 
+/// macOS shows the film on a layer under this, so its place stays clear.
+pub fn App.is_clear(a: App) -> bool { a.on_plane && a.shows_film() && a.watch[0].stage is .Playing && a.watch[0].picture is .Some(_) }
+
 /// The film itself, as large as it fits; or, until there is one, its picture dimmed. Pressing it plays or pauses, and pressing it
 /// twice is full screen.
 priv fn draw_screen(a: App, w: Watching, mut v: ui.View<Msg>) {
     let live = w.stage is .Playing | .Casting
     v.col("screen", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         if live { v.on_click(if w.menu == .Closed { Msg.PlayPause } else { .OpenMenu(w.menu) }) }
+        if a.is_clear() { return }
         let slot = ui.ExternalSlot.new(FILM_SLOT)
         if w.stage is .Playing && w.picture is .Some(shape) && slot is .Some(s) { v.image("frame", fit(shape, (a.width, a.height)), ui.ImageId.external(s)) } else { draw_backdrop(a, w, mut v) }
     }
@@ -205,8 +210,9 @@ priv fn draw_said(a: App, w: Watching, shown: bool, mut v: ui.View<Msg>) {
     let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: size * 0.16, animate: true })
     let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(size, ui.FACE_SEMIBOLD) })
     let room = ui.Insets.xy(size * 0.34, size * 0.04)
-    // Beside an open menu when there is room for them there, or else at the top, where nothing covers them.
-    let menu = menu_width(a, w)
+    // Beside an open menu when there is room for them there, or else at the top, where nothing covers them. The card at the end of an
+    // episode is in the same place.
+    let menu = if a.up_next() is .Some(_) { CARD_W } else { menu_width(a, w) }
     let beside = menu > 0.0 && a.width - menu - 2.0 * SIDE >= 460.0
     let above = menu > 0.0 && !beside
     let right = if beside { menu + SIDE + 20.0 } else { 40.0 }
@@ -223,10 +229,42 @@ priv fn draw_said(a: App, w: Watching, shown: bool, mut v: ui.View<Msg>) {
     }
 }
 
+/// How wide the card is, its room at the side and all.
+priv const CARD_W: f32 = 424.0
+priv const CARD_STILL: ui.Size = ui.Size { w: 142.0, h: 80.0 }
+
+/// At the end of an episode, the one that comes: its still, its name, and in how many seconds it begins by itself, unless somebody says
+/// no. It lies where the credits run, and over nothing that one presses.
+priv fn draw_up_next(a: App, w: Watching, what: (u64, f64), shown: bool, mut v: ui.View<Msg>) {
+    let .Some(d) = w.detail else { return }
+    let e = d.episodes[what.0].clone()
+    let by_itself = a.goes_on()
+    let foot = if shown { BELOW + ROW + 2.0 + BAR_H + 14.0 } else { SIDE }
+    v.col("next", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: SIDE, top: 0.0, right: SIDE, bottom: foot } }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.86)), border: .Some(CINEMA.line), border_w: 1.0, radius: 14.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, fade_enter: true, fade_exit: true })
+        v.row("card", ui.Box { w: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(10.0), style: card }) { mut v =>
+            picture(mut v, "still", a, e.still, CARD_STILL)
+            v.col("words", ui.Box { w: .Fixed { pt: CARD_W - CARD_STILL.w - 2.0 * SIDE - 10.0 }, gap: 3.0 }) { mut v =>
+                let seconds = std.f64.ceil(what.1).to_u64()
+                v.text("when", if by_itself { "Next episode in $seconds s" } else { "Next episode" }, v.style(ui.Style { color: .Some(CINEMA.soft), font: SMALL }))
+                line(mut v, "name", "${e.short()}  ·  ${e.name}", (NAME, CINEMA.text), CARD_W - CARD_STILL.w - 2.0 * SIDE - 10.0)
+                v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 })
+                v.row("ways", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    button(mut v, "play", .Some(.Play), "Play now", .Main, a.cinema(), .NextEpisode)
+                    if by_itself { button(mut v, "no", .None, "Not now", .Quiet, a.cinema(), .RefuseNext) }
+                }
+            }
+        }
+    }
+}
+
 /// The size of subtitle letters in a window this big: as a film on a television shows them.
 priv fn said_size(width: f32, height: f32) -> f32 { std.num.clamp(std.num.min(height * 0.042, width * 0.026), 17.0, 56.0) }
 
 // ---- keys
+
+/// With Command: `,` and 1 to 4, as on every page.
+priv const FILM_PAGES: [(u32, Section); 5] = [(44, .Settings), (49, .Home), (50, .Films), (51, .Shows), (52, .Library)]
 
 /// The key that opens a menu closes it too.
 priv const MENU_KEYS: [(u32, Menu); 3] = [(99, .Captions), (116, .Cast), (115, .Sources)]
@@ -235,6 +273,8 @@ priv const MENU_KEYS: [(u32, Menu); 3] = [(99, .Captions), (116, .Cast), (115, .
 priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     let (plain, shift) = (ui.Mods {}, ui.Mods { shift: true })
     v.key(.Escape, plain, escape(a, w))
+    // Pages have the same keys here, and the film comes along in its small window.
+    for (letter, to) in FILM_PAGES { v.key(.Char { ch: letter }, ui.Mods { cmd: true }, .FloatTo(to)) }
     // A menu that is open has the arrows and Return, and so do the buttons of a film that does not play yet.
     if !a.is_film_bare() {
         arrows(mut v)
@@ -259,7 +299,10 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'm' }, plain, .Mute)
     v.key(.Char { ch: 'f' }, plain, .Full)
     v.key(.Char { ch: 'c' }, plain, captions_switch(a, w))
+    v.key(.Char { ch: 'p' }, plain, .Float)
     if next { v.key(.Char { ch: 'n' }, plain, .NextEpisode) }
+    if a.episode_before() is .Some(_) { v.key(.Char { ch: 'N' }, shift, .EpisodeBefore); v.key(.Char { ch: 'N' }, plain, .EpisodeBefore) }
+    if a.up_next() is .Some(_) { v.key(.Char { ch: 'x' }, plain, .RefuseNext) }
 }
 
 /// A menu closes first, then full screen, and then the film. A window that filled the screen before the film began stays as it was.

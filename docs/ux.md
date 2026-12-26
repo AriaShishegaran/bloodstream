@@ -35,7 +35,11 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Settings.** One page. A few choices show side by side, many of them once they are asked for.
 
-**The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them. The pointer goes with them. Full screen belongs to the film: F takes the window there, Escape brings it back before it closes the film, the next episode stays there, and closing the film brings the window back too. A window that was in full screen before the film stays as it was.
+**The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them. The pointer goes with them. Full screen belongs to the film: F takes the window there, Escape brings it back before it closes the film, the next episode stays there, and closing the film brings the window back too. A window that was in full screen before the film stays as it was. All that is at the bottom stands on the lines of the bar, with Play in the middle of the window. What a button does, and its key, stands over the bar while it is lit.
+
+**Picture in picture.** The film goes into a small window that floats over all apps and in every space, and the pages are there again. One drags it by the film, and sizes it by its corners, in the film's own shape. It stays wholly on the display. Under the pointer it has Play, ten seconds each way, the way back and Close, and the subtitles show in it too. Whoever asks for a page while a film plays, with Command-, or Command-1 to 4, keeps the film like this.
+
+**The next episode.** When 15 to 45 seconds are left, a card says which one comes and when. It begins by itself when the one that plays is over, in the same window. N plays it now, and X says no to it, this once. Settings can turn it off for all of them: then the card is there, and nothing begins by itself.
 
 **Skipping.** It feels like one thing or it feels broken, so: the old sound stops with the press, the bar is where it was put from then on, and sound and picture of the new place begin together. Every press counts, however quick, from where the last one goes. While the bar is held the picture follows it, and taking the pointer away goes back. A part that is not here yet begins as soon as two seconds of it are.
 
@@ -62,5 +66,8 @@ While a film plays:
 | Up and Down, M | louder and quieter, mute |
 | F | full screen |
 | C, S, T | subtitles on and off, sources, television |
-| N | the next episode |
+| N, Shift-N | the next episode, and the one before |
+| X | not the next episode, while its card is there |
+| P | picture in picture, and Escape or P there to come back. On the pages, Command-P |
+| Command-, and 1 to 4 | that page, with the film in picture in picture |
 | Escape | close the menu, leave full screen, close the film |

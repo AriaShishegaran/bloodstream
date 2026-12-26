@@ -8,12 +8,12 @@ pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 @target(os: "macos")
 pub shareable extern service AppKit {
     /// The `NSWindow` of a window of the ui. There is none without a screen.
-    priv fn window_of(host: u64) -> Option<mackit.base.Ref> = "blood_mac_nswindow"
+    fn window_of(host: u64) -> Option<mackit.base.Ref> = "blood_mac_nswindow"
     @objc("frame") priv fn frame(window: mackit.base.Ref) -> Rect
     @objc("styleMask") priv fn style(window: mackit.base.Ref) -> u64
     @objc("isKeyWindow") priv fn is_key(window: mackit.base.Ref) -> u8
     @objc("standardWindowButton:") priv fn light(window: mackit.base.Ref, which: u64) -> Option<mackit.base.Ref>
-    @objc("bounds") priv fn bounds(view: mackit.base.Ref) -> Rect
+    @objc("bounds") fn bounds(view: mackit.base.Ref) -> Rect
     @objc("convertRect:toView:") priv fn in_window(view: mackit.base.Ref, move r: Rect, other: Option<mackit.base.Ref>) -> Rect
     @objc_class("NSNotificationCenter") fn c_center() -> mackit.base.Ref
     @objc("defaultCenter") fn center(c: mackit.base.Ref) -> mackit.base.Ref
@@ -22,6 +22,19 @@ pub shareable extern service AppKit {
     @objc("name") priv fn name(note: mackit.base.Ref) -> mackit.base.Ref
     @objc_class("NSCursor") priv fn c_cursor() -> mackit.base.Ref
     @objc("setHiddenUntilMouseMoves:") priv fn hide_cursor(c: mackit.base.Ref, on: u8)
+    @objc_class("NSEvent") priv fn c_event() -> mackit.base.Ref
+    @objc("mouseLocation") priv fn pointer(c: mackit.base.Ref) -> Spot
+    @objc_class("NSScreen") priv fn c_screen() -> mackit.base.Ref
+    @objc("screens") priv fn screens(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("visibleFrame") priv fn usable(screen: mackit.base.Ref) -> Rect
+    @objc("setCanHide:") priv fn can_hide(window: mackit.base.Ref, yes: u8)
+    @objc("setHasShadow:") priv fn shadowed(window: mackit.base.Ref, yes: u8)
+    @objc("isMiniaturized") priv fn is_small(window: mackit.base.Ref) -> u8
+    @objc("deminiaturize:") priv fn enlarge(window: mackit.base.Ref, from: Option<mackit.base.Ref>)
+    @objc("makeKeyAndOrderFront:") priv fn front(window: mackit.base.Ref, from: Option<mackit.base.Ref>)
+    @objc_class("NSApplication") priv fn c_app() -> mackit.base.Ref
+    @objc("sharedApplication") priv fn app(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("activateIgnoringOtherApps:") priv fn activate(app: mackit.base.Ref, yes: u8)
     @c_symbol("bloodstream_window_news") priv fn news_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
 }
 
@@ -96,3 +109,38 @@ pub fn Watch.lights(w: Watch) -> Option<Lights> needs { AppKit } {
 
 /// Puts the pointer away until it is moved. Not while the person is in another window: it is theirs there.
 pub fn Watch.hide_pointer(w: Watch) needs { AppKit } { if w.window is .Some(x) && AppKit.is_key(x) != 0 { AppKit.hide_cursor(AppKit.c_cursor(), 1) } }
+
+/// Brings the window to the front, out of the Dock if it is there, with its app.
+pub fn Watch.come_forward(w: Watch) needs { AppKit } {
+    let .Some(x) = w.window else { return }
+    if AppKit.is_small(x) != 0 { AppKit.enlarge(x, .None) }
+    AppKit.front(x, .None)
+    AppKit.activate(AppKit.app(AppKit.c_app()), 1)
+}
+
+// ---- the small window that floats
+
+/// How round its corners are.
+priv const ROUND: f64 = 12.0
+
+/// Dresses the window that the ui calls `host` as one that floats: round corners, a shadow, and it stays when the app is hidden.
+pub fn dress_floating(host: u64) needs { AppKit, Layers } {
+    let .Some(x) = AppKit.window_of(host) else { return }
+    round_corners(x, ROUND)
+    AppKit.shadowed(x, 1)
+    AppKit.can_hide(x, 0)
+}
+
+pub fn pointer() -> Spot needs { AppKit } { AppKit.pointer(AppKit.c_event()) }
+
+/// The display that `at` is on, without its menu bar and its Dock, or else the first one.
+pub fn room_around(at: Spot) -> Rect needs { mackit.base.Cf, AppKit } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let all = AppKit.screens(AppKit.c_screen())
+    for i in 0..all.count() {
+        let f = AppKit.frame(all.at(i))
+        if at.x >= f.x && at.x <= f.x + f.w && at.y >= f.y && at.y <= f.y + f.h { return AppKit.usable(all.at(i)) }
+    }
+    if all.count() > 0 { AppKit.usable(all.at(0)) } else { Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 } }
+}
