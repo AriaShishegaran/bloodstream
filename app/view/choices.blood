@@ -74,3 +74,12 @@ pub fn heading_counted(mut v: ui.View<Msg>, key: str, text: str, count: u64, ink
         if count > 0 { v.text("count", "$count", v.style(ui.Style { color: .Some(ink.faint), font: BODY })) }
     }
 }
+
+/// Chips with a word before them, such as "Sort by", which every line of chips keeps clear of.
+pub fn chips_labelled(mut v: ui.View<Msg>, key: str, said: (str, Vec<Choice>), width: f32, ink: Ink) {
+    let (label, all) = said
+    v.row(key, ui.Box { gap: 12.0, align: .Start }) { mut v =>
+        v.col("label", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 30.0 }, justify: .Center }) { mut v => v.text("text", label, v.style(ui.Style { color: .Some(ink.faint), font: NAME })) }
+        chips(mut v, "chips", all, width - 76.0, ink)
+    }
+}

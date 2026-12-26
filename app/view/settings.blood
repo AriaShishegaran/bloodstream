@@ -1,8 +1,13 @@
 /// The settings, all on one page: how films play, how the app looks, the room films take, and the add-ons.
 namespace bloodstream
 
-/// Languages as add-ons write them, and as people say them.
-priv const LANGUAGES: [(str, str); 16] = [("eng", "English"), ("spa", "Spanish"), ("fre", "French"), ("ger", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("dut", "Dutch"), ("swe", "Swedish"), ("pol", "Polish"), ("tur", "Turkish"), ("rus", "Russian"), ("ara", "Arabic"), ("hin", "Hindi"), ("jpn", "Japanese"), ("kor", "Korean"), ("chi", "Chinese")]
+/// Languages as add-ons write them, and as people say them: every one that a release can say it is in. The settings offer
+/// the first `OFFERED`.
+pub const LANGUAGES: [(str, str); 25] = [("eng", "English"), ("spa", "Spanish"), ("fre", "French"), ("ger", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("dut", "Dutch"), ("swe", "Swedish"), ("pol", "Polish"), ("tur", "Turkish"), ("rus", "Russian"), ("ara", "Arabic"), ("hin", "Hindi"), ("jpn", "Japanese"), ("kor", "Korean"), ("chi", "Chinese"), ("ukr", "Ukrainian"), ("nor", "Norwegian"), ("dan", "Danish"), ("fin", "Finnish"), ("cze", "Czech"), ("hun", "Hungarian"), ("rum", "Romanian"), ("gre", "Greek"), ("heb", "Hebrew")]
+priv const OFFERED: u64 = 16
+
+/// "Spanish" for "spa", or the letters themselves for a language this list does not know.
+pub fn language_name(code: str) -> str { match LANGUAGES.find_index({ l => l.0 == code }) { .Some(i) => LANGUAGES[i].1.clone(), .None => code.clone() } }
 
 priv const ROOMS: [u32; 5] = [5, 10, 20, 50, 100]
 
@@ -59,7 +64,6 @@ priv fn action_row(mut v: ui.View<Msg>, key: str, said: (str, str), room: (f32, 
     let (wide, beside) = room
     v.row(key, ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
         words(mut v, said, wide - 2.0 * INSIDE - 16.0 - beside, ink)
-        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
         side(mut v)
     }
 }
@@ -87,8 +91,8 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
 priv fn languages(which: Setting, now: str, none: bool) -> Vec<Choice> {
     let out: Vec<Choice> = []
     if none { out.push(Choice { label: "Off", on: now.is_empty(), msg: .Choose { which, word: "" } }) }
-    for (code, name) in LANGUAGES { out.push(Choice { label: name.clone(), on: code == now, msg: .Choose { which, word: code.clone() } }) }
-    if !now.is_empty() && !LANGUAGES.any({ l => l.0 == now }) { out.push(Choice { label: now.clone(), on: true, msg: .Choose { which, word: now.clone() } }) }
+    for (code, name) in LANGUAGES[..OFFERED] { out.push(Choice { label: name.clone(), on: code == now, msg: .Choose { which, word: code.clone() } }) }
+    if !now.is_empty() && !LANGUAGES[..OFFERED].any({ l => l.0 == now }) { out.push(Choice { label: language_name(now), on: true, msg: .Choose { which, word: now.clone() } }) }
     out
 }
 
@@ -123,7 +127,7 @@ priv fn draw_deleting(a: App, mut v: ui.View<Msg>, key: str, said: (str, str), w
     let (sure, label) = what
     let asking = a.sure == sure
     v.col(key, ui.Box {}) { mut v =>
-        action_row(mut v, "row", said, (wide, if asking { 0.0 } else { v.measure_text(label, NAME) + 28.0 }), ink) { mut v =>
+        action_row(mut v, "row", said, (wide, if asking { 0.0 } else { v.measure_text(label, NAME) + 32.0 }), ink) { mut v =>
             if !asking { button(mut v, "ask", "", label, .Plain, ink, .Sure(sure)) }
         }
         if asking {
@@ -193,7 +197,8 @@ priv fn draw_addon(a: App, mut v: ui.View<Msg>, i: u64, wide: f32) {
 /// The field to add an add-on by its address. Return adds it too.
 priv fn draw_add(a: App, mut v: ui.View<Msg>, wide: f32) {
     let ink = a.ink()
-    let st = v.style(ui.Style { bg: .Some(ink.back), border: .Some(ink.line), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 0.0), color: .Some(ink.text), font: BODY })
+    // The field shows its hint in its own color, so the hint is faint until something is typed.
+    let st = v.style(ui.Style { bg: .Some(ink.back), border: .Some(ink.line), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 0.0), color: .Some(if a.addon.value.is_empty() { ink.faint } else { ink.text }), caret_ink: .Some(ink.text), font: BODY })
     v.col("add", ui.Box { gap: 8.0, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
         v.text("title", "Add an add-on", v.style(ui.Style { color: .Some(ink.text), font: NAME }))
         v.row("field", ui.Box { gap: 10.0, align: .Center }) { mut v =>

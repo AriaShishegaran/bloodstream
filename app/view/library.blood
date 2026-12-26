@@ -4,6 +4,9 @@ namespace bloodstream
 /// So many of the history show. Further back, nobody looks.
 priv const HISTORY_SHOWN: u64 = 60
 
+/// How wide the history is at most. Its buttons stay near what they are for.
+priv const HISTORY_W: f32 = 780.0
+
 pub fn draw_library(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
     let room = a.content_width()
@@ -31,7 +34,7 @@ pub fn draw_library(a: App, mut v: ui.View<Msg>) {
             v.col("history", ui.Box { gap: 8.0 }) { mut v =>
                 heading_counted(mut v, "heading", "History", history.len(), ink)
                 if history.is_empty() { draw_none(a, mut v, a.library.history().is_empty(), "What you watch shows up here, with where you got to.") }
-                v.col("list", ui.Box { gap: 2.0 }) { mut v =>
+                v.col("list", ui.Box { w: .Fixed { pt: std.num.min(room, HISTORY_W) }, gap: 2.0 }) { mut v =>
                     for i in 0..std.num.min(history.len(), HISTORY_SHOWN) { draw_watched(a, mut v, i, history[i]) }
                 }
                 if history.len() > HISTORY_SHOWN { line(mut v, "more", "And ${history.len() - HISTORY_SHOWN} more, further back.", (SMALL, ink.faint), room) }
@@ -71,19 +74,10 @@ priv fn draw_shelf(a: App, mut v: ui.View<Msg>, room: f32) {
         Choice { label: "Seen", on: s.seen == .Some(true), msg: .Shelve(Shelf { seen: if s.seen == .Some(true) { .None } else { .Some(true) }, ..s }) }
         Choice { label: "Not seen", on: s.seen == .Some(false), msg: .Shelve(Shelf { seen: if s.seen == .Some(false) { .None } else { .Some(false) }, ..s }) }
     ]
-    let order: Vec<Choice> = [Choice { label: "Saved last", on: s.sort == .Saved, msg: .Shelve(Shelf { sort: .Saved, ..s }) }, Choice { label: "Name", on: s.sort == .Name, msg: .Shelve(Shelf { sort: .Name, ..s }) }, Choice { label: "Year", on: s.sort == .Year, msg: .Shelve(Shelf { sort: .Year, ..s }) }, Choice { label: "Rating", on: s.sort == .Rating, msg: .Shelve(Shelf { sort: .Rating, ..s }) }]
+    let order: Vec<Choice> = [Choice { label: "Recently saved", on: s.sort == .Saved, msg: .Shelve(Shelf { sort: .Saved, ..s }) }, Choice { label: "Name", on: s.sort == .Name, msg: .Shelve(Shelf { sort: .Name, ..s }) }, Choice { label: "Year", on: s.sort == .Year, msg: .Shelve(Shelf { sort: .Year, ..s }) }, Choice { label: "Rating", on: s.sort == .Rating, msg: .Shelve(Shelf { sort: .Rating, ..s }) }]
     v.col("shelf", ui.Box { gap: 10.0 }) { mut v =>
-        draw_labelled(mut v, "show", ("Show", show), room, ink)
-        draw_labelled(mut v, "order", ("Sort by", order), room, ink)
-    }
-}
-
-/// Chips with a word before them, "Sort by", that all lines of chips keep clear of.
-priv fn draw_labelled(mut v: ui.View<Msg>, key: str, said: (str, Vec<Choice>), width: f32, ink: Ink) {
-    let (label, all) = said
-    v.row(key, ui.Box { gap: 12.0, align: .Start }) { mut v =>
-        v.col("label", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 30.0 }, justify: .Center }) { mut v => v.text("text", label, v.style(ui.Style { color: .Some(ink.faint), font: NAME })) }
-        chips(mut v, "chips", all, width - 76.0, ink)
+        chips_labelled(mut v, "show", ("Show", show), room, ink)
+        chips_labelled(mut v, "order", ("Sort by", order), room, ink)
     }
 }
 
@@ -101,7 +95,7 @@ priv fn draw_watched(a: App, mut v: ui.View<Msg>, i: u64, g: bloodstream.core.Go
     let ink = a.ink()
     let (t, w) = (g.title.clone(), g.watch.clone())
     let going = !w.finished && w.position >= 60.0 && w.length > 0.0
-    let words = std.num.min(a.content_width() - 46.0 - 14.0 - 220.0, 520.0)
+    let words = std.num.min(a.content_width(), HISTORY_W) - 46.0 - 14.0 - 230.0
     v.row_ix(i, ui.Box { gap: 14.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         v.row("open", ui.Box { w: .Hug, gap: 14.0, align: .Center, style: v.style(ui.Style { radius: ROUND, hover_opacity: .Some(0.8) }) }) { mut v =>
             v.on_click(.Open(t.clone()))
