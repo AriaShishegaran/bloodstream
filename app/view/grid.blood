@@ -20,18 +20,21 @@ priv enum Chip {
 }
 
 pub fn draw_grid(a: App, mut v: ui.View<Msg>) {
+    if a.grid() is .Some(r) { return grid(mut v, a, r) }
     let shows = a.page == .Section(.Shows)
-    if a.shows is .Some(r) && shows { return grid(mut v, a, r) }
-    if a.films is .Some(r) && !shows { return grid(mut v, a, r) }
-    let kind = if shows { "shows" } else { "films" }
+    let kind = if shows { "shows" } else if a.page == .Section(.Live) { "channels" } else { "films" }
     v.col("none", ui.Box { gap: 20.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP, right: MARGIN, bottom: 0.0 } }) { mut v =>
-        page_title(mut v, a, if shows { "Shows" } else { "Films" })
+        page_title(mut v, a, if shows { "Shows" } else if a.page == .Section(.Live) { "Live" } else { "Films" })
         if a.manifests.is_empty() { say(mut v, a, "Your add-ons have not answered yet", "Their $kind show here as soon as they do.") } else { say(mut v, a, "None of your add-ons has $kind", "Add one in Settings that has lists of $kind.") }
     }
 }
 
 /// From the top of a line of posters to the top of the next.
-priv fn App.line_height(a: App) -> f32 { a.poster_height() + 12.0 }
+priv fn App.line_height(a: App, r: Row) -> f32 { a.card_height(r.list.kind.is_live()) + 12.0 }
+
+/// What the page of this list is called, and what is on it.
+priv fn Row.title(r: Row) -> str { if r.list.kind.is_live() { "Live" } else if r.list.kind is .Series { "Shows" } else { "Films" } }
+priv fn Row.things(r: Row) -> str { if r.list.kind.is_live() { "channels" } else if r.list.kind is .Series { "shows" } else { "films" } }
 
 /// What lies under the chips: lines of posters, or the room for them, and what is said at the end.
 @derive(Copy)
@@ -45,21 +48,20 @@ priv fn Row.body(r: Row, a: App) -> Body {
     if r.titles.is_empty() {
         return if r.load == .Waiting { Body { lines: 2, waiting: true, foot: 40.0 } } else { Body { lines: 0, waiting: false, foot: SAYS } }
     }
-    let foot = if r.load == .Waiting { a.line_height() } else if r.complete { 70.0 } else { FOOT }
+    let foot = if r.load == .Waiting { a.line_height(r) } else if r.complete { 70.0 } else { FOOT }
     Body { lines: (r.titles.len() + step - 1) / step, waiting: false, foot }
 }
 
 priv fn grid(mut v: ui.View<Msg>, a: App, r: Row) {
     let width = posters_width(a)
-    let shows = r.list.kind is .Series
-    let lists = a.lists(r.list.kind)
-    let title = if shows { "Shows" } else { "Films" }
+    let lists = if r.list.kind.is_live() { a.live_lists() } else { a.lists(r.list.kind) }
+    let title = r.title()
     let inline = lists.len() > 1 && v.measure_text(title, HUGE) + 32.0 + lists_width(mut v, lists) <= width
     let chips = genre_lines(mut v, a, r, width)
     let head = head_height(lists.len() > 1 && !inline, chips.len())
     let top_part = Head { lists, inline, chips, height: head }
     let body = r.body(a)
-    let tall = a.line_height()
+    let tall = a.line_height(r)
     // A list of rows as tall as they will be drawn: the head, the lines of posters, and the foot.
     let heights: Vec<i64> = [ui.engine.units(head)]
     for _ in 0..body.lines { heights.push(ui.engine.units(tall)) }
@@ -74,7 +76,7 @@ priv fn grid(mut v: ui.View<Msg>, a: App, r: Row) {
     v.list("grid", ui.Box { h: .Fill }, at) { mut v =>
         for i in at.first..at.end {
             if i == 0 { grid_head(mut v, a, r, top_part) } else if i <= body.lines {
-                if body.waiting { posters_waiting(mut v, a, "line $i") } else { poster_line(mut v, a, r, i - 1, (head, sight)) }
+                if body.waiting { cards_waiting(mut v, a, "line $i", r.list.kind.is_live()) } else { poster_line(mut v, a, r, i - 1, (head, sight)) }
             } else { grid_foot(mut v, a, r, body.foot) }
         }
     }
@@ -116,7 +118,7 @@ priv fn lists_width(mut v: ui.View<Msg>, lists: Vec<bloodstream.sources.Shown>) 
 }
 
 priv fn grid_head(mut v: ui.View<Msg>, a: App, r: Row, h: Head) {
-    let title = if r.list.kind is .Series { "Shows" } else { "Films" }
+    let title = r.title()
     v.col("head", ui.Box { w: .Fixed { pt: posters_width(a) + 2.0 * MARGIN }, h: .Fixed { pt: h.height }, gap: 0.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP, right: MARGIN, bottom: 0.0 } }) { mut v =>
         v.row("title", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
             page_title(mut v, a, title)
@@ -192,11 +194,11 @@ priv fn wrapped(mut v: ui.View<Msg>, chips: Vec<Chip>, width: f32) -> Vec<Vec<Ch
 priv fn poster_line(mut v: ui.View<Msg>, a: App, r: Row, n: u64, at: (f32, Sight)) {
     let (head, sight) = at
     let step = a.across()
-    let y = head + n.to_f32() * a.line_height()
+    let y = head + n.to_f32() * a.line_height(r)
     // Brought up from below, a little of the next line shows too, so that the keyboard has somewhere to go on to.
-    let (low, high) = (y - 20.0, y + a.line_height() + 48.0 - a.page_height())
+    let (low, high) = (y - 20.0, y + a.line_height(r) + 48.0 - a.page_height())
     let top = sight.top
-    v.row_ix(n, ui.Box { h: .Fixed { pt: a.line_height() }, gap: GAP, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
+    v.row_ix(n, ui.Box { h: .Fixed { pt: a.line_height(r) }, gap: GAP, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
         for k in n * step..std.num.min((n + 1) * step, r.titles.len()) {
             poster(mut v, k, a, r.titles[k])
             v.on_input { move e => if !(e.kind is .Focus) { sight.wheel(e) } else if top > low { .Send(sight.to(low)) } else if top < high { .Send(sight.to(high)) } else { .Pass } }
@@ -209,7 +211,7 @@ priv fn grid_foot(mut v: ui.View<Msg>, a: App, r: Row, h: f32) {
     let ink = a.ink()
     let box = ui.Box { w: .Fixed { pt: posters_width(a) + 2.0 * MARGIN }, h: .Fixed { pt: h }, align: .Center, pad: ui.Insets { left: MARGIN, top: 8.0, right: MARGIN, bottom: 0.0 } }
     if r.titles.is_empty() {
-        let (kind, genre) = (if r.list.kind is .Series { "shows" } else { "films" }, r.asked.genre.clone())
+        let (kind, genre) = (r.things(), r.asked.genre.clone())
         return v.col("foot", ui.Box { h: .Fixed { pt: h }, gap: 18.0, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
             match r.load {
                 .Failed => { say(mut v, a, "This list did not come", "Check that this Mac is online, then try again."); button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .More) }
@@ -217,7 +219,7 @@ priv fn grid_foot(mut v: ui.View<Msg>, a: App, r: Row, h: f32) {
             }
         }
     }
-    if r.load == .Waiting { return v.col("foot", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v => posters_waiting(mut v, a, "posters") } }
+    if r.load == .Waiting { return v.col("foot", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v => cards_waiting(mut v, a, "posters", r.list.kind.is_live()) } }
     v.col("foot", box) { mut v =>
         match r.load {
             .Failed => {

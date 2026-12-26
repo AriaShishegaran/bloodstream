@@ -147,7 +147,7 @@ pub fn Library.going(l: Library) -> Vec<Going> {
     for e in l.entries {
         let .Some(w) = e.latest() else { continue }
         // A finished episode stays, because the next one follows it. A finished film is done.
-        if w.finished && e.title.kind is .Movie { continue }
+        if w.finished && !(e.title.kind is .Series) { continue }
         if !w.finished && w.position < LOOK_SECONDS { continue }
         out.push(Going { title: e.title.clone(), watch: w })
     }

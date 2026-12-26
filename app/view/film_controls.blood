@@ -54,7 +54,8 @@ priv fn draw_bottom(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, pad: ui.Insets { left: SIDE - AROUND, top: 0.0, right: SIDE - AROUND, bottom: BELOW }, style: shade }) { mut v =>
         v.col("scrub", ui.Box { pad: ui.Insets.xy(AROUND, 0.0) }) { mut v =>
             draw_tip(a, w, next, track, mut v)
-            draw_bar(w, track, (gone, here_part(w)), mut v)
+            // What is live has no beginning and no end to put a bar between.
+            if w.is_live() { v.spacer("no bar", .Fill, .Fixed { pt: BAR_H }) } else { draw_bar(w, track, (gone, here_part(w)), mut v) }
         }
         v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
         // Three groups on one line: sound and time, what moves the film, with Play in the middle of the window, and the rest.
@@ -175,9 +176,11 @@ priv fn moving_tools(a: App, w: Watching, next: bool) -> Vec<Option<Tool>> {
     let playing = if casting { w.casting is .Some(c) && c.state == "PLAYING" } else { !w.paused }
     let show = w.title.kind is .Series
     let out: Vec<Option<Tool>> = []
+    let play = Tool { key: "play", mark: if playing { .Pause } else { .Play }, name: if playing { "Pause" } else { "Play" }, cap: "Space", msg: .PlayPause }
+    if w.is_live() { return [.Some(play)] }
     if show { out.push(if a.episode_before() is .Some(_) { .Some(Tool { key: "episode before", mark: .Before, name: "Episode before", cap: "⇧N", msg: .EpisodeBefore }) } else { .None }) }
     out.push(.Some(Tool { key: "earlier", mark: .Back10, name: "Back 10 seconds", cap: "←", msg: .Skip(-10.0) }))
-    out.push(.Some(Tool { key: "play", mark: if playing { .Pause } else { .Play }, name: if playing { "Pause" } else { "Play" }, cap: "Space", msg: .PlayPause }))
+    out.push(.Some(play))
     out.push(.Some(Tool { key: "later", mark: .On10, name: "Forward 10 seconds", cap: "→", msg: .Skip(10.0) }))
     if show { out.push(if next { .Some(Tool { key: "next", mark: .Next, name: "Next episode", cap: "N", msg: .NextEpisode }) } else { .None }) }
     out
@@ -198,7 +201,7 @@ priv fn right_tools(a: App, w: Watching) -> Vec<Tool> {
     let casting = w.stage is .Casting
     let out: Vec<Tool> = []
     if !casting && has_choices(w) { out.push(Tool { key: "captions", mark: if w.captions == .Off { .Words } else { .WordsOn }, name: "Subtitles", cap: "C", msg: .OpenMenu(.Captions), open: w.menu == .Captions }) }
-    out.push(Tool { key: "cast", mark: .Screen, name: "Play on a television", cap: "T", msg: .OpenMenu(.Cast), open: w.menu == .Cast })
+    if !w.is_live() { out.push(Tool { key: "cast", mark: .Screen, name: "Play on a television", cap: "T", msg: .OpenMenu(.Cast), open: w.menu == .Cast }) }
     if w.sources.len() > 1 { out.push(Tool { key: "sources", mark: .Stack, name: "Other sources", cap: "S", msg: .OpenMenu(.Sources), open: w.menu == .Sources }) }
     if !casting { out.push(Tool { key: "float", mark: .Float, name: "Picture in picture", cap: "P", msg: .Float }) }
     out.push(Tool { key: "full", mark: if a.full { .Smaller } else { .Larger }, name: if a.full { "Leave full screen" } else { "Full screen" }, cap: "F", msg: .Full })
@@ -226,6 +229,12 @@ priv fn draw_sound_and_time(a: App, w: Watching, mut v: ui.View<Msg>) {
     draw_tool(mut v, a, mute_tool(a))
     draw_volume(a, mut v)
     v.spacer("gap", .Fixed { pt: 18.0 }, .Fixed { pt: 1.0 })
+    if w.is_live() {
+        v.rect("now", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(CINEMA.bright), radius: 1.0 }) })
+        v.spacer("before live", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+        v.text("live", "Live", v.style(ui.Style { color: .Some(CINEMA.text), font: CLOCK }))
+        return
+    }
     v.text("time", clock(time_shown(w)), v.style(ui.Style { color: .Some(CINEMA.text), font: CLOCK }))
     if w.length <= 0.0 { return }
     let (here, of) = (clock(time_shown(w)), "  /  ${clock(w.length)}")

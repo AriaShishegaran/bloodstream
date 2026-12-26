@@ -2,13 +2,17 @@
 namespace bloodstream.core
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Kind { Movie, Series }
+/// The last three are live: a channel, an event, a match. They have no end, and nobody is in the middle of one.
+pub enum Kind { Movie, Series, Tv, Events, Sports }
 
 /// The word that add-ons have for it, in addresses and answers.
-pub fn Kind.word(k: Kind) -> str { match k { .Movie => "movie", .Series => "series" } }
+pub fn Kind.word(k: Kind) -> str { match k { .Movie => "movie", .Series => "series", .Tv => "tv", .Events => "events", .Sports => "sports" } }
+
+/// Whether it happens now, and not whenever somebody presses Play.
+pub fn Kind.is_live(k: Kind) -> bool { k is .Tv | .Events | .Sports }
 
 pub fn Kind.from_word(word: str) -> Option<Kind> {
-    match word { "movie" => .Some(.Movie), "series" => .Some(.Series), _ => .None }
+    match word { "movie" => .Some(.Movie), "series" => .Some(.Series), "tv" => .Some(.Tv), "events" => .Some(.Events), "sports" => .Some(.Sports), _ => .None }
 }
 
 /// What a poster in a row needs. It is also what the library keeps, so that it shows without a network.
@@ -23,6 +27,8 @@ pub struct Title {
     /// In tenths: 78 is 7.8. Nobody rated it when it is 0.
     pub rating: u32 = 0
     pub genres: Vec<str> = []
+    /// The add-on that has it, when only that one knows it, as with what is live.
+    pub from: str = ""
 }
 
 @derive(Eq, std.Json)

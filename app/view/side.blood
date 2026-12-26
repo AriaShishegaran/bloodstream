@@ -27,6 +27,8 @@ pub fn draw_side(a: App, mut v: ui.View<Msg>) {
         for (s, symbol, label) in [(Section.Home, Mark.Home, "Home"), (.Films, .Films, "Films"), (.Shows, .Shows, "Shows"), (.Library, .Library, "Library")] {
             item(mut v, a, s, symbol, label, marked == .Some(s))
         }
+        // Only for somebody who added an add-on that has any.
+        if a.has_live() { item(mut v, a, .Live, .Live, "Live", marked == .Some(.Live)) }
         v.spacer("push", .Fill, .Fill)
         if !a.engine_up { engine_away(mut v, a) }
         if a.floats() { floating(mut v, a) }

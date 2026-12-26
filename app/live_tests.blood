@@ -1,0 +1,51 @@
+/// What is live: it comes only with an add-on that has it, plays at once, and has no end and no place to jump to.
+namespace bloodstream
+
+test "there is no page for live channels until an add-on brings some" {
+    assert !(sample("home") ?? App {}).has_live()
+    let a = sample("live") ?? App {}
+    assert a.has_live() && a.live_lists().len() == 2 && a.grid() is .Some(r) && r.titles.len() == 10
+    // The first page is of films and shows, as before.
+    a.land(.Manifest { base: a.manifests[0].addon.base.clone(), all: .Ok(bloodstream.sources.Manifest { addon: a.manifests[0].addon.clone(), lists: a.manifests[0].lists.clone() }) })
+    assert !a.rows.is_empty() && a.rows.all({ r => !r.list.kind.is_live() })
+}
+
+test "a channel plays at once, and only the add-on that has it is asked" {
+    let a = sample("live") ?? App {}
+    for x in mut a.settings.addons { if x.streams { x.on = true } }
+    let .Some(r) = a.live.clone() else { assert false; return }
+    let t = r.titles[0].clone()
+    assert press_of(t) is .Play { video, .. } && video == t.id
+    a.jobs = []
+    a.hear(press_of(t))
+    let asked: Vec<str> = []
+    for j in a.jobs { if j is .Streams { base, kind, .. } { assert kind is .Tv; asked.push(base.clone()) } }
+    assert asked == ["https://live.example"] && !a.jobs.any({ j => j is .Captions { .. } })
+    // And its page asks there too.
+    a.close_film()
+    a.jobs = []
+    a.hear(.Open(t.clone()))
+    assert a.jobs.any({ j => j is .Detail { base, .. } && base == "https://live.example" })
+    let (words, press) = play_now(a)
+    assert words == "Watch live" && press is .Some(.Play { .. })
+}
+
+test "what is live cannot be jumped in, is never half seen, and offers nothing after it" {
+    let a = sample("watching-live") ?? App {}
+    let before = a.library.history().len()
+    for m in [Msg.Skip(10.0), .SeekTo(0.0), .Chapter(true), .SkipPart] { a.hear(m) }
+    a.hear(.PlayPause)
+    a.tend_coming()
+    a.close_film()
+    assert !a.orders.any({ o => o is .Seek(_) }) && a.library.history().len() == before && a.coming.is_empty()
+}
+
+test "channels are found by typing, beside the films" {
+    let a = sample("live") ?? App {}
+    a.hear(.Search("news"))
+    assert a.found.any({ r => r.list.kind is .Tv && r.name == "Live" })
+    let .Some(i) = a.found.find_index({ r => r.list.kind is .Tv }) else { assert false; return }
+    let of = (a.found[i].list.clone(), a.found[i].asked.clone())
+    a.land(.List { spot: .Found, list: of.0, asked: of.1, titles: .Ok([bloodstream.core.Title { id: "n1", kind: .Tv, name: "News" }, bloodstream.core.Title { id: "n2", kind: .Tv, name: "News Two" }]) })
+    assert a.results().live.len() + (if a.results().top is .Some(t) && t.kind.is_live() { 1 } else { 0 }) >= 2
+}

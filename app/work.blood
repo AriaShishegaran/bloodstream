@@ -104,16 +104,21 @@ priv fn fetch_manifest(s: bloodstream.sources.Shelf, base: str) -> bloodstream.s
 }
 
 priv fn fetch_titles(s: bloodstream.sources.Shelf, list: bloodstream.sources.Shown, asked: bloodstream.sources.Asked) -> Vec<bloodstream.core.Title> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    bloodstream.sources.read_list(s.fetch(bloodstream.sources.list_url(list, asked), bloodstream.sources.HOURS)?)?
+    let live = list.kind.is_live()
+    let all = bloodstream.sources.read_list(s.fetch(bloodstream.sources.list_url(list, asked), if live { bloodstream.sources.MINUTES } else { bloodstream.sources.HOURS })?)?
+    if live { for t in mut all { t.from = list.base.clone() } }
+    all
 }
 
 priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, id: str) -> bloodstream.core.Detail needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    bloodstream.sources.read_detail(s.fetch(bloodstream.sources.detail_url(base, kind, id), bloodstream.sources.HOURS)?)?
+    let d = bloodstream.sources.read_detail(s.fetch(bloodstream.sources.detail_url(base, kind, id), bloodstream.sources.HOURS)?)?
+    if kind.is_live() { d.title.from = base.clone() }
+    d
 }
 
 /// `addon` is where it is, and what it is called.
 priv fn fetch_streams(s: bloodstream.sources.Shelf, addon: (str, str), kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.core.Source> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    bloodstream.sources.read_streams(addon.1, s.fetch(bloodstream.sources.streams_url(addon.0, kind, video), bloodstream.sources.MINUTES)?)?
+    bloodstream.sources.read_streams(addon.1, s.fetch(bloodstream.sources.streams_url(addon.0, kind, video), if kind.is_live() { 0 } else { bloodstream.sources.MINUTES })?)?
 }
 
 priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.sources.Caption> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {

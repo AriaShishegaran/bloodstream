@@ -7,12 +7,12 @@ priv const LINES: u64 = 2
 priv const TOP_H: f32 = 124.0
 
 /// All that was found: the best one, and the others of each kind.
-pub struct Results { pub top: Option<bloodstream.core.Title>, pub films: Vec<bloodstream.core.Title>, pub shows: Vec<bloodstream.core.Title>, pub waiting: bool }
+pub struct Results { pub top: Option<bloodstream.core.Title>, pub films: Vec<bloodstream.core.Title>, pub shows: Vec<bloodstream.core.Title>, pub live: Vec<bloodstream.core.Title>, pub waiting: bool }
 
 /// What is known already, and then what the add-ons say, each title once.
 pub fn App.results(a: App) -> Results {
     let all = a.known(a.searched)
-    let out = Results { top: .None, films: [], shows: [], waiting: false }
+    let out = Results { top: .None, films: [], shows: [], live: [], waiting: false }
     for r in a.found {
         if r.load == .Waiting { out.waiting = true }
         for t in r.titles { if !all.any({ x => x.id == t.id }) { all.push(t.clone()) } }
@@ -23,7 +23,7 @@ pub fn App.results(a: App) -> Results {
     if best is .Some((_, i)) { out.top = .Some(all[i].clone()) }
     for i in 0..all.len() {
         if best is .Some(b) && b.1 == i { continue }
-        if all[i].kind is .Series { out.shows.push(all[i].clone()) } else { out.films.push(all[i].clone()) }
+        if all[i].kind.is_live() { out.live.push(all[i].clone()) } else if all[i].kind is .Series { out.shows.push(all[i].clone()) } else { out.films.push(all[i].clone()) }
     }
     out
 }
@@ -32,7 +32,7 @@ pub fn App.results(a: App) -> Results {
 pub fn Results.shown(r: Results, across: u64) -> Vec<bloodstream.core.Title> {
     let out: Vec<bloodstream.core.Title> = []
     if r.top is .Some(t) { out.push(t.clone()) }
-    for list in [r.films.clone(), r.shows.clone()] { for i in 0..std.num.min(list.len(), across * LINES) { out.push(list[i].clone()) } }
+    for list in [r.films.clone(), r.shows.clone(), r.live.clone()] { for i in 0..std.num.min(list.len(), across * LINES) { out.push(list[i].clone()) } }
     out
 }
 
@@ -54,7 +54,8 @@ priv fn search_body(mut v: ui.View<Msg>, a: App, r: Results) {
     draw_top_result(mut v, a, top)
     if !r.films.is_empty() { kind_found(mut v, a, "films", r.films) }
     if !r.shows.is_empty() { kind_found(mut v, a, "shows", r.shows) }
-    if r.waiting && r.films.is_empty() && r.shows.is_empty() { posters_waiting(mut v, a, "posters") }
+    if !r.live.is_empty() { kind_found(mut v, a, "live", r.live) }
+    if r.waiting && r.films.is_empty() && r.shows.is_empty() && r.live.is_empty() { posters_waiting(mut v, a, "posters") }
 }
 
 /// The one that fits best, as a row that burns while it is picked.
@@ -62,13 +63,13 @@ priv fn draw_top_result(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) 
     let (ink, wide) = (a.ink(), posters_width(a))
     let lit = ink.lights(v, "top")
     v.stack("top", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: TOP_H }, style: v.style(ui.Style { bg: .Some(ink.ground(lit, ink.card, ink.ash)), radius: 12.0, clip_children: true }) }) { mut v =>
-        v.on_click(.Open(t.clone()))
+        v.on_click(press_of(t))
         if lit == .Bright { burning(mut v, "burning", (wide, TOP_H), 420.0, ink.burn) }
         v.row("line", ui.Box { h: .Fill, gap: 18.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             picture(mut v, "poster", a, t.poster, ui.Size { w: 66.0, h: 100.0 })
             v.col("words", ui.Box { gap: 5.0 }) { mut v =>
                 line(mut v, "name", t.name, (BIG, ink.text), wide - 130.0)
-                line(mut v, "about", if t.kind is .Series { "Show  ·  ${about(t)}" } else { "Film  ·  ${about(t)}" }, (BODY, ink.soft), wide - 130.0)
+                line(mut v, "about", if t.kind.is_live() { if about(t).is_empty() { "Live" } else { "Live  ·  ${about(t)}" } } else if t.kind is .Series { "Show  ·  ${about(t)}" } else { "Film  ·  ${about(t)}" }, (BODY, ink.soft), wide - 130.0)
             }
         }
     }
@@ -81,12 +82,12 @@ priv fn kind_found(mut v: ui.View<Msg>, a: App, key: str, titles: Vec<bloodstrea
     let shown = std.num.min(titles.len(), step * LINES)
     v.col(key, ui.Box { gap: 12.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: 30.0 }, gap: 10.0, align: .Center }) { mut v =>
-            heading(mut v, "name", if key == "films" { "Films" } else { "Shows" }, ink)
+            heading(mut v, "name", if key == "films" { "Films" } else if key == "live" { "Live" } else { "Shows" }, ink)
             v.describe_heading()
             v.text("count", "${titles.len()}", v.style(ui.Style { color: .Some(ink.faint), font: BODY }))
         }
         for n in 0..(shown + step - 1) / step {
-            v.row_ix(n, ui.Box { h: .Fixed { pt: a.poster_height() }, gap: GAP }) { mut v => for k in n * step..std.num.min((n + 1) * step, shown) { poster(mut v, k, a, titles[k]) } }
+            v.row_ix(n, ui.Box { h: .Fixed { pt: a.card_height(key == "live") }, gap: GAP }) { mut v => for k in n * step..std.num.min((n + 1) * step, shown) { poster(mut v, k, a, titles[k]) } }
         }
         if titles.len() > shown { v.text("more", "$shown of ${titles.len()} shown. Another word narrows it down.", v.style(ui.Style { color: .Some(ink.faint), font: SMALL })) }
     }

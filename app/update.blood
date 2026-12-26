@@ -235,6 +235,7 @@ priv fn App.enter(mut a: App, to: Page) {
         .Title(t) => a.set_desk(t)
         .Section(.Films) => if a.films is .None { a.films = a.first_grid(.Movie); a.more() }
         .Section(.Shows) => if a.shows is .None { a.shows = a.first_grid(.Series); a.more() }
+        .Section(.Live) => if a.live is .None { let all = a.live_lists(); if !all.is_empty() { a.live = .Some(Row { name: all[0].name.clone(), list: all[0].clone() }) }; a.more() }
         _ => {}
     }
 }
@@ -263,14 +264,23 @@ pub fn App.lists(a: App, kind: bloodstream.core.Kind) -> Vec<bloodstream.sources
     out
 }
 
+/// The lists of what is live. Bloodstream brings none: they come with an add-on that somebody adds.
+pub fn App.live_lists(a: App) -> Vec<bloodstream.sources.Shown> { let out = a.lists(.Tv); out.append_move(a.lists(.Events)); out.append_move(a.lists(.Sports)); out }
+
+/// Whether there is a page for it.
+pub fn App.has_live(a: App) -> bool { !a.live_lists().is_empty() }
+
+/// The lists for the page that is open.
+priv fn App.lists_here(a: App) -> Vec<bloodstream.sources.Shown> { match a.page { .Section(.Live) => a.live_lists(), .Section(.Shows) => a.lists(.Series), _ => a.lists(.Movie) } }
+
 priv fn App.first_grid(a: App, kind: bloodstream.core.Kind) -> Option<Row> {
     let all = a.lists(kind)
     if all.is_empty() { .None } else { .Some(Row { name: all[0].name.clone(), list: all[0].clone() }) }
 }
 
-pub fn App.grid(a: App) -> Option<Row> { match a.page { .Section(.Films) => a.films.clone(), .Section(.Shows) => a.shows.clone(), _ => .None } }
+pub fn App.grid(a: App) -> Option<Row> { match a.page { .Section(.Films) => a.films.clone(), .Section(.Shows) => a.shows.clone(), .Section(.Live) => a.live.clone(), _ => .None } }
 
-priv fn App.set_grid(mut a: App, move r: Row) { if a.page == .Section(.Films) { a.films = .Some(r) } else if a.page == .Section(.Shows) { a.shows = .Some(r) } }
+priv fn App.set_grid(mut a: App, move r: Row) { if a.page == .Section(.Films) { a.films = .Some(r) } else if a.page == .Section(.Shows) { a.shows = .Some(r) } else if a.page == .Section(.Live) { a.live = .Some(r) } }
 
 /// Changes what the grid is asked for, and asks anew.
 priv fn App.change_grid(mut a: App, change: (mut Row) -> ()) {
@@ -285,7 +295,7 @@ priv fn App.change_grid(mut a: App, change: (mut Row) -> ()) {
 }
 
 priv fn App.pick_list(mut a: App, i: u64) {
-    let all = a.lists(if a.page == .Section(.Shows) { .Series } else { .Movie })
+    let all = a.lists_here()
     if i < all.len() { a.change_grid { mut r => r.list = all[i].clone(); r.name = all[i].name.clone(); r.asked = bloodstream.sources.Asked {} } }
 }
 
@@ -295,20 +305,19 @@ priv fn App.more(mut a: App) {
     if r.complete { return }
     r.load = .Waiting
     r.asked.skip = r.titles.len().to_u32()
-    a.jobs.push(.List { spot: if a.page == .Section(.Films) { .Films } else { .Shows }, list: r.list.clone(), asked: r.asked.clone() })
+    a.jobs.push(.List { spot: match a.page { .Section(.Films) => .Films, .Section(.Live) => .Live, _ => .Shows }, list: r.list.clone(), asked: r.asked.clone() })
     a.set_grid(r)
 }
 
 /// Near the end of the grid, the next titles are asked for: once, and only when the last ones came.
 priv fn App.scroll_grid(mut a: App, top: f32, end: bool) {
-    let films = a.page == .Section(.Films)
-    if !films && a.page != .Section(.Shows) { return }
+    if !(a.page is .Section(.Films) | .Section(.Shows) | .Section(.Live)) { return }
     // Taken out and put back, so that hundreds of titles are not copied for each turn of the wheel.
-    let held = if films { std.mem.replace(mut a.films, .None) } else { std.mem.replace(mut a.shows, .None) }
+    let held = if a.page == .Section(.Films) { std.mem.replace(mut a.films, .None) } else if a.page == .Section(.Live) { std.mem.replace(mut a.live, .None) } else { std.mem.replace(mut a.shows, .None) }
     let .Some(r) = held else { return }
     r.top = std.num.max(top, 0.0)
     let wants = end && r.load == .Here && !r.complete
-    if films { a.films = .Some(r) } else { a.shows = .Some(r) }
+    a.set_grid(r)
     if wants { a.more() }
 }
 
@@ -325,12 +334,12 @@ priv fn App.search(mut a: App, words: str) {
     if words.is_empty() || words == a.searched { return }
     a.searched = words.clone()
     a.found = []
-    for kind in [bloodstream.core.Kind.Movie, .Series] {
+    for kind in [bloodstream.core.Kind.Movie, .Series, .Tv, .Events, .Sports] {
         for l in move a.lists(kind) {
             if !l.searches { continue }
             let asked = bloodstream.sources.Asked { search: words.clone() }
             a.jobs.push(.List { spot: .Found, list: l.clone(), asked: asked.clone() })
-            a.found.push(Row { name: if kind is .Movie { "Films" } else { "Shows" }, list: l, asked })
+            a.found.push(Row { name: if kind is .Movie { "Films" } else if kind is .Series { "Shows" } else { "Live" }, list: l, asked })
         }
     }
 }
@@ -344,17 +353,17 @@ priv fn App.set_desk(mut a: App, t: bloodstream.core.Title) {
     a.desk.push(Desk { title: t.clone() })
     a.jobs.push(.Detail { base: a.home_of(t), kind: t.kind, id: t.id.clone() })
     // So that Play has its sources at once.
-    if t.kind is .Movie { a.ask_desk(t.id) }
+    if !(t.kind is .Series) { a.ask_desk(t.id) }
 }
 
 /// The add-on that knows most about a title: the first with lists, since all others only borrow its names.
-pub fn App.home_of(a: App, _t: bloodstream.core.Title) -> str { let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
+pub fn App.home_of(a: App, t: bloodstream.core.Title) -> str { if !t.from.is_empty() { return t.from.clone() }; let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
 
 priv fn App.ask_desk(mut a: App, video: str) {
-    let kind = a.desk[0].title.kind
+    let t = a.desk[0].title.clone()
     a.desk[0].video = video.clone()
     a.desk[0].sources = []
-    a.desk[0].asking = a.ask_streams(kind, video)
+    a.desk[0].asking = a.ask_streams(t, video)
 }
 
 priv fn App.list_sources(mut a: App, video: str) {
@@ -396,7 +405,8 @@ priv fn App.play_pause(mut a: App) {
 }
 
 priv fn App.seek(mut a: App, to: f64) {
-    if !a.is_watching() { return }
+    // What is live has no other place to go to.
+    if !a.is_watching() || a.watch[0].is_live() { return }
     let end = if a.watch[0].length > 0.0 { a.watch[0].length - 1.0 } else { to }
     let place = std.num.max(std.num.min(to, end), 0.0)
     a.note_skip(place)
@@ -594,7 +604,7 @@ priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources
             }
             a.fill_home()
             // Somebody who went to Films before any add-on answered sees its grid now.
-            if (a.page == .Section(.Films) && a.films is .None) || (a.page == .Section(.Shows) && a.shows is .None) { a.enter(a.page.clone()) }
+            if (a.page == .Section(.Films) && a.films is .None) || (a.page == .Section(.Shows) && a.shows is .None) || (a.page == .Section(.Live) && a.live is .None) { a.enter(a.page.clone()) }
         }
         .Err(why) => if known is .None { a.tell(match why { .Strange => "There is no add-on at that address.", .Refused(n) => "That server said no ($n).", _ => "That server does not answer." }) } else if a.rows.is_empty() { a.tell("Your add-ons do not answer. Is this Mac online?") }
     }
@@ -635,6 +645,7 @@ priv fn App.take_list(mut a: App, spot: Spot, of: (bloodstream.sources.Shown, bl
         .Found => if a.found.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.found[i], titles) }
         .Films => if a.films.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.films = .Some(own) }
         .Shows => if a.shows.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.shows = .Some(own) }
+        .Live => if a.live.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.live = .Some(own) }
     }
 }
 
@@ -741,7 +752,7 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
             if a.hero() is .Some(t) { out.push(t.poster.clone()) }
             for r in a.rows { for i in r.from..std.num.min(r.from + step, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
         }
-        .Section(.Films) | .Section(.Shows) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
+        .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
         .Section(.Search) => for t in a.results().shown(step) { out.push(t.poster.clone()) }
         .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.library.history() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
         .Section(.Settings) => {}

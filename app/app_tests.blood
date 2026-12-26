@@ -161,8 +161,8 @@ priv fn a_picture(n: u32) -> ui.ImageId { if ui.ExternalSlot.new(n) is .Some(s) 
 test "pictures make room for those that show" {
     let p = Pictures {}
     assert p.want(["a", "b", ""]) == ["a", "b"] && p.want(["a"]).is_empty()
-    p.keep("a", a_picture(1), 100 * 1024 * 1024)
-    p.keep("b", a_picture(2), 100 * 1024 * 1024)
+    p.keep("a", a_picture(1), (5120, 5120))
+    p.keep("b", a_picture(2), (5120, 5120))
     assert p.trim().len() == 1 && p.image("a") is .Some(_) && p.image("b") is .None
 }
 

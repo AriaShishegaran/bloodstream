@@ -60,7 +60,7 @@ priv fn Used.on(u: Used) -> str {
     }
 }
 
-priv fn Section.word(s: Section) -> str { match s { .Home => "home", .Films => "films", .Shows => "shows", .Search => "search", .Library => "library", .Settings => "settings" } }
+priv fn Section.word(s: Section) -> str { match s { .Home => "home", .Films => "films", .Shows => "shows", .Search => "search", .Library => "library", .Live => "live", .Settings => "settings" } }
 
 test "Return right after opening the app goes on with what somebody was in the middle of" {
     let u = use_sample("home")

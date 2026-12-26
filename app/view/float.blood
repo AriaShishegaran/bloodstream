@@ -66,9 +66,9 @@ priv fn draw_float_buttons(w: Watching, size: (f32, f32), ink: Ink, mut v: ui.Vi
             icon_button(mut v, "back", .Float, "Back to the large window", .Quiet, ink, .Float)
         }
         v.row("middle", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
-            icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, ink, .Skip(-10.0))
+            if !w.is_live() { icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, ink, .Skip(-10.0)) }
             icon_button(mut v, "play", if w.paused { .Play } else { .Pause }, if w.paused { "Play" } else { "Pause" }, .Quiet, ink, .PlayPause)
-            icon_button(mut v, "later", .On10, "Forward 10 seconds", .Quiet, ink, .Skip(10.0))
+            if !w.is_live() { icon_button(mut v, "later", .On10, "Forward 10 seconds", .Quiet, ink, .Skip(10.0)) }
         }
         if w.length > 0.0 {
             let track = size.0 - 2.0 * 14.0

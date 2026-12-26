@@ -108,6 +108,7 @@ priv fn draw_story_waiting(mut v: ui.View<Msg>, room: f32, ink: Ink) {
 pub fn play_now(a: App) -> (str, Option<Msg>) {
     let desk: view Desk = a.desk[0]
     let t = desk.title.clone()
+    if t.kind.is_live() { return ("Watch live", .Some(.Play { title: t.clone(), video: t.id.clone() })) }
     if t.kind is .Movie {
         let at = a.library.resume_at(t.id, t.id)
         let seen = a.library.watch(t.id, t.id) is .Some(w) && w.finished

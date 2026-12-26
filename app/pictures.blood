@@ -9,7 +9,7 @@ pub struct Pixels { pub width: u32, pub height: u32, pub bytes: Vec<u8> }
 priv enum Fetched { Waiting, Here(ui.ImageId), Missing }
 
 @derive(Copy)
-priv struct Held { fetched: Fetched, seen: u64, bytes: u64 }
+priv struct Held { fetched: Fetched, seen: u64, bytes: u64, shape: f32 = 0.0 }
 
 pub struct Pictures {
     priv held: Map<str, Held> = Map.new()
@@ -26,6 +26,9 @@ pub fn Pictures.image(p: Pictures, url: str) -> Option<ui.ImageId> {
     let h = p.held.get_view(url)?
     match h.fetched { .Here(id) => .Some(id), _ => .None }
 }
+
+/// How wide it is for its height, or 0 while nobody knows.
+pub fn Pictures.shape(p: Pictures, url: str) -> f32 { match p.held.get_view(url) { .Some(h) => h.shape, .None => 0.0 } }
 
 /// Says which pictures the page shows now. Those that have to be fetched come back.
 pub fn Pictures.want(mut p: Pictures, urls: [str]) -> Vec<str> {
@@ -59,9 +62,9 @@ pub fn Pictures.land(mut p: Pictures, url: str, move pixels: Option<Pixels>) {
 pub fn Pictures.forget_missing(mut p: Pictures) { for (url, h) in move p.held.entries() { if h.fetched == .Missing { let _ = p.held.remove(url) } } }
 
 /// It is on the graphics card now.
-pub fn Pictures.keep(mut p: Pictures, url: str, id: ui.ImageId, bytes: u64) {
+pub fn Pictures.keep(mut p: Pictures, url: str, id: ui.ImageId, size: (u32, u32)) {
     let seen = match p.held.lookup(url) { .Some(h) => h.seen, .None => p.turn }
-    p.held.insert(url.clone(), Held { fetched: if id.is_none() { .Missing } else { .Here(id) }, seen, bytes })
+    p.held.insert(url.clone(), Held { fetched: if id.is_none() { .Missing } else { .Here(id) }, seen, bytes: size.0.to_u64() * size.1.to_u64() * 4, shape: size.0.to_f32() / std.num.max(size.1, 1).to_f32() })
 }
 
 /// Lets go of what was not seen for longest, until the rest has room. The images that come back are to be freed.

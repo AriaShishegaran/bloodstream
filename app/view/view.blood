@@ -12,7 +12,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 v.col("page", ui.Box { h: .Fill }) { mut v =>
                     match a.page {
                         .Section(.Home) => draw_home(a, mut v)
-                        .Section(.Films) | .Section(.Shows) => draw_grid(a, mut v)
+                        .Section(.Films) | .Section(.Shows) | .Section(.Live) => draw_grid(a, mut v)
                         .Section(.Search) => draw_search(a, mut v)
                         .Section(.Library) => draw_library(a, mut v)
                         .Section(.Settings) => draw_settings(a, mut v)
@@ -38,6 +38,7 @@ priv fn page_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Backspace, plain, .Back)
     let letters: Vec<(str, Msg)> = [("[", .Back), ("f", .Go(.Search)), (",", .Go(.Settings)), ("1", .Go(.Home)), ("2", .Go(.Films)), ("3", .Go(.Shows)), ("4", .Go(.Library)), ("s", .SavePicked), ("e", .SeenPicked)]
     for (letter, msg) in move letters { v.key(.Char { ch: letter.byte(0).to_u32() }, cmd, move msg) }
+    if a.has_live() { v.key(.Char { ch: '5' }, cmd, .Go(.Live)) }
     if a.floats() { v.key(.Char { ch: 'p' }, cmd, .Float) }
 }
 
