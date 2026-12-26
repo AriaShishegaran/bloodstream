@@ -38,12 +38,9 @@ pub fn paragraph(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Co
 @derive(Copy, Eq)
 pub enum Weight { Main, Plain, Quiet }
 
-/// Under the pointer, everything gets this much of the words' own color over it.
-priv fn under_pointer(mut v: ui.View<Msg>, ink: Ink, round: f32) {
-    let st = v.style(ui.Style { bg: .Some(ink.text.with_alpha(0.0)), hover_bg: .Some(ink.text.with_alpha(0.07)), pressed_bg: .Some(ink.text.with_alpha(0.03)), radius: round, inherit_hover: true })
-    v.rect("pointer", ui.Box { h: .Fill, style: st })
-    v.decorative()
-}
+/// The edge of what is lit: bright around what is quiet, and warm white around what is red already.
+priv const LIT: f32 = 2.0
+priv fn lit_edge(ink: Ink, red: bool) -> ui.Color { if red { ink.on_hot } else { ink.bright } }
 
 /// A button with a symbol, words, or both. The one that matters most burns, as what is picked does.
 pub fn button(mut v: ui.View<Msg>, key: str, icon: Option<Mark>, label: str, weight: Weight, ink: Ink, move msg: Msg) {
@@ -52,10 +49,11 @@ pub fn button(mut v: ui.View<Msg>, key: str, icon: Option<Mark>, label: str, wei
     let width = 2.0 * sides + (if icon is .Some(_) { GRID.to_f32() } else { 0.0 }) + (if icon is .Some(_) && !label.is_empty() { 8.0 } else { 0.0 }) + std.f32.ceil(v.measure_text(label, NAME))
     // The dots of one that burns begin where its words end.
     let tail: f32 = if weight == .Main { TAIL } else { 0.0 }
-    v.stack(key, ui.Box { w: .Fixed { pt: width + tail }, h: .Fixed { pt: BUTTON }, style: v.style(ui.Style { bg: .Some(fill), radius: ROUND, clip_children: true }) }) { mut v =>
+    let lit = ink.lights(v, key)
+    v.stack(key, ui.Box { w: .Fixed { pt: width + tail }, h: .Fixed { pt: BUTTON }, style: v.style(ui.Style { bg: .Some(if lit && weight == .Quiet { ink.lifted } else { fill }), radius: ROUND, clip_children: true }) }) { mut v =>
         v.on_click(move msg)
         if weight == .Main { burning(mut v, "burning", (width + tail, BUTTON), BUTTON_END, ink.hot) }
-        under_pointer(mut v, ink, ROUND)
+        if lit { edge(mut v, ui.Size { w: width + tail, h: BUTTON }, lit_edge(ink, weight == .Main), ROUND) }
         v.row("words", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
             if icon is .Some(m) { symbol(mut v, "symbol", m, words) }
             if !label.is_empty() { v.text("label", label, v.style(ui.Style { color: .Some(words), font: NAME })) }
@@ -68,9 +66,9 @@ pub fn button(mut v: ui.View<Msg>, key: str, icon: Option<Mark>, label: str, wei
 pub fn icon_button(mut v: ui.View<Msg>, key: str, icon: Mark, name: str, weight: Weight, ink: Ink, move msg: Msg) {
     let plain = weight != .Quiet
     let (fill, words) = if plain { (ink.lifted, ink.text) } else { (ink.back.with_alpha(0.0), ink.soft) }
-    let over = if plain { ui.Color.over_srgb(ink.lifted, ink.text, 0.08) } else { ink.lifted }
     v.stack(key, ui.Box { w: .Fixed { pt: BUTTON }, h: .Fixed { pt: BUTTON } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(over), pressed_bg: .Some(ui.Color.over_srgb(over, ink.back, 0.2)), radius: ROUND, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action") })
+        let lit = ink.lights(v, "action")
+        let st = v.style(ui.Style { bg: .Some(if lit { ink.lifted } else { fill }), border: .Some(if lit { ink.bright } else { ink.bright.with_alpha(0.0) }), border_w: LIT, radius: ROUND, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action") })
         v.button_box("action", name, .Fill, .Fill, st, move msg)
         v.row("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => symbol(mut v, "drawing", icon, words) }
     }
@@ -79,7 +77,8 @@ pub fn icon_button(mut v: ui.View<Msg>, key: str, icon: Mark, name: str, weight:
 /// One of several things to choose from. The one that is on is dark red, and quiet: there can be many of them on a page.
 pub fn chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, ink: Ink, move msg: Msg) {
     let (fill, words) = if on { (ink.chosen, ink.text) } else { (ink.card, ink.soft) }
-    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if on { fill } else { ink.lifted }), border: .Some(if on { ink.edge } else { ink.line }), border_w: 1.0, radius: CHIP_ROUND })
+    let lit = ink.lights(v, key)
+    let st = v.style(ui.Style { bg: .Some(if lit && !on { ink.lifted } else { fill }), border: .Some(if lit { lit_edge(ink, on) } else if on { ink.edge } else { ink.line }), border_w: if lit { LIT } else { 1.0 }, radius: CHIP_ROUND })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: st }) { mut v =>
         v.on_click(move msg)
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
@@ -112,29 +111,35 @@ pub fn picture(mut v: ui.View<Msg>, key: str, a: App, url: str, size: ui.Size) {
 /// The pattern of what is on its way.
 pub fn even_dots(mut v: ui.View<Msg>, a: App, ix: u64) { if a.pictures.image(even_name(a.ink().waiting)) is .Some(id) { v.image("even $ix", ui.Size { w: EVEN.0, h: EVEN.1 }, id) } }
 
-/// A thin dark red edge around a picture while the pointer is over what it belongs to.
-pub fn edged(mut v: ui.View<Msg>, size: ui.Size, ink: Ink) {
-    let st = v.style(ui.Style { border: .Some(ink.bright.with_alpha(0.0)), hover_border: .Some(ink.bright), pressed_border: .Some(ink.edge), border_w: 2.0, radius: ROUND, inherit_hover: true })
-    v.rect("edge", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: st })
+/// An edge around what is lit, over whatever is in it.
+pub fn edge(mut v: ui.View<Msg>, size: ui.Size, color: ui.Color, round: f32) {
+    v.rect("edge", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { border: .Some(color), border_w: LIT, radius: round }) })
     v.decorative()
+}
+
+/// A poster that is lit: a bright edge, and a dark one inside of it, so that it can be told from any picture.
+priv fn poster_edge(mut v: ui.View<Msg>, size: ui.Size, ink: Ink) {
+    edge(mut v, size, ink.bright, ROUND)
+    v.col("inner", ui.Box { pad: ui.Insets.all(LIT) }) { mut v => edge(mut v, ui.Size { w: size.w - 2.0 * LIT, h: size.h - 2.0 * LIT }, ink.back, ROUND - LIT) }
 }
 
 /// A title as a poster with its name under it. Pressing it opens the title.
 pub fn poster(mut v: ui.View<Msg>, ix: u64, a: App, t: bloodstream.core.Title) {
     let (ink, w) = (a.ink(), a.poster_width())
+    let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(.Open(t.clone()))
-        poster_picture(mut v, a, t.poster, w)
+        poster_picture(mut v, a, t.poster, (w, lit))
         v.spacer("space", .Fill, .Fixed { pt: 4.0 })
         line(mut v, "name", t.name, (NAME, ink.text), w)
         line(mut v, "about", if t.stars().is_empty() { t.year.clone() } else { "${t.year}  ★ ${t.stars()}" }, (SMALL, ink.faint), w)
     }
 }
 
-/// The poster itself, `w` wide.
-pub fn poster_picture(mut v: ui.View<Msg>, a: App, url: str, w: f32) {
-    let size = ui.Size { w, h: w * 1.5 }
-    v.stack("art", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v => picture(mut v, "poster", a, url, size); edged(mut v, size, a.ink()) }
+/// The poster itself, so many points wide, and lit or not.
+pub fn poster_picture(mut v: ui.View<Msg>, a: App, url: str, how: (f32, bool)) {
+    let size = ui.Size { w: how.0, h: how.0 * 1.5 }
+    v.stack("art", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v => picture(mut v, "poster", a, url, size); if how.1 { poster_edge(mut v, size, a.ink()) } }
 }
 
 /// How high `poster` is.

@@ -16,7 +16,7 @@ pub fn draw_title(a: App, mut v: ui.View<Msg>) {
 priv fn poster_side(a: App) -> f32 { if a.width - SIDEBAR < 800.0 { 128.0 } else { 168.0 } }
 
 /// How high the wide picture is.
-fn App.title_band(a: App) -> f32 { std.f32.floor(std.num.clamp((a.width - SIDEBAR) * 0.45, 270.0, 480.0)) }
+fn App.title_band(a: App) -> f32 { in_steps(std.num.clamp((a.width - SIDEBAR) * 0.45, 270.0, 480.0)) }
 
 /// How far down the poster begins, from the top of the page.
 priv fn App.poster_top(a: App) -> f32 { std.num.max(a.title_band() - 50.0 - poster_side(a) * 1.1, 16.0) + 50.0 }
@@ -182,6 +182,8 @@ pub const BLEED: f32 = 12.0
 /// Who made it, the episodes, and what is like it.
 priv fn draw_body(a: App, mut v: ui.View<Msg>) {
     v.col("body", ui.Box { gap: 36.0, pad: ui.Insets { left: MARGIN - BLEED, top: 28.0, right: MARGIN - BLEED, bottom: 56.0 } }) { mut v =>
+        // The episodes are what one comes for.
+        if a.desk[0].title.kind is .Series { draw_episodes(a, mut v) }
         if a.desk[0].detail is .Some(d) {
             if !d.directors.is_empty() || !d.cast.is_empty() {
                 v.col("people", ui.Box { gap: 10.0, pad: ui.Insets.xy(BLEED, 0.0) }) { mut v =>
@@ -190,7 +192,6 @@ priv fn draw_body(a: App, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if a.desk[0].title.kind is .Series { draw_episodes(a, mut v) }
         draw_similar(a, mut v)
     }
 }
@@ -202,7 +203,6 @@ priv fn draw_people(a: App, mut v: ui.View<Msg>, key: str, who: (str, Vec<str>))
     let ink = a.ink()
     let room = a.content_width() - 104.0
     let lines = lines_of([v.measure_text(n, BODY) for n in names], room, 18.0)
-    let link = v.style(ui.Style { color: .Some(ink.soft), hover_color: .Some(ink.text), font: BODY })
     v.row(key, ui.Box { gap: 14.0 }) { mut v =>
         v.text("label", label, v.style(ui.Style { color: .Some(ink.faint), font: BODY }))
         v.spacer("to", .Fixed { pt: std.num.max(90.0 - v.measure_text(label, BODY), 0.0) }, .Fixed { pt: 1.0 })
@@ -210,7 +210,8 @@ priv fn draw_people(a: App, mut v: ui.View<Msg>, key: str, who: (str, Vec<str>))
             for n in 0..lines.len() {
                 v.row_ix(n, ui.Box { gap: 18.0 }) { mut v =>
                     for i in lines[n].0..lines[n].1 {
-                        v.text("$i", names[i], link)
+                        let lit = ink.lights(v, "$i")
+                        v.text("$i", names[i], v.style(ui.Style { color: .Some(if lit { ink.bright } else { ink.soft }), font: BODY }))
                         v.on_click(.Search(names[i].clone()))
                     }
                 }

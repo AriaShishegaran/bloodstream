@@ -137,13 +137,32 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
 /// What somebody did, at the time they did it. Asking for the search puts the typing in its field.
 priv fn hear_now(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.Clock } {
     stamp(mut a)
-    let search = m is .Go(.Search)
+    // Whatever is typed on a page is looked for, so the search field has the focus after everything that is done there.
+    let typing = m is .Ready || m.is_press()
     a.hear(m)
-    if search { c.focus(SEARCH_FIELD) }
+    if typing && !a.is_watching() { c.focus(SEARCH_FIELD) }
+}
+
+/// Takes the pick where the keys and the pointer want it. What it says goes back to the app as if it had been pressed.
+priv fn follow_pick(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { ui.WindowHost, std.sys.Clock } {
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return false }
+    let .Some(slot) = move r.take_slot(ix) else { return false }
+    let errand = a.tend_pick(mut slot.session.scene)
+    let typing = slot.session.scene.eph.focus
+    r.restore_slot(ix, move slot)
+    let lost = !a.is_watching() && typing != SEARCH_FIELD && typing != ADDRESS_FIELD
+    if lost { let _ = r.send(mut a, ui.app.MAIN, .Ready, { mut a, move m, mut c => hear_now(mut a, move m, mut c) }) }
+    match move errand {
+        .Nothing => lost
+        .Lit => true
+        .Say(m) => { let _ = r.send(mut a, ui.app.MAIN, move m, { mut a, move m, mut c => hear_now(mut a, move m, mut c) }); true }
+    }
 }
 
 /// The search field in the column beside every page: see `draw` and `draw_side`.
 pub const SEARCH_FIELD: ui.Id = ui.key("root").child("window").child("side").child("search").child("field")
+/// And the one other field there is, for the address of an add-on.
+pub const ADDRESS_FIELD: ui.Id = ui.key("root").child("window").child("page").child("settings").child("page").child("addons").child("rows").child("add").child("field").child("address")
 
 /// The window, and what wakes it: the bell of the workers always, a clock only while a film plays or opens, and a rehearsal
 /// when it wants to look at its steps.
@@ -174,6 +193,7 @@ priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
 priv fn after_turn(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
     let changed = false
     if notice_full(mut a, mut r, mut screen) { changed = true }
+    if follow_pick(mut a, mut r) { changed = true }
     for d in move lanes.collect() { a.land(d); changed = true }
     for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }

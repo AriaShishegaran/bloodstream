@@ -139,6 +139,8 @@ pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowH
                 if a.is_watching() && ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let p = painted("sample/wide"); let _ = w.upload_external(slot, p.bytes, p.width.to_u64(), p.height.to_u64(), .Rgba8) }
             }
         }
+        // The pick settles as it does in the window. What it says is for somebody to hear, and there is nobody.
+        if r.find_slot(ui.app.MAIN) is .Some(ix) && move r.take_slot(ix) is .Some(slot) { let _ = a.tend_pick(mut slot.session.scene); r.restore_slot(ix, move slot) }
         r.invalidate_all()
         r.wake_now()
     }

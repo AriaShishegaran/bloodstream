@@ -126,11 +126,34 @@ pub struct Watching {
     pub noted: f64 = 0.0
 }
 
+/// A page somebody was on, and what was picked there.
+@derive(Eq)
+pub struct Been { pub page: Page, pub pick: ui.Id }
+
 pub struct App {
     pub settings: bloodstream.core.Settings = bloodstream.core.Settings {}
     pub library: bloodstream.core.Library = bloodstream.core.Library {}
     pub page: Page = .Section(.Home)
-    pub back: Vec<Page> = []
+    /// The pages before this one, each with what was picked on it.
+    pub back: Vec<Been> = []
+    /// What is lit, and what pressing it would say: see `pick.blood`.
+    pub pick: ui.Id = ui.Id.none()
+    pub means: Option<Msg> = .None
+    /// Where the pick goes once that is there, and whether it goes to what is likeliest on the page.
+    pub want: ui.Id = ui.Id.none()
+    pub settle: bool = true
+    /// The arrows that were pressed, and Return after them, until the window has been asked what they lead to. One is taken each
+    /// turn, since each can move the page under the next.
+    pub steps: Vec<Way> = []
+    pub pressing: bool = false
+    /// The pick was taken somewhere by an arrow since somebody typed last.
+    pub among: bool = false
+    /// Where the pointer was, and what was picked before the pick went to the column at the side.
+    pub pointer_x: f32 = 0.0
+    pub pointer_y: f32 = 0.0
+    pub before_side: ui.Id = ui.Id.none()
+    /// And before the list of sources opened.
+    pub before_sheet: ui.Id = ui.Id.none()
     pub manifests: Vec<bloodstream.sources.Manifest> = []
     pub rows: Vec<Row> = []
     /// The grids of Films and Shows.

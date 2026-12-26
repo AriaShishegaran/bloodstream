@@ -5,6 +5,7 @@ namespace bloodstream
 pub const PART: u64 = 30
 
 priv const STILL: ui.Size = ui.Size { w: 160.0, h: 90.0 }
+priv const EPISODE_H: f32 = 114.0
 
 priv fn draw_episodes(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
@@ -49,7 +50,7 @@ priv fn part_shown(desk: Desk, all: [u64], next: Option<u64>) -> u64 {
     if wanted < parts { wanted } else { 0 }
 }
 
-/// One episode: its still with how far somebody got, its name, day and story, and what can be done with it.
+/// One episode: its still with how far somebody got, its name, day and story. Pressing it plays it.
 priv fn draw_episode(a: App, mut v: ui.View<Msg>, d: bloodstream.core.Detail, i: u64, next: bool) {
     let ink = a.ink()
     let e: view bloodstream.core.Episode = d.episodes[i]
@@ -58,25 +59,27 @@ priv fn draw_episode(a: App, mut v: ui.View<Msg>, d: bloodstream.core.Detail, i:
     let w = a.library.watch(t.id, e.id)
     let seen = w is .Some(x) && x.finished
     let going = a.library.resume_at(t.id, e.id) > 0.0
-    let words = a.content_width() - STILL.w - 16.0 * 3.0 - 24.0 - 170.0
-    let st = v.style(ui.Style { bg: .Some(if next { ink.card } else { ink.back.with_alpha(0.0) }), radius: ROUND })
-    v.row_ix(i, ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.all(12.0), style: st }) { mut v =>
-        v.stack("still", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: if out { 1.0 } else { 0.45 } }) }) { mut v =>
-            picture(mut v, "picture", a, e.still, STILL)
-            if w is .Some(x) && going { draw_progress(mut v, x.position / std.num.max(x.length, 1.0), ink) }
-        }
-        v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
-            line(mut v, "name", if e.name.is_empty() { e.short() } else { "${e.number}.  ${e.name}" }, (NAME, ink.text), words)
-            line(mut v, "about", episode_about(a, e, next), (SMALL, ink.faint), words)
-            if !e.synopsis.is_empty() { paragraph(mut v, "synopsis", e.synopsis, (SMALL, ink.soft), (words, 2)) }
-        }
-        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-        if out {
-            let mark: Msg = .Seen { title: t.clone(), video: e.id.clone(), label: e.short(), seen: !seen }
-            icon_button(mut v, "seen", if seen { .SeenOn } else { .Seen }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, .Quiet, ink, mark)
-            button(mut v, "play", .Some(.Play), if going { "Go on" } else { "Play" }, if next { .Main } else { .Plain }, ink, .Play { title: t.clone(), video: e.id.clone() })
-        } else {
-            v.text("comes", out_words(e, "Comes out"), v.style(ui.Style { color: .Some(ink.faint), font: SMALL }))
+    let wide = a.content_width() + 2.0 * BLEED
+    let words = wide - STILL.w - 16.0 * 2.0 - 24.0 - BUTTON
+    let lit = ink.lights_ix(v, i)
+    let st = v.style(ui.Style { bg: .Some(if lit { ink.ash } else if next { ink.card } else { ink.back.with_alpha(0.0) }), radius: ROUND, clip_children: true })
+    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: EPISODE_H }, style: st }) { mut v =>
+        if out { v.on_click(.Play { title: t.clone(), video: e.id.clone() }) }
+        if lit { burning(mut v, "burning", (wide, EPISODE_H), 380.0, ink.burn) }
+        v.row("line", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.stack("still", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: if out { 1.0 } else { 0.45 } }) }) { mut v =>
+                picture(mut v, "picture", a, e.still, STILL)
+                if w is .Some(x) && going { draw_progress(mut v, x.position / std.num.max(x.length, 1.0), ink) }
+            }
+            v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
+                line(mut v, "name", if e.name.is_empty() { e.short() } else { "${e.number}.  ${e.name}" }, (NAME, ink.text), words)
+                line(mut v, "about", if out { episode_about(a, e, next) } else { "${e.short()}  ·  ${out_words(e, "Comes out")}" }, (SMALL, if lit { ink.soft } else { ink.faint }), words)
+                if !e.synopsis.is_empty() { paragraph(mut v, "synopsis", e.synopsis, (SMALL, ink.soft), (words, 2)) }
+            }
+            if out {
+                let mark: Msg = .Seen { title: t.clone(), video: e.id.clone(), label: e.short(), seen: !seen }
+                icon_button(mut v, "seen", if seen { .SeenOn } else { .Seen }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, .Quiet, ink, mark)
+            }
         }
     }
 }

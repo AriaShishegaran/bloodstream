@@ -90,26 +90,32 @@ priv fn draw_none(a: App, mut v: ui.View<Msg>, nothing: bool, how: str) {
     }
 }
 
-/// One film or episode that was watched: when, how far, and buttons to go on with it and to mark it.
+/// How high one of the history is.
+priv const WATCHED_H: f32 = 85.0
+
+/// One film or episode that was watched: when, and how far. Pressing it goes on with it.
 priv fn draw_watched(a: App, mut v: ui.View<Msg>, i: u64, g: bloodstream.core.Going) {
     let ink = a.ink()
     let (t, w) = (g.title.clone(), g.watch.clone())
     let going = !w.finished && w.position >= 60.0 && w.length > 0.0
-    let words = std.num.min(a.content_width(), HISTORY_W) - 46.0 - 14.0 - 230.0
-    v.row_ix(i, ui.Box { gap: 14.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-        v.row("open", ui.Box { w: .Hug, gap: 14.0, align: .Center, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
-            v.on_click(.Open(t.clone()))
-            poster_picture(mut v, a, t.poster, 46.0)
+    let words = std.num.min(a.content_width(), HISTORY_W) - 46.0 - 14.0 - 90.0
+    let wide = std.num.min(a.content_width(), HISTORY_W)
+    let lit = ink.lights_ix(v, i)
+    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: WATCHED_H }, style: v.style(ui.Style { radius: ROUND, bg: .Some(if lit { ink.ash } else { ink.back.with_alpha(0.0) }), clip_children: true }) }) { mut v =>
+        // One that was finished opens its page, where the next one is.
+        v.on_click(if w.finished { .Open(t.clone()) } else { .Play { title: t.clone(), video: w.video.clone() } })
+        if lit { burning(mut v, "burning", (wide, WATCHED_H), 300.0, ink.burn) }
+        v.row("line", ui.Box { h: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            picture(mut v, "poster", a, t.poster, ui.Size { w: 46.0, h: 69.0 })
             v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
                 line(mut v, "name", t.name, (NAME, ink.text), words)
-                line(mut v, "about", watched_words(a, w), (SMALL, ink.faint), words)
+                line(mut v, "about", watched_words(a, w), (SMALL, if lit { ink.soft } else { ink.faint }), words)
                 if going { progress(mut v, "bar", std.num.min(words, 220.0), w.position / w.length, (ink.bright, ink.faint.with_alpha(0.5))) }
             }
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            let what = if w.label.is_empty() { t.name.clone() } else { "${t.name}, ${w.label}" }
+            icon_button(mut v, "seen", if w.finished { .SeenOn } else { .Seen }, if w.finished { "$what is seen. Press to mark it as not seen" } else { "Mark $what as seen" }, .Quiet, ink, .Seen { title: t.clone(), video: w.video.clone(), label: w.label.clone(), seen: !w.finished })
         }
-        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-        let what = if w.label.is_empty() { t.name.clone() } else { "${t.name}, ${w.label}" }
-        icon_button(mut v, "seen", if w.finished { .SeenOn } else { .Seen }, if w.finished { "$what is seen. Press to mark it as not seen" } else { "Mark $what as seen" }, .Quiet, ink, .Seen { title: t.clone(), video: w.video.clone(), label: w.label.clone(), seen: !w.finished })
-        button(mut v, "play", .Some(.Play), if going { "Go on" } else if w.finished { "Play again" } else { "Play" }, .Plain, ink, .Play { title: t.clone(), video: w.video.clone() })
     }
 }
 

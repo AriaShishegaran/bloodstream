@@ -33,7 +33,13 @@ pub struct Ink {
     /// `back`, and the dots of what is on its way, for the pictures that the app paints itself.
     pub page: u32
     pub waiting: u32
+    /// What is lit now. It travels with the colors, since everything that can be pressed is drawn with them.
+    pub pick: ui.Id = ui.Id.none()
 }
+
+/// Whether what `key` names, inside of what is being drawn, is the pick.
+pub fn Ink.lights(ink: Ink, v: ui.View<Msg>, key: str) -> bool { !ink.pick.is_none() && v.scope_id().child(key) == ink.pick }
+pub fn Ink.lights_ix(ink: Ink, v: ui.View<Msg>, ix: u64) -> bool { !ink.pick.is_none() && v.scope_id().index(ix) == ink.pick }
 
 priv const DARK_PAGE: u32 = 0x0F080A
 priv const LIGHT_PAGE: u32 = 0xFBF5F0
@@ -64,12 +70,15 @@ pub const CINEMA: Ink = Ink {
 pub fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 priv fn veil(a: f32) -> ui.Color { ui.Color.from_rgb(0xFFDCD2, a) }
 
-pub fn App.ink(a: App) -> Ink { if a.settings.look is .Light { LIGHT } else { DARK } }
+pub fn App.ink(a: App) -> Ink { if a.settings.look is .Light { Ink { pick: a.pick, ..LIGHT } } else { Ink { pick: a.pick, ..DARK } } }
+/// The same over a film.
+pub fn App.cinema(a: App) -> Ink { Ink { pick: a.pick, ..CINEMA } }
 
 pub fn font(size: f32, face: u8) -> ui.Font { ui.Font { size_pt: size, face, explicit_face: true, line_height: size * 1.4 } }
 
 /// The name of a film on its page, of a part of a page, of a card, and what is said about them.
 pub const HUGE: ui.Font = font(34.0, ui.FACE_BOLD)
+pub const BIG: ui.Font = font(22.0, ui.FACE_BOLD)
 pub const HEADING: ui.Font = font(19.0, ui.FACE_SEMIBOLD)
 pub const NAME: ui.Font = font(13.0, ui.FACE_MEDIUM)
 pub const BODY: ui.Font = font(14.0, ui.FACE_REGULAR)

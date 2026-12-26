@@ -18,6 +18,8 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
 
+How it is used is in `docs/ux.md`: one pick, which arrows and the pointer move and Return presses. `pick.blood` reads it from the window as it was drawn, so whatever can be pressed can be reached, and a new page has nothing to do for it but to name what is likeliest on it in `App.likely`.
+
 ## Commands
 
 ```sh

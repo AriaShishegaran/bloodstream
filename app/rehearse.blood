@@ -120,9 +120,26 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, s: Scri
             let _ = r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
             if saved { .Happened(path) } else { .Failed("the picture could not be taken. The graphics card may be out of reach.") }
         }
+        "keys" | "type" => {
+            // As if somebody pressed them, all the way through the window.
+            if first {
+                let _ = r.with_window(ui.app.MAIN) { mut w =>
+                    if word == "type" { for b in std.bytes.of_str(rest) { let _ = w.post_event(ui.engine.EV_TEXT, 0, 0, b.to_i32()) } } else { for k in rest.split("+") { let (code, mods) = key_named(k); let _ = w.post_event(ui.engine.EV_KEY, mods, code, 0) } }
+                }
+            }
+            if waited < 400_000_000 || !a.steps.is_empty() { .Waiting } else { .Happened("${a.main_word()}: ${a.picked_words()}") }
+        }
         "close" => { a.hear(.CloseFilm); .Happened("") }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|failed seek:SECONDS shot:FILE close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS shot:FILE close.")
     }
+}
+
+/// The code of a key as the window gets it, and what is held with it: "down", "return", "cmd-return", "s", "cmd-s".
+priv fn key_named(name: str) -> (i32, u32) {
+    if name.starts_with("cmd-") { return (key_named(name[4..].clone()).0, 1) }
+    if name.starts_with("shift-") { return (key_named(name[6..].clone()).0, 2) }
+    let code: i32 = match name { "up" => 63232, "down" => 63233, "left" => 63234, "right" => 63235, "return" => 13, "escape" => 27, "space" => 32, "tab" => 9, "backspace" => 127, _ => if name.is_empty() { 0 } else { name.byte(0).to_i32() } }
+    (code, 0)
 }
 
 /// Every title that the search found, list after list.
