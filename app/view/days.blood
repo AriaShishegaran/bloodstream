@@ -37,6 +37,17 @@ pub fn release_words(day: str) -> str {
     date_words(date, true)
 }
 
+/// How long ago `day` was, seen from `today`: "Today", "3 days ago", and further back its date.
+pub fn since_words(day: str, today: str) -> str {
+    let just = if day.len() > 10 && day.is_char_boundary(10) { day[..10].clone() } else { day.clone() }
+    let (.Ok(then), .Ok(now)) = (try std.time.parse_date(just), try std.time.parse_date(today)) else { return "" }
+    let days = std.time.days_from_civil(now) - std.time.days_from_civil(then)
+    if days <= 0 { return "Today" }
+    if days == 1 { return "Yesterday" }
+    if days < 7 { return "$days days ago" }
+    date_words(then, then.year != now.year)
+}
+
 /// "07", for a clock.
 priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 

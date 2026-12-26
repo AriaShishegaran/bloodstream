@@ -37,7 +37,7 @@ priv fn wrong(name: str, pointed: bool, look: bloodstream.core.Look) -> Vec<str>
 
 test "whatever the pointer is on lights up softly, and whatever the keys pick can be told from the rest" {
     let all: Vec<str> = []
-    for name in ["home", "films", "search", "library", "live", "watching-live", "settings", "film", "show", "sources", "playing", "episode", "intro", "captions", "cast"] {
+    for name in ["home", "films", "search", "library", "youtube", "follow", "live", "watching-live", "settings", "film", "show", "sources", "playing", "episode", "intro", "captions", "cast"] {
         for look in [bloodstream.core.Look.Dark, .Light] { for pointed in [true, false] { for x in wrong(name, pointed, look) { all.push("${x}, pointed $pointed") } } }
     }
     assert std.text.join(all, "\n") == ""

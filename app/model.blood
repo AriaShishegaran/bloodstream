@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Section { Home, Films, Shows, Search, Library, Live, Settings }
+pub enum Section { Home, Films, Shows, Search, Library, Tube, Live, Settings }
 
 pub enum Page { Section(Section), Title(bloodstream.core.Title) }
 
@@ -226,6 +226,7 @@ pub struct App {
     pub films: Option<Row> = .None
     pub shows: Option<Row> = .None
     pub live: Option<Row> = .None
+    pub tube: Tube = Tube {}
     /// Every genre of the grid shows, and not only one line of them.
     pub genres_open: bool = false
     /// The setting whose choices all show, since there are too many to have them there always.

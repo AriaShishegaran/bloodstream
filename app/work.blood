@@ -89,6 +89,12 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Empty => .Some(.Trouble(empty_folder(tools, hands)))
         .SaveLibrary(_) => { write_unsaved(tools, hands, .Library); .None }
         .SaveSettings(_) => { write_unsaved(tools, hands, .Settings); .None }
+        .Channel { name } => .Some(.Channel { name: name.clone(), found: try fetch_channel(shelf, name) })
+        .Clips { channel } => .Some(.Clips { channel: channel.clone(), clips: try fetch_clips(shelf, channel) })
+        .Browse { url } => {
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: [url.clone()], ..std.sys.command("/usr/bin/open") })
+            if ran is .Some(_) { .None } else { .Some(.Trouble("Your browser did not open.")) }
+        }
     }
 }
 
@@ -323,4 +329,18 @@ priv fn drop_others(e: bloodstream.engine.Engine, known: [bloodstream.engine.Tor
     let dropped: u64 = 0
     for t in known { if t.info_hash != playing && (try e.drop(t.info_hash)).is_ok() { dropped += 1 } }
     dropped
+}
+
+// ---- YouTube, without a key or an account
+
+/// Its page is some megabytes, and is asked for once. So it is not kept.
+priv fn fetch_channel(s: bloodstream.sources.Shelf, name: str) -> bloodstream.core.Channel needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let url = bloodstream.tube.page_url(name)
+    let page = s.fetch(url, 0)?
+    let _ = s.forget(url)
+    match bloodstream.tube.read_page(page) { .Some(c) => c, .None => fail .Strange }
+}
+
+priv fn fetch_clips(s: bloodstream.sources.Shelf, channel: str) -> Vec<bloodstream.tube.Clip> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    match bloodstream.tube.read_feed(s.fetch(bloodstream.tube.feed_url(channel), bloodstream.sources.MINUTES)?, channel) { .Some(all) => all, .None => fail .Strange }
 }

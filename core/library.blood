@@ -38,6 +38,30 @@ pub struct Entry {
 pub struct Library {
     pub version: u32 = 1
     pub entries: Vec<Entry> = []
+    /// The channels somebody follows on YouTube, in the order they came.
+    pub channels: Vec<Channel> = []
+    /// The videos that were opened, the latest last.
+    pub clips: Vec<str> = []
+}
+
+/// A channel on YouTube.
+@derive(Eq, std.Json)
+pub struct Channel { pub id: str, pub name: str = "", pub picture: str = "" }
+
+/// Follows a channel. Says no when it is followed already.
+pub fn Library.follow(mut l: Library, c: Channel) -> bool {
+    if l.channels.any({ x => x.id == c.id }) { return false }
+    l.channels.push(c.clone())
+    true
+}
+pub fn Library.unfollow(mut l: Library, id: str) { l.channels.retain({ x => x.id != id }) }
+
+/// So many videos are remembered as opened.
+priv const CLIPS: u64 = 400
+pub fn Library.open_clip(mut l: Library, id: str) {
+    l.clips.retain({ x => x != id })
+    l.clips.push(id.clone())
+    if l.clips.len() > CLIPS { l.clips = l.clips.slice(l.clips.len() - CLIPS, l.clips.len()) }
 }
 
 /// One poster under Continue Watching.

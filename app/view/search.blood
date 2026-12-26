@@ -44,7 +44,11 @@ pub fn draw_search(a: App, mut v: ui.View<Msg>) {
 
 priv fn search_body(mut v: ui.View<Msg>, a: App, r: Results) {
     if a.searched.is_empty() { return say(mut v, a, "Find a film or a show", "Just type its name, from any page.") }
+    if bloodstream.tube.link_of(a.searched) is .Some(l) { return draw_link(mut v, a, l) }
+    if a.searched.starts_with("@") { return say(mut v, a, "A channel on YouTube", "Type its whole name after the @, and Return follows it.") }
+    let clips = a.clips_named(a.searched)
     let .Some(top) = r.top else {
+        if !clips.is_empty() { return clips_found(mut v, a, clips) }
         if r.waiting { return posters_waiting(mut v, a, "posters") }
         if a.found.is_empty() && a.searched.len() >= 2 { return say(mut v, a, "None of your add-ons can search", "Add one in Settings that can, and look again.") }
         if a.found.is_empty() { return say(mut v, a, "“${a.searched}”", "One more letter, and your add-ons are asked too.") }
@@ -55,7 +59,17 @@ priv fn search_body(mut v: ui.View<Msg>, a: App, r: Results) {
     if !r.films.is_empty() { kind_found(mut v, a, "films", r.films) }
     if !r.shows.is_empty() { kind_found(mut v, a, "shows", r.shows) }
     if !r.live.is_empty() { kind_found(mut v, a, "live", r.live) }
+    if !clips.is_empty() { clips_found(mut v, a, clips) }
     if r.waiting && r.films.is_empty() && r.shows.is_empty() && r.live.is_empty() { posters_waiting(mut v, a, "posters") }
+}
+
+/// Videos of the channels that somebody follows.
+priv fn clips_found(mut v: ui.View<Msg>, a: App, clips: Vec<bloodstream.tube.Clip>) {
+    v.col("videos", ui.Box { gap: 12.0 }) { mut v =>
+        heading(mut v, "name", "Videos", a.ink())
+        v.describe_heading()
+        clip_grid(mut v, a, "clips", clips)
+    }
 }
 
 /// The one that fits best, as a row that burns while it is picked.

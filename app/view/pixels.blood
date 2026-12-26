@@ -7,15 +7,15 @@ pub const GRID: u64 = 16
 
 @derive(Copy, Eq, Show, std.Draw)
 pub enum Mark {
-    LogoLight, LogoRed, Home, Films, Shows, Library, Live, Search, Gear
+    LogoLight, LogoRed, Home, Films, Shows, Library, Tube, Live, Search, Gear
     Play, Pause, Next, Before, Back10, On10, Plus, Check, Info, Close, Trash, Again, Warn, List
     Left, Right, Down, Up
     Mute, Low, Loud, Words, WordsOn, Screen, Stack, Larger, Smaller, Float, Laptop
     Eye, EyeOn, Seen, SeenOn
 }
 
-pub const EVERY_MARK: [Mark; 42] = [
-    .LogoLight, .LogoRed, .Home, .Films, .Shows, .Library, .Live, .Search, .Gear
+pub const EVERY_MARK: [Mark; 43] = [
+    .LogoLight, .LogoRed, .Home, .Films, .Shows, .Library, .Tube, .Live, .Search, .Gear
     .Play, .Pause, .Next, .Before, .Back10, .On10, .Plus, .Check, .Info, .Close, .Trash, .Again, .Warn, .List
     .Left, .Right, .Down, .Up
     .Mute, .Low, .Loud, .Words, .WordsOn, .Screen, .Stack, .Larger, .Smaller, .Float, .Laptop
@@ -112,6 +112,24 @@ pub fn Mark.drawing(m: Mark) -> str {
 .#............#.
 .##############.
 ...##......##...
+................
+................
+"""
+        .Tube => """
+................
+................
+................
+..############..
+.#............#.
+.#....##......#.
+.#....####....#.
+.#....######..#.
+.#....######..#.
+.#....####....#.
+.#....##......#.
+.#............#.
+..############..
+................
 ................
 ................
 """

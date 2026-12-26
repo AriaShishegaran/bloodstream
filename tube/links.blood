@@ -1,0 +1,56 @@
+/// What somebody can type or paste to mean something on YouTube: a channel's name, or the address of a channel or a video.
+namespace bloodstream.tube
+
+pub enum Link {
+    /// A video, by its id.
+    Video(str)
+    /// A channel, by its id.
+    Channel(str)
+    /// A channel whose page says what its id is: "@nasa", or "c/nasa" as older addresses have it.
+    Named(str)
+}
+
+/// A video's id is 11 letters, digits, dashes and underscores, and a channel's 24 that begin with UC. Nothing else goes into an address.
+pub fn is_video(id: str) -> bool { id.len() == 11 && is_plain(id) }
+pub fn is_channel(id: str) -> bool { id.len() == 24 && id.starts_with("UC") && is_plain(id) }
+priv fn is_plain(s: str) -> bool { std.bytes.of_str(s).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' }) }
+/// Names have dots too, and letters of every script, which are sent as they are written in addresses.
+priv fn is_name(s: str) -> bool { s.len() >= 2 && s.len() <= 90 && std.bytes.of_str(s).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.' || b == '%' || b >= 128 }) }
+
+/// What `typed` means, if it means anything there.
+pub fn link_of(typed: str) -> Option<Link> {
+    let t = typed.trim().clone()
+    if t.starts_with("@") { return if is_name(t[1..]) { .Some(.Named(t)) } else { .None } }
+    for start in ["https://", "http://", "www.", "m."] { if t.starts_with(start) { t = t[start.len()..].clone() } }
+    if t.starts_with("youtu.be/") { return video(until(t[9..].clone(), "?&/#")) }
+    if !t.starts_with("youtube.com/") { return .None }
+    let path = t[12..].clone()
+    if path.starts_with("watch?") {
+        for part in path[6..].clone().split("&") { if part.starts_with("v=") { return video(until(part[2..].clone(), "#")) } }
+        return .None
+    }
+    for start in ["shorts/", "live/", "embed/"] { if path.starts_with(start) { return video(until(path[start.len()..].clone(), "?&/#")) } }
+    if path.starts_with("channel/") { let id = until(path[8..].clone(), "?&/#"); return if is_channel(id) { .Some(.Channel(id)) } else { .None } }
+    if path.starts_with("@") { let name = until(path, "?&/#"); return if is_name(name[1..]) { .Some(.Named(name)) } else { .None } }
+    for start in ["c/", "user/"] { if path.starts_with(start) { let name = until(path[start.len()..].clone(), "?&/#"); return if is_name(name) { .Some(.Named("$start$name")) } else { .None } } }
+    .None
+}
+
+priv fn video(id: str) -> Option<Link> { if is_video(id) { .Some(.Video(id.clone())) } else { .None } }
+
+/// What is before the first of `marks`.
+priv fn until(s: str, marks: str) -> str {
+    let all = std.bytes.of_str(marks)
+    let b = std.bytes.of_str(s)
+    for i in 0..b.len() { if all.any({ m => m == b[i] }) { return s[..i].clone() } }
+    s.clone()
+}
+
+// ---- addresses
+
+pub fn page_url(name: str) -> str { "https://www.youtube.com/$name" }
+/// Its newest fifteen videos, for feed readers.
+pub fn feed_url(channel: str) -> str { "https://www.youtube.com/feeds/videos.xml?channel_id=$channel" }
+pub fn watch_url(video: str) -> str { "https://www.youtube.com/watch?v=$video" }
+/// A picture of the video, 320 by 180.
+pub fn picture_url(video: str) -> str { "https://i.ytimg.com/vi/$video/mqdefault.jpg" }
