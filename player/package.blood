@@ -7,7 +7,7 @@ Package {
         symbols: [
             "AVPlayer", "AVPlayerItem", "AVPlayerItemVideoOutput", "CFRunLoopRunInMode", "CVPixelBufferGetHeight", "CVPixelBufferGetWidth", "NSProcessInfo"
             "addOutput:", "beginActivityWithOptions:reason:", "copyPixelBufferForItemTime:itemTimeForDisplay:", "currentTime", "duration"
-            "endActivity:", "error", "hasNewPixelBufferForItemTime:", "isPlaybackLikelyToKeepUp", "initWithOutputSettings:", "pause", "play", "playImmediatelyAtRate:", "playerItemWithURL:"
+            "endActivity:", "error", "hasNewPixelBufferForItemTime:", "initWithOutputSettings:", "pause", "play", "playImmediatelyAtRate:", "playerItemWithURL:"
             "playerWithPlayerItem:", "processInfo", "removeOutput:", "replaceCurrentItemWithPlayerItem:", "seekToTime:toleranceBefore:toleranceAfter:"
             "setMuted:", "setPreferredForwardBufferDuration:", "setRate:", "setVolume:", "status", "timeControlStatus"
             "tracks", "loadedTimeRanges", "CMTimeRangeValue", "assetTrack", "mediaType", "isEnabled", "isPlayable"

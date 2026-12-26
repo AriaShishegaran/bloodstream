@@ -299,6 +299,8 @@ priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) -> 
             first = .Some(pic.time)
             took = (std.perf.now_ns() - asked) / 1_000_000
             log.say("$what: ${pic.width}x${pic.height} at ${tenths(pic.time)} s of the film")
+            // A jump lands on the very picture, so a later one means that the sound went on without it.
+            if pic.time - at > 0.2 { log.say("  BAD: the sound ran ${tenths(pic.time - at)} s before the first picture") }
         }
         if first is .Some(f) && playing == 0 && p.time() > f + 0.1 { playing = (std.perf.now_ns() - asked) / 1_000_000 }
         if first is .Some(f) && pic.time >= f + 1.0 && pictures >= 10 && p.time() >= f + 1.0 {

@@ -36,7 +36,6 @@ pub extern service Av {
     @objc("currentTime") priv fn now(p: mackit.base.Ref) -> Moment
     @objc("duration") priv fn length(item: mackit.base.Ref) -> Moment
     @objc("status") priv fn status(item: mackit.base.Ref) -> i64
-    @objc("isPlaybackLikelyToKeepUp") priv fn has_enough(item: mackit.base.Ref) -> u8
     @objc("error") priv fn error(item: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("seekToTime:toleranceBefore:toleranceAfter:") priv fn seek(p: mackit.base.Ref, move to: Moment, move before: Moment, move after: Moment)
     @objc("hasNewPixelBufferForItemTime:") priv fn has_new(o: mackit.base.Ref, move at: Moment) -> u8
@@ -186,10 +185,13 @@ priv fn Player.follow_course(mut p: Player) needs { Av, mackit.base.Cf } {
         p.quiet_at = to
         return
     }
-    if !p.course.is_going() || now - p.quiet_since < LOST_NS || Av.has_enough(p.item) == 0 { return }
-    if p.course.may_go_on(now) { p.go_on(); return }
-    // The film of that place is here, and yet no picture of it came. A new output picks them up again.
-    p.renew_output()
+    let .Some(at) = p.course.sent else { return }
+    match p.course.lacks(p.ahead_of(at) > 0.2, now) {
+        .Wait => {}
+        // The film of that place is here, and yet no picture of it came. A new output picks them up again.
+        .LookAgain => p.renew_output()
+        .GoOn => p.go_on()
+    }
 }
 
 pub fn Player.play(mut p: Player) needs { Av, mackit.base.Cf } {
@@ -277,10 +279,12 @@ pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.
 }
 
 /// How many seconds of the film the player has from where it is on, without a gap.
-pub fn Player.ahead(p: Player) -> f64 needs { Av, mackit.base.Cf } {
+pub fn Player.ahead(p: Player) -> f64 needs { Av, mackit.base.Cf } { p.ahead_of(p.clock()) }
+
+/// The same from `at` on. macOS has a word of its own for whether a film can play on, and says yes when nothing is there yet.
+priv fn Player.ahead_of(p: Player, at: f64) -> f64 needs { Av, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
-    let at = p.clock()
     let all = Av.loaded(p.item)
     for i in 0..all.count() {
         let s = Av.stretch(all.at(i))
@@ -332,8 +336,6 @@ pub fn Player.hears(p: Player) -> bool needs { Av, mackit.base.Cf } {
     false
 }
 
-/// How long a film that is on its way may have what it needs, and show no picture of it.
-priv const LOST_NS: u64 = 350_000_000
 /// How long a playing film may go on without a new picture before its output is renewed.
 priv const STILL_NS: u64 = 2_000_000_000
 

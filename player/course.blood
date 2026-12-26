@@ -13,6 +13,10 @@ struct Course {
     /// Where macOS was sent last, and when. None when it has arrived.
     sent: Option<f64> = .None
     sent_at: u64 = 0
+    /// When the film of that place was first here, or 0 while nobody has sent it. Until then no picture can come.
+    here: u64 = 0
+    /// When that was last looked into.
+    looked: u64 = 0
     /// A picture of that place came, while the bar was still held.
     there: bool = false
     /// The bar is held, so the film looks for a place, and does not play until it is let go.
@@ -25,9 +29,11 @@ priv const HERE_NS: u64 = 150_000_000
 priv const REST_NS: u64 = 120_000_000
 /// A picture this near to where the film was sent is one of that place: the one that shows there may have begun before.
 priv const NEAR: f64 = 1.5
-/// A film that has what it needs and has shown nothing new for this long goes on without: its picture may not have changed for a
-/// while, and nobody should wait for it in silence.
-priv const LONG_NS: u64 = 1_200_000_000
+/// A film that is here and has shown nothing new for this long goes on without: its picture may not have changed for a while, and
+/// nobody should wait for it in silence.
+priv const LONG_NS: u64 = 2_000_000_000
+/// How long a film may be here without a picture of it before that is looked into.
+priv const LOST_NS: u64 = 350_000_000
 
 /// The person wants to be at `to`: they pressed a key, or let go of the bar, or hold it there. True when the film is there
 /// already, and may play.
@@ -63,6 +69,7 @@ fn Course.step(mut c: Course, now: u64) -> Option<f64> {
     c.there = false
     c.sent = .Some(to)
     c.sent_at = now
+    c.here = 0
     .Some(to)
 }
 
@@ -77,8 +84,23 @@ fn Course.saw(mut c: Course, time: f64) -> bool {
     c.arrive()
 }
 
-/// The film has all it needs to play from where it was sent, and no picture came. True when it may play all the same.
-fn Course.may_go_on(mut c: Course, now: u64) -> bool { !c.held && c.goal is .Some(_) && c.sent == c.goal && now - c.sent_at > LONG_NS && c.arrive() }
+/// What to do about a place whose picture does not come.
+@derive(Copy, Eq, Show)
+enum Lack { Wait, LookAgain, GoOn }
+
+/// Asked now and then on the way, with whether the film of the place it was sent to is here. A film that is still being fetched is
+/// waited for, however long that takes: it must never be heard before it is seen.
+fn Course.lacks(mut c: Course, is_here: bool, now: u64) -> Lack {
+    if c.goal is .None || c.there || !is_here { return .Wait }
+    if c.here == 0 { c.here = now; c.looked = now }
+    if !c.held && c.sent == c.goal && now - c.here > LONG_NS {
+        let _ = c.arrive()
+        return .GoOn
+    }
+    if now - c.looked < LOST_NS { return .Wait }
+    c.looked = now
+    .LookAgain
+}
 
 /// How many seconds of the film have to be here before it plays. macOS guesses from how fast they came whether they will last, and
 /// waits long when they come in bursts, as they do here. So the film begins with little, and with more each time that was too little.
