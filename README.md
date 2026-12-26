@@ -37,7 +37,7 @@ The first time Bloodstream looks for televisions, macOS may ask whether it may f
 4. Press **Play**. Bloodstream finds a source, fetches the start of the film, and plays as soon as it has enough. The rest comes in while you watch, and you can skip to a part that is not here yet.
 5. Close it whenever you like. Your **Library** keeps where you stopped, so that you can go on later.
 
-<img src="docs/images/film.png" width="728" alt="Night of the Living Dead from 1968, a film that belongs to everybody, playing in Bloodstream with its controls at the bottom">
+<img src="docs/images/film.png" width="728" alt="The end of an episode in Bloodstream, with subtitles, the controls at the bottom, and a card that offers the next episode">
 
 Subtitles come from the film itself, or from OpenSubtitles, in the language you choose in **Settings**. You can also send a film to a Chromecast or a television with Google TV on your network, or open it in IINA, VLC or mpv instead.
 
