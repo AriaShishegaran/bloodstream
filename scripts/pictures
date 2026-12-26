@@ -1,0 +1,18 @@
+#!/bin/sh
+# Takes the pictures of the README anew, from the app as it is now. Run it when the look of one of these pages has changed.
+# The app paints what is in them itself, so nobody's film and nobody's poster is in the README.
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/env
+
+made=$(mktemp -d "${TMPDIR:-/tmp}/bloodstream-pictures.XXXXXX")
+trap 'rm -rf "$made"' EXIT
+blood build bloodstream.main -o build/bloodstream
+
+# The name in docs/images, and the page as `bloodstream look` calls it.
+for pair in home:home show:show film:ending; do
+  build/bloodstream look "${pair#*:}" "$made/${pair%:*}.png"
+  # Twice as wide as it is shown, for displays that need it.
+  sips --resampleWidth 1456 "$made/${pair%:*}.png" --out "docs/images/${pair%:*}.png" > /dev/null
+done
+echo "New pictures are in docs/images. Look at them before you commit."
