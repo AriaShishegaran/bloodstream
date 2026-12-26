@@ -7,7 +7,7 @@ pub fn sample(name: str) -> Option<App> {
     let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true }
     let list = bloodstream.sources.Shown { base: a.settings.addons[0].base.clone(), kind: .Movie, id: "top", name: "Popular", genres: ["Action", "Comedy", "Drama", "Horror"], searches: true }
     let shows = bloodstream.sources.Shown { kind: .Series, ..list.clone() }
-    a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), shows.clone()] }]
+    a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), bloodstream.sources.Shown { id: "new", name: "New", ..list.clone() }, bloodstream.sources.Shown { id: "featured", name: "Featured", ..list.clone() }, shows.clone()] }]
     a.rows = [
         Row { name: "Popular films", list: list.clone(), titles: titles(.Movie, 0), load: .Here }
         Row { name: "Popular shows", list: shows.clone(), titles: titles(.Series, 5), load: .Here }
@@ -23,7 +23,18 @@ pub fn sample(name: str) -> Option<App> {
     let _ = a.library.toggle_saved(titles(.Movie, 0)[4], a.wall)
     match name {
         "home" => {}
+        // The first seconds: no add-on answered, and the engine is not up yet.
+        "home-waiting" => { a.engine_up = false; for r in mut a.rows { r.titles = []; r.load = .Waiting } }
+        "home-failed" => for r in mut a.rows { r.titles = []; r.load = .Failed }
         "films" => a.page = .Section(.Films)
+        // A list whose genres are years: a hundred and seven of them, one line closed and all of them open.
+        "films-years" | "films-all-years" => {
+            a.page = .Section(.Films)
+            let years = bloodstream.sources.Shown { genres: [ "${2026 - y}" for y in 0..107u64 ], ..list.clone() }
+            a.manifests[0].lists[0] = years.clone()
+            a.films = .Some(Row { name: "Popular", list: years, asked: bloodstream.sources.Asked { genre: "1968" }, titles: titles(.Movie, 1), load: .Here })
+            a.genres_open = name == "films-all-years"
+        }
         "search" => {
             a.page = .Section(.Search)
             a.typed = ui.TextField { value: "night" }
@@ -47,7 +58,7 @@ priv fn titles(kind: bloodstream.core.Kind, turn: u64) -> Vec<bloodstream.core.T
     for i in 0..14u64 {
         let k = (i + turn) % 14
         let (name, year, rating) = films[k]
-        out.push(bloodstream.core.Title { id: "tt$k${kind.word()}", kind, name: name.clone(), year: if kind is .Series { "$year–" } else { year.clone() }, rating, poster: "sample/$k", genres: ["Drama", "Horror"] })
+        out.push(bloodstream.core.Title { id: "tt$k${kind.word()}", kind, name: name.clone(), year: if kind is .Series { "$year–" } else { year.clone() }, rating, poster: "sample/poster/small/$k", genres: ["Drama", "Horror"] })
     }
     out
 }
@@ -112,7 +123,7 @@ pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowH
 
 /// A made-up picture: two colors that depend on its name, running into each other.
 priv fn painted(name: str) -> Pixels {
-    let wide = name.ends_with("wide")
+    let wide = name.ends_with("wide") || name.contains("/background/")
     let (w, h): (u32, u32) = if wide { (480, 270) } else { (150, 225) }
     let seed: u32 = 7
     for b in std.bytes.of_str(name) { seed = (seed * 31 + b.to_u32()) % 100_003 }
