@@ -12,10 +12,15 @@ namespace bloodstream.relay
 /// One question that is handed on: which file, from where, whether it reads ahead to the end, and whether its first bytes came yet.
 /// `asked` is when it went to the engine, 0 while it is held back, `polled` when it last looked for bytes: an answer that has not
 /// for a while is held up by the player, who reads no more of it.
-struct Stream { id: u64, key: str, from: u64, long: bool = false, waiting: bool = true, asked: u64 = 0, polled: u64 = 0, nudged: u64 = 0, nudges: u32 = 0 }
+struct Stream { id: u64, key: str, from: u64, long: bool = false, waiting: bool = true, asked: u64 = 0, polled: u64 = 0, nudged: u64 = 0, nudges: u32 = 0, resting: u64 = 0 }
 
 /// The questions that are handed on now.
-struct Streams { next: u64 = 1, all: Vec<Stream> = [] }
+struct Streams {
+    next: u64 = 1
+    all: Vec<Stream> = []
+    /// The places before which the keeper fetched already, by file.
+    behind: Vec<(str, u64)> = []
+}
 
 /// What a question does now.
 @derive(Copy, Eq)
@@ -66,27 +71,19 @@ fn Relay.hold(r: Relay, id: u64, caller: std.os.Fd) -> bool needs { std.sys.Net,
     }
 }
 
-/// Whether question `id` goes on, after `got` bytes of its answer came. It waits here while it has to give way, and false means
-/// that it is not wanted any more.
-fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32)) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
-    let paused = std.perf.now_ns()
-    loop {
-        if r.is_stopping() || bloodstream.engine.hung_up(caller) { return false }
-        let now = std.perf.now_ns()
-        let step: Step = r.streams.with_mutex { mut s => s.step(id, got, now) }
-        match step {
-            .Go => return true
-            .Nudge(at) => {
-                r.engine.remind(path, at)
-                return true
-            }
-            .Pause => {
-                if now - paused > LONGEST_PAUSE_NS { return true }
-                // A short wait, which ends early when the player hangs up.
-                let until = std.perf.now_ns() + PAUSE_STEP_NS
-                let _woke = bloodstream.engine.ready(caller, { => std.perf.now_ns() < until })
-            }
+/// What question `id` does next, after `got` bytes of its answer came: go on, rest while it has to give way, or stop when it is not
+/// wanted any more.
+fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32)) -> bloodstream.engine.Flow needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    if r.is_stopping() || bloodstream.engine.hung_up(caller) { return .Stop }
+    let now = std.perf.now_ns()
+    let step: Step = r.streams.with_mutex { mut s => s.step(id, got, now) }
+    match step {
+        .Go => .Go
+        .Nudge(at) => {
+            r.engine.remind(path, at)
+            .Go
         }
+        .Pause => .Rest
     }
 }
 
@@ -120,7 +117,12 @@ fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
     // A short answer is soon through. A long one gives way to a short question that waits, and to a newer long one that is hungry.
     if !me.long { return .Go }
     let newer = s.all.find_index({ x => x.key == me.key && x.id > me.id && x.long && now - x.polled < FULL_NS })
-    if s.short_waits(me) || newer is .Some(_) { .Pause } else { .Go }
+    if !s.short_waits(me) && newer is .None {
+        s.all[i].resting = 0
+        return .Go
+    }
+    if me.resting == 0 { s.all[i].resting = now }
+    if me.resting > 0 && now - me.resting > LONGEST_PAUSE_NS { .Go } else { .Pause }
 }
 
 /// Where a range that the player asks for begins, and where it ends when it says: "bytes=799145984-" is 799145984 and nothing.
@@ -132,4 +134,54 @@ fn ends_of(range: Option<str>) -> (u64, Option<u64>) {
     let from: Option<u64> = try std.num.parse_u64(ends[0].trim())
     let to: Option<u64> = if ends.len() == 2 { try std.num.parse_u64(ends[1].trim()) } else { .None }
     (from ?? 0, to)
+}
+
+/// How much the keeper fetches before the place of a jump, once that place has what it needs: about 30 s of most films. People jump
+/// far and then step back a little.
+priv const BEHIND: u64 = 8 * 1024 * 1024
+/// How often the keeper looks.
+priv const KEEPER_NS: u64 = 250_000_000
+
+/// Fetches what lies before the place of the newest jump into a file, while the player has all it wants of that place and no
+/// question of the file waits, until the relay stops. It gives up as soon as the player reads on.
+fn Relay.keep_behind(r: Relay) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let opened: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    let .Ok(p) = opened else { return }
+    let seen: Vec<std.sys.PollEvent> = []
+    while !r.is_stopping() {
+        // A wait with nothing to wait for.
+        seen.clear()
+        let _waited = (try std.sys.Poll.wait(mut p, mut seen, .Some(KEEPER_NS))).is_ok()
+        let job: Option<(str, u64)> = r.streams.with_mutex { mut s => s.behind_job(std.perf.now_ns()) }
+        let .Some((key, from)) = job else { continue }
+        let words = key.split("-")
+        let file: Option<u64> = if words.len() == 2 { try std.num.parse_u64(words[1]) } else { .None }
+        let .Some(n) = file else { continue }
+        let _fetched = (try r.engine.read_while((words[0].clone(), n.to_u32()), (from.saturating_sub(BEHIND), from), { => !r.is_stopping() && r.streams.with_mutex { mut s => s.still_full(key, from, std.perf.now_ns()) } })).is_ok()
+    }
+    let _closed = (try std.sys.Poll.close(mut p)).is_ok()
+}
+
+/// The file and the place before which to fetch, when the newest long answer of a file has all the player wants, nothing of that
+/// file waits, and that place was not fetched before already.
+fn Streams.behind_job(mut s: Streams, now: u64) -> Option<(str, u64)> {
+    for x in s.all {
+        if !x.long || x.waiting || x.from == 0 || !s.still_full(x.key, x.from, now) { continue }
+        if s.behind.find_index({ d => d.0 == x.key && d.1 == x.from }) is .Some(_) { continue }
+        let job = (x.key.clone(), x.from)
+        // The places of the last few jumps are enough; an old one makes room.
+        if s.behind.len() >= 16 { s.behind.clear() }
+        s.behind.push(job.clone())
+        return .Some(job)
+    }
+    .None
+}
+
+/// Whether the newest long answer of `key`, the one from `from`, still has all the player wants, and nothing of that file waits.
+fn Streams.still_full(s: Streams, key: str, from: u64, now: u64) -> bool {
+    let .Some(i) = s.all.find_index({ x => x.key == key && x.from == from && x.long && !x.waiting }) else { return false }
+    let me = s.all[i]
+    let newer = s.all.find_index({ x => x.key == key && x.id > me.id && x.long }) is .Some(_)
+    let waits = s.all.find_index({ x => x.key == key && x.waiting }) is .Some(_)
+    !newer && !waits && now - me.polled > FULL_NS
 }

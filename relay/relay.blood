@@ -103,8 +103,10 @@ pub fn Relay.caption(r: Relay, key: str, track: u64, time: f64) -> str {
 
 /// Answers the player until `stop`.
 pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
-    std.tasks.parallel_for(WORKERS) { _ =>
-        while !r.is_stopping() {
+    // One more than the workers: the keeper, which fetches what a person who steps back a little will want.
+    std.tasks.parallel_for(WORKERS + 1) { i =>
+        if i == WORKERS { r.keep_behind() }
+        while i < WORKERS && !r.is_stopping() {
             let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
             match move came {
                 .Ok(caller) => {

@@ -2,6 +2,7 @@
 Package {
     name: "bloodstream.engine"
     caps: [.Net]
+    test_caps: [.Env, .Fs, .Net, .Scheduler]
     deps: [Dep { name: "bloodstream.core" }]
     ffi: Ffi { symbols: ["connect", "setsockopt", "socket"] }
 }
