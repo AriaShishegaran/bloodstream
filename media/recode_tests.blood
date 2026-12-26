@@ -1,0 +1,168 @@
+/// DTS and TrueHD as files have them and E-AC-3 as ffmpeg gives it back, whole, damaged and made up at random; and the clock that
+/// the parts of a film keep, so that their sound meets without a gap.
+namespace bloodstream.media
+
+/// Bits from the left: each a value, and how many bits it takes.
+priv fn packed(fields: [(u64, u64)]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let (acc, n): (u64, u64) = (0, 0)
+    for (value, width) in fields {
+        for i in 0..width {
+            acc = (acc << 1) | ((value >> (width - 1 - i)) & 1)
+            n += 1
+            if n == 8 { out.push(acc.to_u8()); acc = 0; n = 0 }
+        }
+    }
+    if n > 0 { out.push((acc << (8 - n)).to_u8()) }
+    out
+}
+
+/// A frame of DTS: `blocks` blocks of 32 samples, the rate of `rate_code`, the channels of `mode`, with a sound for the lows.
+priv fn dts(blocks: u64, rate_code: u64, mode: u64) -> Vec<u8> {
+    let f = packed([(0x7FFE8001, 32), (1, 1), (31, 5), (0, 1), (blocks - 1, 7), (1023, 14), (mode, 6), (rate_code, 4), (15, 5), (0, 8), (0, 1), (0, 1), (1, 2), (0, 9)])
+    while f.len() < 1024 { f.push(0) }
+    f
+}
+
+test "a frame of DTS says how many samples it has, at which rate and for how many channels, and a damaged one says nothing" {
+    assert dts_head(dts(16, 13, 9)) == .Some((512, 48_000, 6)) && dts_head(dts(64, 8, 2)) == .Some((2048, 44_100, 3))
+    let f = dts(16, 13, 9)
+    assert dts_head(f[..8]) is .None && dts_head(dts(16, 4, 9)) is .None && dts_head(dts(3, 13, 9)) is .None && dts_head([]) is .None
+    f[0] = 0
+    assert dts_head(f) is .None
+    // Whatever a file says, the numbers stay within what a frame can be.
+    let r = std.rand.seeded(5)
+    for _ in 0..3000u64 {
+        let bad = dts(16, 13, 9)
+        for _ in 0..3u64 { bad[4 + r.below(8)] = r.below(256).to_u8() }
+        if dts_head(bad[..4 + r.below(12)]) is .Some((samples, rate, channels)) { assert samples >= 192 && samples <= 4096 && rate >= 8_000 && rate <= 48_000 && channels <= 9 }
+    }
+}
+
+/// An access unit of TrueHD of `words` words of 16 bits, with a major sync that says `rate_code` when there is one.
+priv fn unit(words: u64, rate_code: Option<u64>) -> Vec<u8> {
+    let u = packed([(0xF, 4), (words, 12), (0, 16)])
+    if rate_code is .Some(code) { u.push_bytes(packed([(0xF8726FBA, 32), (code, 4), (0, 28)])) }
+    while u.len() < words * 2 { u.push(0) }
+    u
+}
+
+test "a block of TrueHD is split into its access units, and those where decoding can begin say their rate" {
+    let block = all([unit(20, .Some(0)), unit(10, .None), unit(10, .None)])
+    assert truehd_units(block) == [(0, 40, .Some(48_000)), (40, 60, .None), (60, 80, .None)]
+    assert truehd_units(unit(20, .Some(1)))[0].2 == .Some(96_000) && truehd_units(unit(20, .Some(5)))[0].2 is .None
+    // A unit that says it is longer than what is there, or shorter than its head, ends the block.
+    assert truehd_units(all([unit(20, .Some(0)), packed([(0xF, 4), (900, 12), (0, 16)])])).len() == 1 && truehd_units(packed([(0xF, 4), (1, 12), (0, 16)])).is_empty()
+    let r = std.rand.seeded(9)
+    for _ in 0..3000u64 {
+        let bad = block.clone()
+        for _ in 0..4u64 { bad[r.below(bad.len())] = r.below(256).to_u8() }
+        let at: u64 = 0
+        for (a, b, _) in truehd_units(bad) { assert a == at && b > a && b <= bad.len(); at = b }
+    }
+}
+
+test "the units of TrueHD go on from where decoding can begin, each 40 samples after the one before" {
+    let body = all([unit(10, .None), unit(20, .Some(0)), unit(10, .None), unit(10, .None)])
+    let frames = [Frame { track: 2, time: 1_000, length: 0, key: true, at: 500, from: 0, to: body.len() }]
+    let units = sound_units("truehd", frames, body, (1_000_000, 0))
+    // The first unit has no rate yet, and nothing can be made of it.
+    assert units.len() == 3 && units[0].starts && !units[1].starts && units[0].from == 20 && units[0].time_ns == 1_000_000_000
+    assert units[1].time_ns == 1_000_833_333 && units[2].samples == 40 && units[2].at == 500
+}
+
+/// A frame of E-AC-3 as ffmpeg makes it: 48 kHz unless `rate_code` says otherwise, six blocks, 5.1, of `bytes` bytes.
+priv fn eac3(bytes: u64, rate_code: u64, version: u64) -> Vec<u8> {
+    let f = packed([(0x0B77, 16), (0, 2), (0, 3), (bytes / 2 - 1, 11), (rate_code, 2), (3, 2), (7, 3), (1, 1), (version, 5)])
+    while f.len() < bytes { f.push(0x55) }
+    f
+}
+
+test "what ffmpeg gives back is cut into frames of 32 ms, and nothing past the first that is not one counts" {
+    assert eac3_frames(all([eac3(512, 0, 16), eac3(640, 0, 16)])) == [(0, 512), (512, 1152)]
+    // Another rate, plain AC-3, a frame that is not all there, or noise, end it.
+    assert eac3_frames(all([eac3(512, 0, 16), eac3(512, 1, 16)])).len() == 1 && eac3_frames(eac3(512, 0, 8)).is_empty()
+    assert eac3_frames(eac3(512, 0, 16)[..500]).is_empty() && eac3_frames(all([eac3(512, 0, 16), [0x0B, 0x77, 0xFF]])).len() == 1
+    let r = std.rand.seeded(13)
+    for _ in 0..2000u64 {
+        let noise: Vec<u8> = [r.below(256).to_u8() for _ in 0..2000u64]
+        let at: u64 = 0
+        for (a, b) in eac3_frames(noise) { assert a == at && b > a && b <= noise.len(); at = b }
+    }
+}
+
+/// The units of 30 s of DTS, 512 samples at 48 kHz each, one block each 1000 bytes apart, whose times a file has to the millisecond:
+/// rounded to the nearest one as muxers do, or down when `down`.
+priv fn stream_rounded(down: bool) -> Vec<Unit> {
+    [Unit { from: 0, to: 1, at: i * 1_000, time_ns: ((i * 512_000 + if down { 0 } else { 24_000 }) / 48_000).to_i64() * 1_000_000, samples: 512, rate: 48_000, starts: true } for i in 0..2_820u64]
+}
+
+priv fn stream() -> Vec<Unit> { stream_rounded(false) }
+
+/// The recodings of six parts of `units` that begin every 470 units, about 5 s, each with 40 units of the next read along.
+priv fn six_parts(units: [Unit]) -> Vec<Recoding> {
+    let made: Vec<Recoding> = []
+    for n in 0..6u64 {
+        let first = n * 470
+        let next: Option<u64> = if n < 5 { .Some((n + 1) * 470_000) } else { .None }
+        if recoding(units[first..std.num.min(first + 510, units.len())], n * 470_000, next) is .Ready(r) { made.push(r) }
+    }
+    made
+}
+
+/// How far the cut of part `n` lies from the true sound, in samples: the times are rounded, and the samples are not.
+priv fn off_by(r: Recoding, n: u64) -> i64 {
+    let true_first: i64 = (n * 470 * 512 * 1_000_000_000 / 48_000).to_i64()
+    r.trim.to_i64() - (((r.begins_ns - true_first).to_f64() * 48_000.0 / 1_000_000_000.0).round().to_i64() - 1280)
+}
+
+test "the sound of neighbouring parts meets on one clock of 32 ms, from units that each part has, warm and with a little after" {
+    let units = stream()
+    let made = six_parts(units)
+    assert made.len() == 6
+    for n in 0..6u64 {
+        let r = made[n]
+        let seen = units[n * 470..]
+        // The first unit that ffmpeg hears is the part's own, and a frame before the first that is kept.
+        assert seen[r.first].at >= n * 470_000 && r.begins_ns % 32_000_000 == 0 && r.skip == 1 && seen[r.first].time_ns <= r.begins_ns - 32_000_000
+        if n < 5 { assert seen[r.last - 1].time_ns + 64_000_000 >= r.frame_ns(r.keep) && made[n].frame_ns(made[n].keep) == made[n + 1].begins_ns }
+        // The cut lands where the true sound is, to a sample or two.
+        assert off_by(r, n).abs() <= 2
+    }
+    // Times that a file rounded down are early, and all parts are as early: they still meet.
+    let early = six_parts(stream_rounded(true))
+    for n in 1..5u64 { assert (off_by(early[n], n) - off_by(early[1], 1)).abs() <= 1 }
+}
+
+test "a part that has not read far enough asks for more, and one without sound has none" {
+    let all_units = stream()
+    assert recoding(all_units[0..472], 0, .Some(470_000)) == .Short && recoding(all_units[0..300], 0, .Some(470_000)) == .Short
+    assert recoding([], 0, .Some(470_000)) == .Silent && recoding(all_units[0..100], 200_000, .None) == .Silent
+    // A unit whose time is damaged makes no part of a minute and a half, nor a cut past what can be counted.
+    let far = stream()
+    far[490].time_ns = std.i64.MAX / 2
+    far[500].time_ns = std.i64.MIN / 2
+    assert !(recoding(far[0..520], 0, .Some(490_000)) is .Ready(_))
+    // TrueHD can begin only where it says so: the border is a frame after that, in both parts.
+    let units = stream()
+    let sparse = [Unit { starts: i % 8 == 3, ..units[i] } for i in 0..units.len()]
+    let .Ready(a) = recoding(sparse[0..520], 0, .Some(470_000)) else { assert false; return }
+    let .Ready(b) = recoding(sparse[470..1000], 470_000, .Some(940_000)) else { assert false; return }
+    assert sparse[a.first].starts && a.frame_ns(a.keep) == b.begins_ns
+}
+
+test "ffmpeg is asked to read only its pipe, to drop what comes before the clock, and to make E-AC-3 of no more than six channels" {
+    let args = recode_args("dts", 1234, 8)
+    let at = args.find_index({ a => a == "-protocol_whitelist" }) ?? 0
+    assert args[at + 1] == "pipe" && args.contains("pipe:0") && args[args.len() - 1] == "pipe:1" && args.contains("aresample=48000,asetpts=N/SR/TB,atrim=start_sample=1234")
+    let channels = args.find_index({ a => a == "-ac" }) ?? 0
+    assert args[channels + 1] == "6" && args.contains("640k") && args.find_index({ a => a == "dts" }) < args.find_index({ a => a == "-i" })
+    assert recode_args("truehd", 0, 2).contains("224k") && recoded_kind("A_DTS") == .Some("dts") && recoded_kind("A_TRUEHD") == .Some("truehd") && recoded_kind("A_AC3") is .None
+}
+
+test "ffmpeg recodes when it makes E-AC-3 and reads both DTS and TrueHD" {
+    let encoders = " ------\n A....D aac                  AAC (Advanced Audio Coding)\n A....D eac3                 ATSC A/52 E-AC-3\n"
+    let decoders = " ------\n A....D dca                  DCA (DTS Coherent Acoustics)\n A....D truehd               TrueHD\n"
+    assert ffmpeg_recodes(encoders, decoders) && !ffmpeg_recodes(" A....D aac  AAC\n", decoders) && !ffmpeg_recodes(encoders, " A....D dca  DCA\n")
+    assert !ffmpeg_recodes(" V....D eac3 not a sound\n", decoders) && !ffmpeg_recodes("", "")
+}
