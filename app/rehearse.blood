@@ -176,6 +176,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
 /// The code of a key as the window gets it, and what is held with it: "down", "return", "cmd-return", "s", "cmd-s".
 priv fn key_named(name: str) -> (i32, u32) {
     if name.starts_with("cmd-") { return (key_named(name[4..].clone()).0, 1) }
+    if name.starts_with("opt-") { return (key_named(name[4..].clone()).0, 4) }
     if name.starts_with("shift-") { return (key_named(name[6..].clone()).0, 2) }
     let code: i32 = match name { "up" => 63232, "down" => 63233, "left" => 63234, "right" => 63235, "return" => 13, "escape" => 27, "space" => 32, "tab" => 9, "backspace" => 127, _ => if name.is_empty() { 0 } else { name.byte(0).to_i32() } }
     (code, 0)

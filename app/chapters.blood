@@ -28,9 +28,16 @@ pub fn Watching.chapter_at(w: Watching, time: f64) -> Option<u64> {
     at
 }
 
-/// The name of the chapter at `time`, or nothing.
+/// The name of the chapter at `time`, or nothing when it has none that says something.
 pub fn Watching.chapter_name(w: Watching, time: f64) -> str {
-    match (w.playable, w.chapter_at(time)) { (.Some(p), .Some(i)) => p.chapters[i].name.trim().clone(), _ => "" }
+    match (w.playable, w.chapter_at(time)) { (.Some(p), .Some(i)) if says_something(p.chapters[i].name) => p.chapters[i].name.trim().clone(), _ => "" }
+}
+
+/// Whether a name says more than which chapter in a row it is, or when: "The Farmhouse", and not "Chapter 07" or "01:07:30.838", as discs have them.
+priv fn says_something(name: str) -> bool {
+    let low = name.lower()
+    for word in ["chapter", "kapitel", "chapitre", "capítulo", "part", "scene"] { if low.starts_with(word) { low = low[word.len()..].clone(); break } }
+    std.bytes.of_str(low).any({ b => b >= 'a' && b <= 'z' || b >= 128 })
 }
 
 /// Where chapter `i` ends.

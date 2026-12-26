@@ -9,6 +9,11 @@ test "a chapter is an intro, a recap or the credits only when its whole name say
     for name in ["", "Chapter 1", "1", "The Opening", "Opening Night", "Happy Ending", "Introduction", "Red", "Copy"] { assert "$name ${stretch_of(name) is .None}" == "$name true" }
 }
 
+test "a chapter that has only a number for a name is not named beside the time" {
+    for name in ["", "1", "Chapter 07", "chapter 7", "Kapitel 3", "00:12:30.000", "#4"] { assert "$name ${says_something(name)}" == "$name false" }
+    for name in ["The Farmhouse", "Chapter 7: The Cellar", "Particles", "夜", "Intro"] { assert "$name ${says_something(name)}" == "$name true" }
+}
+
 /// An episode of 24 minutes, with an intro after its first scene.
 priv fn with_chapters(all: [(f64, str)], time: f64) -> App {
     let a = sample("episode") ?? App {}
