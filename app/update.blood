@@ -571,7 +571,7 @@ pub fn App.land(mut a: App, done: Done) {
         .CaptionFile { url, try_number, lines } => a.take_lines(url, try_number, lines)
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
-        .Status { try_number, torrent } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].torrent = .Some(torrent.clone()) }
+        .Status { try_number, torrent } => a.take_status(try_number, torrent)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting(now) => a.take_casting(now)
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on this Mac. You can choose another player in Settings.") }

@@ -144,6 +144,8 @@ pub struct Watching {
     /// Somebody skips ahead near the end.
     pub rush: Option<Rush> = .None
     pub leap: Leap = Leap {}
+    /// How many bytes came in each second in which the player waited for more.
+    pub speeds: Vec<u64> = []
     /// The subtitles come so many seconds later than their file says, or sooner when it is less than 0.
     pub shift: f64 = 0.0
     /// How many seconds the player has from here on.

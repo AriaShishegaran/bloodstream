@@ -503,6 +503,25 @@ test "an engine that does not come back is not waited for without an end, and a 
     assert b.watch[0].failed.len() == 1
 }
 
+test "how fast films come is measured while the player waits for more, and not while it has enough" {
+    let a = sample("playing") ?? App {}
+    let n = a.watch[0].try_number
+    // Ten seconds of a hungry player, one of them a burst and one a hole, and then an hour in which nothing is missing.
+    for bps in [0u64, 2_000_000, 9_000_000, 8_000_000, 60_000_000, 9_500_000, 0, 8_500_000, 9_200_000, 7_000_000] { a.watch[0].ahead = 3.0; a.land(.Status { try_number: n, torrent: bloodstream.engine.Torrent { download_bps: bps } }) }
+    for _ in 0..3600u64 { a.watch[0].ahead = 45.0; a.land(.Status { try_number: n, torrent: bloodstream.engine.Torrent { download_bps: 600_000 } }) }
+    a.hear(.CloseFilm)
+    assert a.library.speed == 9_000_000.0
+    // Two seconds say nothing.
+    let b = sample("playing") ?? App {}
+    for _ in 0..2u64 { b.watch[0].ahead = 0.0; b.land(.Status { try_number: b.watch[0].try_number, torrent: bloodstream.engine.Torrent { download_bps: 100_000 } }) }
+    b.hear(.CloseFilm)
+    assert b.library.speed == 0.0
+}
+
+test "how long a film is, as add-ons say it" {
+    for (told, seconds) in [("96 min", 5760.0f64), ("1h 36min", 5760.0), ("1 h 36 min", 5760.0), ("2h", 7200.0), ("45m", 2700.0), ("", 0.0), ("soon", 0.0), ("99999999 min", 0.0), ("1968", 0.0)] { assert "$told ${seconds_told(told)}" == "$told $seconds" }
+}
+
 test "a picture is made as wide as it shows: a poster, a still, and the wide one behind a title" {
     let a = sample("show") ?? App {}
     let .Some(d) = a.desk[0].detail.clone() else { assert false; return }
