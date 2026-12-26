@@ -149,8 +149,13 @@ priv fn draw_title_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
     let seen = a.library.watch(t.id, t.id) is .Some(w) && w.finished
     let film = t.kind is .Movie
     let (save_words, seen_words) = (if saved { "Saved" } else { "Save" }, if seen { "Seen" } else { "Mark as seen" })
-    // When all the words do not fit, Save and Seen keep only their symbols.
-    let wide = v.measure_text("$words$save_words${if film { seen_words } else { "" }}Choose a source", NAME) + 4.0 * 60.0 <= room
+    // When all the words do not fit, Save and Seen keep only their symbols, and then the sources do too.
+    let quiet: [str; 3] = [save_words.clone(), if film { seen_words.clone() } else { "" }, "Choose a source"]
+    let main = button_width(mut v, words, true) + TAIL
+    let all = main
+    for w in quiet { if !w.is_empty() { all += 10.0 + button_width(mut v, w, true) } }
+    let wide = all <= room
+    let named = wide || main + (if film { 2.0 } else { 1.0 }) * (10.0 + BUTTON) + 10.0 + button_width(mut v, quiet[2], true) <= room
     v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
         match play {
             .Some(m) => button(mut v, "play", .Some(.Play), words, .Main, ink, m)
@@ -165,7 +170,8 @@ priv fn draw_title_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
             icon_button(mut v, "save", if saved { .Check } else { .Plus }, if saved { "Saved. Press to remove it from your library" } else { "Save to your library" }, .Plain, ink, save)
             if film { icon_button(mut v, "seen", if seen { .EyeOn } else { .Eye }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, .Plain, ink, mark) }
         }
-        button(mut v, "sources", .Some(.List), "Choose a source", .Quiet, ink, .Sources { video: video_now(a) })
+        let other: Msg = .Sources { video: video_now(a) }
+        if named { button(mut v, "sources", .Some(.List), quiet[2], .Quiet, ink, other) } else { icon_button(mut v, "sources", .List, quiet[2], .Quiet, ink, other) }
     }
 }
 

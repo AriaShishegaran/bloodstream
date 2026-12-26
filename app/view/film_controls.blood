@@ -2,9 +2,9 @@
 namespace bloodstream
 
 /// How high the shade at the bottom is. The subtitles stand above what is in it.
-priv const CONTROLS_HIGH: f32 = 136.0
+priv const CONTROLS_HIGH: f32 = 140.0
 /// What the subtitles leave free at the bottom while the controls are there.
-priv const CONTROLS_TOP: f32 = 114.0
+priv const CONTROLS_TOP: f32 = 118.0
 priv const SIDE: f32 = 22.0
 priv const CLOCK_W: f32 = 64.0
 priv const BAR_H: f32 = 22.0
@@ -24,11 +24,12 @@ priv fn draw_controls(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
 /// The way back, and what plays.
 priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
     let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.72), to: CINEMA.back.with_alpha(0.0), vertical: true }) })
-    // The window's own three lights are at the top left, except in full screen.
-    let left: f32 = match a.lights { .Some(l) => l.end + 1.0, .None => 14.0 }
-    let width = a.width - left - SIDE - 50.0
-    v.col("top", ui.Box { h: .Fixed { pt: 96.0 }, pad: ui.Insets { left, top: 8.0, right: SIDE, bottom: 0.0 }, style: shade }) { mut v =>
-        v.row("bar", ui.Box { h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center }) { mut v =>
+    // The window's own three lights are at the top left, except in full screen. All of the bar is on their line, and the button keeps
+    // clear of them when it is lit too.
+    let (left, middle): (f32, f32) = match a.lights { .Some(l) => (l.end + 12.0, l.middle), .None => (SIDE - 8.0, 28.0) }
+    let width = a.width - left - SIDE - 56.0
+    v.col("top", ui.Box { h: .Fixed { pt: 96.0 }, pad: ui.Insets { left, top: middle - 20.0, right: SIDE, bottom: 0.0 }, style: shade }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center }) { mut v =>
             icon_button(mut v, "back", .Left, "Back to the page", .Quiet, a.cinema(), .CloseFilm)
             v.col("name", ui.Box { gap: 1.0 }) { mut v =>
                 line(mut v, "title", w.title.name, (TITLE, CINEMA.text), width)
@@ -41,7 +42,7 @@ priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
 
 priv fn draw_bottom(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.0), to: CINEMA.back.with_alpha(0.8), vertical: true }) })
-    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, pad: ui.Insets { left: SIDE - 8.0, top: 0.0, right: SIDE - 8.0, bottom: 10.0 }, style: shade }) { mut v =>
+    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, gap: 4.0, pad: ui.Insets { left: SIDE - 8.0, top: 0.0, right: SIDE - 8.0, bottom: 10.0 }, style: shade }) { mut v =>
         draw_seek(a, w, mut v)
         draw_buttons(a, w, next, mut v)
     }

@@ -1,0 +1,95 @@
+/// Room around what lights up. Its edge and its ground show only while it is the pick, so what they would touch is easily missed: this
+/// lights everything that can be pressed, on every page, and looks what is too near.
+namespace bloodstream
+
+/// How far words, symbols and pictures stay from the edge of what is lit beside them, and the window's lights from it.
+priv const NEAR: f32 = 6.0
+priv const NEAR_LIGHTS: f32 = 8.0
+
+priv const PAGES: [str; 18] = [
+    "home", "home-waiting", "home-failed", "films", "films-years", "films-all-years", "search", "library", "settings", "film", "sources", "many", "show"
+    "playing", "captions", "cast", "casting", "failed"
+]
+
+/// How far apart two boxes are, or 0 when they touch or lie over each other.
+priv fn between(a: ui.Rect, b: ui.Rect) -> f32 {
+    let x = std.num.max(std.num.max(b.x - (a.x + a.w), a.x - (b.x + b.w)), 0.0)
+    let y = std.num.max(std.num.max(b.y - (a.y + a.h), a.y - (b.y + b.h)), 0.0)
+    std.num.max(x, y)
+}
+
+priv fn holds(d: ui.engine.Decl, outer: u64, inner: u64) -> bool { inner >= outer && inner < d.end[outer].to_u64() }
+
+/// What of a page would be too near to something that is lit, in words.
+priv fn crowded(name: str, size: (f32, f32)) -> Vec<str> {
+    let a = sample(name) ?? App {}
+    a.width = size.0
+    a.height = size.1
+    let w = ui.Scene.open<Msg>(8192, a.width, a.height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let at: view Vec<ui.Rect> = w.slab.shown.presented
+    let out: Vec<str> = []
+    let .Some(room) = d.find(a.pick_room()) else { return ["$name has no room ${a.is_watching()}"] }
+    for i in room.to_u64() + 1..d.end[room.to_u64()].to_u64() {
+        if d.msg[i] is .None || at[i].w <= 0.0 || at[i].h <= 0.0 || at[i].w * at[i].h > size.0 * size.1 / 2.0 { continue }
+        let lit = at[i]
+        // What lies in the same box as a button of its own size is the button's symbol.
+        let whole = i
+        let up = d.parent[i].to_u64()
+        if d.kind[up] is .Stack && between(at[up], lit) == 0.0 && (at[up].w - lit.w).abs() < 1.0 && (at[up].h - lit.h).abs() < 1.0 { whole = up }
+        // Only what can be seen whole: a page is scrolled there first.
+        if !shows_whole(d, at.view_of(), i, size) { continue }
+        let who = "$name ${size.0.to_u64()}: ${words_in(d, whole)} at ${lit.x.to_i64()},${lit.y.to_i64()} ${lit.w.to_i64()}x${lit.h.to_i64()}"
+        if a.lights is .Some(l) && between(lit, ui.Rect { x: 0.0, y: l.middle - 7.0, w: l.end, h: 14.0 }) < NEAR_LIGHTS { out.push("$who: the window's lights") }
+        if lit.x < NEAR || lit.x + lit.w > size.0 - NEAR { out.push("$who: the edge of the window") }
+        let j = room.to_u64() + 1
+        while j < d.end[room.to_u64()].to_u64() {
+            let leaf = d.kind[j] is .Text || d.tris.any({ t => t.node.to_u64() == j }) || d.images.any({ m => m.node.to_u64() == j })
+            // A backdrop lies under everything, and rows of a list may be as near to each other as they like: only one of them is lit.
+            let big = at[j].w * at[j].h > size.0 * size.1 / 6.0
+            let dots = d.kind[j] is .Stack && at[j].w > 40.0
+            if leaf && !big && !dots && !holds(d, whole, j) && !holds(d, j, i) && at[j].w > 0.0 && at[j].h > 0.0 {
+                let far = between(lit, at[j])
+                if far < NEAR { out.push("$who: ${far.to_i64()} from ${words_in(d, j)} at ${at[j].x.to_i64()},${at[j].y.to_i64()} ${at[j].w.to_i64()}x${at[j].h.to_i64()}") }
+            }
+            j += 1
+        }
+    }
+    out
+}
+
+/// Whether all of a box is inside the window and inside whatever scrolls around it.
+priv fn shows_whole(d: ui.engine.Decl, at: [ui.Rect], i: u64, size: (f32, f32)) -> bool {
+    let r = at[i]
+    if r.y < 0.0 || r.y + r.h > size.1 { return false }
+    let up = d.parent[i]
+    while up != ui.NO_NODE {
+        let k = up.to_u64()
+        if d.kind[k] is .Scroll | .List { .. } && (r.y < at[k].y || r.y + r.h > at[k].y + at[k].h) { return false }
+        up = d.parent[k]
+    }
+    true
+}
+
+/// The first words in a box.
+priv fn words_in(d: ui.engine.Decl, at: u64) -> str {
+    for i in at..std.num.max(d.end[at].to_u64(), at + 1) {
+        if d.kind[i] is .Text { return "“${std.text.from_utf8_lossy(d.bytes[d.text_at[i].to_u64()..(d.text_at[i] + d.text_len[i]).to_u64()])}”" }
+    }
+    "a symbol"
+}
+
+test "nothing touches what is lit, on any page and in a small window too" {
+    let all: Vec<str> = []
+    for name in PAGES { for size in [(1180.0f32, 760.0f32), (860.0, 560.0)] { for x in crowded(name, size) { all.push(x.clone()) } } }
+    assert std.text.join(all, "\n") == ""
+}
+
+test "the line at the bottom leaves out facts that do not fit, and cuts none of them in two" {
+    let what: (str, Vec<str>) = ("Nosferatu", ["1922", "★ 7.8", "Drama, Horror"])
+    for (room, left) in [(200.0f32, "Nosferatu  ·  1922  ·  ★ 7.8  ·  Drama, Horror"), (199.0, "Nosferatu  ·  1922  ·  ★ 7.8"), (119.0, "Nosferatu  ·  1922"), (80.0, "Nosferatu"), (10.0, "Nosferatu")] {
+        assert with_facts(what, [60.0, 30.0, 30.0, 80.0], room) == left
+    }
+}

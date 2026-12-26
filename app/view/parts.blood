@@ -42,11 +42,16 @@ pub enum Weight { Main, Plain, Quiet }
 priv const LIT: f32 = 2.0
 pub fn lit_edge(ink: Ink, red: bool) -> ui.Color { if red { ink.text } else { ink.bright } }
 
+/// How wide a `button` with these words is, but for the dots of one that burns.
+pub fn button_width(mut v: ui.View<Msg>, label: str, icon: bool) -> f32 {
+    let sides: f32 = if label.is_empty() { 10.0 } else { 14.0 }
+    2.0 * sides + (if icon { GRID.to_f32() } else { 0.0 }) + (if icon && !label.is_empty() { 8.0 } else { 0.0 }) + std.f32.ceil(v.measure_text(label, NAME))
+}
+
 /// A button with a symbol, words, or both. The one that matters most burns, as what is picked does.
 pub fn button(mut v: ui.View<Msg>, key: str, icon: Option<Mark>, label: str, weight: Weight, ink: Ink, move msg: Msg) {
     let (fill, words) = match weight { .Main => (ink.ember, ink.on_hot), .Plain => (ink.lifted, ink.text), .Quiet => (ink.back.with_alpha(0.0), ink.soft) }
-    let sides: f32 = if label.is_empty() { 10.0 } else { 14.0 }
-    let width = 2.0 * sides + (if icon is .Some(_) { GRID.to_f32() } else { 0.0 }) + (if icon is .Some(_) && !label.is_empty() { 8.0 } else { 0.0 }) + std.f32.ceil(v.measure_text(label, NAME))
+    let width = button_width(mut v, label, icon is .Some(_))
     // The dots of one that burns begin where its words end.
     let tail: f32 = if weight == .Main { TAIL } else { 0.0 }
     let lit = ink.lights(v, key)
