@@ -230,6 +230,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     if show_pictures(mut a, mut r) { changed = true }
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
+    hands.tell_coming(if a.is_watching() && a.goes_on() && !a.coming.is_empty() { a.coming[0].try_number } else { 0 })
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     changed
 }

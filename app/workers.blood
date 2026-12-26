@@ -12,9 +12,10 @@ pub struct Tools {
     pub bell: i32
 }
 
-/// What plays now, as the window last said.
+/// What plays now, as the window last said, and the try of the next episode that is wanted, or 0. And the torrent that an `Ahead`
+/// fetches now, with its try.
 @derive(Eq)
-priv struct Now { try_number: u64 = 0, hash: str = "" }
+priv struct Now { try_number: u64 = 0, hash: str = "", coming: u64 = 0, ahead_try: u64 = 0, ahead: str = "" }
 
 /// What the workers and the window share. Each thread has a share of its own, and gives it back at the end.
 pub linear struct Hands {
@@ -46,10 +47,26 @@ pub fn Hands.tell(h: Hands, try_number: u64, hash: str) { h.now.with_mutex { mut
 
 pub fn Hands.playing(h: Hands) -> str { h.now.with_mutex { mut n => n.hash.clone() } }
 
-/// An `Open` or a `Status` for a try that nobody waits for any more.
+/// Says which try of the next episode is wanted, or 0 when none is. An `Ahead` of any other gives up.
+pub fn Hands.tell_coming(h: Hands, try_number: u64) { h.now.with_mutex { mut n => n.coming = try_number } }
+
+/// Whether the next episode of the try `try_number` is still wanted, and the app goes on.
+pub fn Hands.wants_coming(h: Hands, try_number: u64) -> bool { !h.is_stopping() && h.now.with_mutex { mut n => n.coming == try_number } }
+
+/// Says that the `Ahead` of the try `try_number` fetches the torrent `hash` now, or "" when it is through.
+pub fn Hands.fetch_ahead(h: Hands, try_number: u64, hash: str) {
+    h.now.with_mutex { mut n => if !hash.is_empty() { n.ahead_try = try_number; n.ahead = hash.clone() } else if n.ahead_try == try_number { n.ahead = "" } }
+}
+
+/// The torrents that are neither paused nor let go of: the one that plays, and the one of the next episode while it is fetched.
+pub fn Hands.spared(h: Hands) -> Vec<str> { h.now.with_mutex { mut n => [x.clone() for x in [n.hash.clone(), n.ahead.clone()] if !x.is_empty()] } }
+
+pub fn Hands.spares(h: Hands, hash: str) -> bool { h.spared().contains(hash) }
+
+/// An `Open`, a `Status` or an `Ahead` for a try that nobody waits for any more.
 pub fn Hands.is_old(h: Hands, job: Job) -> bool {
-    let current = h.now.with_mutex { mut n => n.try_number }
-    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, _ => false }
+    let (current, coming) = h.now.with_mutex { mut n => (n.try_number, n.coming) }
+    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, _ => false }
 }
 
 pub fn Hands.stop(h: Hands) { h.stopping.with { s => s.store(true, .Release) } }

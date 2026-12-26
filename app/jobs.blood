@@ -17,8 +17,9 @@ pub enum Job {
     /// Has the engine begin with a source, and looks at its file.
     Open { source: bloodstream.core.Source, language: str, sound: Option<u64>, try_number: u64 }
     Status { hash: str, try_number: u64 }
-    /// Has the first minutes of the next episode here before the one that plays is over: see `App.may_fetch_next`.
-    Ahead { source: bloodstream.core.Source, video: str, try_number: u64 }
+    /// Has the first minute of the next episode here before the one that plays is over: see `App.may_fetch_next`. What the relay
+    /// makes of it depends on the language of the person, and what is left of the episode that plays comes first.
+    Ahead { source: bloodstream.core.Source, video: str, language: str, playing: Played, try_number: u64 }
     /// Stops fetching what is not watched any more, and keeps the folder within its limit.
     Rest { hash: str, room: u64 }
     Empty
@@ -31,6 +32,10 @@ pub enum Job {
     SaveLibrary(str)
     SaveSettings(str)
 }
+
+/// The file that plays, and how much of it has played, as a share of it.
+@derive(Eq)
+pub struct Played { pub hash: str, pub file: u32, pub share: f64 }
 
 pub enum Done {
     Manifest { base: str, all: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble> }

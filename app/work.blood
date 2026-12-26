@@ -36,6 +36,7 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
             let answer = if mine.is_old(job) || mine.is_stopping() { Option<Done>.None } else {
                 match job {
                     .Open { source, language, sound, try_number } => Option<Done>.Some(open_job(tools, r, mine, source, (language.clone(), sound), try_number))
+                    .Ahead { .. } => { ahead_job(tools, r, mine, job); Option<Done>.None }
                     other => do_job(other, tools, mine)
                 }
             }
@@ -74,7 +75,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // Only the engine's lane has the relay, and it opens films itself.
         .Open { try_number, .. } => .Some(.Opened { try_number, file: 0, film: .Err(.Away) })
         .Status { hash, try_number } => match (try e.torrent(hash)) { .Ok(t) => .Some(.Status { try_number, torrent: t }), .Err(_) => .None }
-        // Not yet: the engine has one place for each torrent that it fetches first, and the film that plays has it.
+        // Only the engine's lane has the relay, and it fetches the next episode itself.
         .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
         .Cast { hash, file, to, start } => .Some(.Casting(try e.cast(hash, file, to, start)))
@@ -176,15 +177,22 @@ priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, 
     pause_others(e, hands)
     let added: Option<bloodstream.engine.Torrent> = try e.add(source, RESOLVE_MS)
     let .Some(t) = move added else { fail .Away }
-    let since = std.sys.Clock.now()
-    while t.files.is_empty() {
-        if hands.is_old(.Status { hash: "", try_number }) || std.sys.Clock.now() - since > RESOLVE_MOST_NS { fail .Away }
-        std.time.sleep(std.time.millis(400))
-        t = (try e.torrent(source.hash)).ok() ?? t
-    }
-    let .Some(f) = pick_file(source, t) else { fail .Format }
+    let f = file_of(e, source, t, { => !hands.is_old(.Status { hash: "", try_number }) })?
     let p = relay.prepare(bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: voice.0.clone(), sound: voice.1 })?
     (f.index, p)
+}
+
+/// The file to play of `source`, once the engine knows what is in its torrent `t`. It asks again every moment, as long as `keep`
+/// says and two minutes at most. `Away` when it never knew, and `Format` when there is no film in it.
+priv fn file_of(e: bloodstream.engine.Engine, source: bloodstream.core.Source, move t: bloodstream.engine.Torrent, keep: () -> bool) -> bloodstream.engine.File needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock } fails { bloodstream.relay.Trouble } {
+    let known = move t
+    let since = std.sys.Clock.now()
+    while known.files.is_empty() {
+        if !keep() || std.sys.Clock.now() - since > RESOLVE_MOST_NS { fail .Away }
+        std.time.sleep(std.time.millis(400))
+        known = (try e.torrent(source.hash)).ok() ?? known
+    }
+    pick_file(source, known) ?? fail .Format
 }
 
 /// The file to play: the one the add-on named, else the one the engine thinks is the film, else the largest video.
@@ -201,15 +209,71 @@ pub fn pick_file(s: bloodstream.core.Source, t: bloodstream.engine.Torrent) -> O
     if best is .Some(i) { .Some(t.files[i].clone()) } else { .None }
 }
 
-/// Stops every torrent but the one that plays: what nobody watches is not fetched. Somebody can begin with one just while it is being
-/// stopped, so what plays is asked anew each time, and that one goes on. Says how many were stopped.
+/// Stops every torrent but the one that plays, and the next episode while it is fetched: what nobody watches is not fetched.
+/// Somebody can begin with one just while it is being stopped, so that is asked anew each time, and that one goes on. Says how many
+/// were stopped.
 priv fn pause_others(e: bloodstream.engine.Engine, hands: Hands) -> u64 needs { bloodstream.engine.Sockets, std.sys.Net } {
     let paused: u64 = 0
     for t in (try e.torrents()).ok() ?? [] {
-        if t.info_hash == hands.playing() || t.state == "paused" || t.finished || (try e.pause(t.info_hash)).is_err() { continue }
-        if t.info_hash == hands.playing() { let _ = try e.resume(t.info_hash) } else { paused += 1 }
+        if hands.spares(t.info_hash) || t.state == "paused" || t.finished || (try e.pause(t.info_hash)).is_err() { continue }
+        if hands.spares(t.info_hash) { let _ = try e.resume(t.info_hash) } else { paused += 1 }
     }
     paused
+}
+
+// ---- the next episode
+
+/// How much of the next episode is fetched before the one that plays is over, in seconds: its first minute, and a little more.
+priv const AHEAD_SECONDS: f64 = 75.0
+/// From a little before where the episode that plays is: a share of its bytes is not the same share of its time.
+priv const AHEAD_BEHIND: f64 = 0.03
+
+/// Has the first minute of the next episode here before the one that plays is over, and has the relay look at it, so that it
+/// begins from what is here. What is left of the episode that plays comes first. It gives up as soon as the next episode is not
+/// wanted any more, and afterwards nothing is fetched that nobody watches.
+priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, job: Job) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    let .Ahead { source, language, playing, try_number, .. } = job else { return }
+    // An address plays as it is, and there is nothing to fetch.
+    if source.hash.is_empty() || !hands.wants_coming(try_number) { return }
+    let e = tools.engine
+    // A torrent fetches first the last place that was asked for, and in a season pack the next episode is in the torrent that
+    // plays. So all of what plays has to be here before anything of the next one is asked for.
+    if !rest_is_here(e, playing, { => hands.wants_coming(try_number) }) { return }
+    let own = source.hash != playing.hash
+    // While it is fetched, nobody pauses it or lets go of its folder.
+    hands.fetch_ahead(try_number, source.hash)
+    defer settle(e, hands, (try_number, source.hash), own)
+    let found: Option<bloodstream.engine.Torrent> = if own { (try e.add(source, RESOLVE_MS)).ok() } else { (try e.torrent(source.hash)).ok() }
+    let .Some(t) = move found else { return }
+    let file: Option<bloodstream.engine.File> = (try file_of(e, source, t, { => hands.wants_coming(try_number) })).ok()
+    let .Some(f) = file else { return }
+    let order = bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: language.clone() }
+    let _ = relay.fetch_ahead(order, AHEAD_SECONDS, { => hands.wants_coming(try_number) })
+}
+
+/// Whether what is left of the file that plays is here, from a little before where it is to its end. Reading it waits until it is,
+/// and has the engine fetch it first. A film from an address has nothing to wait for.
+priv fn rest_is_here(e: bloodstream.engine.Engine, playing: Played, keep: () -> bool) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    if playing.hash.is_empty() { return true }
+    let known: Option<bloodstream.engine.Torrent> = (try e.torrent(playing.hash)).ok()
+    let .Some(t) = known else { return false }
+    if t.finished { return true }
+    let .Some(i) = t.files.find_index({ f => f.index == playing.file }) else { return false }
+    let size = t.files[i].size
+    // All of it when nobody knows where it is.
+    let share = if playing.share >= AHEAD_BEHIND { std.f64.min(playing.share, 1.0) - AHEAD_BEHIND } else { 0.0 }
+    let from = (size.to_f64() * share).to_u64()
+    e.fetch_while((playing.hash.clone(), playing.file), (std.num.min(from, size), size), keep)
+}
+
+/// The `Ahead` of the try and the torrent in `which` is through. A torrent of its own that nobody watches is paused. One that began
+/// to play meanwhile goes on, also when that happened while it was being paused.
+priv fn settle(e: bloodstream.engine.Engine, hands: Hands, which: (u64, str), own: bool) needs { bloodstream.engine.Sockets, std.sys.Net } {
+    let (try_number, hash) = which
+    hands.fetch_ahead(try_number, "")
+    if !own || hands.spares(hash) { return }
+    let _ = try e.pause(hash)
+    if hands.spares(hash) { let _ = try e.resume(hash) }
 }
 
 // ---- the folder of films
@@ -219,10 +283,9 @@ priv fn rest_folder(tools: Tools, hands: Hands, hash: str, room: u64) needs { bl
     tools.films.note(hash, std.time.wall_ns() / 1_000_000_000)
     let _ = pause_others(tools.engine, hands)
     let known = (try tools.engine.torrents()).ok() ?? []
-    for s in move plan_trim(tools.films.list(), room, [hands.playing()]) {
+    for s in move plan_trim(tools.films.list(), room, hands.spared()) {
         // To look at the folder takes a while, and somebody can have opened this one meanwhile.
-        let playing = hands.playing()
-        if playing.is_empty() || !playing.starts_with(s.hash8) { let _ = forget_film(tools, known, s) }
+        if !hands.spared().any({ kept => kept.starts_with(s.hash8) }) { let _ = forget_film(tools, known, s) }
     }
 }
 
