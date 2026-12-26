@@ -47,7 +47,7 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
 
 /// Hands the window what a job brought, if anything, and rings.
 priv fn hand_back(job: Job, move answer: Option<Done>, hands: Hands, out: std.sync.Sink<Done>, bell: i32) needs { std.sys.Net } {
-    if job is .Status { .. } { hands.asked() }
+    if asks_once(job) { hands.asked() }
     if move answer is .Some(d) && out.send(d).is_ok() { let _ = ring_bell(bell) }
 }
 

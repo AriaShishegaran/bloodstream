@@ -1,5 +1,5 @@
-/// What the workers and the window share: which try is still wanted, which torrents nobody pauses, and when
-/// the next episode is fetched before the one that plays is over.
+/// What the workers and the window share: which try is still wanted, which torrents nobody pauses, and which questions go out once.
+/// And when the next episode is fetched before the one that plays is over.
 namespace bloodstream
 
 test "the next episode is wanted while its try is the one the window says, and its torrent is spared while it is fetched" {
@@ -22,6 +22,25 @@ test "the next episode is wanted while its try is the one the window says, and i
     h.stop()
     assert !h.wants_coming(8) && !h.wants(4)
     h.release()
+}
+
+test "the television is asked about once while the last question is out, and what somebody tells it is never held back" {
+    provide { std.sys.Host } {
+        let l = Lanes.open()?
+        let h = Hands.open()
+        for _ in 0..5u64 { l.hand_out([.CastStatus, .CastOrder { action: "pause", value: 0.0 }], h) }
+        let (questions, orders): (u64, u64) = (0, 0)
+        while l.status.try_recv() is .Ok(j) { if j is .CastStatus { questions += 1 } else { orders += 1 } }
+        assert questions == 1 && orders == 5
+        // Once it is answered, the next one goes.
+        h.asked()
+        l.hand_out([.CastStatus, .CastStatus], h)
+        let again: u64 = 0
+        while l.status.try_recv() is .Ok(_) { again += 1 }
+        assert again == 1
+        h.release()
+        l.close()
+    }
 }
 
 /// An episode of an hour that plays `left` seconds before its end, with what is here reaching `ahead` seconds on from where it is,
