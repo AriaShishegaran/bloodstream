@@ -77,7 +77,7 @@ pub fn sample(name: str) -> Option<App> {
         "jumped" => { a.watch_sample(film, name); a.watch[0].time = 1390.0; a.hear(.SeekTo(3900.0)); a.watch[0].going = false; a.orders = [] }
         // An episode in the first seconds of its intro.
         "intro" => { a.watch_sample(show, name); a.watch[0].time = 48.0; a.watch[0].said = "" }
-        // An episode, its end with the card of the next one, the film in its small window, one that failed there, and the pages beside that.
+        // An episode, its end with the card of the next one, the film in its small window, with the pointer at its edge, one that failed there, and the pages beside that.
         "episode" | "ending" | "float" | "float-failed" | "float-edge" | "beside" => {
             a.watch_sample(if name == "episode" || name == "ending" { show } else { film }, name)
             if name == "episode" || name == "ending" {
