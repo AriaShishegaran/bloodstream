@@ -110,3 +110,17 @@ test "after a second far jump, the read-ahead from the first gives way until the
     // The player reads no more of it, as when its sound lies elsewhere in the file: then the old one goes on.
     assert s.step(1, 90_000_000, t + 4_100_000_000) == .Go
 }
+
+test "a question that waits reminds the engine again once a long answer of the file has gone to rest" {
+    let t: u64 = 1_000_000_000_000
+    let s = Streams {}
+    // Asked at the same instant: the long one had its first bytes before anybody knew that the short one waits.
+    s.all.push(Stream { id: 1, key: "f", from: 220_135_424, long: true, waiting: false, asked: t, polled: t })
+    s.all.push(Stream { id: 2, key: "f", from: 218_693_632, asked: t, polled: t })
+    s.next = 3
+    assert s.step(2, 0, t + 200_000_000) == .Nudge(218_693_632) && s.step(1, 300_000, t + 300_000_000) == .Pause
+    // Just after it went to rest it may still have claimed the engine once: then the short one reminds it again.
+    assert s.step(2, 0, t + 350_000_000) == .Go && s.step(2, 0, t + 450_000_000) == .Nudge(218_693_632) && s.step(2, 0, t + 550_000_000) == .Go
+    // And every three seconds while it waits, four times in all.
+    assert s.step(2, 0, t + 3_500_000_000) == .Nudge(218_693_632) && s.step(2, 0, t + 6_600_000_000) == .Nudge(218_693_632) && s.step(2, 0, t + 9_700_000_000) == .Go
+}

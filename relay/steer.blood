@@ -12,7 +12,7 @@ namespace bloodstream.relay
 /// One question that is handed on: which file, from where, whether it reads ahead to the end, and whether its first bytes came yet.
 /// `asked` is when it went to the engine, 0 while it is held back, `polled` when it last looked for bytes: an answer that has not
 /// for a while is held up by the player, who reads no more of it.
-struct Stream { id: u64, key: str, from: u64, long: bool = false, waiting: bool = true, asked: u64 = 0, polled: u64 = 0, nudged: u64 = 0, nudges: u32 = 0, resting: u64 = 0 }
+struct Stream { id: u64, key: str, from: u64, long: bool = false, waiting: bool = true, asked: u64 = 0, polled: u64 = 0, nudged: u64 = 0, nudges: u32 = 0, resting: u64 = 0, rested: u64 = 0 }
 
 /// The questions that are handed on now.
 struct Streams {
@@ -27,17 +27,21 @@ struct Streams {
 priv enum Step { Go, Pause, Nudge(u64) }
 
 /// The engine answers at once with bytes that are here: a question without an answer after this long waits for a piece, and reminds
-/// the engine of it, and again when another question of the file went to the engine since, this often at most. A reminder holds one
-/// of the few questions that the engine answers at once until its piece is here.
+/// the engine of it. It reminds it again when another question of the file went to the engine since, or a long answer of the file
+/// went to rest a moment ago (it may have claimed the engine once more just before), or after a while, this often at most. A reminder
+/// holds one of the few questions that the engine answers at once until its piece is here.
 priv const NUDGE_AFTER_NS: u64 = 150_000_000
-priv const NUDGES: u32 = 3
+priv const NUDGE_AGAIN_NS: u64 = 3_000_000_000
+priv const RESTED_NS: u64 = 100_000_000
+priv const NUDGES: u32 = 4
 /// An answer that has not looked for bytes this long is held up by the player, and is not hungry.
 priv const FULL_NS: u64 = 1_000_000_000
 /// A long answer gives way this long at most, so that nothing waits for ever.
 priv const LONGEST_PAUSE_NS: u64 = 30_000_000_000
 priv const PAUSE_STEP_NS: u64 = 50_000_000
-/// A question for more than this reads ahead. The player's short questions ask for 64 kB to a few MB.
-priv const SHORT: u64 = 32 * 1024 * 1024
+/// A question for more than this reads ahead. The player.s short questions ask for 64 kB to 4 MB; it ends a read-ahead where the bytes
+/// that it keeps already begin, so a read-ahead can be of any length above that.
+priv const SHORT: u64 = 8 * 1024 * 1024
 
 /// Notes a question for the file `key` that asks for `range`, and says what it is called.
 fn Relay.begin(r: Relay, key: str, range: Option<str>) -> u64 {
@@ -108,8 +112,10 @@ fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
         if me.nudges >= NUDGES || me.asked == 0 || (me.long && s.short_waits(me)) { return .Go }
         // Once it has waited a moment, and again when another question of the file went to the engine since the last reminder.
         let first = me.nudged == 0 && now - me.asked > NUDGE_AFTER_NS
-        let again = me.nudged > 0 && s.all.find_index({ x => x.key == me.key && x.id != me.id && x.asked > me.nudged }) is .Some(_)
-        if !first && !again { return .Go }
+        let asked = me.nudged > 0 && s.all.find_index({ x => x.key == me.key && x.id != me.id && x.asked > me.nudged }) is .Some(_)
+        let rested = me.nudged > 0 && s.all.find_index({ x => x.key == me.key && x.long && x.rested > me.nudged && now - x.rested > RESTED_NS }) is .Some(_)
+        let late = me.nudged > 0 && now - me.nudged > NUDGE_AGAIN_NS
+        if !first && !asked && !rested && !late { return .Go }
         s.all[i].nudges += 1
         s.all[i].nudged = now
         return .Nudge(me.from)
@@ -121,7 +127,10 @@ fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
         s.all[i].resting = 0
         return .Go
     }
-    if me.resting == 0 { s.all[i].resting = now }
+    if me.resting == 0 {
+        s.all[i].resting = now
+        s.all[i].rested = now
+    }
     if me.resting > 0 && now - me.resting > LONGEST_PAUSE_NS { .Go } else { .Pause }
 }
 
