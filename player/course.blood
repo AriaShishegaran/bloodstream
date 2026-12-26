@@ -15,8 +15,11 @@ struct Course {
     sent_at: u64 = 0
     /// When the film of that place was first here, or 0 while nobody has sent it. Until then no picture can come.
     here: u64 = 0
-    /// When that was last looked into.
+    /// When that was last looked into, and how often.
     looked: u64 = 0
+    looks: u32 = 0
+    /// Where the film was when it was sent off. A last picture of that place can still come.
+    left: f64 = 0.0
     /// A picture of that place came, while the bar was still held.
     there: bool = false
     /// The bar is held, so the film looks for a place, and does not play until it is let go.
@@ -29,11 +32,12 @@ priv const HERE_NS: u64 = 150_000_000
 priv const REST_NS: u64 = 120_000_000
 /// A picture this near to where the film was sent is one of that place: the one that shows there may have begun before.
 priv const NEAR: f64 = 1.5
-/// A film that is here and has shown nothing new for this long goes on without: its picture may not have changed for a while, and
-/// nobody should wait for it in silence.
-priv const LONG_NS: u64 = 2_000_000_000
-/// How long a film may be here without a picture of it before that is looked into.
-priv const LOST_NS: u64 = 350_000_000
+/// A film that is here and has shown nothing for this long goes on without, so that nobody waits in silence for ever. It is long,
+/// since macOS says that a place is here for seconds when it is not.
+priv const LONG_NS: u64 = 10_000_000_000
+/// How long a film may be here without a picture of it before that is looked into. Each time after that it gets twice as long.
+priv const LOST_NS: u64 = 150_000_000
+priv const MOST_DOUBLINGS: u32 = 4
 
 /// The person wants to be at `to`: they pressed a key, or let go of the bar, or hold it there. True when the film is there
 /// already, and may play.
@@ -59,8 +63,8 @@ priv fn Course.arrive(mut c: Course) -> bool {
 /// Whether the film is on its way, so that its own clock and its sound say nothing of where it will be.
 fn Course.is_going(c: Course) -> bool { c.goal is .Some(_) }
 
-/// Where macOS has to be sent now, if anywhere.
-fn Course.step(mut c: Course, now: u64) -> Option<f64> {
+/// Where macOS has to be sent now, if anywhere, from where the film is.
+fn Course.step(mut c: Course, from: f64, now: u64) -> Option<f64> {
     let to = c.goal?
     if c.sent is .Some(s) {
         if s == to { return .None }
@@ -70,6 +74,7 @@ fn Course.step(mut c: Course, now: u64) -> Option<f64> {
     c.sent = .Some(to)
     c.sent_at = now
     c.here = 0
+    c.left = from
     .Some(to)
 }
 
@@ -77,7 +82,9 @@ fn Course.step(mut c: Course, now: u64) -> Option<f64> {
 fn Course.saw(mut c: Course, time: f64) -> bool {
     let .Some(to) = c.goal else { return false }
     let .Some(s) = c.sent else { return false }
-    if (time - s).abs() > NEAR { return false }
+    // A picture that began long before and still shows is known by its coming only once the film is here.
+    let still_shows = c.here > 0 && time < s && (time - c.left).abs() > NEAR
+    if (time - s).abs() > NEAR && !still_shows { return false }
     // It is there, but the person has gone on: the next step sends it after them at once.
     if s != to { c.sent = .None; return false }
     if c.held { c.there = true; return false }
@@ -91,14 +98,17 @@ enum Lack { Wait, LookAgain, GoOn }
 /// Asked now and then on the way, with whether the film of the place it was sent to is here. A film that is still being fetched is
 /// waited for, however long that takes: it must never be heard before it is seen.
 fn Course.lacks(mut c: Course, is_here: bool, now: u64) -> Lack {
-    if c.goal is .None || c.there || !is_here { return .Wait }
-    if c.here == 0 { c.here = now; c.looked = now }
+    if c.goal is .None || c.there { return .Wait }
+    // macOS can say for a moment that a place is here, and then that it is not.
+    if !is_here { c.here = 0; return .Wait }
+    if c.here == 0 { c.here = now; c.looked = now; c.looks = 0 }
     if !c.held && c.sent == c.goal && now - c.here > LONG_NS {
         let _ = c.arrive()
         return .GoOn
     }
-    if now - c.looked < LOST_NS { return .Wait }
+    if now - c.looked < LOST_NS << std.num.min(c.looks, MOST_DOUBLINGS).to_u64() { return .Wait }
     c.looked = now
+    c.looks += 1
     .LookAgain
 }
 

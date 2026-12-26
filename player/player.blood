@@ -175,7 +175,7 @@ priv fn Player.hurry(mut p: Player) needs { Av, mackit.base.Cf } {
 /// Sends macOS where the person wants to be, if that is due.
 priv fn Player.follow_course(mut p: Player) needs { Av, mackit.base.Cf } {
     let now = std.perf.now_ns()
-    if p.course.step(now) is .Some(to) {
+    if p.course.step(p.clock(), now) is .Some(to) {
         p.store = Store {}
         // Without a sound until a picture of the new place is there.
         Av.pause(p.player)
