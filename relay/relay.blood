@@ -301,3 +301,30 @@ pub fn Relay.fetch_ahead(r: Relay, o: Order, seconds: f64, keep: () -> bool) -> 
     let first = if p.length > 0.0 { std.f64.min(o.size.to_f64() * seconds / p.length, o.size.to_f64()).to_u64() } else { FIRST_BYTES }
     r.engine.fetch_while(path, (ends, std.num.min(first, o.size)), keep)
 }
+
+/// Reads what is left of the film of the file `which`, from `share` of it on to its end, a part at a time, and keeps the lines of its
+/// subtitles: then `last_lines` knows until when somebody speaks. What was read is here afterwards, since the engine keeps it. Whether
+/// all of it came, as long as `keep` says. Nothing when the relay repacks no such film, or the film has no subtitles to read.
+pub fn Relay.hear_rest(r: Relay, which: (str, u32), share: f64, keep: () -> bool) -> Option<bool> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let found: Option<(str, Vec<(u64, Plan)>)> = r.films.with_mutex { mut all =>
+        let at: Option<u64> = .None
+        for i in 0..all.len() { if all[i].hash == which.0 && all[i].file == which.1 { at = .Some(i) } }
+        let .Some(k) = at else { return .None }
+        let todo: Vec<(u64, Plan)> = []
+        for i in all[k].unheard_after(share) { if move all[k].plan(i) is .Some(p) { todo.push((i, p.reaching(all[k].size))) } }
+        let reads = match all[k].plan(0) { .Some(p) => !p.texts.is_empty(), .None => false }
+        if reads { .Some((all[k].key.clone(), todo)) } else { .None }
+    }
+    let .Some((key, todo)) = found else { return .None }
+    for (i, p) in todo {
+        let read: Option<Vec<(u64, bloodstream.media.Line)>> = (try p.lines_after(r.engine, -1.0, keep)).ok()
+        let .Some(lines) = read else { return .Some(false) }
+        r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].keep(i, lines) } }
+    }
+    .Some(true)
+}
+
+/// The last lines of the subtitles of the film `key`, once all of them up to its end were read: see `Film.last_lines`.
+pub fn Relay.last_lines(r: Relay, key: str) -> Vec<bloodstream.media.Line> {
+    r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].last_lines() } else { [] } }
+}

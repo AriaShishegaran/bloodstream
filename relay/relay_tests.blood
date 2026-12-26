@@ -58,6 +58,20 @@ test "after a jump, the lines still on screen are read from the end of the part 
     assert f.lookback(2) is .None && f.lookback(0) is .None
 }
 
+priv fn said_at(from: f64, to: f64, text: str) -> bloodstream.media.Line { bloodstream.media.Line { from, to, text: text.clone() } }
+
+test "the last lines are known once every part up to the end was read, from every track, and none from before an unread part" {
+    let f = subtitled()
+    f.keep(0, [(3, said_at(1.0, 2.0, "Early"))])
+    f.keep(2, [(3, said_at(9.0, 10.0, "Before"))])
+    // The parts that end after half of the film and were not read: the last one.
+    assert f.last_lines().is_empty() && f.unheard_after(0.5) == [3] && f.unheard_after(0.0) == [1, 3]
+    f.keep(3, [(3, said_at(13.0, 14.0, "Last words")), (4, said_at(12.5, 13.5, "Letzte Worte"))])
+    let last = [l.text.clone() for l in f.last_lines()]
+    // Part 1 was never read, so what lies before it says nothing about the end.
+    assert last == ["Before", "Letzte Worte", "Last words"] && f.unheard_after(0.5).is_empty()
+}
+
 test "a line is kept once, however often it is read" {
     let f = subtitled()
     let line = bloodstream.media.Line { from: 7.5, to: 9.0, text: "Hello" }
