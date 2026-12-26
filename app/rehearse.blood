@@ -162,8 +162,14 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             if first { let _ = r.with_window(Win.Main) { mut w => let _ = w.post_event(kind, 0, (a.pointer_x * 16.0).to_i32(), (a.pointer_y * 16.0).to_i32()) } }
             if waited < 200_000_000 { .Waiting } else { .Happened(describe_watch(a)) }
         }
+        "use" => {
+            // An add-on that is off is turned on, as in Settings.
+            let .Some(i) = a.settings.addons.find_index({ x => x.name == rest }) else { return .Failed("there is no add-on called $rest.") }
+            if !a.settings.addons[i].on { a.hear(.SwitchAddon(i)) }
+            .Happened("")
+        }
         "close" => { a.hear(.CloseFilm); .Happened("") }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON close.")
     }
 }
 

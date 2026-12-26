@@ -180,7 +180,7 @@ priv fn listed_for(desk: Desk) -> str {
 priv fn draw_no_sources(a: App, mut v: ui.View<Msg>, room: f32) {
     let ink = a.ink()
     let desk: view Desk = a.desk[0]
-    let (title, about) = if !desk.sources.is_empty() { ("None like that", "Pick another quality or language above, or Any.") } else if desk.asking > 0 { ("Asking your add-ons…", "Who has it comes in within a few seconds.") } else { ("Nobody has this one right now", "Try again later, or add an add-on that knows of sources in Settings.") }
+    let (title, about) = if !desk.sources.is_empty() { ("None like that", "Pick another quality or language above, or Any.") } else if desk.asking > 0 { ("Asking your add-ons…", "Who has it comes in within a few seconds.") } else { ("Nobody has this one right now", if a.has_idle_sources() { "Try again later, or turn on another add-on with sources in Settings." } else { "Try again later, or add an add-on that knows of sources in Settings." }) }
     v.col("none", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(24.0, 40.0) }) { mut v =>
         v.text("title", title, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
         paragraph(mut v, "about", about, (SMALL, ink.soft), (std.num.min(room, 360.0), 3))

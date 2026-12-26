@@ -149,3 +149,13 @@ test "a language in the title is not the one that is spoken" {
     assert !Facts.from_name("Le.Film.2021.FRENCH.1080p.WEB").tongues.may_have("eng")
     assert !Facts.from_name("Film 1080p 🇷🇺").tongues.may_have("eng") && Facts.from_name("Film 1080p 🇬🇧 / 🇪🇸").tongues.may_have("eng")
 }
+
+test "Torrentio is off until somebody turns it on, and stays as they left it" {
+    let fresh = Settings {}
+    let i = fresh.addons.find_index({ x => x.name == "Torrentio" }) ?? 99
+    assert !fresh.addons[i].on && fresh.addons.filter({ x => !x.on }).len() == 1
+    // Whoever had it on keeps it on.
+    fresh.addons[i].on = true
+    let kept: Settings = std.json.decode<Settings>(std.json.encode(fresh))?
+    assert kept == fresh && kept.addons[i].on
+}

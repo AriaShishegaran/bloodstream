@@ -310,3 +310,13 @@ test "how loud it is and where the film floats stay as they were left" {
     c.recall()
     assert c.volume == 1.0 && c.float.at is .None
 }
+
+test "somebody whose add-ons have nothing hears of the one that is off, and only while it is" {
+    for on in [false, true] {
+        let a = started()
+        a.settings.addons.push(bloodstream.core.Addon { base: "https://more", name: "More", streams: true, on })
+        a.hear(.Play { title: film(), video: FILM })
+        for _ in 0..4u64 { a.land(.Streams { video: FILM, sources: [] }) }
+        assert a.watch[0].stage is .Failed(why) && why.contains("turn on") == !on
+    }
+}
