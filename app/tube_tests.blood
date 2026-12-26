@@ -75,3 +75,28 @@ test "one channel at a time, letting go of it, and finding its videos by typing"
 test "how long ago something came out, in words" {
     for (day, says) in [("2026-12-26T08:00:00", "Today"), ("2026-12-25", "Yesterday"), ("2026-12-22", "4 days ago"), ("2026-12-19", "19 Dec"), ("2025-03-02", "2 Mar 2025"), ("2027-01-01", "Today"), ("", ""), ("soon", "")] { assert "$day: ${since_words(day, "2026-12-26")}" == "$day: $says" }
 }
+
+test "somebody else than the name says is shown first, and followed with one more Return" {
+    let a = sample("home") ?? App {}
+    let other = bloodstream.core.Channel { id: "UCsomebodyElse0000000000", name: "Tim B." }
+    a.hear(.Search("@blender"))
+    a.hear(.Follow("@blender"))
+    a.land(.Channel { name: "@blender", found: .Ok(other) })
+    assert a.library.channels.is_empty() && a.page == .Section(.Search) && a.tube.found is .Some(_)
+    a.hear(.Follow("@blender"))
+    assert a.library.channels.len() == 1 && a.library.channels[0].name == "Tim B." && a.page == .Section(.Tube)
+    // Another name is looked up anew.
+    a.tube.found = .Some(("@blender", bloodstream.core.Channel { id: "UCsomebodyElse0000000000" }))
+    a.jobs = []
+    a.hear(.Follow("@BlenderOfficial"))
+    assert a.jobs == [Job.Channel { name: "@BlenderOfficial" }] && a.tube.found is .None
+    for (typed, name, same) in [("@nasa", "NASA", true), ("@old_machines", "Old Machines!", true), ("@blender", "Tim B.", false), ("@x", "夜", false)] { assert "$typed ${is_same_name(typed, name)}" == "$typed $same" }
+}
+
+test "a rehearsal opens nothing on anybody's screen" {
+    let a = sample("youtube") ?? App {}
+    a.pretends = true
+    a.jobs = []
+    a.hear(.PlayClip { id: "0ZozwjqRTt4", title: "" })
+    assert !a.jobs.any({ j => j is .Browse { .. } }) && a.notice.contains("0ZozwjqRTt4")
+}

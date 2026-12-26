@@ -9,8 +9,9 @@ pub struct Tube {
     pub feeds: Vec<Feed> = []
     /// Only the videos of this channel show, or of all when it is empty.
     pub only: str = ""
-    /// What was typed for a channel whose page is being read.
+    /// What was typed for a channel whose page is being read, and who that turned out to be when it is not plain from the name.
     pub finding: str = ""
+    pub found: Option<(str, bloodstream.core.Channel)> = .None
 }
 
 /// New videos are looked for this long after the last time, when somebody comes to the page.
@@ -62,6 +63,9 @@ pub fn App.clips_named(a: App, words: str) -> Vec<bloodstream.tube.Clip> {
 pub fn App.follow_channel(mut a: App, typed: str) {
     let name = match bloodstream.tube.link_of(typed) { .Some(.Named(n)) => n, .Some(.Channel(id)) => "channel/$id", _ => return }
     if a.tube.finding == name { return }
+    // Somebody has seen who it is, and still wants it.
+    let seen = std.mem.replace(mut a.tube.found, .None)
+    if seen is .Some((who, c)) { if who == name { a.keep_channel(c); return } }
     a.tube.finding = name.clone()
     a.jobs.push(.Channel { name })
 }
@@ -70,13 +74,7 @@ pub fn App.take_channel(mut a: App, name: str, found: Result<bloodstream.core.Ch
     if a.tube.finding != name { return }
     a.tube.finding = ""
     match found {
-        .Ok(c) => {
-            let new = a.library.follow(c)
-            a.save_library()
-            a.tube.only = ""
-            a.tell(if new { "You follow ${c.name}." } else { "You follow ${c.name} already." })
-            if a.page == .Section(.Tube) { a.tend_tube() } else { a.go(.Section(.Tube)) }
-        }
+        .Ok(c) => if name.starts_with("@") && !is_same_name(name, c.name) { a.tube.found = .Some((name.clone(), c.clone())); a.settle = true } else { a.keep_channel(c) }
         .Err(why) => a.tell(match why {
             .Refused(404) => "There is no channel called $name."
             // Such as a page that wants consent first.
@@ -84,6 +82,20 @@ pub fn App.take_channel(mut a: App, name: str, found: Result<bloodstream.core.Ch
             _ => "YouTube does not answer."
         })
     }
+}
+
+priv fn App.keep_channel(mut a: App, c: bloodstream.core.Channel) {
+    let new = a.library.follow(c)
+    a.save_library()
+    a.tube.only = ""
+    a.tell(if new { "You follow ${c.name}." } else { "You follow ${c.name} already." })
+    if a.page == .Section(.Tube) { a.tend_tube() } else { a.go(.Section(.Tube)) }
+}
+
+/// Whether a channel is called as somebody typed it: "@nasa" is NASA, and "@BlenderOfficial" may be somebody else than Blender.
+priv fn is_same_name(typed: str, name: str) -> bool {
+    let bare: fn(str) -> str = { s => let out = ""; for b in std.bytes.of_str(s.lower()) { if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' { out.push_byte(b) } }; out }
+    !bare(name).is_empty() && bare(typed) == bare(name)
 }
 
 pub fn App.unfollow(mut a: App, id: str) {
@@ -101,5 +113,11 @@ pub fn App.play_clip(mut a: App, id: str) {
     if !bloodstream.tube.is_video(id) { return }
     a.library.open_clip(id)
     a.save_library()
-    a.jobs.push(.Browse { url: bloodstream.tube.watch_url(id) })
+    a.open_outside(.Browse { url: bloodstream.tube.watch_url(id) })
+}
+
+/// Has another app open something. In a rehearsal it only says what.
+pub fn App.open_outside(mut a: App, move j: Job) {
+    if !a.pretends { a.jobs.push(j); return }
+    a.tell(match j { .Browse { url } => "The browser would open $url.", .Outside { url, app } => "$app would open $url.", _ => "Nothing would open." })
 }
