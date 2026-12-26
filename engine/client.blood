@@ -186,51 +186,154 @@ pub struct Passed {
     pub first_ms: u64 = 0
     pub last_ms: u64 = 0
     pub ending: Ending = .Whole
+    /// How often the engine was asked for it: once, and once more after each rest.
+    pub asked: u32 = 0
 }
 
+/// What an answer that is handed on does next.
+@derive(Copy, Eq, Show)
+pub enum Flow {
+    Go
+    /// Rests. The engine is let go of, so that it fetches nothing more for this answer and keeps none of its few workers on it. When
+    /// the answer goes on, the engine is asked again from where it was, and the player sees one answer without a break. An answer
+    /// that only stops reading would not do: the engine goes on writing into the buffer of the connection, and moves on to its next
+    /// pieces as it does.
+    Rest
+    /// Is not wanted any more.
+    Stop
+}
+
+/// How one question to the engine ended.
+@derive(Copy, Eq)
+priv enum Leg { Ended, Rested, Stopped }
+
 /// Hands a file on to `to` as it comes, answer and all. `range` is what the player asked for. It ends when either hangs up, or
-/// when `keep` says so, and says how it went. `keep` is told how many bytes came so far, and is asked before each read: while it
-/// waits, nothing is read, and the engine stops sending this answer and moving on to its next pieces.
-pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd, keep: u64 -> bool) -> Passed needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+/// when `keep` says so, and says how it went. `keep` is told how many bytes came from the engine so far, and is asked before each
+/// read.
+pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd, keep: u64 -> Flow) -> Passed needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let began = std.perf.now_ns()
+    let out = Passed {}
+    let got: u64 = 0
+    // Only an answer for a single range can be asked for again from where it was.
+    let span = one_range(range)
+    let leg = e.pass_leg(path, range, to, keep, mut out, mut got, (began, false, span is .Some(_)))?
+    while leg == .Rested {
+        let .Some((from, last)) = span else { break }
+        let flow = rest(to, keep, got)
+        if flow != .Go {
+            out.ending = if hung_up(to) { .PlayerGone } else { .Unwanted }
+            break
+        }
+        let at = from + out.sent
+        if last is .Some(end) && at > end { break }
+        let again = match last { .Some(end) => "bytes=$at-$end", .None => "bytes=$at-" }
+        // An engine that is gone now ends the answer: its head went to the player long ago.
+        let next: Result<Leg, Trouble> = try e.pass_leg(path, .Some(again), to, keep, mut out, mut got, (began, true, true))
+        leg = match next { .Ok(l) => l, .Err(_) => .Ended }
+    }
+    if out.ending == .Whole && out.sent < out.promised { out.ending = .EngineEnded }
+    out
+}
+
+/// Waits while `keep` says to rest, and says what it says then.
+priv fn rest(to: std.os.Fd, keep: u64 -> Flow, got: u64) -> Flow needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        let f = keep(got)
+        if f != .Rest { return f }
+        if hung_up(to) { return .Stop }
+        // A short wait, which ends early when the player hangs up.
+        let until = std.perf.now_ns() + 50_000_000
+        let _woke = ready(to, { => std.perf.now_ns() < until })
+    }
+}
+
+/// One question to the engine, from the first byte of the answer or from where it rested. `how` is when the answer was asked for,
+/// whether this is a question after a rest, whose head the player must not see, and whether the answer may rest at all.
+priv fn Engine.pass_leg(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd, keep: u64 -> Flow, mut out: Passed, mut got: u64, how: (u64, bool, bool)) -> Leg needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let (began, again, may_rest) = how
     let fd = e.connect()?
     defer std.sys.Net.close_quiet(move fd)
     let part = match range { .Some(r) => "Range: $r\r\n", .None => "" }
     say(fd, "GET /api/v1/torrents/${path.0}/stream/${path.1} HTTP/1.1\r\nHost: engine\r\nConnection: close\r\n$part\r\n")?
+    out.asked += 1
     let chunk = std.bytes.Bytes.with_capacity(256 * 1024)
-    let out = Passed {}
-    // The head of the answer, until all of it has come, to know what the engine promised.
+    // The head of this answer, until all of it has come: to know what the engine promised, or, after a rest, to leave it out.
     let head = std.bytes.Bytes.new()
-    let body_from: Option<u64> = .None
-    let received: u64 = 0
-    // While the engine waits for a piece, the player may have jumped elsewhere and hung up, and then nobody waits for this.
+    let head_done = false
     loop {
-        if !ready(fd, { => keep(received) && !hung_up(to) }) {
-            out.ending = if hung_up(to) { .PlayerGone } else { .Unwanted }
-            break
+        let f = keep(got)
+        if f == .Stop {
+            out.ending = .Unwanted
+            return .Stopped
+        }
+        let can_rest = may_rest && (again || head_done)
+        if f == .Rest && can_rest { return .Rested }
+        // While the engine waits for a piece, the player may have jumped elsewhere and hung up, and then nobody waits for this. It
+        // looks for bytes a tenth of a second at a time, and asks `keep` again in between.
+        let until = std.perf.now_ns() + 100_000_000
+        if !ready(fd, { => std.perf.now_ns() < until && !hung_up(to) }) {
+            if hung_up(to) {
+                out.ending = .PlayerGone
+                return .Stopped
+            }
+            continue
         }
         chunk.clear()
-        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut chunk, 256 * 1024)
-        if got is .Err(_) | .Ok(0) { break }
-        if received == 0 { out.first_ms = (std.perf.now_ns() - began) / 1_000_000 }
-        received += chunk.len()
-        if body_from is .None && head.len() < 32 * 1024 {
+        let came: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut chunk, 256 * 1024)
+        if came is .Err(_) | .Ok(0) { return .Ended }
+        if got == 0 { out.first_ms = (std.perf.now_ns() - began) / 1_000_000 }
+        got += chunk.len()
+        let body: u64 = chunk.len()
+        if !head_done && head.len() < 32 * 1024 {
             head.push_bytes(chunk)
-            if take_head(mut head) is .Some(h) {
-                out.status = h.status()
-                out.promised = h.length() ?? 0
-                body_from = .Some(received - head.len())
+            let .Some(h) = take_head(mut head) else {
+                if again { continue }
+                // The first answer goes to the player head and all.
+                if (try std.sys.Net.send(to, chunk)).is_err() {
+                    out.ending = .PlayerGone
+                    return .Stopped
+                }
+                continue
             }
-        }
-        if (try std.sys.Net.send(to, chunk)) is .Err(_) {
+            head_done = true
+            body = head.len()
+            if again {
+                // Asked again after a rest: only the bytes that were asked for, and only the body.
+                if h.status() != 206 { return .Ended }
+                if (try std.sys.Net.send(to, head)).is_err() {
+                    out.ending = .PlayerGone
+                    return .Stopped
+                }
+                out.sent += body
+                out.last_ms = (std.perf.now_ns() - began) / 1_000_000
+                continue
+            }
+            out.status = h.status()
+            out.promised = h.length() ?? 0
+        } else if again && !head_done { continue }
+        if (try std.sys.Net.send(to, chunk)).is_err() {
             out.ending = .PlayerGone
-            break
+            return .Stopped
         }
-        out.sent = received - (body_from ?? received)
+        out.sent += body
         out.last_ms = (std.perf.now_ns() - began) / 1_000_000
+        // All that was promised went: the answer is through, whether or not the engine has hung up yet.
+        if out.promised > 0 && out.sent >= out.promised { return .Ended }
     }
-    if out.ending == .Whole && out.sent < out.promised { out.ending = .EngineEnded }
-    out
+}
+
+/// Where a single range begins, and where it ends when it says: "bytes=500-" is 500 and nothing. Nothing for several ranges, or for
+/// the last bytes of a file.
+priv fn one_range(range: Option<str>) -> Option<(u64, Option<u64>)> {
+    let .Some(r) = range else { return .None }
+    if !r.starts_with("bytes=") || r.contains(",") { return .None }
+    let rest: str = r[6..].clone()
+    let ends = rest.split("-")
+    if ends.len() != 2 { return .None }
+    let from: Option<u64> = try std.num.parse_u64(ends[0].trim())
+    let .Some(a) = from else { return .None }
+    let to: Option<u64> = if ends[1].trim().is_empty() { .None } else { try std.num.parse_u64(ends[1].trim()) }
+    .Some((a, to))
 }
 
 /// Has the engine fetch the piece at `at` of a file before others: it fetches first what the last question it was asked reaches. It

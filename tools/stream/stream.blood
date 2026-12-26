@@ -1,7 +1,7 @@
 /// Plays a torrent the way the app does: its own engine in a folder of its own, the relay, and the player without a window and
 /// without sound. It says when each thing happened, and leaves no file outside its folder and no process behind.
 ///
-///     stream <file.torrent | magnet> [--seed film.mkv [--slow kB/s] [--piece MB]] [--far] [--skips] [--notes] [--folder dir] [--keep]
+///     stream <file.torrent | magnet> [--seed film.mkv [--slow kB/s] [--piece MB]] [--far [--apart s]] [--skips] [--notes] [--folder dir] [--keep]
 ///
 /// `--skips` skips around as `tools/skips` does, instead of jumping three times.
 ///
@@ -18,7 +18,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         return 0
     }
     let .Some(ask) = Ask.from(args) else {
-        std.sys.Stdio.eprintln("usage: stream <file.torrent | magnet> [--seed film.mkv [--slow kB/s] [--piece MB]] [--far] [--skips] [--notes] [--folder dir] [--keep]")
+        std.sys.Stdio.eprintln("usage: stream <file.torrent | magnet> [--seed film.mkv [--slow kB/s] [--piece MB]] [--far [--apart s]] [--skips] [--notes] [--folder dir] [--keep]")
         return 2
     }
     provide { std.tasks.PoolTasks, std.os.Libc, bloodstream.engine.Sockets, bloodstream.player.Native } {
@@ -29,7 +29,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-priv struct Ask { source: str, seed: Option<str> = .None, folder: Option<str> = .None, keep: bool = false, far: bool = false, skips: bool = false, notes: bool = false, slow_kbps: u64 = 0, piece_mb: u64 = 0 }
+priv struct Ask { source: str, seed: Option<str> = .None, folder: Option<str> = .None, keep: bool = false, far: bool = false, skips: bool = false, notes: bool = false, slow_kbps: u64 = 0, piece_mb: u64 = 0, apart: u64 = 10 }
 
 priv fn Ask.from(args: Vec<str>) -> Option<Ask> {
     let a = Ask { source: "" }
@@ -40,10 +40,10 @@ priv fn Ask.from(args: Vec<str>) -> Option<Ask> {
         if word == "--keep" { a.keep = true } else if word == "--far" { a.far = true } else if word == "--skips" { a.skips = true } else if word == "--notes" { a.notes = true } else if word == "--seed" && next is .Some(film) { a.seed = .Some(film.clone()); i += 1 } else if word == "--folder" && next is .Some(dir) {
             a.folder = .Some(dir.clone())
             i += 1
-        } else if (word == "--slow" || word == "--piece") && next is .Some(n) {
+        } else if (word == "--slow" || word == "--piece" || word == "--apart") && next is .Some(n) {
             let number: Option<u64> = try std.num.parse_u64(n)
             let .Some(count) = number else { return .None }
-            if word == "--slow" { a.slow_kbps = count } else { a.piece_mb = count }
+            if word == "--slow" { a.slow_kbps = count } else if word == "--piece" { a.piece_mb = count } else { a.apart = count }
             i += 1
         } else if a.source.is_empty() && !word.starts_with("--") { a.source = word.clone() } else { return .None }
         i += 1
@@ -65,6 +65,8 @@ priv struct Log {
     skips: bool = false
     /// Says what the relay did with each question, and not only when the film did not play.
     notes: bool = false
+    /// How many seconds the film plays after each far jump, before the next.
+    apart: u64 = 10
 }
 
 priv fn Log.say(l: Log, what: str) needs { std.sys.Stdio } {
@@ -74,7 +76,7 @@ priv fn Log.say(l: Log, what: str) needs { std.sys.Stdio } {
 }
 
 priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
-    let log = Log { began: std.perf.now_ns(), far: a.far, skips: a.skips, notes: a.notes }
+    let log = Log { began: std.perf.now_ns(), far: a.far, skips: a.skips, notes: a.notes, apart: a.apart }
     let folder = match a.folder { .Some(f) => f.clone(), .None => std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "bs-${std.perf.now_ns() % 1_000_000_007}") }
     io(try std.sys.Fs.make_dir_all(folder))?
     let program = try { std.os.self_path()? } catch { std.os.Errno { code } => fail Stop { why: "this program does not know where it is: $code" } }
@@ -218,7 +220,7 @@ priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log
         return good
     }
     let good = try {
-        sees(mut player, 0.0, "first picture", log)?
+        let _first = sees(mut player, 0.0, "first picture", log)?
         let first = (std.perf.now_ns() - log.began) / 1_000_000
         // The player is mute, so whether there is sound is asked of it. A repacked film with a sound has to have one it plays.
         let hears = player.hears()
@@ -226,17 +228,31 @@ priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log
         if !hears && !p.sounds.is_empty() { fail Stop { why: "the sound of the film does not play" } }
         let length = if p.length > 0.0 { p.length } else { player.length() }
         let whole = if length > 0.0 { length } else { 120.0 }
-        let places: Vec<(f64, str)> = if log.far {
-            [(whole * 0.75, "after a jump to three quarters"), (whole * 0.5, "after a jump to the middle"), (whole * 0.25, "after a jump to a quarter")]
-        } else { [(whole * 0.5, "after a jump to the middle")] }
-        places.push((std.num.min(10.0, whole / 4.0), "after a jump back"))
-        let took: Vec<str> = []
-        for (at, what) in places {
+        // With --far: ten far jumps, the first four where a person clicked in the app (4110, 2378, 5265 and 1223 s of a film of
+        // 5796 s), and some of them right after two skips of 10 s, as people do. A place below 0 is such a skip.
+        let places: Vec<f64> = if log.far { [-1.0, -1.0, 0.709, 0.41, 0.908, -1.0, -1.0, 0.211, 0.55, -1.0, 0.13, 0.82, 0.33, -1.0, -1.0, 0.66, 0.05] } else { [0.5] }
+        places.push(std.num.min(10.0, whole / 4.0) / whole)
+        let (took, played, plays): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+        let far: u64 = 0
+        for i in 0..places.len() {
+            let near = places[i] < 0.0
+            let back = i + 1 == places.len()
+            let at = if near { player.time() + 10.0 } else { places[i] * whole }
+            if !near && !back { far += 1 }
+            let what = if near { "after a skip of 10 s" } else if back { "after a jump back" } else { "after far jump $far" }
             player.seek(at)
-            took.push(tenths(sees(mut player, at, what, log)?.to_f64() / 1000.0))
+            let (picture, playing) = sees(mut player, at, what, log)?
+            if near { continue }
+            // How many people sent, and how fast, to tell a slow swarm from a slow relay.
+            if (try relay.engine.torrent(order.hash)) is .Ok(t) { log.say("  ${t.peers.live} people sending, ${t.download_bps / 1000} kB a second, ${(t.progress_pct * 10.0).to_u64() / 10}.${(t.progress_pct * 10.0).to_u64() % 10} % of the film here") }
+            took.push(tenths(picture.to_f64() / 1000.0))
+            plays.push(tenths(playing.to_f64() / 1000.0))
+            // Whether the engine fetches for the place of the jump, and not for an earlier one: how much film plays after it.
+            if log.far && !back { played.push(tenths(plays_on(mut player, log.apart.to_f64()))) }
         }
         log.say("the pictures stopped and were picked up again ${player.renewals()} times")
-        log.say("in short: first picture ${tenths(first.to_f64() / 1000.0)} s after the torrent was added; jumps took ${std.text.join(took, " s, ")} s")
+        log.say("in short: first picture ${tenths(first.to_f64() / 1000.0)} s after the torrent was added; to a picture the jumps took ${std.text.join(took, " s, ")} s; until it played ${std.text.join(plays, " s, ")} s")
+        if log.far { log.say("in the ${log.apart} seconds after each jump, ${std.text.join(played, " s, ")} s of film played") }
         true
     }
     player.close()
@@ -247,11 +263,11 @@ priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log
 priv const PATIENCE_NS: u64 = 90_000_000_000
 
 /// Waits for a picture near `at`, and then for the clock of the film to go on a second from there while pictures keep coming.
-/// Says how long the first picture took, in thousandths of a second.
-priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) -> u64 needs { std.sys.Stdio, bloodstream.player.Native } fails { Stop } {
+/// Says how long the first picture took, and how long until the film played on from it, in thousandths of a second.
+priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) -> (u64, u64) needs { std.sys.Stdio, bloodstream.player.Native } fails { Stop } {
     let asked = std.perf.now_ns()
     let until = asked + PATIENCE_NS
-    let took: u64 = 0
+    let (took, playing): (u64, u64) = (0, 0)
     let first: Option<f64> = .None
     let pictures: u64 = 0
     let was = bloodstream.player.State.Loading
@@ -284,9 +300,10 @@ priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) -> 
             took = (std.perf.now_ns() - asked) / 1_000_000
             log.say("$what: ${pic.width}x${pic.height} at ${tenths(pic.time)} s of the film")
         }
+        if first is .Some(f) && playing == 0 && p.time() > f + 0.1 { playing = (std.perf.now_ns() - asked) / 1_000_000 }
         if first is .Some(f) && pic.time >= f + 1.0 && pictures >= 10 && p.time() >= f + 1.0 {
             log.say("$what: the clock moved on to ${tenths(p.time())} s, $pictures pictures")
-            return took
+            return (took, playing)
         }
     }
     fail Stop { why: "no pictures came near ${tenths(at)} s (${pictures} so far, the player is ${was})" }
@@ -324,4 +341,16 @@ priv fn watch_slowly(program: str, folder: str, made: bloodstream.engine.host.Ma
     Shared.release_atomic(move stop)
     std.sys.Net.close_quiet(move listener)
     out?
+}
+
+/// Plays on for `seconds`, and says how much of the film played in them: as much when nothing waits, less when it stands still.
+priv fn plays_on(mut p: bloodstream.player.Player, seconds: f64) -> f64 needs { bloodstream.player.Native } {
+    let from = p.time()
+    let end = std.perf.now_ns() + (seconds * 1_000_000_000.0).to_u64()
+    while std.perf.now_ns() < end {
+        bloodstream.player.idle(0.01)
+        p.tend()
+        let _ = p.picture()
+    }
+    p.time() - from
 }
