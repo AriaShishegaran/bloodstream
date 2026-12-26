@@ -1,0 +1,93 @@
+/// What was found for the words in the search field. The one that fits best is at the top and picked, so that Return is enough. Under
+/// it are the films, and apart from them the shows.
+namespace bloodstream
+
+/// Lines of posters for each kind. Who wants more types another word.
+priv const LINES: u64 = 2
+priv const TOP_H: f32 = 124.0
+
+/// All that was found: the best one, and the others of each kind.
+pub struct Results { pub top: Option<bloodstream.core.Title>, pub films: Vec<bloodstream.core.Title>, pub shows: Vec<bloodstream.core.Title>, pub waiting: bool }
+
+/// What is known already, and then what the add-ons say, each title once.
+pub fn App.results(a: App) -> Results {
+    let all = a.known(a.searched)
+    let out = Results { top: .None, films: [], shows: [], waiting: false }
+    for r in a.found {
+        if r.load == .Waiting { out.waiting = true }
+        for t in r.titles { if !all.any({ x => x.id == t.id }) { all.push(t.clone()) } }
+    }
+    // The best is the one whose name fits best, and of several the first, since add-ons put what is asked for most first.
+    let best: Option<(u64, u64)> = .None
+    for i in 0..all.len() { let n = fits_name(all[i].name, a.searched) + 1; if match best { .Some(b) => n > b.0, .None => true } { best = .Some((n, i)) } }
+    if best is .Some((_, i)) { out.top = .Some(all[i].clone()) }
+    for i in 0..all.len() {
+        if best is .Some(b) && b.1 == i { continue }
+        if all[i].kind is .Series { out.shows.push(all[i].clone()) } else { out.films.push(all[i].clone()) }
+    }
+    out
+}
+
+/// Those that the page has room for, with `across` posters on a line.
+pub fn Results.shown(r: Results, across: u64) -> Vec<bloodstream.core.Title> {
+    let out: Vec<bloodstream.core.Title> = []
+    if r.top is .Some(t) { out.push(t.clone()) }
+    for list in [r.films.clone(), r.shows.clone()] { for i in 0..std.num.min(list.len(), across * LINES) { out.push(list[i].clone()) } }
+    out
+}
+
+pub fn draw_search(a: App, mut v: ui.View<Msg>) {
+    v.scroll("search", ui.Box { h: .Fill }) { mut v =>
+        v.col("found", ui.Box { gap: 30.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP, right: MARGIN, bottom: 44.0 } }) { mut v => search_body(mut v, a, a.results()) }
+    }
+}
+
+priv fn search_body(mut v: ui.View<Msg>, a: App, r: Results) {
+    if a.searched.is_empty() { return say(mut v, a, "Find a film or a show", "Just type its name, from any page.") }
+    let .Some(top) = r.top else {
+        if r.waiting { return posters_waiting(mut v, a, "posters") }
+        if a.found.is_empty() && a.searched.len() >= 2 { return say(mut v, a, "None of your add-ons can search", "Add one in Settings that can, and look again.") }
+        if a.found.is_empty() { return say(mut v, a, "“${a.searched}”", "One more letter, and your add-ons are asked too.") }
+        if a.found.all({ r => r.load == .Failed }) { return say(mut v, a, "Search did not answer", "Check that this Mac is online, then search again.") }
+        return say(mut v, a, "Nothing found", "Check the spelling, or try fewer words.")
+    }
+    draw_top_result(mut v, a, top)
+    if !r.films.is_empty() { kind_found(mut v, a, "films", r.films) }
+    if !r.shows.is_empty() { kind_found(mut v, a, "shows", r.shows) }
+    if r.waiting && r.films.is_empty() && r.shows.is_empty() { posters_waiting(mut v, a, "posters") }
+}
+
+/// The one that fits best, as a row that burns while it is picked.
+priv fn draw_top_result(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
+    let (ink, wide) = (a.ink(), posters_width(a))
+    let lit = ink.lights(v, "top")
+    v.stack("top", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: TOP_H }, style: v.style(ui.Style { bg: .Some(if lit { ink.ash } else { ink.card }), radius: 12.0, clip_children: true }) }) { mut v =>
+        v.on_click(.Open(t.clone()))
+        if lit { burning(mut v, "burning", (wide, TOP_H), 420.0, ink.burn) }
+        v.row("line", ui.Box { h: .Fill, gap: 18.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            picture(mut v, "poster", a, t.poster, ui.Size { w: 66.0, h: 100.0 })
+            v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+                line(mut v, "name", t.name, (BIG, ink.text), wide - 130.0)
+                line(mut v, "about", if t.kind is .Series { "Show  ·  ${about(t)}" } else { "Film  ·  ${about(t)}" }, (BODY, ink.soft), wide - 130.0)
+            }
+        }
+    }
+}
+
+/// "Films", and under it the posters.
+priv fn kind_found(mut v: ui.View<Msg>, a: App, key: str, titles: Vec<bloodstream.core.Title>) {
+    let ink = a.ink()
+    let step = a.across()
+    let shown = std.num.min(titles.len(), step * LINES)
+    v.col(key, ui.Box { gap: 12.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: 30.0 }, gap: 10.0, align: .Center }) { mut v =>
+            heading(mut v, "name", if key == "films" { "Films" } else { "Shows" }, ink)
+            v.describe_heading()
+            v.text("count", "${titles.len()}", v.style(ui.Style { color: .Some(ink.faint), font: BODY }))
+        }
+        for n in 0..(shown + step - 1) / step {
+            v.row_ix(n, ui.Box { h: .Fixed { pt: a.poster_height() }, gap: GAP }) { mut v => for k in n * step..std.num.min((n + 1) * step, shown) { poster(mut v, k, a, titles[k]) } }
+        }
+        if titles.len() > shown { v.text("more", "$shown of ${titles.len()} shown. Another word narrows it down.", v.style(ui.Style { color: .Some(ink.faint), font: SMALL })) }
+    }
+}

@@ -8,7 +8,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 |---|---|
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
 | `media` | Reads Matroska, writes fragmented MP4 and playlists, reads subtitles. Pure |
-| `sources` | Asks add-ons (Stremio's protocol) and keeps their answers |
+| `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays |
 | `player` | AVFoundation. Hands out pictures, which the app draws as a texture |
@@ -17,6 +17,8 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `tools` | Programs for whoever works on this |
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
+
+How it is used is in `docs/ux.md`: one pick, which arrows and the pointer move and Return presses. `pick.blood` reads it from the window as it was drawn, so whatever can be pressed can be reached, and a new page has nothing to do for it but to name what is likeliest on it in `App.likely`.
 
 ## Commands
 
@@ -31,7 +33,7 @@ scripts/check                                           # everything, at the end
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home films search library settings film sources show finding opening playing captions cast casting failed`. Look at the picture after each change to a view, dark and light, large and `--small`.
+`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast casting failed`. Look at the picture after each change to a view, dark and light, large and `--small`.
 
 ## Rules
 
@@ -40,7 +42,7 @@ A bare `blood check` also checks the program inside the engine's package, which 
 - `blood-lint.json` allows nothing. No file over 750 lines, no `util`, no public function with six parameters, no public item in a test.
 - Every file begins with a `///` that says what it is for. Comments say why, in short, plain, friendly words.
 - What the app says to a person is a sentence they can act on. No jargon: not “torrent”, “seeders” or “HLS” where “source”, “people have it” or nothing does.
-- Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`.
+- It looks like Blast. Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`. The bright red is only for tiny things. What is picked or matters most burns (`burning` in `dots.blood`), words never stand on dots, and icons are 16 by 16 pixels drawn by hand in `pixels.blood`, not SF Symbols.
 - Tests say what a user of the code can see.
 - What an add-on, a torrent or a file says is untrusted. A reader of bytes has a test with damaged bytes.
 - It is somebody's Mac. Never open a window on it, take the focus, play a sound, or touch files outside the checkout and your own temporary folder. Test with films that belong to everybody or are Creative Commons, such as Blender's.

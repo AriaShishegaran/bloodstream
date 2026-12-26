@@ -1,4 +1,231 @@
-/// The page of one title: what it is, its episodes, where it can be watched from, and what is like it.
+/// The page of one title: what it is, how to play it, who made it, its episodes, and what is like it.
 namespace bloodstream
 
-pub fn draw_title(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }
+pub fn draw_title(a: App, mut v: ui.View<Msg>) {
+    if a.desk.is_empty() { empty(mut v, a, "Nothing is open", "Pick a film or a show on the first page, or in your library."); return }
+    v.stack("title", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+            draw_head(a, mut v)
+            draw_body(a, mut v)
+        }
+        if a.desk[0].listing { draw_sources(a, mut v) }
+    }
+}
+
+/// How wide the poster beside the name is. A small window has a smaller one.
+priv fn poster_side(a: App) -> f32 { if a.width - SIDEBAR < 800.0 { 128.0 } else { 168.0 } }
+
+/// How high the wide picture is.
+fn App.title_band(a: App) -> f32 { in_steps(std.num.clamp((a.width - SIDEBAR) * 0.45, 270.0, 480.0)) }
+
+/// How far down the poster begins, from the top of the page.
+priv fn App.poster_top(a: App) -> f32 { std.num.max(a.title_band() - 50.0 - poster_side(a) * 1.1, 16.0) + 50.0 }
+
+/// Where the page is whole under the name and the story, which stand at the bottom of the poster. How high they are is a guess from
+/// how long they are, since only the drawing can measure words.
+fn App.title_rise(a: App) -> Rise {
+    let side = poster_side(a)
+    let room = a.content_width() - side - 28.0
+    let story = match a.desk[0].detail { .Some(d) => lines_in(d.synopsis, 6.7, std.num.min(room, 620.0), 4.0) * 20.0, .None => 60.0 }
+    let words = lines_in(a.desk[0].title.name, 18.0, room, 2.0) * 48.0 + 20.0 + story + BUTTON + 48.0
+    a.rise_over(a.title_band(), a.poster_top() + side * 1.5 - words - 14.0, MARGIN + side + 28.0 + std.num.min(room, 640.0))
+}
+
+/// About how many lines `text` takes, `most` at the most, with letters `letter` wide.
+priv fn lines_in(text: str, letter: f32, room: f32, most: f32) -> f32 { std.num.min(std.f32.ceil(text.len().to_f32() * letter / room), most) }
+
+/// The backdrop, and over its lower part the poster, the name, what it is, and the buttons.
+priv fn draw_head(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    let page = a.width - SIDEBAR
+    let band = a.title_band()
+    let side = poster_side(a)
+    let room = a.content_width() - side - 28.0
+    v.stack("head", ui.Box {}) { mut v =>
+        draw_title_backdrop(a, mut v, page, band)
+        v.col("over", ui.Box { pad: ui.Insets { left: MARGIN, top: 14.0, right: MARGIN } }) { mut v =>
+            button(mut v, "back", .Some(.Left), "Back", .Plain, ink, .Back)
+            v.spacer("room", .Fill, .Fixed { pt: a.poster_top() - 50.0 })
+            v.row("about", ui.Box { gap: 28.0, align: .End }) { mut v =>
+                v.col("poster", ui.Box { w: .Hug, style: v.style(ui.Style { radius: ROUND, shadow_blur: 30.0, shadow_dy: 12.0, shadow_alpha: if ink.theme is .Light { 0.16 } else { 0.45 } }) }) { mut v =>
+                    picture(mut v, "picture", a, a.desk[0].title.poster, ui.Size { w: side, h: side * 1.5 })
+                }
+                draw_facts(a, mut v, room)
+            }
+        }
+    }
+}
+
+/// A wide picture of the title that runs into the page at the bottom, and darkens on the left where the words are.
+priv fn draw_title_backdrop(a: App, mut v: ui.View<Msg>, page: f32, band: f32) {
+    let ink = a.ink()
+    let url = match a.desk[0].detail { .Some(d) => if d.backdrop.is_empty() { backdrop_of(a.desk[0].title) } else { d.backdrop.clone() }, .None => backdrop_of(a.desk[0].title) }
+    v.stack("backdrop", ui.Box { w: .Fixed { pt: page }, h: .Fixed { pt: band }, style: v.style(ui.Style { bg: .Some(ink.card), clip_children: true }) }) { mut v =>
+        v.decorative()
+        if a.pictures.image(url) is .Some(id) { v.image_styled("picture", ui.Size { w: page, h: std.num.max(page * 9.0 / 16.0, band) }, id, v.style(ui.Style { fade_enter: true })) }
+        rise(mut v, a, a.title_rise())
+    }
+}
+
+/// The name, the year and the rest, what it is about, and what can be done with it.
+priv fn draw_facts(a: App, mut v: ui.View<Msg>, room: f32) {
+    let ink = a.ink()
+    let desk: view Desk = a.desk[0]
+    v.col("facts", ui.Box { w: .Fixed { pt: room }, gap: 10.0 }) { mut v =>
+        paragraph(mut v, "name", desk.title.name, (HUGE, ink.text), (room, 2))
+        line(mut v, "known", facts_words(desk), (BODY, ink.soft), room)
+        match desk.load {
+            .Waiting => if desk.detail is .None { draw_story_waiting(mut v, room, ink) }
+            .Failed => line(mut v, "failed", "The rest of what is known about it did not come. Play still works.", (SMALL, ink.faint), room)
+            .Here => {}
+        }
+        if desk.detail is .Some(d) && !d.synopsis.is_empty() { paragraph(mut v, "synopsis", d.synopsis, (BODY, ink.text), (std.num.min(room, 620.0), 4)) }
+        v.spacer("before", .Fill, .Fixed { pt: 4.0 })
+        draw_title_buttons(a, mut v, room)
+    }
+}
+
+/// "1968 · 96 min · ★ 7.8 · Drama, Horror", out of what is known.
+priv fn facts_words(desk: Desk) -> str {
+    let parts: Vec<str> = []
+    if !desk.title.year.is_empty() { parts.push(desk.title.year.clone()) }
+    if desk.detail is .Some(d) && !d.runtime.is_empty() { parts.push(d.runtime.clone()) }
+    if !desk.title.stars().is_empty() { parts.push("★ ${desk.title.stars()}") }
+    let genres = desk.title.genres
+    if !genres.is_empty() { parts.push(std.text.join(genres[..std.num.min(genres.len(), 3)].to_vec(), ", ")) }
+    std.text.join(parts, "  ·  ")
+}
+
+/// Grey lines where the story will be, while it is on its way.
+priv fn draw_story_waiting(mut v: ui.View<Msg>, room: f32, ink: Ink) {
+    let st = v.style(ui.Style { bg: .Some(ink.lifted), radius: 4.0, fade_exit: true })
+    v.col("waiting", ui.Box { gap: 9.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        for i in 0..3u64 { v.rect("$i", ui.Box { w: .Fixed { pt: std.num.min(room, 560.0) * (if i == 2 { 0.6 } else { 1.0 }) }, h: .Fixed { pt: 11.0 }, style: st }) }
+    }
+}
+
+/// What Play does now: its words, and what it sends. Nothing to send when there is nothing to play yet.
+pub fn play_now(a: App) -> (str, Option<Msg>) {
+    let desk: view Desk = a.desk[0]
+    let t = desk.title.clone()
+    if t.kind is .Movie {
+        let at = a.library.resume_at(t.id, t.id)
+        let seen = a.library.watch(t.id, t.id) is .Some(w) && w.finished
+        let words = if at > 0.0 { "Go on from ${clock_words(at)}" } else if seen { "Play again" } else { "Play" }
+        return (words, .Some(.Play { title: t.clone(), video: t.id.clone() }))
+    }
+    let .Some(d) = desk.detail else {
+        // Without the list of episodes, it goes on where it was, or starts with the first, by the name add-ons give it.
+        let last: Option<bloodstream.core.Watch> = if a.library.entry(t.id) is .Some(i) { a.library.entries[i].latest() } else { .None }
+        return match last {
+            .Some(w) => ("Go on with ${if w.label.is_empty() { "the last episode" } else { w.label.clone() }}", .Some(.Play { title: t.clone(), video: w.video.clone() }))
+            .None => ("Play S1 E1", .Some(.Play { title: t.clone(), video: "${t.id}:1:1" }))
+        }
+    }
+    let .Some(i) = a.next_up(d) else { return ("No episodes yet", .None) }
+    let e = d.episodes[i].clone()
+    if !e.is_out(a.today) { return (out_words(e, "${e.short()} comes out"), .None) }
+    let words = if a.library.resume_at(t.id, e.id) > 0.0 { "Go on with ${e.short()}" } else { "Play ${e.short()}" }
+    (words, .Some(.Play { title: t.clone(), video: e.id.clone() }))
+}
+
+/// "S3 E5 comes out 3 Feb 2027", or "… soon" without a day.
+pub fn out_words(e: bloodstream.core.Episode, lead: str) -> str {
+    let day = release_words(e.released)
+    if day.is_empty() { "$lead soon" } else { "$lead $day" }
+}
+
+/// What sources are listed for: the film, or the episode Play would take.
+priv fn video_now(a: App) -> str {
+    let (_, msg) = play_now(a)
+    match msg { .Some(.Play { video, .. }) => video.clone(), _ => a.desk[0].title.id.clone() }
+}
+
+priv fn draw_title_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
+    let ink = a.ink()
+    let t = a.desk[0].title.clone()
+    let (words, play) = play_now(a)
+    let saved = a.library.is_saved(t.id)
+    let seen = a.library.watch(t.id, t.id) is .Some(w) && w.finished
+    let film = t.kind is .Movie
+    let (save_words, seen_words) = (if saved { "Saved" } else { "Save" }, if seen { "Seen" } else { "Mark as seen" })
+    // When all the words do not fit, Save and Seen keep only their symbols.
+    let wide = v.measure_text("$words$save_words${if film { seen_words } else { "" }}Choose a source", NAME) + 4.0 * 60.0 <= room
+    v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        match play {
+            .Some(m) => button(mut v, "play", .Some(.Play), words, .Main, ink, m)
+            .None => draw_not_yet(mut v, words, ink)
+        }
+        let save: Msg = .Save(t.clone())
+        let mark: Msg = .Seen { title: t.clone(), video: t.id.clone(), label: "", seen: !seen }
+        if wide {
+            button(mut v, "save", .Some(if saved { .Check } else { .Plus }), save_words, .Plain, ink, save)
+            if film { button(mut v, "seen", .Some(if seen { .EyeOn } else { .Eye }), seen_words, .Plain, ink, mark) }
+        } else {
+            icon_button(mut v, "save", if saved { .Check } else { .Plus }, if saved { "Saved. Press to remove it from your library" } else { "Save to your library" }, .Plain, ink, save)
+            if film { icon_button(mut v, "seen", if seen { .EyeOn } else { .Eye }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, .Plain, ink, mark) }
+        }
+        button(mut v, "sources", .Some(.List), "Choose a source", .Quiet, ink, .Sources { video: video_now(a) })
+    }
+}
+
+/// Play, greyed, when there is nothing to play yet. It says why.
+priv fn draw_not_yet(mut v: ui.View<Msg>, words: str, ink: Ink) {
+    v.row("play", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(ink.lifted), radius: ROUND }) }) { mut v =>
+        v.text("label", words, v.style(ui.Style { color: .Some(ink.faint), font: NAME }))
+    }
+}
+
+/// How far a highlighted row reaches past the edge that the words keep, so that what is in it lines up with them.
+pub const BLEED: f32 = 12.0
+
+/// Who made it, the episodes, and what is like it.
+priv fn draw_body(a: App, mut v: ui.View<Msg>) {
+    v.col("body", ui.Box { gap: 36.0, pad: ui.Insets { left: MARGIN - BLEED, top: 28.0, right: MARGIN - BLEED, bottom: 56.0 } }) { mut v =>
+        // The episodes are what one comes for.
+        if a.desk[0].title.kind is .Series { draw_episodes(a, mut v) }
+        if a.desk[0].detail is .Some(d) {
+            if !d.directors.is_empty() || !d.cast.is_empty() {
+                v.col("people", ui.Box { gap: 10.0, pad: ui.Insets.xy(BLEED, 0.0) }) { mut v =>
+                    draw_people(a, mut v, "directors", ("Directed by", d.directors))
+                    draw_people(a, mut v, "cast", ("With", d.cast[..std.num.min(d.cast.len(), 10)].to_vec()))
+                }
+            }
+        }
+        draw_similar(a, mut v)
+    }
+}
+
+/// "Directed by George A. Romero". Pressing a name looks for what else they are in.
+priv fn draw_people(a: App, mut v: ui.View<Msg>, key: str, who: (str, Vec<str>)) {
+    let (label, names) = who
+    if names.is_empty() { return }
+    let ink = a.ink()
+    let room = a.content_width() - 104.0
+    let lines = lines_of([v.measure_text(n, BODY) for n in names], room, 18.0)
+    v.row(key, ui.Box { gap: 14.0 }) { mut v =>
+        v.text("label", label, v.style(ui.Style { color: .Some(ink.faint), font: BODY }))
+        v.spacer("to", .Fixed { pt: std.num.max(90.0 - v.measure_text(label, BODY), 0.0) }, .Fixed { pt: 1.0 })
+        v.col("names", ui.Box { gap: 6.0 }) { mut v =>
+            for n in 0..lines.len() {
+                v.row_ix(n, ui.Box { gap: 18.0 }) { mut v =>
+                    for i in lines[n].0..lines[n].1 {
+                        let lit = ink.lights(v, "$i")
+                        v.text("$i", names[i], v.style(ui.Style { color: .Some(if lit { ink.bright } else { ink.soft }), font: BODY }))
+                        v.on_click(.Search(names[i].clone()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_similar(a: App, mut v: ui.View<Msg>) {
+    let like = a.similar()
+    if like.is_empty() { return }
+    let ink = a.ink()
+    v.col("similar", ui.Box { gap: 14.0, pad: ui.Insets.xy(BLEED, 0.0) }) { mut v =>
+        heading(mut v, "heading", "More like this", ink)
+        v.row("posters", ui.Box { gap: GAP }) { mut v => for i in 0..like.len() { poster(mut v, i, a, like[i]) } }
+    }
+}

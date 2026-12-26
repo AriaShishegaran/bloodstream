@@ -1,0 +1,51 @@
+/// The library as a person uses it: filters, order, and the history to go on with.
+namespace bloodstream
+
+priv fn shelf_chip(row: str, i: u64) -> ui.Id { ui.key("library").child("page").child("top").child("shelf").child(row).child("chips").index(0).child("$i") }
+
+priv fn history_row(i: u64) -> ui.Id { ui.key("library").child("page").child("history").child("list").index(i) }
+
+priv fn film_titled(name: str, year: str, rating: u32) -> bloodstream.core.Title { bloodstream.core.Title { id: name.clone(), name: name.clone(), year: year.clone(), rating } }
+
+test "the library shows only what the filters let through, and a filter pressed again lets go" {
+    let a = sampled("library")
+    press_on(mut a, draw_library, shelf_chip("show", 1))
+    assert a.shelf.kind == .Some(.Series) && shelved(a).is_empty()
+    press_on(mut a, draw_library, shelf_chip("show", 1))
+    assert a.shelf.kind is .None && shelved(a).len() == 1
+    a.hear(.Shelve(Shelf { seen: .Some(true) }))
+    assert shelved(a).is_empty()
+}
+
+priv fn shelved_names(a: App) -> Vec<str> { [t.name.clone() for t in shelved(a)] }
+
+test "saved titles sort by name, year and rating" {
+    let a = App { wall: 1_798_000_000 }
+    for t in [film_titled("Charade", "1963", 79), film_titled("Detour", "1945", 73), film_titled("Metropolis", "1927", 83)] { let _ = a.library.toggle_saved(t, 1) }
+    a.shelf.sort = .Name
+    assert shelved_names(a) == ["Charade", "Detour", "Metropolis"]
+    a.shelf.sort = .Year
+    assert shelved_names(a) == ["Charade", "Detour", "Metropolis"]
+    a.shelf.sort = .Rating
+    assert shelved_names(a) == ["Metropolis", "Charade", "Detour"]
+}
+
+test "the history can be gone on with, where somebody was" {
+    let a = sampled("library")
+    let first = a.library.history()[0].clone()
+    press_on(mut a, draw_library, history_row(0))
+    assert a.is_watching() && a.watch[0].video == first.watch.video && a.watch[0].start == first.watch.position
+}
+
+test "something in the history can be marked as seen" {
+    let a = sampled("library")
+    let first = a.library.history()[0].clone()
+    press_on(mut a, draw_library, history_row(0).child("line").child("seen").child("action"))
+    assert a.library.watch(first.title.id, first.watch.video) is .Some(w) && w.finished
+}
+
+test "an empty library says how things get there" {
+    let a = sampled("library")
+    a.library = bloodstream.core.Library {}
+    assert shows_on(a, draw_library, ui.key("empty").child("title")) && !shows_on(a, draw_library, ui.key("library"))
+}

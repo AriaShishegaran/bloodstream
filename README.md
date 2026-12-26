@@ -81,17 +81,13 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 - **To televisions on your network,** if you send a film to one.
 - **To nobody else.** There is no account and no tracking. Your library, your settings and what you have watched stay on this Mac.
 
-Requests from Bloodstream do not say who you are or what app asks. <!-- check: no User-Agent or other header names the app -->
-
-Connections to the add-ons are encrypted with Blood’s own TLS. It works, but it has not been audited by security experts yet, so it may have flaws that a skilled attacker on your network could use to read or change what an add-on answers. What they could read is what you search for. What they could change is which titles and sources you are shown. Nothing that Bloodstream sends is a password or a payment.
+Bloodstream asks the add-ons the way every Mac app reaches the web, over an encrypted connection that macOS checks. It sends no cookies, and does not say who you are, which languages you use, or which app asks.
 
 ## Where files are kept
 
-<!-- check: the folders that the app really uses -->
-
-- Films that are being watched, in Bloodstream’s own folder, or in the one you pick in **Settings**. It is kept within the room you give it there (20 GB to begin with), and what you watched longest ago makes room first.
+- Films that are being watched, in `~/Library/Caches/Bloodstream/films`. They are kept within the room you give them in **Settings** (20 GB to begin with), and what you watched longest ago makes room first.
+- What the add-ons answered, kept for when there is no network, in `~/Library/Caches/Bloodstream/answers`.
 - Your library and settings, in `~/Library/Application Support/Bloodstream`.
-- What the add-ons answered, kept for when there is no network, in `~/Library/Caches/Bloodstream`.
 
 To remove Bloodstream completely, move it to the Bin, along with those folders.
 
@@ -111,7 +107,7 @@ scripts/bundle                               # the app
 ## Built on
 
 - [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license.
-- [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, `http` and `tls` for the web, `image` for the posters and the icon. MIT license.
+- [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, and `image` for the posters and the icon. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
 - The add-ons above, which are services of their own, with their own terms.
 

@@ -7,6 +7,8 @@ pub enum Setting { Quality, Subtitles, Speech, Screen, Look, Density, Room }
 pub enum Msg {
     /// A worker has something.
     Woke
+    /// The window is ready for whatever is typed.
+    Ready
     /// Time went by: often while a film plays, once a second while one opens.
     Frame
     Second
@@ -19,6 +21,11 @@ pub enum Msg {
     Genre(str)
     List(u64)
     More
+    /// The grid was scrolled to `top`. `end` says that its last titles are in sight.
+    Scrolled { top: f32, end: bool }
+    AllGenres
+    /// Shows all the choices of a setting, or puts them away again.
+    Unfold(Setting)
     Typed(ui.FieldChange)
     Search(str)
     Season(u32)
@@ -33,6 +40,8 @@ pub enum Msg {
     PlayPause
     Skip(f64)
     SeekTo(f32)
+    /// The pointer over the bar, from 0 to 1, or gone from it. Letting go of the bar jumps there.
+    Aim { at: Option<f32>, held: bool }
     Volume(f32)
     Mute
     Full
@@ -52,29 +61,67 @@ pub enum Msg {
     RemoveAddon(u64)
     ForgetHistory
     EmptyFolder
+    // The keys: see `pick.blood`
+    Step(Way)
+    Press
+    /// Command-Return, Command-S and Command-E, for whatever is picked.
+    PressOther
+    SavePicked
+    SeenPicked
+    /// Asks before something is deleted, or answers no.
+    Sure(Sure)
+    // The library
+    Shelve(Shelf)
+    // The page of a title
+    OnlyQuality(Option<bloodstream.core.Quality>)
+    OnlyHeard(str)
+    AllSources
+    Part(u64)
 }
+
+/// Whether the person did it, rather than time or a worker.
+pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_)) }
+
+/// What somebody does to a film brings its controls back, so that they see what it did.
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
 
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
 
 pub fn App.hear(mut a: App, msg: Msg) {
+    // A question before a delete is answered by the next press, whatever it is.
+    if msg.is_press() && !(msg is .Sure(_)) { a.sure = .Nothing }
+    if a.is_watching() && msg.wakes_film() { a.watch[0].moved = a.now }
     match msg {
-        .Woke | .Frame => {}
+        .Woke | .Ready | .Frame => {}
         .Second => { a.tick_watch(); if a.now > a.notice_until { a.notice = "" } }
         .Resized { width, height } => { a.width = width; a.height = height }
         .Go(s) => a.go(.Section(s))
-        .Back => if a.desk.any({ d => d.listing }) { a.desk[0].listing = false } else { a.go_back() }
+        .Back => a.step_back()
         .Open(t) => a.open_title(t)
         .Turn { row, on } => a.turn(row, on)
         .Genre(g) => a.change_grid { mut r => r.asked = bloodstream.sources.Asked { genre: if r.asked.genre == g { "" } else { g.clone() } } }
         .List(i) => a.pick_list(i)
         .More => a.more()
-        .Typed(c) => { let _ = a.typed.apply_change(c); if a.typed.value.trim().len() >= 3 { a.search(a.typed.value.trim()) } }
+        .Scrolled { top, end } => a.scroll_grid(top, end)
+        .AllGenres => a.genres_open = !a.genres_open
+        .Unfold(which) => a.unfolded = if a.unfolded == .Some(which) { .None } else { .Some(which) }
+        .Typed(c) => {
+            let was = a.typed.value.trim()
+            let _ = a.typed.apply_change(c)
+            let words = a.typed.value.trim()
+            if words != was { a.type_on(words) }
+        }
         .Search(words) => { a.typed = ui.TextField { value: words.clone() }; a.search(words) }
-        .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n }
+        .Step(way) => { if a.steps.len() < 40 { a.steps.push(way) }; a.among = true; a.pressing = false }
+        .Press => a.pressing = true
+        .PressOther => if a.other() is .Some((_, m)) { a.hear(m) }
+        .SavePicked => if a.meant() is .Some((t, _)) { a.hear(.Save(t)) }
+        .SeenPicked => if a.seen_meant() is .Some(m) { a.hear(m) }
+        .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
         .Play { title, video } => a.watch_video(title, video)
         .Sources { video } => a.list_sources(video)
-        .CloseSources => if !a.desk.is_empty() { a.desk[0].listing = false }
+        .CloseSources => a.close_sources()
         .PlaySource(s) => a.play_source(s)
         .Save(t) => { let on = a.library.toggle_saved(t, a.wall); a.save_library(); a.tell(if on { "Saved to your library." } else { "Removed from your library." }) }
         .Seen { title, video, label, seen } => {
@@ -85,6 +132,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PlayPause => a.play_pause()
         .Skip(by) => if a.is_watching() { a.seek(a.watch[0].time + by) }
         .SeekTo(to) => a.seek(to.to_f64())
+        .Aim { at, held } => a.aim(at, held)
         .Volume(v) => { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume); a.cast_order("volume", a.volume) }
         .Mute => { a.muted = !a.muted; a.orders.push(.Volume) }
         .Full => { a.full = !a.full; a.orders.push(.Fullscreen) }
@@ -95,7 +143,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .StopCast => a.stop_cast()
         .NextEpisode => if a.next_episode() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .CloseFilm => a.stop_watching()
-        .Choose { which, word } => a.set(which, word)
+        .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
         .AddAddon => match bloodstream.core.Addon.base_from(a.addon.value) {
             .Some(base) => if a.settings.addons.any({ x => x.base == base }) { a.tell("You have that add-on already.") } else { a.jobs.push(.Manifest { base }) }
@@ -106,6 +154,12 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .RemoveAddon(i) => if i < a.settings.addons.len() { let base = a.settings.addons[i].base.clone(); a.settings.addons.retain({ x => x.base != base }); a.addons_changed() }
         .ForgetHistory => { a.library.forget_history(); a.save_library(); a.tell("Your history is empty.") }
         .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films that were kept are being removed.") }
+        .Sure(s) => a.sure = s
+        .Shelve(s) => a.shelf = s
+        .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }
+        .OnlyHeard(code) => if !a.desk.is_empty() { a.desk[0].heard = code.clone() }
+        .AllSources => if !a.desk.is_empty() { a.desk[0].everything = true }
+        .Part(n) => if !a.desk.is_empty() { a.desk[0].part = .Some(n) }
     }
 }
 
@@ -113,21 +167,53 @@ pub fn App.hear(mut a: App, msg: Msg) {
 
 priv fn App.go(mut a: App, to: Page) {
     if a.page == to { return }
-    a.back.push(a.page.clone())
+    a.back.push(Been { page: a.page.clone(), pick: a.pick })
     if a.back.len() > 40 { a.back = a.back.slice(1, a.back.len()) }
     a.enter(to)
 }
 
-priv fn App.go_back(mut a: App) { let last: Option<Page> = try a.back.pop(); a.enter(last ?? .Section(.Home)) }
+/// Back is one step: first a list that lies over the page, then choices that were unfolded, then what was typed, and then the page.
+/// On the first page there is nowhere to go.
+priv fn App.step_back(mut a: App) {
+    if a.desk.any({ d => d.listing }) { return a.close_sources() }
+    if a.unfolded is .Some(_) { a.unfolded = .None; return }
+    if a.page == .Section(.Search) || !a.typed.value.is_empty() { a.typed = ui.TextField {} }
+    let last: Option<Been> = try a.back.pop()
+    match last {
+        .Some(been) => { a.enter(been.page); a.want = been.pick }
+        .None => if a.page != .Section(.Home) { a.enter(.Section(.Home)) }
+    }
+}
 
 priv fn App.enter(mut a: App, to: Page) {
     a.page = to.clone()
+    a.unfolded = .None
+    a.want = ui.Id.none()
+    a.settle = true
+    a.pressing = false
     match to {
         .Title(t) => a.set_desk(t)
         .Section(.Films) => if a.films is .None { a.films = a.first_grid(.Movie); a.more() }
         .Section(.Shows) => if a.shows is .None { a.shows = a.first_grid(.Series); a.more() }
         _ => {}
     }
+}
+
+/// Somebody types: what they look for shows from the first letter, out of what is known already, and the add-ons are asked from the
+/// second. With nothing typed any more, they are back where they were.
+priv fn App.type_on(mut a: App, words: str) {
+    a.settle = true
+    a.among = false
+    if words.is_empty() { if a.page == .Section(.Search) { a.step_back() }; return }
+    if a.page != .Section(.Search) { a.go(.Section(.Search)) }
+    if words.len() >= 2 { a.search(words) } else { a.searched = words.clone(); a.found = [] }
+}
+
+/// Puts the list of sources away, and the pick back on what opened it.
+priv fn App.close_sources(mut a: App) {
+    if a.desk.is_empty() { return }
+    a.desk[0].listing = false
+    a.want = a.before_sheet
 }
 
 /// All lists of the add-ons that are on, for one kind of title.
@@ -153,6 +239,7 @@ priv fn App.change_grid(mut a: App, change: (mut Row) -> ()) {
     r.titles = []
     r.load = .Waiting
     r.complete = false
+    r.top = 0.0
     a.set_grid(r)
     a.more()
 }
@@ -172,6 +259,19 @@ priv fn App.more(mut a: App) {
     a.set_grid(r)
 }
 
+/// Near the end of the grid, the next titles are asked for: once, and only when the last ones came.
+priv fn App.scroll_grid(mut a: App, top: f32, end: bool) {
+    let films = a.page == .Section(.Films)
+    if !films && a.page != .Section(.Shows) { return }
+    // Taken out and put back, so that hundreds of titles are not copied for each turn of the wheel.
+    let held = if films { std.mem.replace(mut a.films, .None) } else { std.mem.replace(mut a.shows, .None) }
+    let .Some(r) = held else { return }
+    r.top = std.num.max(top, 0.0)
+    let wants = end && r.load == .Here && !r.complete
+    if films { a.films = .Some(r) } else { a.shows = .Some(r) }
+    if wants { a.more() }
+}
+
 priv fn App.turn(mut a: App, row: u64, on: bool) {
     let step = a.across()
     if row >= a.rows.len() { return }
@@ -189,7 +289,7 @@ priv fn App.search(mut a: App, words: str) {
         for l in move a.lists(kind) {
             if !l.searches { continue }
             let asked = bloodstream.sources.Asked { search: words.clone() }
-            a.jobs.push(.List { spot: .Found(a.found.len()), list: l.clone(), asked: asked.clone() })
+            a.jobs.push(.List { spot: .Found, list: l.clone(), asked: asked.clone() })
             a.found.push(Row { name: if kind is .Movie { "Films" } else { "Shows" }, list: l, asked })
         }
     }
@@ -207,7 +307,7 @@ priv fn App.set_desk(mut a: App, t: bloodstream.core.Title) {
 }
 
 /// The add-on that knows most about a title: the first with lists, since all others only borrow its names.
-priv fn App.home_of(a: App, _t: bloodstream.core.Title) -> str { let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
+pub fn App.home_of(a: App, _t: bloodstream.core.Title) -> str { let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
 
 priv fn App.ask_desk(mut a: App, video: str) {
     let kind = a.desk[0].title.kind
@@ -218,6 +318,8 @@ priv fn App.ask_desk(mut a: App, video: str) {
 
 priv fn App.list_sources(mut a: App, video: str) {
     if a.desk.is_empty() { return }
+    a.before_sheet = a.pick
+    a.settle = true
     if a.desk[0].video != video || (a.desk[0].sources.is_empty() && a.desk[0].asking == 0) { a.ask_desk(video) }
     a.desk[0].listing = true
 }
@@ -258,6 +360,15 @@ priv fn App.seek(mut a: App, to: f64) {
     a.watch[0].time = place
     a.watch[0].moved = a.now
     if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.orders.push(.Seek(place)) }
+}
+
+/// The pointer is over the bar, or holds it. Letting go jumps once, and not on every step of the way.
+priv fn App.aim(mut a: App, at: Option<f32>, held: bool) {
+    if !a.is_watching() { return }
+    let was = a.watch[0].held
+    a.watch[0].aim = at
+    a.watch[0].held = held
+    if was && !held && a.watch[0].length > 0.0 && at is .Some(r) { a.seek(r.to_f64() * a.watch[0].length) }
 }
 
 priv fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
@@ -330,10 +441,10 @@ priv fn App.addons_changed(mut a: App) {
 pub fn App.land(mut a: App, done: Done) {
     match done {
         .Manifest { base, all } => a.take_manifest(base, all)
-        .List { spot, asked, titles } => a.take_list(spot, asked, titles)
+        .List { spot, list, asked, titles } => a.take_list(spot, (list.clone(), asked.clone()), titles)
         .Detail { id, detail } => a.take_detail(id, detail)
         .Streams { video, sources } => a.take_sources(video, sources)
-        .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(all); a.choose_captions() }
+        .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(a.few_captions(all)); a.choose_captions() }
         .CaptionFile { try_number, lines } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].lines = lines.clone(); if lines.is_empty() { a.tell("Those subtitles did not come.") } }
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
@@ -359,6 +470,8 @@ priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources
                 a.tell("${m.addon.name} is added.")
             }
             a.fill_home()
+            // Somebody who went to Films before any add-on answered sees its grid now.
+            if (a.page == .Section(.Films) && a.films is .None) || (a.page == .Section(.Shows) && a.shows is .None) { a.enter(a.page.clone()) }
         }
         .Err(why) => if known is .None { a.tell(match why { .Strange => "There is no add-on at that address.", .Refused(n) => "That server said no ($n).", _ => "That server does not answer." }) } else if a.rows.is_empty() { a.tell("Your add-ons do not answer. Is this Mac online?") }
     }
@@ -380,7 +493,7 @@ priv fn App.fill_home(mut a: App) {
         if a.rows.any({ r => r.name == name }) { continue }
         if old.find_index({ r => r.list == list && r.asked.genre == genre }) is .Some(i) { a.rows.push(old[i].clone()); continue }
         let asked = bloodstream.sources.Asked { genre }
-        a.jobs.push(.List { spot: .Home(a.rows.len()), list: list.clone(), asked: asked.clone() })
+        a.jobs.push(.List { spot: .Home, list: list.clone(), asked: asked.clone() })
         a.rows.push(Row { name, list, asked })
     }
 }
@@ -392,15 +505,17 @@ priv fn home_name(l: bloodstream.sources.Shown) -> str {
     "${l.name} ${if l.kind is .Movie { "films" } else { "shows" }}"
 }
 
-priv fn App.take_list(mut a: App, spot: Spot, asked: bloodstream.sources.Asked, titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
+/// The rows can have changed since they asked. An answer goes to the one that still waits for just this.
+priv fn App.take_list(mut a: App, spot: Spot, of: (bloodstream.sources.Shown, bloodstream.sources.Asked), titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
     match spot {
-        // The rows can have changed since. Then the answer belongs to the one that asked the same.
-        .Home(i) => if i < a.rows.len() && a.rows[i].asked == asked && a.rows[i].load != .Here { fill(mut a.rows[i], titles) }
-        .Found(i) => if i < a.found.len() && a.found[i].asked == asked { fill(mut a.found[i], titles) }
-        .Films => if a.films.clone() is .Some(r) && r.asked == asked { let own = r.clone(); fill(mut own, titles); a.films = .Some(own) }
-        .Shows => if a.shows.clone() is .Some(r) && r.asked == asked { let own = r.clone(); fill(mut own, titles); a.shows = .Some(own) }
+        .Home => if a.rows.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.rows[i], titles) }
+        .Found => if a.found.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.found[i], titles) }
+        .Films => if a.films.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.films = .Some(own) }
+        .Shows => if a.shows.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.shows = .Some(own) }
     }
 }
+
+priv fn Row.awaits(r: Row, of: (bloodstream.sources.Shown, bloodstream.sources.Asked)) -> bool { r.load is .Waiting && r.list == of.0 && r.asked == of.1 }
 
 priv fn fill(mut r: Row, titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
     match titles {
@@ -415,6 +530,7 @@ priv fn fill(mut r: Row, titles: Result<Vec<bloodstream.core.Title>, bloodstream
 }
 
 priv fn App.take_detail(mut a: App, id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble>) {
+    if detail is .Ok(d) { a.learn_episodes(d) }
     if !a.desk.any({ d => d.title.id == id }) { return }
     match detail {
         .Ok(d) => {
@@ -463,17 +579,18 @@ priv fn App.take_casting(mut a: App, now: Result<bloodstream.engine.Casting, blo
 
 /// Every picture that the page shows now.
 pub fn App.pictures_shown(a: App) -> Vec<str> {
-    let out: Vec<str> = []
-    if a.is_watching() { return [a.watch[0].title.poster.clone()] }
+    let out = a.own_pictures()
+    if a.is_watching() { return [a.watch[0].title.poster.clone(), a.watch[0].backdrop()] }
     let step = a.across()
     match a.page {
         .Section(.Home) => {
             if a.hero() is .Some(t) { out.push(backdrop_of(t)) }
             for g in a.library.going() { out.push(g.title.poster.clone()) }
+            if a.hero() is .Some(t) { out.push(t.poster.clone()) }
             for r in a.rows { for i in r.from..std.num.min(r.from + step, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
         }
         .Section(.Films) | .Section(.Shows) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
-        .Section(.Search) => for r in a.found { for i in 0..std.num.min(step * 2, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
+        .Section(.Search) => for t in a.results().shown(step) { out.push(t.poster.clone()) }
         .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.library.history() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
         .Section(.Settings) => {}
         .Title(_) => if !a.desk.is_empty() {
@@ -485,14 +602,24 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
     out
 }
 
-/// The title at the top of the first page.
+/// What somebody was in the middle of last. It is what they most likely want.
+pub fn App.going_first(a: App) -> Option<bloodstream.core.Going> { let all = a.library.going(); if all.is_empty() { .None } else { .Some(all[0].clone()) } }
+
+/// The title at the top of the first page: that one, or else one to discover, another each day.
 pub fn App.hero(a: App) -> Option<bloodstream.core.Title> {
+    if a.going_first() is .Some(g) { return .Some(g.title.clone()) }
     for r in a.rows { if !r.titles.is_empty() { return .Some(r.titles[a.wall.to_u64() / 86_400 % std.num.min(r.titles.len(), 7)].clone()) } }
     .None
 }
 
 /// Cinemeta has a wide picture for every title that it has a poster for, at an address like the poster's.
 pub fn backdrop_of(t: bloodstream.core.Title) -> str { if t.poster.contains("/poster/small/") { t.poster.replace("/poster/small/", "/background/medium/") } else { "" } }
+
+/// The wide picture of what plays, to show while there is no film yet.
+pub fn Watching.backdrop(w: Watching) -> str {
+    if w.detail is .Some(d) && !d.backdrop.is_empty() { return d.backdrop.clone() }
+    backdrop_of(w.title)
+}
 
 /// Titles of the same kind with most genres in common, out of all that was seen in lists.
 pub fn App.similar(a: App) -> Vec<bloodstream.core.Title> {

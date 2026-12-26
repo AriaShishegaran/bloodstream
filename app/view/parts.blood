@@ -38,52 +38,113 @@ pub fn paragraph(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Co
 @derive(Copy, Eq)
 pub enum Weight { Main, Plain, Quiet }
 
-/// A button with a symbol, words, or both. `symbol` is a name of SF Symbols, or nothing.
-pub fn button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, weight: Weight, ink: Ink, move msg: Msg) {
-    let (fill, over, words) = match weight { .Main => (ink.accent, ui.Color.over_srgb(ink.accent, ink.on_accent, 0.12), ink.on_accent), .Plain => (ink.lifted, ui.Color.over_srgb(ink.lifted, ink.text, 0.10), ink.text), .Quiet => (ink.back.with_alpha(0.0), ink.lifted, ink.soft) }
-    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(over), pressed_bg: .Some(ui.Color.over_srgb(over, ink.back, 0.2)), radius: ROUND, color: .Some(words), font: NAME })
+/// The edge of what is lit: bright around what is quiet, and as the words around what is red already.
+priv const LIT: f32 = 2.0
+pub fn lit_edge(ink: Ink, red: bool) -> ui.Color { if red { ink.text } else { ink.bright } }
+
+/// A button with a symbol, words, or both. The one that matters most burns, as what is picked does.
+pub fn button(mut v: ui.View<Msg>, key: str, icon: Option<Mark>, label: str, weight: Weight, ink: Ink, move msg: Msg) {
+    let (fill, words) = match weight { .Main => (ink.ember, ink.on_hot), .Plain => (ink.lifted, ink.text), .Quiet => (ink.back.with_alpha(0.0), ink.soft) }
     let sides: f32 = if label.is_empty() { 10.0 } else { 14.0 }
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, gap: 7.0, align: .Center, justify: .Center, pad: ui.Insets.xy(sides, 0.0), style: st }) { mut v =>
+    let width = 2.0 * sides + (if icon is .Some(_) { GRID.to_f32() } else { 0.0 }) + (if icon is .Some(_) && !label.is_empty() { 8.0 } else { 0.0 }) + std.f32.ceil(v.measure_text(label, NAME))
+    // The dots of one that burns begin where its words end.
+    let tail: f32 = if weight == .Main { TAIL } else { 0.0 }
+    let lit = ink.lights(v, key)
+    v.stack(key, ui.Box { w: .Fixed { pt: width + tail }, h: .Fixed { pt: BUTTON }, style: v.style(ui.Style { bg: .Some(if lit && weight == .Quiet { ink.lifted } else { fill }), radius: ROUND, clip_children: true }) }) { mut v =>
         v.on_click(move msg)
-        if !symbol.is_empty() { v.system_symbol("symbol", symbol, 16.0, 14.0, 2, .Color { color: words }) }
-        if !label.is_empty() { v.text("label", label, v.style(ui.Style { color: .Some(words), font: NAME })) }
+        if weight == .Main { burning(mut v, "burning", (width + tail, BUTTON), BUTTON_END, ink.hot) }
+        if lit { edge(mut v, ui.Size { w: width + tail, h: BUTTON }, lit_edge(ink, weight == .Main), ROUND) }
+        v.row("words", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            if icon is .Some(m) { symbol(mut v, "symbol", m, words) }
+            if !label.is_empty() { v.text("label", label, v.style(ui.Style { color: .Some(words), font: NAME })) }
+        }
     }
 }
 
-/// One of several things to choose from.
+/// A button with only a symbol on it, as big as `button` with no words. `name` is what a screen reader says for it, since
+/// nobody can read a symbol aloud: "Close", "Move Cinemeta up". A quiet one shows its ground only under the pointer.
+pub fn icon_button(mut v: ui.View<Msg>, key: str, icon: Mark, name: str, weight: Weight, ink: Ink, move msg: Msg) {
+    let plain = weight != .Quiet
+    let (fill, words) = if plain { (ink.lifted, ink.text) } else { (ink.back.with_alpha(0.0), ink.soft) }
+    v.stack(key, ui.Box { w: .Fixed { pt: BUTTON }, h: .Fixed { pt: BUTTON } }) { mut v =>
+        let lit = ink.lights(v, "action")
+        let st = v.style(ui.Style { bg: .Some(if lit { ink.lifted } else { fill }), border: .Some(if lit { ink.bright } else { ink.bright.with_alpha(0.0) }), border_w: LIT, radius: ROUND, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action") })
+        v.button_box("action", name, .Fill, .Fill, st, move msg)
+        v.row("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => symbol(mut v, "drawing", icon, words) }
+    }
+}
+
+/// One of several things to choose from. The one that is on is dark red, and quiet: there can be many of them on a page.
 pub fn chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, ink: Ink, move msg: Msg) {
-    let (fill, words) = if on { (ink.text, ink.back) } else { (ink.card, ink.soft) }
-    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if on { fill } else { ink.lifted }), border: .Some(if on { fill } else { ink.line }), border_w: 1.0, radius: 15.0 })
+    let (fill, words) = if on { (ink.chosen, ink.text) } else { (ink.card, ink.soft) }
+    let lit = ink.lights(v, key)
+    let st = v.style(ui.Style { bg: .Some(if lit && !on { ink.lifted } else { fill }), border: .Some(if lit { lit_edge(ink, on) } else if on { ink.edge } else { ink.line }), border_w: if lit { LIT } else { 1.0 }, radius: CHIP_ROUND })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: st }) { mut v =>
         v.on_click(move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         v.text("label", label, v.style(ui.Style { color: .Some(words), font: NAME }))
     }
 }
 
-/// A picture with round corners, or an empty card until it is there.
+/// An icon on a tile with an even pattern of dots, as Blast has them.
+pub fn tile(mut v: ui.View<Msg>, key: str, m: Mark, ink: Ink) {
+    let st = v.style(ui.Style { bg: .Some(ink.tile), border: .Some(ink.on_tile.with_alpha(0.09)), border_w: 1.0, radius: 6.0, clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed { pt: TILE }, h: .Fixed { pt: TILE }, style: st }) { mut v =>
+        v.decorative()
+        tile_dots(mut v, m, ink.tile_dot)
+        v.row("place", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => symbol(mut v, "drawing", m, ink.on_tile) }
+    }
+}
+
+/// A picture with round corners, or an even pattern of dots until it is there.
 pub fn picture(mut v: ui.View<Msg>, key: str, a: App, url: str, size: ui.Size) {
     let ink = a.ink()
     let st = v.style(ui.Style { bg: .Some(ink.card), radius: ROUND, clip_children: true })
     v.stack(key, ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: st }) { mut v =>
-        if a.pictures.image(url) is .Some(id) { v.image_styled("image", size, id, v.style(ui.Style { fade_enter: true })) }
+        match a.pictures.image(url) {
+            .Some(id) => v.image_styled("image", size, id, v.style(ui.Style { fade_enter: true }))
+            .None => even_dots(mut v, a, 0)
+        }
     }
+}
+
+/// The pattern of what is on its way.
+pub fn even_dots(mut v: ui.View<Msg>, a: App, ix: u64) { if a.pictures.image(even_name(a.ink().waiting)) is .Some(id) { v.image("even $ix", ui.Size { w: EVEN.0, h: EVEN.1 }, id) } }
+
+/// An edge around what is lit, over whatever is in it.
+pub fn edge(mut v: ui.View<Msg>, size: ui.Size, color: ui.Color, round: f32) {
+    v.rect("edge", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: v.style(ui.Style { border: .Some(color), border_w: LIT, radius: round }) })
+    v.decorative()
+}
+
+/// A poster that is lit: a bright edge, and a dark one inside of it, so that it can be told from any picture.
+priv fn poster_edge(mut v: ui.View<Msg>, size: ui.Size, ink: Ink) {
+    edge(mut v, size, ink.bright, ROUND)
+    v.col("inner", ui.Box { pad: ui.Insets.all(LIT) }) { mut v => edge(mut v, ui.Size { w: size.w - 2.0 * LIT, h: size.h - 2.0 * LIT }, ink.back, ROUND - LIT) }
 }
 
 /// A title as a poster with its name under it. Pressing it opens the title.
 pub fn poster(mut v: ui.View<Msg>, ix: u64, a: App, t: bloodstream.core.Title) {
     let (ink, w) = (a.ink(), a.poster_width())
-    let st = v.style(ui.Style { radius: ROUND, hover_opacity: .Some(0.86) })
-    v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: st }) { mut v =>
+    let lit = ink.lights_ix(v, ix)
+    v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(.Open(t.clone()))
-        picture(mut v, "poster", a, t.poster, ui.Size { w, h: w * 1.5 })
+        poster_picture(mut v, a, t.poster, (w, lit))
         v.spacer("space", .Fill, .Fixed { pt: 4.0 })
-        line(mut v, "name", t.name, (NAME, ink.text), w)
+        // Two lines, since the many films of one name differ in what comes after it.
+        paragraph(mut v, "name", t.name, (NAME, ink.text), (w, 2))
         line(mut v, "about", if t.stars().is_empty() { t.year.clone() } else { "${t.year}  ★ ${t.stars()}" }, (SMALL, ink.faint), w)
     }
 }
 
+/// The poster itself, so many points wide, and lit or not.
+pub fn poster_picture(mut v: ui.View<Msg>, a: App, url: str, how: (f32, bool)) {
+    let size = ui.Size { w: how.0, h: how.0 * 1.5 }
+    v.stack("art", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v => picture(mut v, "poster", a, url, size); if how.1 { poster_edge(mut v, size, a.ink()) } }
+}
+
 /// How high `poster` is.
-pub fn App.poster_height(a: App) -> f32 { a.poster_width() * 1.5 + 48.0 }
+pub fn App.poster_height(a: App) -> f32 { a.poster_width() * 1.5 + 66.0 }
 
 /// The name of a part of a page.
 pub fn heading(mut v: ui.View<Msg>, key: str, text: str, ink: Ink) { v.text(key, text, v.style(ui.Style { color: .Some(ink.text), font: HEADING })) }
@@ -91,7 +152,7 @@ pub fn heading(mut v: ui.View<Msg>, key: str, text: str, ink: Ink) { v.text(key,
 /// What a page says when there is nothing on it: what is the matter, and what one can do about it.
 pub fn empty(mut v: ui.View<Msg>, a: App, title: str, about: str) {
     let ink = a.ink()
-    v.col("empty", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(0.0, 90.0) }) { mut v =>
+    v.col("empty", ui.Box { gap: 6.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP + 16.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
         v.text("title", title, v.style(ui.Style { color: .Some(ink.text), font: HEADING }))
         paragraph(mut v, "about", about, (BODY, ink.soft), (std.num.min(a.content_width(), 460.0), 4))
     }

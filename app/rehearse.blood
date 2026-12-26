@@ -1,0 +1,196 @@
+/// A rehearsal: the real app with real workers and no window, in a home of its own, going step by step, so that anybody can
+/// try the whole way and see how long each part takes. `bloodstream rehearse FOLDER search:night play until:playing`.
+namespace bloodstream
+
+pub struct Script {
+    pub steps: Vec<str>
+    /// Its home, and where its pictures go.
+    pub folder: str
+    /// Muted unless asked.
+    pub sound: bool = false
+    priv at: u64 = 0
+    /// When the step began, and whether it did what it does once.
+    priv began: u64 = 0
+    priv acted: bool = false
+    priv started: u64 = 0
+    priv pressed: u64 = 0
+    priv failed: bool = false
+    /// The last sentence the app said, so that each is printed once.
+    priv heard: str = ""
+    /// How many pictures had been shown when the step began.
+    priv pictures: u64 = 0
+}
+
+/// What comes after a turn of a rehearsal.
+@derive(Copy, Eq)
+pub enum Next {
+    /// On, and whether the rehearsal changed what is shown.
+    Go(bool)
+    /// It is over. 0 when every step went well.
+    Done(u8)
+}
+
+/// The steps that the words after `rehearse FOLDER` name. `--sound` is no step: it lets the film be heard.
+pub fn Script.from_words(folder: str, words: [str]) -> Script {
+    Script { steps: [w.clone() for w in words if w != "--sound"], folder: folder.clone(), sound: words.any({ w => w == "--sound" }) }
+}
+
+/// How long a step may wait for what it waits for.
+priv const PATIENT_NS: u64 = 240_000_000_000
+
+/// When the rehearsal next has to look: at the end of a `wait`, or soon.
+pub fn Script.wake_at(s: Script, now: u64) -> u64 {
+    if s.at < s.steps.len() && s.steps[s.at].starts_with("wait:") { return s.began + rehearse_seconds(s.steps[s.at][5..].clone()) }
+    now + 100_000_000
+}
+
+priv fn rehearse_seconds(word: str) -> u64 { (((try std.num.parse_f64(word)).ok() ?? 0.0) * 1e9).to_u64() }
+
+/// Looks at the step that is next, does it, or waits for it.
+pub fn Script.turn(mut s: Script, mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, screen: Screen) -> Next needs { ui.WindowHost, std.sys.Stdio } {
+    if s.started == 0 {
+        s.started = a.now
+        s.began = a.now
+        let _ = rehearse_say("Rehearsing in ${s.folder}, ${if s.sound { "with" } else { "without" }} sound.")
+    }
+    if !a.notice.is_empty() && a.notice != s.heard {
+        s.heard = a.notice.clone()
+        let _ = rehearse_say("       ${seconds_text(a.now - s.started)} s  Bloodstream says: ${a.notice}")
+    }
+    if s.at >= s.steps.len() { return s.over(a, screen) }
+    let step = s.steps[s.at].clone()
+    let (word, rest) = match (try step.find(":")) { .Ok(i) => (step[..i].clone(), step[i + 1..].clone()), .Err(_) => (step.clone(), "") }
+    let first = !s.acted
+    s.acted = true
+    if first { s.pictures = screen.pictures }
+    let outcome = rehearse_act(mut a, mut r, s, (word, rest), (first, screen.pictures - s.pictures))
+    let waited = a.now - s.began
+    match outcome {
+        .Waiting => if waited <= PATIENT_NS { return .Go(first) } else { s.end_step(a, step, "it did not happen in time. ${describe_watch(a)}", true) }
+        .Happened(what) => s.end_step(a, step, what, false)
+        .Failed(why) => s.end_step(a, step, why, true)
+    }
+    if step == "play" { s.pressed = a.now }
+    .Go(true)
+}
+
+priv enum Outcome { Waiting, Happened(str), Failed(str) }
+
+/// `fresh` says whether the step is new, and how many pictures of the film came since it began.
+priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, s: Script, step: (str, str), fresh: (bool, u64)) -> Outcome needs { ui.WindowHost } {
+    let (word, rest) = step
+    let (first, pictures) = fresh
+    let waited = a.now - s.began
+    match word {
+        "wait" => if waited >= rehearse_seconds(rest) { .Happened("") } else { .Waiting }
+        "search" => {
+            if first { a.hear(.Search(rest.clone())) }
+            let found = rehearse_found(a)
+            let asking = a.found.any({ row => row.load == .Waiting })
+            if !found.is_empty() && !asking { return .Happened("${found.len()} titles; the first is ${found[0].name} (${found[0].year}).") }
+            if !asking { return .Failed("nothing was found. ${describe_watch(a)}") }
+            .Waiting
+        }
+        "open" => {
+            let found = rehearse_found(a)
+            let n = ((try std.num.parse_u64(rest)).ok() ?? 0)
+            if n >= found.len() { return .Failed("there is no title $n.") }
+            a.hear(.Open(found[n].clone()))
+            .Happened("${found[n].name} (${found[n].year}), ${found[n].id}")
+        }
+        "play" => {
+            if a.desk.is_empty() { return .Failed("no title is open.") }
+            let t = a.desk[0].title.clone()
+            let video = match a.desk[0].detail { .Some(d) if t.kind is .Series => match a.next_up(d) { .Some(i) => d.episodes[i].id.clone(), .None => t.id.clone() }, _ => t.id.clone() }
+            a.hear(.Play { title: t.clone(), video })
+            .Happened("")
+        }
+        "until" => rehearse_until(a, rest)
+        "seek" => {
+            let to = (try std.num.parse_f64(rest)).ok() ?? 0.0
+            if first { a.hear(.SeekTo(to.to_f32())) }
+            if !a.is_watching() { return .Failed("nothing plays.") }
+            // It has jumped when it plays on from there, and new pictures came.
+            let w = a.watch[0]
+            if w.time > to + 1.0 && w.time < to + 60.0 && !w.stalled && pictures >= 24 { .Happened("it plays at ${w.time.to_u64()} s, ${pictures} new pictures.") } else { .Waiting }
+        }
+        "shot" => {
+            let path = if rest.starts_with("/") { rest.clone() } else { std.path.join(s.folder, rest) }
+            let saved = false
+            let _ = r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
+            if saved { .Happened(path) } else { .Failed("the picture could not be taken. The graphics card may be out of reach.") }
+        }
+        "keys" | "type" => {
+            // As if somebody pressed them, all the way through the window.
+            if first {
+                let _ = r.with_window(ui.app.MAIN) { mut w =>
+                    if word == "type" { for b in std.bytes.of_str(rest) { let _ = w.post_event(ui.engine.EV_TEXT, 0, 0, b.to_i32()) } } else { for k in rest.split("+") { let (code, mods) = key_named(k); let _ = w.post_event(ui.engine.EV_KEY, mods, code, 0) } }
+                }
+            }
+            if waited < 400_000_000 || !a.steps.is_empty() { .Waiting } else { .Happened("${a.main_word()}: ${a.picked_words()}") }
+        }
+        "close" => { a.hear(.CloseFilm); .Happened("") }
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS shot:FILE close.")
+    }
+}
+
+/// The code of a key as the window gets it, and what is held with it: "down", "return", "cmd-return", "s", "cmd-s".
+priv fn key_named(name: str) -> (i32, u32) {
+    if name.starts_with("cmd-") { return (key_named(name[4..].clone()).0, 1) }
+    if name.starts_with("shift-") { return (key_named(name[6..].clone()).0, 2) }
+    let code: i32 = match name { "up" => 63232, "down" => 63233, "left" => 63234, "right" => 63235, "return" => 13, "escape" => 27, "space" => 32, "tab" => 9, "backspace" => 127, _ => if name.is_empty() { 0 } else { name.byte(0).to_i32() } }
+    (code, 0)
+}
+
+/// Every title that the search found, list after list.
+priv fn rehearse_found(a: App) -> Vec<bloodstream.core.Title> {
+    let out: Vec<bloodstream.core.Title> = []
+    for row in a.found { for t in row.titles { out.push(t.clone()) } }
+    out
+}
+
+priv fn rehearse_until(a: App, what: str) -> Outcome {
+    match what {
+        "home" => if a.rows.any({ r => !r.titles.is_empty() }) { .Happened("${a.rows.len()} rows. ${describe_watch(a)}") } else { .Waiting }
+        "playing" => {
+            if a.is_watching() && a.watch[0].stage is .Failed(why) { return .Failed(why.clone()) }
+            if a.is_watching() && a.watch[0].stage is .Playing && a.watch[0].picture is .Some(_) { .Happened(describe_watch(a)) } else { .Waiting }
+        }
+        "failed" => if a.is_watching() && a.watch[0].stage is .Failed(why) { .Happened(why.clone()) } else { .Waiting }
+        _ => .Failed("one can wait until home, playing or failed.")
+    }
+}
+
+/// What is going on, in a few words.
+priv fn describe_watch(a: App) -> str {
+    if !a.is_watching() { return if a.engine_up { "The engine answers." } else { "The engine does not answer yet." } }
+    let w = a.watch[0]
+    let stage = match w.stage { .Finding => "finding a source", .Opening => "opening", .Playing => "playing", .Casting => "casting", .Failed(_) => "failed" }
+    let from = match w.source { .Some(s) => s.name.clone(), .None => "no source yet" }
+    let swarm = match w.torrent { .Some(t) => ", ${t.peers.live} people sending, ${t.progress_pct.to_u64()} % here, ${t.download_bps / 1000} kB/s", .None => "" }
+    let picture = match w.picture { .Some((x, y)) => ", pictures of ${x}×$y", .None => "" }
+    "It is $stage at ${w.time.to_u64()} s of ${w.length.to_u64()} s, from $from$swarm$picture."
+}
+
+priv fn Script.end_step(mut s: Script, a: App, step: str, what: str, bad: bool) needs { std.sys.Stdio } {
+    let took = a.now - s.began
+    let _ = rehearse_say("${if bad { "FAILED" } else { "ok    " }} ${seconds_text(took)} s  $step${if what.is_empty() { "" } else { ": $what" }}")
+    if bad { s.failed = true }
+    s.at = if bad { s.steps.len() } else { s.at + 1 }
+    s.began = a.now
+    s.acted = false
+}
+
+priv fn Script.over(s: Script, a: App, screen: Screen) -> Next needs { std.sys.Stdio } {
+    if screen.first_picture_at > 0 && s.pressed > 0 && screen.first_picture_at > s.pressed {
+        let _ = rehearse_say("From Play to the first picture: ${seconds_text(screen.first_picture_at - s.pressed)} s.")
+    }
+    let _ = rehearse_say("${if s.failed { "It did not go all the way" } else { "All went well" }}, in ${seconds_text(a.now - s.started)} s.")
+    .Done(if s.failed { 1 } else { 0 })
+}
+
+/// Nanoseconds as seconds with one decimal: "12.3".
+pub fn seconds_text(ns: u64) -> str { let t = (ns + 50_000_000) / 100_000_000; "${t / 10}.${t % 10}" }
+
+/// Prints a line. Says whether anybody could read it.
+priv fn rehearse_say(line: str) -> bool needs { std.sys.Stdio } { (try std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))).is_ok() }

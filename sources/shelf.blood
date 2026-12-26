@@ -27,10 +27,10 @@ pub const MINUTES: i64 = 900
 priv const MOST_BYTES: u64 = 24 * 1024 * 1024
 
 /// What is at `url`. It is asked for again once the kept answer is older than `fresh` seconds.
-pub fn Shelf.fetch(s: Shelf, url: str, fresh: i64) -> Vec<u8> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+pub fn Shelf.fetch(s: Shelf, url: str, fresh: i64) -> Vec<u8> needs { Web, std.sys.Fs, std.sys.Clock } fails { Trouble } {
     let place = s.place(url)
     if s.age(place) is .Some(age) && age <= fresh { if (try std.sys.Fs.read(place)) is .Ok(kept) { return kept } }
-    match (try download(url)) {
+    match (try Web.get(url, MOST_BYTES)) {
         .Ok(body) => {
             // A full disk is no reason not to show what came.
             if (try std.sys.Fs.write_atomic(place, body)) is .Err(_) { let _ = s.forget(url) }
@@ -77,14 +77,4 @@ priv fn Shelf.place(s: Shelf, url: str) -> str {
 priv fn Shelf.age(_s: Shelf, place: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock } {
     let .Ok(about) = (try std.sys.Fs.stat(place)) else { return .None }
     .Some((std.time.wall_ns() - about.modified.ns) / 1_000_000_000)
-}
-
-priv fn download(url: str) -> Vec<u8> needs { http.Client } fails { Trouble } {
-    let req = http.ClientRequest.get(url).with_max_response_bytes(MOST_BYTES).with_timeout(http.ClientTimeout { connect_ms: 6_000, headers_ms: 15_000, total_ms: 40_000 })
-    let answer = try { http.Client.execute(req)? } catch {
-        http.ClientError.Request { kind, .. } => fail if kind is .Timeout { .. } { Trouble.Late } else { Trouble.Offline }
-        http.ClientError.Response { status, .. } => fail Trouble.Refused(status)
-    }
-    if !answer.is_ok() { fail .Refused(answer.status) }
-    answer.body.clone()
 }

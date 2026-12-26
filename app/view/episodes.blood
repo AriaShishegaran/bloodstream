@@ -1,0 +1,107 @@
+/// The seasons of a show and their episodes: how far somebody got in each, whether it was seen, and a Play of its own.
+namespace bloodstream
+
+/// A long season shows this many episodes at a time, so that a page of 300 stays quick.
+pub const PART: u64 = 30
+
+priv const STILL: ui.Size = ui.Size { w: 160.0, h: 90.0 }
+priv const EPISODE_H: f32 = 114.0
+priv const EPISODE_END: f32 = 220.0
+
+priv fn draw_episodes(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    let desk: view Desk = a.desk[0]
+    let room = a.content_width()
+    v.col("episodes", ui.Box { gap: 12.0 }) { mut v =>
+        match desk.detail {
+            .None => v.col("choose", ui.Box { gap: 16.0, pad: ui.Insets.xy(BLEED, 0.0) }) { mut v =>
+                heading(mut v, "heading", "Episodes", ink)
+                line(mut v, "none", if desk.load is .Failed { "The episodes did not come. Play starts with the first one." } else { "Finding the episodes…" }, (BODY, ink.faint), room)
+            }
+            .Some(d) => {
+                let all = d.season(desk.season)
+                let next = a.next_up(d)
+                let part = part_shown(desk, all, next)
+                v.col("choose", ui.Box { gap: 16.0, pad: ui.Insets.xy(BLEED, 0.0) }) { mut v =>
+                    heading(mut v, "heading", "Episodes", ink)
+                    let seasons = d.seasons()
+                    if seasons.len() > 1 { chips(mut v, "seasons", [Choice { label: season_words(s, seasons.len()), on: s == desk.season, msg: .Season(s) } for s in seasons], room, ink) }
+                    if all.is_empty() { line(mut v, "none", "This season has no episodes yet.", (BODY, ink.faint), room) }
+                    let parts = (all.len() + PART - 1) / PART
+                    if parts > 1 { chips(mut v, "parts", [Choice { label: "${p * PART + 1}–${std.num.min(p * PART + PART, all.len())}", on: p == part, msg: .Part(p) } for p in 0..parts], room, ink) }
+                }
+                v.col("list", ui.Box { gap: 2.0 }) { mut v =>
+                    for k in part * PART..std.num.min(part * PART + PART, all.len()) { draw_episode(a, mut v, d, all[k], next == .Some(all[k])) }
+                }
+            }
+        }
+    }
+}
+
+/// "Season 2", or only "2" when there are many, and "Specials" for season 0.
+priv fn season_words(n: u32, many: u64) -> str { if n == 0 { "Specials" } else if many > 12 { "$n" } else { "Season $n" } }
+
+/// The part that was picked, or the one with the next episode in it.
+priv fn part_shown(desk: Desk, all: [u64], next: Option<u64>) -> u64 {
+    let parts = (all.len() + PART - 1) / PART
+    let wanted = match desk.part {
+        .Some(p) => p
+        .None => match next { .Some(i) => (all.find_index({ k => k == i }) ?? 0) / PART, .None => 0 }
+    }
+    if wanted < parts { wanted } else { 0 }
+}
+
+/// One episode: its still with how far somebody got, its name, day and story. Pressing it plays it.
+priv fn draw_episode(a: App, mut v: ui.View<Msg>, d: bloodstream.core.Detail, i: u64, next: bool) {
+    let ink = a.ink()
+    let e: view bloodstream.core.Episode = d.episodes[i]
+    let t = a.desk[0].title.clone()
+    let out = e.is_out(a.today)
+    let w = a.library.watch(t.id, e.id)
+    let seen = w is .Some(x) && x.finished
+    let going = a.library.resume_at(t.id, e.id) > 0.0
+    let wide = a.content_width() + 2.0 * BLEED
+    // The words end where the dots of a lit one begin.
+    let words = std.num.max(wide - STILL.w - 28.0 - EPISODE_END, 180.0)
+    let lit = ink.lights_ix(v, i)
+    let st = v.style(ui.Style { bg: .Some(if lit { ink.ash } else if next { ink.card } else { ink.back.with_alpha(0.0) }), radius: ROUND, clip_children: true })
+    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: EPISODE_H }, style: st }) { mut v =>
+        if out { v.on_click(.Play { title: t.clone(), video: e.id.clone() }) }
+        if lit { burning(mut v, "burning", (wide, EPISODE_H), EPISODE_END, ink.burn) }
+        v.row("line", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.stack("still", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: if out { 1.0 } else { 0.45 } }) }) { mut v =>
+                picture(mut v, "picture", a, e.still, STILL)
+                if w is .Some(x) && going { draw_progress(mut v, x.position / std.num.max(x.length, 1.0), ink) }
+            }
+            v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
+                line(mut v, "name", if e.name.is_empty() { e.short() } else { "${e.number}.  ${e.name}" }, (NAME, ink.text), words)
+                line(mut v, "about", if out { episode_about(a, e, next) } else { "${e.short()}  ·  ${out_words(e, "Comes out")}" }, (SMALL, if lit { ink.soft } else { ink.faint }), words)
+                if !e.synopsis.is_empty() { paragraph(mut v, "synopsis", e.synopsis, (SMALL, ink.soft), (words, 2)) }
+            }
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            if out {
+                let mark: Msg = .Seen { title: t.clone(), video: e.id.clone(), label: e.short(), seen: !seen }
+                icon_button(mut v, "seen", if seen { .SeenOn } else { .Seen }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, .Quiet, ink, mark)
+            }
+        }
+    }
+}
+
+/// "S1 E2 · 2 Oct 1959 · 14 min left", or that it is seen, or next.
+priv fn episode_about(a: App, e: bloodstream.core.Episode, next: bool) -> str {
+    let parts: Vec<str> = [e.short()]
+    let day = release_words(e.released)
+    if !day.is_empty() { parts.push(day) }
+    let t = a.desk[0].title.clone()
+    match a.library.watch(t.id, e.id) {
+        .Some(w) => if w.finished { parts.push("Seen") } else if a.library.resume_at(t.id, e.id) > 0.0 { parts.push(remaining_words(w.position, w.length)) }
+        .None => {}
+    }
+    if next { parts.push("Up next") }
+    std.text.join(parts, "  ·  ")
+}
+
+/// How much of it was watched, along the bottom of a still.
+priv fn draw_progress(mut v: ui.View<Msg>, done: f64, ink: Ink) {
+    v.col("progress", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(8.0) }) { mut v => progress(mut v, "done", STILL.w - 16.0, done, (ink.bright, CINEMA.text.with_alpha(0.6))) }
+}

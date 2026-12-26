@@ -4,4 +4,278 @@ namespace bloodstream
 /// Where the picture of the film is. The app puts a new one there for every frame.
 pub const FILM_SLOT: u32 = 1
 
-pub fn draw_film(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }
+/// While the controls are there, a moving pointer says so only this often. They would stay longer than that anyway.
+priv const WAKE_EVERY: u64 = 500_000_000
+/// A film that waits for less than this shows no sign of it, since most jumps take about that long.
+priv const STALL_SIGN: u64 = 500_000_000
+/// After so long, opening a source counts as slow, and another one can be chosen.
+priv const SLOW: u64 = 12_000_000_000
+
+priv const TITLE: ui.Font = font(16.0, ui.FACE_SEMIBOLD)
+
+pub fn draw_film(a: App, mut v: ui.View<Msg>) { if a.is_watching() { film_page(a, a.watch[0], mut v) } }
+
+priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let shown = a.shows_controls()
+    let next = a.next_episode() is .Some(_)
+    let root = v.style(ui.Style { bg: .Some(CINEMA.back), color: .Some(CINEMA.text), clip_children: true })
+    v.stack("film", ui.Box { h: .Fill, style: root }) { mut v =>
+        draw_screen(a, w, mut v)
+        match w.stage {
+            .Finding | .Opening => draw_waiting(a, w, mut v)
+            .Failed(why) => draw_failed(a, w, why, mut v)
+            .Playing | .Casting => {
+                if w.stage is .Casting { draw_casting(a, w, mut v) }
+                if is_stalled(a, w) { draw_stalled(mut v) }
+                if w.stage is .Playing { draw_said(a, w, shown, mut v) }
+                if shown { draw_controls(a, w, next, mut v) }
+            }
+        }
+        if w.menu != .Closed { draw_menu(a, w, mut v) }
+    }
+    // Brings the controls back, without a message for every step of the pointer.
+    let wake = !shown || ago(a, w.moved) >= WAKE_EVERY
+    v.on_input { move e => if e.kind is .Move && wake { .Send(.Moved) } else { .Pass } }
+    film_keys(a, w, next, mut v)
+}
+
+/// How long ago `then` was.
+priv fn ago(a: App, then: u64) -> u64 { if a.now > then { a.now - then } else { 0 } }
+
+/// It waits for the next bytes, and has done so long enough to say so.
+priv fn is_stalled(a: App, w: Watching) -> bool { w.stage is .Playing && w.stalled && !w.paused && ago(a, std.num.max(w.stalled_at, w.since)) >= STALL_SIGN }
+
+// ---- the picture
+
+/// The film itself, as large as it fits; or, until there is one, its picture dimmed. Pressing it plays or pauses, and pressing it
+/// twice is full screen.
+priv fn draw_screen(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let live = w.stage is .Playing | .Casting
+    v.col("screen", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if live { v.on_click(if w.menu == .Closed { Msg.PlayPause } else { .OpenMenu(w.menu) }) }
+        let slot = ui.ExternalSlot.new(FILM_SLOT)
+        if w.stage is .Playing && w.picture is .Some(shape) && slot is .Some(s) { v.image("frame", fit(shape, (a.width, a.height)), ui.ImageId.external(s)) } else { draw_backdrop(a, w, mut v) }
+    }
+    // The first press of the two paused it, and letting go of the second plays it again.
+    if live { v.on_input { move e => match e.kind { .Down { clicks, .. } => if clicks == 2 { .Send(.Full) } else { .Pass }, .Up { .. } => .Send(.PlayPause), _ => .Pass } } }
+}
+
+/// The size of a picture of `shape` that fills as much of `room` as it can.
+priv fn fit(shape: (u64, u64), room: (f32, f32)) -> ui.Size {
+    let (pw, ph) = (shape.0.to_f32(), shape.1.to_f32())
+    if pw <= 0.0 || ph <= 0.0 { return ui.Size { w: room.0, h: room.1 } }
+    let scale = std.num.min(room.0 / pw, room.1 / ph)
+    ui.Size { w: std.f32.floor(pw * scale), h: std.f32.floor(ph * scale) }
+}
+
+/// The wide picture of the title over the whole window, or its poster, dimmed so that words can be read over it.
+priv fn draw_backdrop(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let wide = w.backdrop()
+    if a.pictures.image(wide) is .Some(id) {
+        // Wide pictures are 16 by 9. This one covers the window, and what is too much is cut off.
+        let scale = std.num.max(a.width / 16.0, a.height / 9.0)
+        v.image_styled("backdrop", ui.Size { w: 16.0 * scale, h: 9.0 * scale }, id, v.style(ui.Style { opacity: 0.38, fade_enter: true }))
+    } else if a.pictures.image(w.title.poster) is .Some(id) {
+        v.image_styled("poster", fit((2, 3), (a.width, a.height * 0.8)), id, v.style(ui.Style { opacity: 0.3, fade_enter: true }))
+    }
+}
+
+// ---- before it plays
+
+/// Who has it, and how the first minutes come: what happens now, in words, with a way out.
+priv fn draw_waiting(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let slow = ago(a, w.since) > SLOW
+    v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0) }) { mut v =>
+        film_name(a, w, mut v)
+        v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 22.0 })
+        v.row("state", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            ui.kit.spinner(mut v, "turning", 18.0, CINEMA.text)
+            v.text("said", if w.stage is .Finding { "Looking for a source" } else { "Getting the first minutes" }, v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
+        }
+        line(mut v, "how", waiting_words(w, slow), (BODY, CINEMA.soft), a.width - 80.0)
+        if w.stage is .Opening && w.source is .Some(s) { line(mut v, "source", source_words(s), (SMALL, CINEMA.faint), a.width - 80.0) }
+        v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 18.0 })
+        v.row("ways", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+            button(mut v, "cancel", .None, "Cancel", .Plain, a.cinema(), .CloseFilm)
+            if slow && w.sources.len() > 1 { button(mut v, "other", .None, "Choose another source", .Plain, a.cinema(), .OpenMenu(.Sources)) }
+        }
+    }
+}
+
+/// "24 people have it. It comes at 6.2 MB a second."
+priv fn waiting_words(w: Watching, slow: bool) -> str {
+    if w.stage is .Finding {
+        let n = w.sources.len()
+        if n == 0 { return "Asking your add-ons who has it." }
+        return if n == 1 { "One source found. Taking it." } else { "$n sources found. Taking the one that suits you best." }
+    }
+    let still = if slow { " This one is slow." } else { "" }
+    match w.torrent {
+        .Some(t) if t.peers.live > 0 => "${people(t.peers.live)} have it. It comes at ${speed_words(t.download_bps)}.$still"
+        .Some(_) => "Waiting for somebody who has it.$still"
+        .None => if w.source is .Some(s) && s.hash.is_empty() { "Asking the add-on’s server.$still" } else { "Finding the people who have it.$still" }
+    }
+}
+
+/// "One person", "24 people".
+priv fn people(n: u32) -> str { if n == 1 { "One person" } else { "$n people" } }
+
+/// "6.2 MB a second", for bytes a second.
+priv fn speed_words(bytes: u64) -> str {
+    if bytes >= 1_000_000 { return "${bytes / 1_000_000}.${bytes / 100_000 % 10} MB a second" }
+    if bytes >= 1000 { return "${bytes / 1000} KB a second" }
+    "a trickle"
+}
+
+/// "1080p · Disc · H.264 · 2.1 GB, from Public Domain Movies".
+priv fn source_words(s: bloodstream.core.Source) -> str {
+    let parts = s.summary()
+    let size = bloodstream.core.size_words(s.bytes)
+    if !size.is_empty() { parts = if parts.is_empty() { size } else { "$parts · $size" } }
+    if !s.from.is_empty() { parts = if parts.is_empty() { "From ${s.from}" } else { "$parts, from ${s.from}" } }
+    parts
+}
+
+/// The name of what plays, and which episode.
+priv fn film_name(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let width = std.num.min(a.width - 80.0, 760.0)
+    line(mut v, "title", w.title.name, (HUGE, CINEMA.text), width)
+    let episode = episode_words(w)
+    if !episode.is_empty() { line(mut v, "episode", episode, (BODY, CINEMA.soft), width) }
+}
+
+/// "S1 E2 · Where Is Everybody", or nothing for a film.
+priv fn episode_words(w: Watching) -> str {
+    if w.label.is_empty() { return "" }
+    if w.detail is .Some(d) && d.episode(w.video) is .Some(i) && !d.episodes[i].name.is_empty() { return "${w.label} · ${d.episodes[i].name}" }
+    w.label.clone()
+}
+
+/// No source would do: why, the others to choose from, and the way back.
+priv fn draw_failed(a: App, w: Watching, why: str, mut v: ui.View<Msg>) {
+    let width = std.num.min(a.width - 80.0, 520.0)
+    v.col("failed", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(40.0) }) { mut v =>
+        v.col("words", ui.Box { w: .Fixed { pt: width }, gap: 8.0 }) { mut v =>
+            line(mut v, "title", w.title.name, (HUGE, CINEMA.text), width)
+            let episode = episode_words(w)
+            if !episode.is_empty() { line(mut v, "episode", episode, (BODY, CINEMA.soft), width) }
+            v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
+            paragraph(mut v, "why", why, (BODY, CINEMA.soft), (width, 3))
+            if !w.sources.is_empty() {
+                v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 12.0 })
+                v.text("heading", "Other sources", v.style(ui.Style { color: .Some(CINEMA.faint), font: font(12.0, ui.FACE_SEMIBOLD) }))
+                v.col("others", ui.Box { gap: 1.0 }) { mut v => source_rows(a, w, width, std.num.min(w.sources.len(), if a.height < 700.0 { 3 } else { 5 }), mut v) }
+            }
+            v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 12.0 })
+            button(mut v, "back", .Some(.Left), "Back", .Plain, a.cinema(), .CloseFilm)
+        }
+    }
+}
+
+// ---- while it plays
+
+/// It plays on a television: which one, and the way back to this screen.
+priv fn draw_casting(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let (device, state) = match w.casting { .Some(c) => (c.device.clone(), c.state.clone()), .None => ("the television", "") }
+    v.col("casting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0) }) { mut v =>
+        symbol(mut v, "tv", .Screen, CINEMA.soft)
+        v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
+        v.text("where", "Playing on $device", v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
+        let how = match state { "PAUSED" => "Paused", "BUFFERING" | "LOADING" => "Getting ready on the television", "IDLE" => "The television stopped", _ => "" }
+        if !how.is_empty() { v.text("how", how, v.style(ui.Style { color: .Some(CINEMA.soft), font: BODY })) }
+        v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 14.0 })
+        button(mut v, "here", .Some(.Laptop), "Watch here again", .Plain, a.cinema(), .StopCast)
+    }
+}
+
+/// A quiet sign that it waits for the next bytes.
+priv fn draw_stalled(mut v: ui.View<Msg>) {
+    v.col("stalled", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let disc = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.45)), corners: .Circle, fade_enter: true, fade_exit: true })
+        v.col("disc", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 64.0 }, align: .Center, justify: .Center, style: disc }) { mut v => ui.kit.spinner(mut v, "turning", 30.0, CINEMA.text) }
+    }
+}
+
+/// What they say, in light letters on a shade that reads over snow and over night. It grows with the window, and moves up when
+/// the controls are there.
+priv fn draw_said(a: App, w: Watching, shown: bool, mut v: ui.View<Msg>) {
+    if w.said.is_empty() { return }
+    let size = said_size(a.width, a.height)
+    let lift = if shown { CONTROLS_TOP } else { std.num.max(a.height * 0.07, 24.0) }
+    let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: size * 0.16, animate: true })
+    let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(size, ui.FACE_SEMIBOLD) })
+    let room = ui.Insets.xy(size * 0.34, size * 0.04)
+    // Beside an open menu when there is room for them there, or else at the top, where nothing covers them.
+    let menu = menu_width(a, w)
+    let beside = menu > 0.0 && a.width - menu - 2.0 * SIDE >= 460.0
+    let above = menu > 0.0 && !beside
+    let right = if beside { menu + SIDE + 20.0 } else { 40.0 }
+    v.col("said", ui.Box { h: .Fill, align: .Center, justify: if above { .Start } else { .End }, gap: size * 0.1, pad: ui.Insets { left: 40.0, top: if above { 72.0 } else { 0.0 }, right, bottom: if above { 0.0 } else { lift } } }) { mut v =>
+        // Line by line, each on its own shade, and without a list of lines for every frame.
+        let s = w.said
+        loop (from: u64 = 0, i: u64 = 0) {
+            let end = (try s.find_from("\n", from)).ok() ?? s.len()
+            let piece: view str = s[from..end]
+            if !piece.trim().is_empty() { v.row_ix(i, ui.Box { w: .Hug, pad: room, style: shade }) { mut v => v.text("words", piece, words) } }
+            if end >= s.len() { break }
+            continue(end + 1, i + 1)
+        }
+    }
+}
+
+/// The size of subtitle letters in a window this big: as a film on a television shows them.
+priv fn said_size(width: f32, height: f32) -> f32 { std.num.clamp(std.num.min(height * 0.042, width * 0.026), 17.0, 56.0) }
+
+// ---- keys
+
+/// The key that opens a menu closes it too.
+priv const MENU_KEYS: [(u32, Menu); 3] = [(99, .Captions), (116, .Cast), (115, .Sources)]
+
+/// Every control has a key: see `docs/ux.md`. Escape goes back one step.
+priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
+    let (plain, shift) = (ui.Mods {}, ui.Mods { shift: true })
+    v.key(.Escape, plain, escape(a, w))
+    // A menu that is open has the arrows and Return, and so do the buttons of a film that does not play yet.
+    if !a.is_film_bare() {
+        arrows(mut v)
+        v.key(.Enter, plain, .Press)
+        if w.menu != .Closed { for (ch, m) in MENU_KEYS { if w.menu == m { v.key(.Char { ch }, plain, .OpenMenu(m)) } } }
+        return
+    }
+    v.key(.Space, plain, .PlayPause)
+    v.key(.Left, plain, .Skip(-10.0))
+    v.key(.Right, plain, .Skip(10.0))
+    v.key(.Left, shift, .Skip(-60.0))
+    v.key(.Right, shift, .Skip(60.0))
+    let level = a.volume.to_f32()
+    v.key(.Up, plain, .Volume(std.num.min(level + 0.1, 1.0)))
+    v.key(.Down, plain, .Volume(std.num.max(level - 0.1, 0.0)))
+    v.key(.Char { ch: 'k' }, plain, .PlayPause)
+    v.key(.Char { ch: 'j' }, plain, .Skip(-10.0))
+    v.key(.Char { ch: 'l' }, plain, .Skip(10.0))
+    for n in 0..10u32 { v.key(.Char { ch: 48 + n }, plain, .SeekTo((w.length * n.to_f64() / 10.0).to_f32())) }
+    v.key(.Char { ch: 's' }, plain, .OpenMenu(.Sources))
+    v.key(.Char { ch: 't' }, plain, .OpenMenu(.Cast))
+    v.key(.Char { ch: 'm' }, plain, .Mute)
+    v.key(.Char { ch: 'f' }, plain, .Full)
+    v.key(.Char { ch: 'c' }, plain, captions_switch(a, w))
+    if next { v.key(.Char { ch: 'n' }, plain, .NextEpisode) }
+}
+
+/// A menu closes first, then full screen, and then the film.
+priv fn escape(a: App, w: Watching) -> Msg {
+    if w.menu != .Closed { return .OpenMenu(w.menu) }
+    if a.full { .Full } else { .CloseFilm }
+}
+
+/// Subtitles off, or on again: in the person's language when there are such, or else the first there are.
+priv fn captions_switch(a: App, w: Watching) -> Msg {
+    if w.captions != .Off { return .PickCaptions(.Off) }
+    let want = a.settings.subtitles
+    let inside: Vec<bloodstream.relay.Choice> = if w.playable is .Some(p) { p.captions.clone() } else { [] }
+    for c in inside { if !c.forced && !want.is_empty() && bloodstream.relay.same_language(c.language, want) { return .PickCaptions(.Inside(c.number)) } }
+    for i in 0..w.offered.len() { if !want.is_empty() && bloodstream.relay.same_language(w.offered[i].language, want) { return .PickCaptions(.Outside(i)) } }
+    for c in inside { if !c.forced { return .PickCaptions(.Inside(c.number)) } }
+    if !w.offered.is_empty() { return .PickCaptions(.Outside(0)) }
+    .OpenMenu(.Captions)
+}

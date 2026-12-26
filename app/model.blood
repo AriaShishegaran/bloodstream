@@ -4,8 +4,17 @@ namespace bloodstream
 @derive(Copy, Eq, Show)
 pub enum Section { Home, Films, Shows, Search, Library, Settings }
 
-@derive(Eq)
 pub enum Page { Section(Section), Title(bloodstream.core.Title) }
+
+/// The page of a title is the same one however much is known of it: a search says less of a film than its own page does.
+impl std.Eq for Page {
+    fn eq(a: Page, b: Page) -> bool {
+        match a {
+            .Section(s) => b is .Section(t) && s == t
+            .Title(s) => b is .Title(t) && s.id == t.id && s.kind == t.kind
+        }
+    }
+}
 
 @derive(Copy, Eq, Show)
 pub enum Load { Waiting, Here, Failed }
@@ -21,6 +30,8 @@ pub struct Row {
     pub from: u64 = 0
     /// The add-on had nothing more to say.
     pub complete: bool = false
+    /// How far down its grid is scrolled, in points.
+    pub top: f32 = 0.0
 }
 
 /// The page of one title.
@@ -35,7 +46,30 @@ pub struct Desk {
     /// How many add-ons have not answered yet.
     pub asking: u64 = 0
     pub listing: bool = false
+    /// The list of sources shows only this quality, or every one.
+    pub only: Option<bloodstream.core.Quality> = .None
+    /// The list of sources shows only those in this language, as three letters, or every one.
+    pub heard: str = ""
+    /// The whole list of sources shows, not only the few best.
+    pub everything: bool = false
+    /// Which part of a long season shows: 0 is its first 30 episodes. Nothing for the part with the next episode.
+    pub part: Option<u64> = .None
 }
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Saved, Name, Year, Rating }
+
+/// What the library shows: films, shows or both, what was seen or not or both, and in which order.
+@derive(Copy, Eq)
+pub struct Shelf {
+    pub kind: Option<bloodstream.core.Kind> = .None
+    pub seen: Option<bool> = .None
+    pub sort: Sort = .Saved
+}
+
+/// What deletes something and was pressed once. It asks in place, and the next press answers.
+@derive(Copy, Eq, Show)
+pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64) }
 
 @derive(Eq)
 pub enum Stage {
@@ -54,8 +88,9 @@ pub enum Stage {
 @derive(Copy, Eq)
 pub enum Captions { Off, Inside(u64), Outside(u64) }
 
+/// What lies open over the film: subtitles and sound, the televisions, or the other sources.
 @derive(Copy, Eq)
-pub enum Menu { Closed, Captions, Cast }
+pub enum Menu { Closed, Captions, Cast, Sources }
 
 /// What is being watched.
 pub struct Watching {
@@ -79,8 +114,9 @@ pub struct Watching {
     pub time: f64 = 0.0
     pub length: f64 = 0.0
     pub paused: bool = false
-    /// It wants to play and has nothing to show.
+    /// It wants to play and has nothing to show, since `stalled_at`.
     pub stalled: bool = false
+    pub stalled_at: u64 = 0
     pub captions: Captions = .Off
     pub offered: Vec<bloodstream.sources.Caption> = []
     pub lines: Vec<bloodstream.media.Line> = []
@@ -92,20 +128,50 @@ pub struct Watching {
     pub casting: Option<bloodstream.engine.Casting> = .None
     /// When the pointer last moved. The controls go away some time after that.
     pub moved: u64
+    /// Where the pointer is on the bar, from 0 to 1, and whether it holds it. The film jumps there when it lets go.
+    pub aim: Option<f32> = .None
+    pub held: bool = false
     pub picture: Option<(u64, u64)> = .None
     pub noted: f64 = 0.0
 }
+
+/// A page somebody was on, and what was picked there.
+@derive(Eq)
+pub struct Been { pub page: Page, pub pick: ui.Id }
 
 pub struct App {
     pub settings: bloodstream.core.Settings = bloodstream.core.Settings {}
     pub library: bloodstream.core.Library = bloodstream.core.Library {}
     pub page: Page = .Section(.Home)
-    pub back: Vec<Page> = []
+    /// The pages before this one, each with what was picked on it.
+    pub back: Vec<Been> = []
+    /// What is lit, and what pressing it would say: see `pick.blood`.
+    pub pick: ui.Id = ui.Id.none()
+    pub means: Option<Msg> = .None
+    /// Where the pick goes once that is there, and whether it goes to what is likeliest on the page.
+    pub want: ui.Id = ui.Id.none()
+    pub settle: bool = true
+    /// The arrows that were pressed, and Return after them, until the window has been asked what they lead to. One is taken each
+    /// turn, since each can move the page under the next.
+    pub steps: Vec<Way> = []
+    pub pressing: bool = false
+    /// The pick was taken somewhere by an arrow since somebody typed last.
+    pub among: bool = false
+    /// Where the pointer was, and what was picked before the pick went to the column at the side.
+    pub pointer_x: f32 = 0.0
+    pub pointer_y: f32 = 0.0
+    pub before_side: ui.Id = ui.Id.none()
+    /// And before the list of sources opened.
+    pub before_sheet: ui.Id = ui.Id.none()
     pub manifests: Vec<bloodstream.sources.Manifest> = []
     pub rows: Vec<Row> = []
     /// The grids of Films and Shows.
     pub films: Option<Row> = .None
     pub shows: Option<Row> = .None
+    /// Every genre of the grid shows, and not only one line of them.
+    pub genres_open: bool = false
+    /// The setting whose choices all show, since there are too many to have them there always.
+    pub unfolded: Option<Setting> = .None
     pub typed: ui.TextField = ui.TextField {}
     /// One list for each add-on that searches.
     pub found: Vec<Row> = []
@@ -121,6 +187,8 @@ pub struct App {
     pub notice: str = ""
     pub notice_until: u64 = 0
     pub addon: ui.TextField = ui.TextField {}
+    pub shelf: Shelf = Shelf {}
+    pub sure: Sure = .Nothing
     pub engine_up: bool = false
     pub width: f32 = 1180.0
     pub height: f32 = 760.0
@@ -154,13 +222,17 @@ pub fn App.tell(mut a: App, text: str) {
     a.notice_until = a.now + 5_000_000_000
 }
 
-pub fn App.poster_width(a: App) -> f32 { if a.settings.density is .Compact { 118.0 } else { 150.0 } }
+/// How wide a poster would like to be.
+priv fn App.usual_poster(a: App) -> f32 { if a.settings.density is .Compact { 118.0 } else { 150.0 } }
+
+/// How wide a poster is: they share the whole width, so that nothing is left over at the right.
+pub fn App.poster_width(a: App) -> f32 { std.f32.floor((a.content_width() + GAP) / a.across().to_f32() - GAP) }
 
 /// How wide the part beside the navigation is.
 pub fn App.content_width(a: App) -> f32 { std.num.max(a.width - SIDEBAR - 2.0 * MARGIN, 300.0) }
 
-/// How many posters fit next to each other.
-pub fn App.across(a: App) -> u64 { std.num.max(((a.content_width() + GAP) / (a.poster_width() + GAP)).to_u64(), 1) }
+/// How many posters go next to each other, so that each is as near as it can be to its usual width.
+pub fn App.across(a: App) -> u64 { std.num.max(((a.content_width() + GAP) / (a.usual_poster() + GAP) + 0.5).to_u64(), 1) }
 
 pub const SIDEBAR: f32 = 204.0
 pub const MARGIN: f32 = 30.0

@@ -1,0 +1,157 @@
+/// The pick: where arrows take it, on lines and between them, and on every page as it is really drawn.
+namespace bloodstream
+
+priv fn at(x: f32, y: f32, w: f32, h: f32) -> ui.Rect { ui.Rect { x, y, w, h } }
+priv fn named(name: str) -> ui.Id { ui.key(name) }
+
+test "arrows go to the nearest thing ahead, and left and right stay on the line" {
+    // Two buttons, and under them three posters and one far to the right.
+    let all = [
+        Target { id: named("play"), at: at(0.0, 0.0, 100.0, 36.0) }, Target { id: named("save"), at: at(110.0, 0.0, 80.0, 36.0) }, Target { id: named("turn"), at: at(900.0, 60.0, 36.0, 36.0) }
+        Target { id: named("p0"), at: at(0.0, 100.0, 150.0, 270.0) }, Target { id: named("p1"), at: at(166.0, 100.0, 150.0, 270.0) }, Target { id: named("p5"), at: at(830.0, 100.0, 150.0, 270.0) }
+    ]
+    for (from, way, to) in [("play", Way.Right, "save"), ("play", .Down, "p0"), ("save", .Down, "p1"), ("p1", .Up, "save"), ("p0", .Right, "p1"), ("p1", .Right, "p5"), ("p5", .Up, "turn")] {
+        let start = all.find_index({ t => t.id == named(from) }) ?? 0
+        let others = [t for t in all if t.id != named(from)]
+        assert "$from $way ${nearest(others, all[start].at, way) == .Some(named(to))}" == "$from $way true"
+    }
+    // Nothing is beside the last one, and the button above it is not on its line.
+    assert nearest([t for t in all if t.id != named("p5")], all[5].at, .Right) is .None && nearest(all[1..], all[0].at, .Up) is .None
+}
+
+test "a page scrolls as far as the pick needs, and no further" {
+    // At the top nothing moves, and coming back there shows all of it.
+    assert scroll_for(0.0, 700.0, 100.0, 200.0) == 0.0 && scroll_for(300.0, 700.0, 40.0, 80.0) == 0.0
+    assert scroll_for(0.0, 700.0, 800.0, 1000.0) == 328.0
+    // What can be seen already stays where it is.
+    assert scroll_for(328.0, 700.0, 800.0, 1000.0) == 328.0 && scroll_for(2000.0, 700.0, 900.0, 1000.0) == 836.0
+}
+
+/// The app in a window, as the loop runs it, with keys that go where the arrows say.
+priv struct Used { a: App, w: ui.Scene<Msg> }
+
+priv fn use_sample(name: str) -> Used {
+    let a = sample(name) ?? App {}
+    let u = Used { w: ui.Scene.open<Msg>(8192, a.width, a.height), a }
+    u.w.prefer(.Instant)
+    u.settle()
+    u
+}
+
+/// Draws, and lets the pick go where it wants, until nothing changes.
+priv fn Used.settle(mut u: Used) {
+    for _ in 0..6u64 {
+        let shell = ui.FakeShell {}
+        u.w.invalidate()
+        let _ = u.w.step_with(u.a, mut shell, ui.OutlineText {}, draw)
+        match u.a.tend_pick(mut u.w) { .Nothing => return, .Lit => {}, .Say(m) => u.a.hear(m) }
+    }
+}
+
+priv fn Used.say(mut u: Used, m: Msg) { u.a.hear(m); u.settle() }
+priv fn Used.go(mut u: Used, ways: [Way]) { for w in ways { u.say(.Step(w)) } }
+
+/// What the pick is, by the last words of what pressing it says.
+priv fn Used.on(u: Used) -> str {
+    match u.a.means {
+        .Some(.Open(t)) => "open ${t.name}", .Some(.Play { title, video }) => "play ${title.name} $video", .Some(.Go(s)) => "go ${s.word()}", .Some(.Genre(g)) => "genre $g", .Some(.List(i)) => "list $i"
+        .Some(.PlaySource(_)) => "source", .Some(.Choose { word, .. }) => "choose $word", .Some(.Unfold(_)) => "unfold", .Some(.Season(n)) => "season $n", .Some(.PickCaptions(_)) => "captions", .Some(.PickSound(_)) => "sound"
+        .Some(.Save(_)) => "save", .Some(.Sources { .. }) => "sources", .Some(.Search(w)) => "search $w", .Some(.CloseSources) => "close", .Some(.Back) => "back", .Some(_) => "something", .None => "nothing"
+    }
+}
+
+priv fn Section.word(s: Section) -> str { match s { .Home => "home", .Films => "films", .Shows => "shows", .Search => "search", .Library => "library", .Settings => "settings" } }
+
+test "Return right after opening the app goes on with what somebody was in the middle of" {
+    let u = use_sample("home")
+    let .Some(first) = u.a.going_first() else { assert false; return }
+    assert u.on() == "play ${first.title.name} ${first.watch.video}"
+    u.say(.Press)
+    assert u.a.is_watching() && u.a.watch[0].video == first.watch.video
+}
+
+test "arrows go through the first page, turn a row at its end, and reach the column at the side and come back" {
+    let u = use_sample("home")
+    let step = u.a.across()
+    u.go([.Down, .Down])
+    let name = u.a.rows[0].titles[0].name.clone()
+    assert u.on() == "open $name"
+    u.go([.Right for _ in 0..step])
+    // Past the end of what showed, the row has turned and the pick went on.
+    assert u.a.rows[0].from > 0 && u.on() == "open ${u.a.rows[0].titles[step].name}"
+    u.go([.Left for _ in 0..step])
+    assert u.on() == "open $name" && u.a.rows[0].from == 0
+    u.go([.Left])
+    assert u.on() == "go home"
+    u.go([.Down])
+    assert u.on() == "go films"
+    u.go([.Right])
+    assert u.on() == "open $name"
+}
+
+test "every page and sheet has a pick from the start, and it is what one most likely wants" {
+    for (name, wants) in [("films", "open The General"), ("search", "open"), ("library", "open"), ("settings", "choose 4K"), ("film", "play"), ("show", "play"), ("sources", "source"), ("many", "source"), ("captions", "captions")] {
+        let u = use_sample(name)
+        assert "$name: ${u.on().starts_with(wants)} ${u.on()}" == "$name: true ${u.on()}"
+    }
+}
+
+test "a show: down from Play are its seasons and episodes, and Command-Return offers the sources of the one that is picked" {
+    let u = use_sample("show")
+    u.go([.Down])
+    assert u.on() == "season 1"
+    u.go([.Down])
+    assert u.on().ends_with(":1:1")
+    u.go([.Down])
+    assert u.on().ends_with(":1:2")
+    let id = u.a.pick
+    u.say(.PressOther)
+    assert u.a.desk[0].listing && u.a.desk[0].video.ends_with(":1:2")
+    u.say(.Back)
+    assert !u.a.desk[0].listing && u.a.pick == id && u.a.page is .Title(_)
+    u.say(.SeenPicked)
+    assert u.a.has_seen(u.a.desk[0].title.id, "${u.a.desk[0].title.id}:1:2")
+}
+
+test "going back leads to the same pick" {
+    let u = use_sample("films")
+    u.go([.Right, .Right, .Down])
+    let (was, pick) = (u.on(), u.a.pick)
+    u.say(.Press)
+    assert u.a.page is .Title(_) && u.on().starts_with("play")
+    u.say(.Back)
+    assert u.a.page == .Section(.Films) && u.on() == was && u.a.pick == pick
+}
+
+test "a long grid scrolls along with the pick, and asks for more at its end" {
+    let u = use_sample("films")
+    let one = u.a.films.clone()
+    if one is .Some(r) {
+        for i in 0..90u64 { r.titles.push(bloodstream.core.Title { id: "more$i", name: "More $i" }) }
+        u.a.films = .Some(r)
+    }
+    u.settle()
+    u.a.jobs = []
+    u.go([.Down for _ in 0..6u64])
+    assert u.a.films is .Some(r) && r.top > 1000.0 && u.on() != "open The General"
+    u.go([.Down for _ in 0..14u64])
+    assert u.a.jobs.any({ j => j is .List { .. } })
+    u.go([.Up for _ in 0..24u64])
+    assert u.a.films is .Some(r) && r.top == 0.0
+}
+
+test "typing searches from any page, the best is picked at once, and Escape leads back" {
+    let u = use_sample("library")
+    let page = u.a.page.clone()
+    for letter in ["n", "o", "s"] { u.say(.Typed(typed(u.a.typed, letter))) }
+    assert u.a.page == .Section(.Search) && u.on() == "open Nosferatu"
+    u.say(.Back)
+    assert u.a.page == page && u.a.typed.value.is_empty()
+}
+
+/// What the field says when `letter` is typed after what is there.
+priv fn typed(f: ui.TextField, letter: str) -> ui.FieldChange { ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: f.value.len(), caret: f.value.len() }, text: letter.clone() } }
+
+test "names fit by the beginnings of their words, and the whole name fits best" {
+    for (name, words, n) in [("Dune", "dune", 3u64), ("Dune: Part Two", "dune", 2), ("Night of the Living Dead", "living night", 1), ("Night of the Living Dead", "iving", 0), ("Dune", " ", 0)] { assert "$name $words ${fits_name(name, words)}" == "$name $words $n" }
+}

@@ -130,7 +130,7 @@ test "home fills with what the add-ons have, and only once" {
     let m = bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list] }
     a.land(.Manifest { base: a.settings.addons[0].base.clone(), all: .Ok(m.clone()) })
     assert [r.name.clone() for r in a.rows] == ["Popular films", "Horror films"]
-    a.land(.List { spot: .Home(0), asked: a.rows[0].asked.clone(), titles: .Ok([film()]) })
+    a.land(.List { spot: .Home, list: a.rows[0].list.clone(), asked: a.rows[0].asked.clone(), titles: .Ok([film()]) })
     a.land(.Manifest { base: a.settings.addons[0].base.clone(), all: .Ok(m) })
     assert a.rows.len() == 2 && a.rows[0].titles.len() == 1
     a.hear(.Search("night"))
@@ -161,4 +161,82 @@ test "pictures make room for those that show" {
     p.keep("a", a_picture(1), 100 * 1024 * 1024)
     p.keep("b", a_picture(2), 100 * 1024 * 1024)
     assert p.trim().len() == 1 && p.image("a") is .Some(_) && p.image("b") is .None
+}
+
+test "of many subtitles a few of each language are offered, and the person's own first" {
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    let all: Vec<bloodstream.sources.Caption> = []
+    for language in ["spa", "eng", "ces"] { for i in 0..9u64 { all.push(bloodstream.sources.Caption { language: language.clone(), url: "https://words/$language$i" }) } }
+    a.land(.Captions { video: FILM, all })
+    let offered = [c.language.clone() for c in a.watch[0].offered]
+    assert offered.len() == 15 && offered[0] == "eng" && offered[4] == "eng" && offered[5] == "ces" && offered[14] == "spa"
+}
+
+test "a row of posters fills the page at every width" {
+    let a = started()
+    for wide in 860..2600u64 {
+        a.width = wide.to_f32()
+        let (n, w) = (a.across().to_f32(), a.poster_width())
+        let left = a.content_width() - (n * w + (n - 1.0) * GAP)
+        assert w > 125.0 && w < 175.0 && left >= 0.0 && left < n
+    }
+}
+
+test "a show gone on with from the library knows its episodes, and goes on to the next" {
+    let a = started()
+    a.library.note(show(), bloodstream.core.Watch { video: "e1", label: "S1 E1", position: 700.0, length: 6000.0, at: a.wall })
+    a.hear(.Play { title: show(), video: "e1" })
+    assert a.watch[0].label == "S1 E1" && a.jobs.any({ j => j is .Detail { id, .. } && id == SHOW })
+    let episodes: Vec<bloodstream.core.Episode> = [bloodstream.core.Episode { id: "e1", season: 1, number: 1 }, bloodstream.core.Episode { id: "e2", season: 1, number: 2 }]
+    a.land(.Detail { id: SHOW, detail: .Ok(bloodstream.core.Detail { title: show(), episodes }) })
+    a.land(.Streams { video: "e1", sources: [source("Show S01E01 1080p", "a")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
+    a.follow(.Ended, 6000.0, 6000.0)
+    assert a.watch[0].video == "e2" && a.watch[0].label == "S1 E2"
+}
+
+test "a list that comes late goes to its own row, and not to one that asked the same of another add-on" {
+    let a = started()
+    let slow = bloodstream.sources.Shown { base: "https://titles", kind: .Movie, id: "top", name: "Popular" }
+    let quick = bloodstream.sources.Shown { base: "https://sources", kind: .Movie, id: "old", name: "Old movies" }
+    a.settings.addons[1].catalogs = true
+    a.land(.Manifest { base: "https://sources", all: .Ok(bloodstream.sources.Manifest { addon: a.settings.addons[1].clone(), lists: [quick.clone()] }) })
+    // The other one answers now, and its row goes first.
+    a.land(.Manifest { base: "https://titles", all: .Ok(bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [slow] }) })
+    a.land(.List { spot: .Home, list: quick, asked: bloodstream.sources.Asked {}, titles: .Ok([film()]) })
+    assert [r.name.clone() for r in a.rows] == ["Popular films", "Old movies"]
+    assert a.rows[0].titles.is_empty() && a.rows[1].titles.len() == 1
+}
+
+test "a film found by searching has all its keys, though the search says less of it than its page" {
+    let a = started()
+    let brief = bloodstream.core.Title { id: FILM.clone(), name: "Film" }
+    a.hear(.Open(brief))
+    a.land(.Detail { id: FILM, detail: .Ok(bloodstream.core.Detail { title: film() }) })
+    a.means = .Some(.Play { title: a.desk[0].title.clone(), video: FILM })
+    assert a.other() is .Some((word, _)) && word == "Choose a source"
+    a.hear(.PressOther)
+    assert a.desk[0].listing
+    a.hear(.CloseSources)
+    // Opened once more from a list, it is still the page that is there.
+    let before = a.back.len()
+    a.hear(.Open(film()))
+    assert a.back.len() == before
+    a.means = .None
+    a.hear(.SavePicked)
+    assert a.library.saved()[0].genres == ["Drama"]
+}
+
+test "a source that nobody sends is given up sooner than one that is only slow" {
+    for (live, waits) in [(0u32, false), (3, true)] {
+        let a = started()
+        a.hear(.Play { title: film(), video: FILM })
+        a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
+        let first = a.watch[0].try_number
+        a.land(.Status { try_number: first, torrent: bloodstream.engine.Torrent { state: "resolving", peers: bloodstream.engine.Peers { live } } })
+        a.now += 20_000_000_000
+        a.hear(.Second)
+        assert (a.watch[0].try_number == first) == waits
+    }
 }

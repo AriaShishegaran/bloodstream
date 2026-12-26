@@ -1,0 +1,215 @@
+/// The workers: a lane for each kind of job, so that a slow swarm holds up no poster, and a poster no press of Play. Each
+/// answer comes back as a `Done`, and rings a bell that wakes the window.
+namespace bloodstream
+
+/// What every worker can see and nobody changes.
+pub struct Tools {
+    pub places: Places
+    pub engine: bloodstream.engine.Engine
+    pub shelf: bloodstream.sources.Shelf
+    pub films: Films
+    /// The end of the bell that workers ring. The window listens at the other.
+    pub bell: i32
+}
+
+/// What plays now, as the window last said.
+@derive(Eq)
+priv struct Now { try_number: u64 = 0, hash: str = "" }
+
+/// What the workers and the window share. Each thread has a share of its own, and gives it back at the end.
+pub linear struct Hands {
+    priv now: Shared<Mutex<Now>>
+    priv unsaved: Shared<Mutex<Unsaved>>
+    priv stopping: Shared<Atomic<bool>>
+    /// A question about the torrent is out, and one is enough.
+    priv asking: Shared<Atomic<bool>>
+}
+
+pub fn Hands.open() -> Hands {
+    Hands { now: Shared.new_mutex(Now {}), unsaved: Shared.new_mutex(Unsaved {}), stopping: Shared.new_atomic(false), asking: Shared.new_atomic(false) }
+}
+
+pub fn Hands.share(h: Hands) -> Hands {
+    Hands { now: h.now.share(), unsaved: h.unsaved.share(), stopping: h.stopping.share(), asking: h.asking.share() }
+}
+
+pub fn Hands.release(move h: Hands) {
+    let Hands { now, unsaved, stopping, asking } = move h
+    Shared.release_mutex(move now)
+    Shared.release_mutex(move unsaved)
+    Shared.release_atomic(move stopping)
+    Shared.release_atomic(move asking)
+}
+
+/// Says which try plays now, and from which torrent. Answers for older tries are not wanted any more.
+pub fn Hands.tell(h: Hands, try_number: u64, hash: str) { h.now.with_mutex { mut n => n.try_number = try_number; n.hash = hash.clone() } }
+
+pub fn Hands.playing(h: Hands) -> str { h.now.with_mutex { mut n => n.hash.clone() } }
+
+/// An `Open` or a `Status` for a try that nobody waits for any more.
+pub fn Hands.is_old(h: Hands, job: Job) -> bool {
+    let current = h.now.with_mutex { mut n => n.try_number }
+    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, _ => false }
+}
+
+pub fn Hands.stop(h: Hands) { h.stopping.with { s => s.store(true, .Release) } }
+pub fn Hands.is_stopping(h: Hands) -> bool { h.stopping.with { s => s.load(.Acquire) } }
+
+/// The text of a file to be written. Says whether a worker has to be asked to write it.
+pub fn Hands.unsaved(h: Hands, which: Saved, move text: str) -> bool { h.unsaved.with_mutex { mut u => u.put(which, text) } }
+
+/// Takes the newest text of a file, to write it.
+pub fn Hands.take_unsaved(h: Hands, which: Saved) -> Option<str> { h.unsaved.with_mutex { mut u => u.take(which) } }
+
+/// Whether a question about the torrent may go out now. Then it is out until a worker has the answer.
+pub fn Hands.may_ask(h: Hands) -> bool { h.asking.with { s => s.compare_exchange(false, true, .AcqRel, .Acquire).1 } }
+
+pub fn Hands.asked(h: Hands) { h.asking.with { s => s.store(false, .Release) } }
+
+/// A queue for each lane, the answers, and the bell.
+pub linear struct Lanes {
+    priv web: std.sync.Channel<Job>
+    priv pictures: std.sync.Channel<Job>
+    priv engine: std.sync.Channel<Job>
+    priv status: std.sync.Channel<Job>
+    priv disk: std.sync.Channel<Job>
+    priv done: std.sync.Channel<Done>
+    /// The window listens here.
+    priv bell: std.os.Fd
+    priv ringer: std.os.Fd
+}
+
+/// How many workers each lane has. The engine has three, since one can wait long for a swarm.
+pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 3, .Status => 1, .Disk => 1 } }
+
+pub fn Lanes.open() -> Lanes needs { std.sys.Unix } fails { std.sys.IoError } {
+    let (bell, ringer) = std.sys.Unix.pair_nonblocking()?
+    Lanes { web: .new(0), pictures: .new(0), engine: .new(0), status: .new(0), disk: .new(0), done: .new(0), bell, ringer }
+}
+
+pub fn Lanes.close(move l: Lanes) needs { std.sys.Net } {
+    let Lanes { web, pictures, engine, status, disk, done, bell, ringer } = move l
+    std.sync.Channel.release(move web)
+    std.sync.Channel.release(move pictures)
+    std.sync.Channel.release(move engine)
+    std.sync.Channel.release(move status)
+    std.sync.Channel.release(move disk)
+    std.sync.Channel.release(move done)
+    std.sys.Net.close_quiet(move bell)
+    std.sys.Net.close_quiet(move ringer)
+}
+
+/// The number that the window watches, and the one that workers ring.
+pub fn Lanes.bell(l: Lanes) -> i32 { l.bell.borrow().raw_fd() }
+pub fn Lanes.ringer(l: Lanes) -> i32 { l.ringer.borrow().raw_fd() }
+
+/// Puts a job in the queue of its lane. A queue that was closed takes nothing more.
+priv fn Lanes.send(l: Lanes, move job: Job) {
+    let sent = match job.lane() { .Web => l.web.try_send(job), .Pictures => l.pictures.try_send(job), .Engine => l.engine.try_send(job), .Status => l.status.try_send(job), .Disk => l.disk.try_send(job) }
+    let _ = sent
+}
+
+/// Hands every job of the turn to its lane. Saves only say that there is something to write, and the newest text waits in
+/// `hands`, so that many saves become one. A question about the torrent that is still out is not asked twice.
+pub fn Lanes.hand_out(l: Lanes, move jobs: Vec<Job>, hands: Hands) {
+    for job in move jobs {
+        match move job {
+            .SaveLibrary(text) => if hands.unsaved(.Library, text) { l.send(.SaveLibrary("")) }
+            .SaveSettings(text) => if hands.unsaved(.Settings, text) { l.send(.SaveSettings("")) }
+            other => if !(other is .Status { .. }) || hands.may_ask() { l.send(other) }
+        }
+    }
+}
+
+/// Everything the workers brought since the last time.
+pub fn Lanes.collect(l: Lanes) -> Vec<Done> needs { std.sys.Net } {
+    // The bell only says that there is something. What it rang is not worth keeping.
+    let rung = std.bytes.Bytes.new()
+    while (try std.sys.Net.recv_upto(l.bell, mut rung, 4096)) is .Ok(n) && n > 0 { rung.clear() }
+    let out: Vec<Done> = []
+    while l.done.try_recv() is .Ok(d) { out.push(d) }
+    out
+}
+
+/// Ends the lanes: what is queued is not done any more, except what the disk has to keep.
+pub fn Lanes.end(l: Lanes) {
+    l.web.close()
+    l.pictures.close()
+    l.engine.close()
+    l.status.close()
+    l.disk.close()
+}
+
+/// Starts the workers, the relay and the engine's keeper, runs the window on this thread, and when it is closed ends them all:
+/// the keeper first, so that the engine is stopped, then whatever still waits for the web. Says how the window ended.
+///
+/// A worker can take along only what can be shared as it is. So each makes hands of its own out of the same parts, and the
+/// relay comes to those who need it through a queue. `listener` is the number of the relay's socket, which stays the window's.
+priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay, listener: i32, mut script: Vec<Script>) -> u8 needs { Ignition, Mac } {
+    let out = l.done.sink()
+    let (now, unsaved, stopping, asking) = (hands.now.share(), hands.unsaved.share(), hands.stopping.share(), hands.asking.share())
+    let relays = std.sync.Channel.new<bloodstream.relay.Relay>(0)
+    give_relay(relays, relay.share())
+    give_relay(relays, relay.share())
+    let status = relays.with_receiver { given => l.web.with_receiver { web => l.pictures.with_receiver { pictures => l.engine.with_receiver { engine => l.status.with_receiver { status => l.disk.with_receiver { disk =>
+        scope {
+            let keeper = fork {
+                let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }
+                let tx = out.share()
+                defer Hands.release(move mine)
+                defer std.sync.Sink.release(move tx)
+                keep_engine(tools, mine, tx)
+            }
+            let server = fork {
+                let rx = given.share()
+                defer std.sync.Receiver.release(move rx)
+                let got: Option<bloodstream.relay.Relay> = (try rx.recv()).ok()
+                if move got is .Some(r) {
+                    let fd = std.os.from_raw(listener)
+                    r.serve(fd)
+                    let _ = std.os.into_raw(move fd)
+                    r.release()
+                }
+            }
+            let lane_engine = fork {
+                let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }
+                let rx = given.share()
+                defer Hands.release(move mine)
+                defer std.sync.Receiver.release(move rx)
+                let got: Option<bloodstream.relay.Relay> = (try rx.recv()).ok()
+                if move got is .Some(r) { staff_engine(engine, out, tools, mine, r); r.release() }
+            }
+            let lane_web = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Web, web, out, tools, mine); mine.release() }
+            let lane_pictures = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Pictures, pictures, out, tools, mine); mine.release() }
+            let lane_status = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Status, status, out, tools, mine); mine.release() }
+            let lane_disk = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Disk, disk, out, tools, mine); mine.release() }
+            let ended = window_loop(mut a, l, hands, relay, mut script)
+            hands.stop()
+            l.end()
+            relay.stop()
+            std.tasks.Task.join_ok(move keeper)
+            std.tasks.Task.join_ok(move server)
+            // What still waits for a server or a swarm is not waited for.
+            bloodstream.sources.Web.stop()
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move lane_engine)
+            std.tasks.Task.join_ok(move lane_web)
+            std.tasks.Task.join_ok(move lane_pictures)
+            std.tasks.Task.join_ok(move lane_status)
+            std.tasks.Task.join_ok(move lane_disk)
+            ended
+        }
+    } } } } } }
+    std.sync.Channel.close_drain(move relays) { move r => r.release() }
+    std.sync.Sink.release(move out)
+    Hands.release(move Hands { now, unsaved, stopping, asking })
+    status
+}
+
+/// Puts a share of the relay in the queue, for a worker to take.
+priv fn give_relay(ch: std.sync.Channel<bloodstream.relay.Relay>, move r: bloodstream.relay.Relay) {
+    match move ch.try_send(r) {
+        .Ok(_) => {}
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.release()
+    }
+}

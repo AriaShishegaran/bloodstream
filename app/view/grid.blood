@@ -1,0 +1,231 @@
+/// The pages of all films and all shows: which list, which genre, and the posters, as many as the add-on has. Only the lines
+/// near what is in sight are drawn, so that several hundred posters scroll as smoothly as ten.
+namespace bloodstream
+
+priv const CHIP_GAP: f32 = 8.0
+priv const CHIP: f32 = 30.0
+/// Below the last line of posters, for the button that asks for more.
+priv const FOOT: f32 = 110.0
+/// Where a page that has nothing on it says so.
+priv const SAYS: f32 = 240.0
+
+/// One chip over the posters.
+@derive(Eq)
+priv enum Chip {
+    All
+    Genre(str)
+    /// Shows every genre, of which there are this many.
+    More(u64)
+    Fewer
+}
+
+pub fn draw_grid(a: App, mut v: ui.View<Msg>) {
+    let shows = a.page == .Section(.Shows)
+    if a.shows is .Some(r) && shows { return grid(mut v, a, r) }
+    if a.films is .Some(r) && !shows { return grid(mut v, a, r) }
+    let kind = if shows { "shows" } else { "films" }
+    v.col("none", ui.Box { gap: 20.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP, right: MARGIN, bottom: 0.0 } }) { mut v =>
+        page_title(mut v, a, if shows { "Shows" } else { "Films" })
+        if a.manifests.is_empty() { say(mut v, a, "Your add-ons have not answered yet", "Their $kind show here as soon as they do.") } else { say(mut v, a, "None of your add-ons has $kind", "Add one in Settings that has lists of $kind.") }
+    }
+}
+
+/// From the top of a line of posters to the top of the next.
+priv fn App.line_height(a: App) -> f32 { a.poster_height() + 12.0 }
+
+/// What lies under the chips: lines of posters, or the room for them, and what is said at the end.
+@derive(Copy)
+priv struct Body { lines: u64, waiting: bool, foot: f32 }
+
+/// What is over the posters: the lists, whether they share the line of the name, and the genres.
+priv struct Head { lists: Vec<bloodstream.sources.Shown>, inline: bool, chips: Vec<Vec<Chip>>, height: f32 }
+
+priv fn Row.body(r: Row, a: App) -> Body {
+    let step = a.across()
+    if r.titles.is_empty() {
+        return if r.load == .Waiting { Body { lines: 2, waiting: true, foot: 40.0 } } else { Body { lines: 0, waiting: false, foot: SAYS } }
+    }
+    let foot = if r.load == .Waiting { a.line_height() } else if r.complete { 70.0 } else { FOOT }
+    Body { lines: (r.titles.len() + step - 1) / step, waiting: false, foot }
+}
+
+priv fn grid(mut v: ui.View<Msg>, a: App, r: Row) {
+    let width = posters_width(a)
+    let shows = r.list.kind is .Series
+    let lists = a.lists(r.list.kind)
+    let title = if shows { "Shows" } else { "Films" }
+    let inline = lists.len() > 1 && v.measure_text(title, HUGE) + 32.0 + lists_width(mut v, lists) <= width
+    let chips = genre_lines(mut v, a, r, width)
+    let head = head_height(lists.len() > 1 && !inline, chips.len())
+    let top_part = Head { lists, inline, chips, height: head }
+    let body = r.body(a)
+    let tall = a.line_height()
+    // A list of rows as tall as they will be drawn: the head, the lines of posters, and the foot.
+    let heights: Vec<i64> = [ui.engine.units(head)]
+    for _ in 0..body.lines { heights.push(ui.engine.units(tall)) }
+    heights.push(ui.engine.units(body.foot))
+    let total = head + body.lines.to_f32() * tall + body.foot
+    let list = ui.VList.from(heights.len(), 0, heights, [false for _ in 0..body.lines + 2], a.page_height(), tall)
+    let _ = list.scroll_to(ui.engine.units(r.top))
+    let at = list.shown()
+    let top = ui.engine.points(list.offset())
+    // The last titles are in sight once less than a line of posters is left below.
+    let sight = Sight { top, most: std.num.max(total - a.page_height(), 0.0), near: total - body.foot - tall - a.page_height() }
+    v.list("grid", ui.Box { h: .Fill }, at) { mut v =>
+        for i in at.first..at.end {
+            if i == 0 { grid_head(mut v, a, r, top_part) } else if i <= body.lines {
+                if body.waiting { posters_waiting(mut v, a, "line $i") } else { poster_line(mut v, a, r, i - 1, (head, sight)) }
+            } else { grid_foot(mut v, a, r, body.foot) }
+        }
+    }
+    v.on_input { move e => sight.wheel(e) }
+    let page = a.page_height() - tall / 2.0
+    v.key(.PageDown, ui.Mods {}, sight.to(top + page))
+    v.key(.PageUp, ui.Mods {}, sight.to(top - page))
+}
+
+/// Where the grid is scrolled, how far it can be, and from where its last titles are in sight.
+@derive(Copy)
+priv struct Sight { top: f32, most: f32, near: f32 }
+
+priv fn Sight.to(s: Sight, top: f32) -> Msg {
+    let to = std.num.clamp(top, 0.0, s.most)
+    .Scrolled { top: to, end: to >= s.near }
+}
+
+/// The wheel scrolls the grid. It is taken wherever the pointer is over it, the posters too.
+priv fn Sight.wheel(s: Sight, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let .Wheel { dy, .. } = e.kind else { return .Pass }
+    let to = std.num.clamp(s.top + dy, 0.0, s.most)
+    // At either end nothing moves, unless there is more to ask for.
+    if to == s.top && to < s.near { .Take } else { .Send(s.to(to)) }
+}
+
+/// How high the part over the posters is: the name of the page, the lists when they are on a line of their own, and the genres.
+priv fn head_height(lists_apart: bool, chip_lines: u64) -> f32 {
+    let h = PAGE_TOP + 44.0 + 26.0
+    if lists_apart { h += 50.0 }
+    if chip_lines > 0 { h += 20.0 + chip_lines.to_f32() * CHIP + (chip_lines - 1).to_f32() * CHIP_GAP }
+    h
+}
+
+priv fn lists_width(mut v: ui.View<Msg>, lists: Vec<bloodstream.sources.Shown>) -> f32 {
+    let w: f32 = 0.0
+    for l in lists { w += v.measure_text(l.name, NAME) + 32.0 }
+    w
+}
+
+priv fn grid_head(mut v: ui.View<Msg>, a: App, r: Row, h: Head) {
+    let title = if r.list.kind is .Series { "Shows" } else { "Films" }
+    v.col("head", ui.Box { w: .Fixed { pt: posters_width(a) + 2.0 * MARGIN }, h: .Fixed { pt: h.height }, gap: 0.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP, right: MARGIN, bottom: 0.0 } }) { mut v =>
+        v.row("title", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
+            page_title(mut v, a, title)
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            if h.inline { list_buttons(mut v, a, r, h.lists) }
+        }
+        if h.lists.len() > 1 && !h.inline {
+            v.spacer("above lists", .Fill, .Fixed { pt: 14.0 })
+            v.row("lists", ui.Box { h: .Fixed { pt: 36.0 }, gap: 4.0 }) { mut v => list_buttons(mut v, a, r, h.lists) }
+        }
+        if !h.chips.is_empty() { v.spacer("above genres", .Fill, .Fixed { pt: 20.0 }) }
+        v.col("genres", ui.Box { gap: CHIP_GAP }) { mut v => for i in 0..h.chips.len() { v.row_ix(i, ui.Box { gap: CHIP_GAP }) { mut v => for k in 0..h.chips[i].len() { genre_chip(mut v, a, r, k, h.chips[i][k]) } } } }
+    }
+}
+
+/// The lists of the add-ons for this kind, as a choice of one.
+priv fn list_buttons(mut v: ui.View<Msg>, a: App, r: Row, lists: Vec<bloodstream.sources.Shown>) {
+    // Pressing what is chosen already changes nothing.
+    segments(mut v, "lists", [Choice { label: lists[i].name.clone(), on: lists[i] == r.list, msg: if lists[i] == r.list { .Woke } else { .List(i) } } for i in 0..lists.len()], a.ink())
+}
+
+priv fn genre_chip(mut v: ui.View<Msg>, a: App, r: Row, k: u64, c: Chip) {
+    let (ink, label, chosen) = (a.ink(), chip_label(c), r.asked.genre.clone())
+    match c {
+        .All => chip(mut v, "all", label, chosen.is_empty(), ink, if chosen.is_empty() { .Woke } else { .Genre("") })
+        .Genre(g) => chip(mut v, "genre $k", label, g == chosen, ink, .Genre(g.clone()))
+        .More(_) => chip(mut v, "more", label, false, ink, .AllGenres)
+        .Fewer => chip(mut v, "fewer", label, false, ink, .AllGenres)
+    }
+}
+
+priv fn chip_label(c: Chip) -> str { match c { .All => "All", .Genre(g) => g.clone(), .More(n) => "Show all $n", .Fewer => "Show fewer" } }
+
+priv fn chip_width(mut v: ui.View<Msg>, c: Chip) -> f32 { v.measure_text(chip_label(c), NAME) + 28.0 }
+
+/// The genres in lines as wide as `width`. Closed, that is one line, with the chosen genre first so that it is always in
+/// sight, and a way to all of them at its end. Open, it is all of them.
+priv fn genre_lines(mut v: ui.View<Msg>, a: App, r: Row, width: f32) -> Vec<Vec<Chip>> {
+    if r.list.genres.is_empty() { return [] }
+    let (genres, chosen) = (r.list.genres.clone(), r.asked.genre.clone())
+    let all: Vec<Chip> = [.All]
+    if a.genres_open {
+        for g in genres { all.push(.Genre(g.clone())) }
+        all.push(.Fewer)
+        return wrapped(mut v, all, width)
+    }
+    if genres.contains(chosen) { all.push(.Genre(chosen.clone())) }
+    for g in genres { if g != chosen { all.push(.Genre(g.clone())) } }
+    let lines = wrapped(mut v, all, width)
+    if lines.len() == 1 { return lines }
+    let more = Chip.More(genres.len())
+    let first = wrapped(mut v, all, width - chip_width(mut v, more) - CHIP_GAP)
+    let line = first[0].clone()
+    line.push(more)
+    [line]
+}
+
+/// Chips in lines, each as full as `width` lets it be.
+priv fn wrapped(mut v: ui.View<Msg>, chips: Vec<Chip>, width: f32) -> Vec<Vec<Chip>> {
+    let lines: Vec<Vec<Chip>> = [[]]
+    let used: f32 = 0.0
+    for c in chips {
+        let w = chip_width(mut v, c)
+        let last = lines.len() - 1
+        if lines[last].is_empty() { used = w } else if used + CHIP_GAP + w <= width { used += CHIP_GAP + w } else { lines.push([]); used = w }
+        let at = lines.len() - 1
+        lines[at].push(c.clone())
+    }
+    lines
+}
+
+/// The posters of line `n`. Each one that gets the focus brings its line into sight, so that the keyboard can go through all.
+priv fn poster_line(mut v: ui.View<Msg>, a: App, r: Row, n: u64, at: (f32, Sight)) {
+    let (head, sight) = at
+    let step = a.across()
+    let y = head + n.to_f32() * a.line_height()
+    // Brought up from below, a little of the next line shows too, so that the keyboard has somewhere to go on to.
+    let (low, high) = (y - 20.0, y + a.line_height() + 48.0 - a.page_height())
+    let top = sight.top
+    v.row_ix(n, ui.Box { h: .Fixed { pt: a.line_height() }, gap: GAP, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
+        for k in n * step..std.num.min((n + 1) * step, r.titles.len()) {
+            poster(mut v, k, a, r.titles[k])
+            v.on_input { move e => if !(e.kind is .Focus) { sight.wheel(e) } else if top > low { .Send(sight.to(low)) } else if top < high { .Send(sight.to(high)) } else { .Pass } }
+        }
+    }
+}
+
+/// Under the posters: more on its way, a way to ask for more, or what happened.
+priv fn grid_foot(mut v: ui.View<Msg>, a: App, r: Row, h: f32) {
+    let ink = a.ink()
+    let box = ui.Box { w: .Fixed { pt: posters_width(a) + 2.0 * MARGIN }, h: .Fixed { pt: h }, align: .Center, pad: ui.Insets { left: MARGIN, top: 8.0, right: MARGIN, bottom: 0.0 } }
+    if r.titles.is_empty() {
+        let (kind, genre) = (if r.list.kind is .Series { "shows" } else { "films" }, r.asked.genre.clone())
+        return v.col("foot", ui.Box { h: .Fixed { pt: h }, gap: 18.0, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
+            match r.load {
+                .Failed => { say(mut v, a, "This list did not come", "Check that this Mac is online, then try again."); button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .More) }
+                _ => say(mut v, a, "Nothing here", if genre.is_empty() { "${r.name} has no $kind now. Pick another list." } else { "${r.name} has no $kind in $genre. Pick another genre." })
+            }
+        }
+    }
+    if r.load == .Waiting { return v.col("foot", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v => posters_waiting(mut v, a, "posters") } }
+    v.col("foot", box) { mut v =>
+        match r.load {
+            .Failed => {
+                v.text("why", "The next ones did not come.", v.style(ui.Style { color: .Some(ink.soft), font: BODY }))
+                v.spacer("between", .Fill, .Fixed { pt: 10.0 })
+                button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .More)
+            }
+            _ => if r.complete { v.text("end", "That is all of them.", v.style(ui.Style { color: .Some(ink.faint), font: SMALL })) } else { button(mut v, "more", .None, "Show more", .Plain, ink, .More) }
+        }
+    }
+}

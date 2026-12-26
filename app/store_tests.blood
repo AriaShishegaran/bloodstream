@@ -1,0 +1,57 @@
+/// The files on the disk: a first start, a damaged file, and many saves in a row.
+namespace bloodstream
+
+test "a first start has the settings everybody starts with" {
+    provide { std.sys.MemFs } {
+        let p = Places.inside("/b")
+        p.ensure()?
+        let (got, aside) = load_json(p.settings(), bloodstream.core.Settings {}, 1)
+        assert !aside && got == bloodstream.core.Settings {}
+    }
+}
+
+test "what was saved is read again" {
+    provide { std.sys.MemFs } {
+        let p = Places.inside("/b")
+        p.ensure()?
+        let s = bloodstream.core.Settings { room: 7, look: .Light }
+        assert save_whole(p.settings(), std.json.encode(s))
+        let (got, aside) = load_json(p.settings(), bloodstream.core.Settings {}, 1)
+        assert got == s && !aside
+    }
+}
+
+test "a damaged file is set aside under another name, and kept as it was" {
+    provide { std.sys.MemFs } {
+        let p = Places.inside("/b")
+        p.ensure()?
+        let damaged: Vec<u8> = b"{\"version\":1,\"entries\":[{\"title\":"
+        std.sys.Fs.write(p.library(), damaged)?
+        let (got, aside) = load_json(p.library(), bloodstream.core.Library {}, 1798000000)
+        assert aside && got.entries.is_empty()
+        assert std.sys.Fs.read("${p.library()}.unreadable-1798000000")? == damaged
+        assert !std.sys.Fs.exists(p.library())?
+        // A second damaged file the same second does not take the place of the first.
+        let nonsense: Vec<u8> = b"\xff\xfe"
+        std.sys.Fs.write(p.library(), nonsense)?
+        assert load_json(p.library(), bloodstream.core.Library {}, 1798000000).1
+        assert std.sys.Fs.read("${p.library()}.unreadable-1798000000")? == damaged
+        assert std.sys.Fs.read("${p.library()}.unreadable-1798000000-1")? == b"\xff\xfe"
+    }
+}
+
+test "many saves in a row ask for one write, which takes the newest" {
+    let u = Unsaved {}
+    assert u.put(.Library, "one")
+    assert !u.put(.Library, "two") && !u.put(.Library, "three")
+    assert u.put(.Settings, "s")
+    assert u.take(.Library) == .Some("three") && u.take(.Library) is .None
+    assert u.put(.Library, "four")
+}
+
+test "a chosen folder of films gets a folder of its own inside" {
+    let p = Places.mac("/Users/x")
+    assert p.films("") == "/Users/x/Library/Caches/Bloodstream/films"
+    assert p.films("/Volumes/Big/Movies ") == "/Volumes/Big/Movies/Bloodstream Films"
+    assert p.library() == "/Users/x/Library/Application Support/Bloodstream/library.json"
+}

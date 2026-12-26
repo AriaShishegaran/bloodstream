@@ -7,7 +7,7 @@ pub fn sample(name: str) -> Option<App> {
     let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true }
     let list = bloodstream.sources.Shown { base: a.settings.addons[0].base.clone(), kind: .Movie, id: "top", name: "Popular", genres: ["Action", "Comedy", "Drama", "Horror"], searches: true }
     let shows = bloodstream.sources.Shown { kind: .Series, ..list.clone() }
-    a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), shows.clone()] }]
+    a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), bloodstream.sources.Shown { id: "new", name: "New", ..list.clone() }, bloodstream.sources.Shown { id: "featured", name: "Featured", ..list.clone() }, shows.clone()] }]
     a.rows = [
         Row { name: "Popular films", list: list.clone(), titles: titles(.Movie, 0), load: .Here }
         Row { name: "Popular shows", list: shows.clone(), titles: titles(.Series, 5), load: .Here }
@@ -23,7 +23,18 @@ pub fn sample(name: str) -> Option<App> {
     let _ = a.library.toggle_saved(titles(.Movie, 0)[4], a.wall)
     match name {
         "home" => {}
+        // The first seconds: no add-on answered, and the engine is not up yet.
+        "home-waiting" => { a.engine_up = false; for r in mut a.rows { r.titles = []; r.load = .Waiting } }
+        "home-failed" => for r in mut a.rows { r.titles = []; r.load = .Failed }
         "films" => a.page = .Section(.Films)
+        // A list whose genres are years: a hundred and seven of them, one line closed and all of them open.
+        "films-years" | "films-all-years" => {
+            a.page = .Section(.Films)
+            let years = bloodstream.sources.Shown { genres: [ "${2026 - y}" for y in 0..107u64 ], ..list.clone() }
+            a.manifests[0].lists[0] = years.clone()
+            a.films = .Some(Row { name: "Popular", list: years, asked: bloodstream.sources.Asked { genre: "1968" }, titles: titles(.Movie, 1), load: .Here })
+            a.genres_open = name == "films-all-years"
+        }
         "search" => {
             a.page = .Section(.Search)
             a.typed = ui.TextField { value: "night" }
@@ -33,6 +44,13 @@ pub fn sample(name: str) -> Option<App> {
         "library" => a.page = .Section(.Library)
         "settings" => a.page = .Section(.Settings)
         "film" | "sources" => { a.open_sample(film); a.desk[0].listing = name == "sources" }
+        "many" => {
+            a.open_sample(film)
+            a.desk[0].sources = many_sources()
+            let wants = bloodstream.core.Wants { quality: a.settings.quality, speech: a.settings.speech.clone(), order: [x.name.clone() for x in a.settings.addons] }
+            wants.rank(mut a.desk[0].sources)
+            a.desk[0].listing = true
+        }
         "show" => a.open_sample(show)
         "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "failed" => a.watch_sample(film, name)
         _ => return .None
@@ -47,7 +65,24 @@ priv fn titles(kind: bloodstream.core.Kind, turn: u64) -> Vec<bloodstream.core.T
     for i in 0..14u64 {
         let k = (i + turn) % 14
         let (name, year, rating) = films[k]
-        out.push(bloodstream.core.Title { id: "tt$k${kind.word()}", kind, name: name.clone(), year: if kind is .Series { "$year–" } else { year.clone() }, rating, poster: "sample/$k", genres: ["Drama", "Horror"] })
+        out.push(bloodstream.core.Title { id: "tt$k${kind.word()}", kind, name: name.clone(), year: if kind is .Series { "$year–" } else { year.clone() }, rating, poster: "sample/poster/small/$k", genres: ["Drama", "Horror"] })
+    }
+    out
+}
+
+/// As many releases of one film as Torrentio has for a popular one: every quality, several languages, some that do not play.
+priv fn many_sources() -> Vec<bloodstream.core.Source> {
+    let qualities = ["2160p", "1080p", "1080p", "720p", "1080p", "480p"]
+    let rips = ["BluRay", "WEB-DL", "WEBRip", "BluRay", "HDTV", "BDRip", "CAM"]
+    let pictures = ["x264", "x265", "HEVC", "x264", "AV1", "XviD"]
+    let sounds = ["AAC", "DDP5.1", "AC3", "AAC", "DTS", "TrueHD", "Opus"]
+    let tongues = ["", "", "", "", "", "", "MULTI", "SPANISH", "FRENCH", "GERMAN", "iTA", "LATINO", "Dual", "RUS"]
+    let out: Vec<bloodstream.core.Source> = []
+    for i in 0..140u64 {
+        let tongue = tongues[i * 5 % tongues.len()]
+        let name = "Night.of.the.Living.Dead.1968.${qualities[i % qualities.len()]}${if tongue.is_empty() { "" } else { ".$tongue" }}.${rips[i * 3 % rips.len()]}.${pictures[i * 7 % pictures.len()]}.${sounds[i * 2 % sounds.len()]}-GRP$i.${if i % 4 == 0 { "mp4" } else { "mkv" }}"
+        let bytes: u64 = match qualities[i % qualities.len()] { "2160p" => 18_000_000_000, "1080p" => 2_400_000_000, "720p" => 1_100_000_000, _ => 700_000_000 } + i * 37_000_000
+        out.push(bloodstream.core.Source { name: name.clone(), from: "Torrentio", hash: "${i}h", seeders: .Some((2400 / (i + 1) + i % 9).to_u32()), bytes, facts: bloodstream.core.Facts.from_name(name) })
     }
     out
 }
@@ -99,10 +134,13 @@ pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowH
             r.with_window(ui.app.MAIN) { mut w =>
                 let urls = a.pictures_shown()
                 let _ = a.pictures.want(urls)
-                for url in urls { let p = painted(url); a.pictures.keep(url, w.upload_image(p.bytes, p.width.to_u64(), p.height.to_u64()), p.bytes.len()) }
+                a.pictures.arrived = []
+                for url in urls { let p = paint_own(url) ?? painted(url); a.pictures.keep(url, w.upload_image(p.bytes, p.width.to_u64(), p.height.to_u64()), p.bytes.len()) }
                 if a.is_watching() && ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let p = painted("sample/wide"); let _ = w.upload_external(slot, p.bytes, p.width.to_u64(), p.height.to_u64(), .Rgba8) }
             }
         }
+        // The pick settles as it does in the window. What it says is for somebody to hear, and there is nobody.
+        if r.find_slot(ui.app.MAIN) is .Some(ix) && move r.take_slot(ix) is .Some(slot) { let _ = a.tend_pick(mut slot.session.scene); r.restore_slot(ix, move slot) }
         r.invalidate_all()
         r.wake_now()
     }
@@ -110,18 +148,41 @@ pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowH
     saved
 }
 
-/// A made-up picture: two colors that depend on its name, running into each other.
+/// A made-up picture, for a poster, a still or a backdrop: a sky at night with a moon in it, and hills that get darker toward the
+/// front. Its colors and its hills depend on its name alone.
 priv fn painted(name: str) -> Pixels {
-    let wide = name.ends_with("wide")
-    let (w, h): (u32, u32) = if wide { (480, 270) } else { (150, 225) }
-    let seed: u32 = 7
-    for b in std.bytes.of_str(name) { seed = (seed * 31 + b.to_u32()) % 100_003 }
-    seed = seed * 7919 % 100_003 * 13
+    let wide = name.ends_with("wide") || name.contains("/background/") || name.len() < 10
+    let (w, h): (u32, u32) = if wide { (960, 540) } else { (300, 450) }
+    let seed: u64 = 7
+    for b in std.bytes.of_str(name) { seed = (seed * 131 + b.to_u64()) % 1_000_003 }
+    let (sky, glow, land) = SKIES[seed % SKIES.len()]
+    let (mx, my, size) = (0.25 + (seed / 7 % 50).to_f64() / 100.0, 0.18 + (seed / 11 % 22).to_f64() / 100.0, h.to_f64() * (0.05 + (seed / 5 % 6).to_f64() / 100.0))
     let bytes: Vec<u8> = Vec.with_capacity((w * h * 4).to_u64())
     for y in 0..h { for x in 0..w {
-        let t = (x * 100 / w + y * 100 / h) / 2
-        for c in 0..3u32 { bytes.push((40 + (seed >> (c * 3)) % 120 * (100 - t) / 100 + (seed >> (c * 2 + 1)) % 90 * t / 100).to_u8()) }
+        let (u, t) = (x.to_f64() / h.to_f64(), y.to_f64() / h.to_f64())
+        let away = std.f64.hypot(x.to_f64() - mx * w.to_f64(), y.to_f64() - my * h.to_f64())
+        // The light of the moon, and more of it toward the horizon.
+        let c = blend(sky, glow, std.f64.clamp(t * 0.9 + 0.55 * std.f64.exp(-away / (size * 3.2)), 0.0, 1.0))
+        c = blend(c, blend(glow, 0xFFF3E4, 0.75), std.f64.clamp(size - away + 0.5, 0.0, 1.0))
+        for k in 0..4u64 {
+            let n = k.to_f64()
+            let wave = std.f64.sin(u * (3.1 + n * 1.7) + (seed % (97 + k * 13)).to_f64()) * 0.055 + std.f64.sin(u * (8.3 + n * 3.0) + (seed % 41).to_f64()) * 0.018
+            if t > 0.56 + n * 0.11 + wave { c = blend(blend(glow, land, 0.45 + n * 0.17), land, std.f64.clamp((t - 0.56 - n * 0.11) * 1.6, 0.0, 0.7)) }
+        }
+        for shift in [16u32, 8, 0] { bytes.push((c >> shift & 255).to_u8()) }
         bytes.push(255)
     } }
     Pixels { width: w, height: h, bytes }
+}
+
+/// The sky, the light in it, and the land, for each of some nights and evenings.
+priv const SKIES: [(u32, u32, u32); 8] = [
+    (0x1B1230, 0xD9694F, 0x120910), (0x0E1D33, 0x5E8FA8, 0x07101A), (0x2A0F1E, 0xE08A5C, 0x16070D), (0x10262B, 0xA9B97C, 0x08130F)
+    (0x221433, 0xB06A9A, 0x100816), (0x33150F, 0xF0B06A, 0x1A0A06), (0x0D1A2E, 0xC97B84, 0x0A0B14), (0x18222E, 0xB8C4C6, 0x0B0E12)
+]
+
+priv fn blend(a: u32, b: u32, t: f64) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] { let (x, y) = ((a >> shift & 255).to_f64(), (b >> shift & 255).to_f64()); out = out | (x + (y - x) * t + 0.5).to_u32() << shift }
+    out
 }

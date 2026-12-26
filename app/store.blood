@@ -1,0 +1,97 @@
+/// The files Bloodstream keeps: where they are, how they are read, and how they are written so that none is ever half there.
+namespace bloodstream
+
+/// Where everything is. On a Mac, under `~/Library`. A rehearsal has a home of its own.
+@derive(Eq, Show)
+pub struct Places {
+    /// What has to stay: the library, the settings and the engine's home.
+    pub support: str
+    /// What can come again: the answers of add-ons, posters, and films.
+    pub caches: str
+}
+
+/// The places of a Mac whose home is `home`.
+pub fn Places.mac(home: str) -> Places {
+    Places { support: std.path.join(home, "Library/Application Support/Bloodstream"), caches: std.path.join(home, "Library/Caches/Bloodstream") }
+}
+
+/// Everything in one folder, for a rehearsal. The paths stay short: the engine's socket has to fit in 103 bytes.
+pub fn Places.inside(folder: str) -> Places { Places { support: std.path.join(folder, "support"), caches: std.path.join(folder, "caches") } }
+
+pub fn Places.library(p: Places) -> str { std.path.join(p.support, "library.json") }
+pub fn Places.settings(p: Places) -> str { std.path.join(p.support, "settings.json") }
+pub fn Places.engine(p: Places) -> str { std.path.join(p.support, "engine") }
+pub fn Places.answers(p: Places) -> str { std.path.join(p.caches, "answers") }
+
+/// Held while Bloodstream is open, so that a second one leaves the first alone.
+pub fn Places.lock(p: Places) -> str { std.path.join(p.support, "open.lock") }
+
+/// Where films go while they are watched: in the caches, or in a folder of its own inside the one the person chose. Only
+/// that folder is ever emptied, so a chosen folder of films keeps whatever else is in it.
+pub fn Places.films(p: Places, chosen: str) -> str {
+    if chosen.trim().is_empty() { std.path.join(p.caches, "films") } else { std.path.join(chosen.trim(), "Bloodstream Films") }
+}
+
+/// Makes the folders that are not there yet.
+pub fn Places.ensure(p: Places) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for dir in [p.support.clone(), p.caches.clone(), p.answers()] { std.sys.Fs.make_dir_all(dir)? }
+}
+
+/// The answers of add-ons and the posters are kept up to this many bytes.
+pub const ANSWERS_ROOM: u64 = 300 * 1024 * 1024
+
+/// What is in `path`, or `fresh` when there is nothing yet, and whether the file had to be set aside. A file that cannot be
+/// read is moved to another name and never written over, so that what was in it can still be found, and `fresh` is used.
+pub fn load_json<T: std.Json>(path: str, move fresh: T, wall: i64) -> (T, bool) needs { std.sys.Fs } {
+    let read: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded_nofollow(path, MOST_BYTES)
+    let .Ok(bytes) = read else {
+        // Nothing there is a first start. Something there that cannot be read is no better than nonsense.
+        let there = std.sys.Fs.exists(path) ?? false
+        return (fresh, there && set_aside_file(path, wall))
+    }
+    let decoded: Option<T> = try std.json.decode<T>(std.text.from_utf8_lossy(bytes.view_of()))
+    match move decoded {
+        .Some(v) => (v, false)
+        .None => (fresh, set_aside_file(path, wall))
+    }
+}
+
+/// A library of a million titles is less.
+priv const MOST_BYTES: u64 = 64 * 1024 * 1024
+
+/// Moves `path` to `path.unreadable-WALL`, or to a name after that one that is still free.
+priv fn set_aside_file(path: str, wall: i64) -> bool needs { std.sys.Fs } {
+    for n in 0..100u64 {
+        let to = if n == 0 { "$path.unreadable-$wall" } else { "$path.unreadable-$wall-$n" }
+        if std.sys.Fs.exists(to) ?? true { continue }
+        return (try std.sys.Fs.rename(path, to)) is .Ok(_)
+    }
+    false
+}
+
+/// Writes all of `text` or nothing: into a file beside it first, which then takes the place of the old one.
+pub fn save_whole(path: str, text: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.write(path, std.bytes.of_str(text))) is .Ok(_) }
+
+/// The newest text of each file that waits to be written. Many saves in a row become one: each puts its text here, and
+/// the worker that writes takes whatever is newest when it comes to it.
+pub struct Unsaved {
+    pub library: Option<str> = .None
+    pub settings: Option<str> = .None
+}
+
+/// Puts `text` in for `which`, and says whether a worker has to be asked to write: not when one was asked already.
+pub fn Unsaved.put(mut u: Unsaved, which: Saved, move text: str) -> bool {
+    let waiting = match which { .Library => u.library.is_some(), .Settings => u.settings.is_some() }
+    match which { .Library => u.library = .Some(text), .Settings => u.settings = .Some(text) }
+    !waiting
+}
+
+/// Takes what waits for `which`.
+pub fn Unsaved.take(mut u: Unsaved, which: Saved) -> Option<str> {
+    match which { .Library => std.mem.take(mut u.library), .Settings => std.mem.take(mut u.settings) }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Saved { Library, Settings }
+
+pub fn Places.of(p: Places, which: Saved) -> str { match which { .Library => p.library(), .Settings => p.settings() } }

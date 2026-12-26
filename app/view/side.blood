@@ -1,0 +1,94 @@
+/// The column beside every page: the search, the sections, and the settings at the bottom.
+namespace bloodstream
+
+/// The window's traffic lights lie over this much of the top of the column.
+priv const LIGHTS: f32 = 52.0
+priv const ITEM: f32 = 36.0
+priv const FIELD: f32 = 34.0
+priv const INSET: f32 = 12.0
+
+pub fn draw_side(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    let marked = a.marked()
+    let pad = ui.Insets { left: INSET, top: LIGHTS, right: INSET, bottom: 12.0 }
+    v.col("side", ui.Box { w: .Fixed { pt: SIDEBAR }, h: .Fill, gap: 2.0, pad, style: v.style(ui.Style { bg: .Some(ink.side) }) }) { mut v =>
+        v.row("name", ui.Box { h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            symbol(mut v, "drop", .Drop, ink.bright)
+            v.text("text", "Bloodstream", v.style(ui.Style { color: .Some(ink.text), font: font(15.0, ui.FACE_BOLD) }))
+        }
+        v.spacer("above search", .Fill, .Fixed { pt: 12.0 })
+        search_field(mut v, a, marked == .Some(.Search))
+        v.spacer("below search", .Fill, .Fixed { pt: 14.0 })
+        for (s, symbol, label) in [(Section.Home, Mark.Home, "Home"), (.Films, .Films, "Films"), (.Shows, .Shows, "Shows"), (.Library, .Library, "Library")] {
+            item(mut v, a, s, symbol, label, marked == .Some(s))
+        }
+        v.spacer("push", .Fill, .Fill)
+        if !a.engine_up { engine_away(mut v, a) }
+        item(mut v, a, .Settings, .Gear, "Settings", marked == .Some(.Settings))
+    }
+}
+
+/// The section that is marked: the page's own, or for a title's page the section it was opened from.
+pub fn App.marked(a: App) -> Option<Section> {
+    if a.page is .Section(s) { return .Some(s) }
+    for i in 0..a.back.len() { if a.back[a.back.len() - 1 - i].page is .Section(s) { return .Some(s) } }
+    .None
+}
+
+/// One section. The one that is open burns.
+priv fn item(mut v: ui.View<Msg>, a: App, s: Section, icon: Mark, label: str, marked: bool) {
+    let ink = a.ink()
+    let width = SIDEBAR - 2.0 * INSET
+    let fill = if marked { ink.ash } else { ink.side.with_alpha(0.0) }
+    let lit = ink.lights(v, label)
+    let st = v.style(ui.Style { bg: .Some(if lit && !marked { ink.card } else { fill }), radius: 8.0, clip_children: true })
+    v.stack(label, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: ITEM }, style: st }) { mut v =>
+        v.on_click(.Go(s))
+        if marked { v.describe(ui.SELECTED, ""); burning(mut v, "burning", (width, ITEM), ROW_END, ink.burn) }
+        v.row("words", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            tile(mut v, "tile", icon, ink)
+            v.text("label", label, v.style(ui.Style { color: .Some(if marked || lit { ink.text } else { ink.soft }), font: NAME }))
+        }
+        if lit { edge(mut v, ui.Size { w: width, h: ITEM }, ink.bright, 8.0) }
+    }
+}
+
+/// The search field. Typing three letters looks already, and Return looks for whatever is there.
+priv fn search_field(mut v: ui.View<Msg>, a: App, here: bool) {
+    let ink = a.ink()
+    // An empty field shows its name in its place, quietly.
+    let words = if a.typed.value.is_empty() { ink.faint } else { ink.text }
+    let well = v.style(ui.Style { bg: .Some(ink.card), border: .Some(if here { ink.edge } else { ink.line }), border_w: 1.0, radius: 8.0 })
+    // The caret is as high as the field, so the field is only as high as its words, and the well around it has the room.
+    let st = v.style(ui.Style { bg: .Some(ink.card), color: .Some(words), caret_ink: .Some(ink.bright), font: NAME, pad: ui.Insets { left: 33.0, top: 0.0, right: 8.0, bottom: 0.0 } })
+    v.stack("search", ui.Box { h: .Fixed { pt: FIELD }, pad: ui.Insets.xy(1.0, (FIELD - 18.0) / 2.0), style: well }) { mut v =>
+        v.text_field("field", "Search", a.typed, ui.FieldSpec { h: .Fixed { pt: 18.0 }, style: st }, { move c => .Typed(c) })
+        let plain = ui.Mods {}
+        v.on_key(.Enter, plain, .Press)
+        v.on_key(.Escape, plain, .Back)
+        v.on_key(.Down, plain, .Step(.Down))
+        v.on_key(.Up, plain, .Step(.Up))
+        v.on_key(.Tab, plain, .Step(.Down))
+        v.on_key(.Tab, ui.Mods { shift: true }, .Step(.Up))
+        // They belong to the words while somebody types, and to the pick once it was taken elsewhere.
+        if a.typed.value.is_empty() || a.among { v.on_key(.Left, plain, .Step(.Left)); v.on_key(.Right, plain, .Step(.Right)) }
+        if a.typed.value.is_empty() { v.on_key(.Space, plain, .Press); v.on_key(.Backspace, plain, .Back) }
+        // It has the focus nearly always, which is nothing to point out.
+        v.rect("no ring", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { focus_for: v.scope_id().child("field") }) })
+        v.row("glass", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets { left: 9.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => symbol(mut v, "symbol", .Search, ink.faint) }
+    }
+}
+
+/// The part that fetches films is not running. Looking around works without it, and the person should know that it is so.
+priv fn engine_away(mut v: ui.View<Msg>, a: App) {
+    let ink = a.ink()
+    // The dot stands where the symbols stand, and the words begin where theirs do.
+    let width = SIDEBAR - 52.0 - 12.0
+    v.row("engine", ui.Box { gap: 19.0, pad: ui.Insets { left: 15.0, top: 0.0, right: 4.0, bottom: 12.0 } }) { mut v =>
+        v.col("dot", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(ink.faint), radius: 1.0 }) }) }
+        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+            line(mut v, "title", "Not ready to play", (NAME, ink.soft), width)
+            paragraph(mut v, "about", "Looking around works in the meantime.", (SMALL, ink.faint), (width, 2))
+        }
+    }
+}

@@ -1,4 +1,130 @@
-/// What the person saved, and what they watched.
+/// What the person saved, and what they watched: by kind, seen or not, in the order they like.
 namespace bloodstream
 
-pub fn draw_library(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }
+/// So many of the history show. Further back, nobody looks.
+priv const HISTORY_SHOWN: u64 = 60
+
+/// How wide the history is at most. Its buttons stay near what they are for.
+priv const HISTORY_W: f32 = 780.0
+
+pub fn draw_library(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    let room = a.content_width()
+    if a.library.entries.is_empty() {
+        empty(mut v, a, "Nothing here yet", "Press Save on a film or a show to keep it here. What you watch shows up here too, so that you can go on with it.")
+        return
+    }
+    let saved = shelved(a)
+    let history = [g.clone() for g in a.library.history() if a.shelf.fits(g.title, g.watch.finished)]
+    v.scroll("library", ui.Box { h: .Fill }) { mut v =>
+        v.col("page", ui.Box { gap: 32.0, pad: ui.Insets { left: MARGIN, top: 22.0, right: MARGIN, bottom: 56.0 } }) { mut v =>
+            v.col("top", ui.Box { gap: 16.0 }) { mut v =>
+                v.text("name", "Library", v.style(ui.Style { color: .Some(ink.text), font: HUGE }))
+                v.describe_heading()
+                draw_shelf(a, mut v, room)
+            }
+            v.col("saved", ui.Box { gap: 14.0 }) { mut v =>
+                heading_counted(mut v, "heading", "Saved", saved.len(), ink)
+                if saved.is_empty() { draw_none(a, mut v, a.library.saved().is_empty(), "Press Save on a film or a show to keep it here.") }
+                let across = a.across()
+                for r in 0..(saved.len() + across - 1) / across {
+                    v.row_ix(r, ui.Box { gap: GAP }) { mut v => for i in r * across..std.num.min(r * across + across, saved.len()) { poster(mut v, i, a, saved[i]) } }
+                }
+            }
+            v.col("history", ui.Box { gap: 8.0 }) { mut v =>
+                heading_counted(mut v, "heading", "History", history.len(), ink)
+                if history.is_empty() { draw_none(a, mut v, a.library.history().is_empty(), "What you watch shows up here, with where you got to.") }
+                v.col("list", ui.Box { w: .Fixed { pt: std.num.min(room, HISTORY_W) }, gap: 2.0 }) { mut v =>
+                    for i in 0..std.num.min(history.len(), HISTORY_SHOWN) { draw_watched(a, mut v, i, history[i]) }
+                }
+                if history.len() > HISTORY_SHOWN { line(mut v, "more", "And ${history.len() - HISTORY_SHOWN} more, further back.", (SMALL, ink.faint), room) }
+            }
+        }
+    }
+}
+
+/// The saved titles that the shelf lets through, in its order.
+pub fn shelved(a: App) -> Vec<bloodstream.core.Title> {
+    let out: Vec<bloodstream.core.Title> = []
+    for t in move a.library.saved() {
+        let seen = if a.library.entry(t.id) is .Some(i) && a.library.entries[i].latest() is .Some(w) { w.finished } else { false }
+        if a.shelf.fits(t, seen) { out.push(t) }
+    }
+    match a.shelf.sort {
+        .Saved => {}
+        .Name => out.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+        .Year => out.sort_by { x, y => y.first_year().cmp(x.first_year()) }
+        .Rating => out.sort_by { x, y => y.rating.cmp(x.rating) }
+    }
+    out
+}
+
+/// Whether a title passes: of the kind asked for, and seen or not as asked.
+pub fn Shelf.fits(s: Shelf, t: bloodstream.core.Title, seen: bool) -> bool {
+    (s.kind is .None || s.kind == .Some(t.kind)) && (s.seen is .None || s.seen == .Some(seen))
+}
+
+/// The chips that filter and sort. Pressing a chosen filter again lets go of it.
+priv fn draw_shelf(a: App, mut v: ui.View<Msg>, room: f32) {
+    let ink = a.ink()
+    let s = a.shelf
+    let show: Vec<Choice> = [
+        Choice { label: "Films", on: s.kind == .Some(.Movie), msg: .Shelve(Shelf { kind: if s.kind == .Some(.Movie) { .None } else { .Some(.Movie) }, ..s }) }
+        Choice { label: "Shows", on: s.kind == .Some(.Series), msg: .Shelve(Shelf { kind: if s.kind == .Some(.Series) { .None } else { .Some(.Series) }, ..s }) }
+        Choice { label: "Seen", on: s.seen == .Some(true), msg: .Shelve(Shelf { seen: if s.seen == .Some(true) { .None } else { .Some(true) }, ..s }) }
+        Choice { label: "Not seen", on: s.seen == .Some(false), msg: .Shelve(Shelf { seen: if s.seen == .Some(false) { .None } else { .Some(false) }, ..s }) }
+    ]
+    let order: Vec<Choice> = [Choice { label: "Recently saved", on: s.sort == .Saved, msg: .Shelve(Shelf { sort: .Saved, ..s }) }, Choice { label: "Name", on: s.sort == .Name, msg: .Shelve(Shelf { sort: .Name, ..s }) }, Choice { label: "Year", on: s.sort == .Year, msg: .Shelve(Shelf { sort: .Year, ..s }) }, Choice { label: "Rating", on: s.sort == .Rating, msg: .Shelve(Shelf { sort: .Rating, ..s }) }]
+    v.col("shelf", ui.Box { gap: 10.0 }) { mut v =>
+        chips_labelled(mut v, "show", ("Show", show), room, ink)
+        chips_labelled(mut v, "order", ("Sort by", order), room, ink)
+    }
+}
+
+/// What a part of the library says when it is empty: how things get there, or that the filters hide them.
+priv fn draw_none(a: App, mut v: ui.View<Msg>, nothing: bool, how: str) {
+    let ink = a.ink()
+    v.row("none", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        line(mut v, "words", if nothing { how } else { "Nothing here matches what you picked above." }, (BODY, ink.faint), a.content_width() - 140.0)
+        if !nothing { button(mut v, "all", .None, "Show everything", .Quiet, ink, .Shelve(Shelf { sort: a.shelf.sort })) }
+    }
+}
+
+/// How high one of the history is.
+priv const WATCHED_H: f32 = 85.0
+
+/// One film or episode that was watched: when, and how far. Pressing it goes on with it.
+priv fn draw_watched(a: App, mut v: ui.View<Msg>, i: u64, g: bloodstream.core.Going) {
+    let ink = a.ink()
+    let (t, w) = (g.title.clone(), g.watch.clone())
+    let going = !w.finished && w.position >= 60.0 && w.length > 0.0
+    let words = std.num.min(a.content_width(), HISTORY_W) - 46.0 - 14.0 - 90.0
+    let wide = std.num.min(a.content_width(), HISTORY_W)
+    let lit = ink.lights_ix(v, i)
+    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: WATCHED_H }, style: v.style(ui.Style { radius: ROUND, bg: .Some(if lit { ink.ash } else { ink.back.with_alpha(0.0) }), clip_children: true }) }) { mut v =>
+        // One that was finished opens its page, where the next one is.
+        v.on_click(if w.finished { .Open(t.clone()) } else { .Play { title: t.clone(), video: w.video.clone() } })
+        if lit { burning(mut v, "burning", (wide, WATCHED_H), 300.0, ink.burn) }
+        v.row("line", ui.Box { h: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            picture(mut v, "poster", a, t.poster, ui.Size { w: 46.0, h: 69.0 })
+            v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
+                line(mut v, "name", t.name, (NAME, ink.text), words)
+                line(mut v, "about", watched_words(a, w), (SMALL, if lit { ink.soft } else { ink.faint }), words)
+                if going { progress(mut v, "bar", std.num.min(words, 220.0), w.position / w.length, (ink.bright, ink.faint.with_alpha(0.5))) }
+            }
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            let what = if w.label.is_empty() { t.name.clone() } else { "${t.name}, ${w.label}" }
+            icon_button(mut v, "seen", if w.finished { .SeenOn } else { .Seen }, if w.finished { "$what is seen. Press to mark it as not seen" } else { "Mark $what as seen" }, .Quiet, ink, .Seen { title: t.clone(), video: w.video.clone(), label: w.label.clone(), seen: !w.finished })
+        }
+    }
+}
+
+/// "S1 E2  ·  Yesterday  ·  14 min left", or that it was seen.
+priv fn watched_words(a: App, w: bloodstream.core.Watch) -> str {
+    let parts: Vec<str> = []
+    if !w.label.is_empty() { parts.push(w.label.clone()) }
+    let day = day_words(w.at, a.wall)
+    if !day.is_empty() { parts.push(day) }
+    if w.finished { parts.push("Seen") } else { let left = remaining_words(w.position, w.length); if !left.is_empty() { parts.push(left) } }
+    std.text.join(parts, "  ·  ")
+}

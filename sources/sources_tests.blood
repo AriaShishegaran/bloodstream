@@ -1,17 +1,32 @@
 /// Add-ons that behave, add-ons that do not, and a web that goes away.
 namespace bloodstream.sources
 
+/// A web that says one thing, or is not there.
+priv layer Web.Says(move body: str): Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { Trouble } { std.bytes.of_str(body) }
+    fn stop() {}
+}
+priv layer Web.Gone(why: Trouble): Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { Trouble } { fail why }
+    fn stop() {}
+}
+
 test "a kept answer is used while it is fresh, and when the web is gone" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, http.Client.Stub(.empty()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         let s = Shelf { folder: "/kept" }
         std.sys.Fs.make_dir_all(s.folder)?
-        http.ClientStubCtrl.on_get("/a", 200, "one")
-        assert s.fetch("https://x.example/a", HOURS)? == std.bytes.of_str("one")
-        http.ClientStubCtrl.on_error(.Get, .Exact("/a"), .Connect("gone"))
-        assert s.fetch("https://x.example/a", HOURS)? == std.bytes.of_str("one")
-        assert s.fetch("https://x.example/a", -1)? == std.bytes.of_str("one")
-        let gone: Result<Vec<u8>, Trouble> = try s.fetch("https://x.example/b", HOURS)
-        assert gone is .Err(_)
+        provide { Web.Says("one") } { assert s.fetch("https://x.example/a", HOURS)? == std.bytes.of_str("one") }
+        provide { Web.Says("two") } { assert s.fetch("https://x.example/a", HOURS)? == std.bytes.of_str("one") }
+        provide { Web.Gone(.Offline) } {
+            assert s.fetch("https://x.example/a", -1)? == std.bytes.of_str("one")
+            let gone: Result<Vec<u8>, Trouble> = try s.fetch("https://x.example/b", HOURS)
+            assert gone is .Err(why) && why == .Offline
+        }
+        // A server that says no is believed, and the old answer is not shown as if it were true.
+        provide { Web.Gone(.Refused(404)) } {
+            let no: Result<Vec<u8>, Trouble> = try s.fetch("https://x.example/a", -1)
+            assert no is .Err(why) && why == .Refused(404)
+        }
     }
 }
 
