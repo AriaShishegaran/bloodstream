@@ -2,9 +2,9 @@
 ///
 ///     skips <film.mp4 | http address> [rounds]
 ///
-/// For each way of skipping it says how long after the last press the right picture was there, how far that picture was from
-/// where the film was sent, how long the sound ran before it, how far the picture was behind the sound in the second after that,
-/// and the longest that one picture stood still in that second.
+/// For each way of skipping it says how long after the last press the right picture was there, and when the film went on from it;
+/// how far that picture was from where the film was sent; how long the sound ran before it; how far the picture was behind the sound
+/// in the second after that, and the longest that one picture stood still in that second.
 namespace bloodstream.tools.skips
 
 pub fn main() -> u8 needs { std.sys.Host } {
@@ -48,7 +48,7 @@ priv fn ways() -> Vec<Way> {
 
 /// What one way of skipping was like. Times in thousandths of a second.
 @derive(Copy)
-priv struct Seen { took: u64, off: f64, alone: u64, behind: f64, still: u64 }
+priv struct Seen { took: u64, plays: u64, off: f64, alone: u64, behind: f64, still: u64 }
 
 /// Skips in every way, `rounds` times over. False when a picture did not come.
 pub fn try_all(mut p: bloodstream.player.Player, rounds: u64) -> bool needs { std.sys.Stdio, bloodstream.player.Native } {
@@ -64,7 +64,7 @@ pub fn try_all(mut p: bloodstream.player.Player, rounds: u64) -> bool needs { st
             match skip(mut p, w, length) {
                 .Some(s) => {
                     all.push(s.took)
-                    std.sys.Stdio.eprintln("${pad(w.name, 24)} ${pad("${s.took} ms", 9)} off by ${pad(tenths(s.off), 5)} s   sound alone ${pad("${s.alone} ms", 8)} picture behind ${pad("${(s.behind * 1000.0).to_i64()} ms", 8)} still ${s.still} ms")
+                    std.sys.Stdio.eprintln("${pad(w.name, 24)} ${pad("${s.took} ms", 8)} plays ${pad("${s.plays} ms", 8)} off by ${pad(tenths(s.off), 5)} s   sound alone ${pad("${s.alone} ms", 8)} picture behind ${pad("${(s.behind * 1000.0).to_i64()} ms", 8)} still ${s.still} ms")
                 }
                 .None => { good = false; std.sys.Stdio.eprintln("${pad(w.name, 24)} no picture in 20 s. ${p.state()} at ${tenths(p.time())} s") }
             }
@@ -96,7 +96,7 @@ priv fn skip(mut p: bloodstream.player.Player, w: Way, length: f64) -> Option<Se
 
 /// Waits for a picture of about `goal`, and looks on for a second. None when it does not come within `patience` seconds.
 priv fn until(mut p: bloodstream.player.Player, goal: f64, patience: f64, asked: u64) -> Option<Seen> needs { bloodstream.player.Native } {
-    let s = Seen { took: 0, off: 0.0, alone: 0, behind: 0.0, still: 0 }
+    let s = Seen { took: 0, plays: 0, off: 0.0, alone: 0, behind: 0.0, still: 0 }
     let (came, last, last_time): (u64, u64, f64) = (0, 0, 0.0)
     // When the clock was first seen to go on from about `goal`.
     let (clock_was, moving): (f64, u64) = (-1.0, 0)
@@ -107,9 +107,9 @@ priv fn until(mut p: bloodstream.player.Player, goal: f64, patience: f64, asked:
         let now = std.perf.now_ns()
         if came == 0 && now > end { return .None }
         if came > 0 && now > came + 1_000_000_000 { return .Some(s) }
-        let clock = p.time()
+        let clock = p.clock()
         let near = clock > goal - 2.0 && clock < goal + 20.0
-        if near && clock_was >= 0.0 && clock > clock_was && clock - clock_was < 0.5 && moving == 0 { moving = now }
+        if near && clock_was >= 0.0 && clock > clock_was && clock - clock_was < 0.5 && moving == 0 { moving = now; s.plays = (now - asked) / 1_000_000 }
         clock_was = if near { clock } else { -1.0 }
         if p.picture() is .Some(pic) {
             if came == 0 && pic.time > goal - 2.5 && pic.time < goal + 6.0 {
