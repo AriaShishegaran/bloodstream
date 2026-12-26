@@ -36,3 +36,13 @@ test "without a window there is nothing to know and nothing to hide" {
         w.close()
     }
 }
+
+test "the Mac is kept awake and let go of again" {
+    provide { mackit.base.Native, Power } {
+        // Twice, since a second one must not end with the first.
+        let (a, b) = (Awake.begin("a test"), Awake.begin("a test"))
+        assert a.activity != b.activity
+        a.end()
+        b.end()
+    }
+}

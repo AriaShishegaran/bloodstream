@@ -1,0 +1,30 @@
+/// Keeps the Mac from going to sleep by itself while it has work that nobody sees on it, as when it hands a film to a television. The
+/// display may go dark, and a Mac that is closed sleeps all the same.
+namespace bloodstream.window
+
+@target(os: "macos")
+pub shareable extern service Power {
+    @objc_class("NSProcessInfo") priv fn c_process() -> mackit.base.Ref
+    @objc("processInfo") priv fn process(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("beginActivityWithOptions:reason:") priv fn begin(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
+    @objc("endActivity:") priv fn end(p: mackit.base.Ref, activity: mackit.base.Ref)
+}
+
+/// `NSActivityUserInitiated`: somebody waits for what it does, so neither the Mac nor this app rests.
+priv const AT_WORK: u64 = 0xff_ffff
+
+/// Awake until `end`.
+@derive(Copy)
+pub struct Awake { priv activity: mackit.base.Ref }
+
+/// `why` is what macOS shows to somebody who asks what keeps the Mac awake.
+pub fn Awake.begin(why: str) -> Awake needs { mackit.base.Cf, Power } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    Awake { activity: mackit.base.Cf.retain(Power.begin(Power.process(Power.c_process()), AT_WORK, mackit.base.pooled(why))) }
+}
+
+pub fn Awake.end(a: Awake) needs { mackit.base.Cf, Power } {
+    Power.end(Power.process(Power.c_process()), a.activity)
+    mackit.base.Cf.release(a.activity)
+}

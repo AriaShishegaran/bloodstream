@@ -13,6 +13,8 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
     a.note_place()
     if a.watch[0].stage is .Playing { a.orders.push(.Close) }
     a.watch[0].stage = .Casting
+    a.watch[0].there = .Some(d.clone())
+    a.watch[0].misses = 0
     a.watch[0].casting = .Some(bloodstream.engine.Casting { device: d.name.clone(), state: "LOADING", current_time: start, duration: a.watch[0].length })
     a.jobs.push(.Cast { hash, file: a.watch[0].file, to: d.clone(), start })
 }
@@ -20,16 +22,25 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
 /// Asks something of the television that has the film.
 pub fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
 
-/// Back from the television to this screen.
+/// Back from the television to this screen, as somebody wished.
 pub fn App.stop_cast(mut a: App) {
-    if !a.is_watching() || !(a.watch[0].stage is .Casting) { return }
     a.cast_order("stop", 0.0)
+    a.come_back(false)
+}
+
+/// The film is here again, where it was there. `quiet` when nobody asked for that here: whoever sits in front of the television does not
+/// want it to sound from another room.
+priv fn App.come_back(mut a: App, quiet: bool) {
+    if !a.is_watching() || !(a.watch[0].stage is .Casting) { return }
     a.watch[0].start = a.watch[0].time
     a.watch[0].casting = .None
+    a.watch[0].there = .None
     let .Some(p) = a.watch[0].playable.clone() else { a.close_film(); return }
     a.watch[0].stage = .Playing
     a.watch[0].since = a.now
+    a.watch[0].paused = quiet
     a.orders.push(.Open { url: p.url.clone(), start: a.watch[0].start })
+    if quiet { a.watch[0].paused_at = a.now; a.orders.push(.Pause) }
 }
 
 /// What the engine says of the television. `begins` when it is the answer to a film that was sent there, and else it was only asked how
@@ -40,24 +51,47 @@ pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine
     match now {
         .Ok(c) => {
             a.watch[0].misses = 0
-            if c.error is .Some(why) && !c.active { a.end_cast(cast_trouble(why, device)); return }
+            if c.error is .Some(why) && !c.active { a.end_cast(cast_trouble(why, device), a.watch[0].followed); return }
+            // It takes some seconds until the television says anything of its own. Once it had the film, it can lose it.
+            let had = a.watch[0].casting is .Some(before) && before.active && before.state != "IDLE" && before.state != "LOADING"
             if c.current_time > 0.0 { a.watch[0].time = c.current_time }
-            if c.duration > 0.0 { a.watch[0].length = c.duration }
-            // It takes some seconds until the television says anything of its own.
+            // A film that is still made ready for it is as long there as what is ready.
+            if c.duration > a.watch[0].length { a.watch[0].length = c.duration }
+            // What runs there now is somebody's, so it is left alone.
+            if had && !c.active { a.come_back(true); a.tell("Something else is on $device now. The film waits here."); return }
+            if had && c.state == "IDLE" {
+                if a.watch[0].length - a.watch[0].time < LAST || a.is_over() { a.finish_cast() } else { a.end_cast("$device stopped the film. It waits here.", true) }
+                return
+            }
             if c.active { a.watch[0].casting = .Some(c.clone()) }
+            a.keep_place()
+            a.tend_coming()
         }
         .Err(t) => {
-            if begins { a.end_cast(match t { .Refused { why, .. } => cast_trouble(why, device), .Away => "The film could not be sent to the television. Try again." }); return }
+            if begins { a.end_cast(match t { .Refused { why, .. } => cast_trouble(why, device), .Away => "The film could not be sent to the television. Try again." }, a.watch[0].followed); return }
             a.watch[0].misses += 1
-            if a.watch[0].misses >= MISSES { a.end_cast("$device does not answer any more, so the film is here again.") }
+            if a.watch[0].misses >= MISSES { a.end_cast("$device does not answer any more. The film waits here.", true) }
         }
     }
 }
 
-priv fn App.end_cast(mut a: App, words: str) {
-    a.stop_cast()
+/// A television that stops with less than so many seconds left has shown it all. It is asked once a second, and says no more after that.
+priv const LAST: f64 = 15.0
+
+/// It is over there: on to the next episode, on the same television, or the end.
+priv fn App.finish_cast(mut a: App) {
+    if !(a.next_episode() is .Some(_) && a.goes_on()) { a.cast_order("stop", 0.0) }
+    a.finish()
+}
+
+priv fn App.end_cast(mut a: App, words: str, quiet: bool) {
+    a.cast_order("stop", 0.0)
+    a.come_back(quiet)
     a.tell(words)
 }
+
+/// The Mac hands the film to the television, so it may not go to sleep. Its display may.
+pub fn App.feeds_television(a: App) -> bool { a.is_watching() && (a.watch[0].stage is .Casting || a.watch[0].there is .Some(_) && a.watch[0].stage is .Finding | .Opening) }
 
 /// What a person can do about it, by the reason that the engine gives. That one is for telling the cases apart, and not to be read.
 pub fn cast_trouble(why: str, device: str) -> str {

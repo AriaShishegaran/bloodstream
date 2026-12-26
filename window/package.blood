@@ -9,10 +9,10 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "AVPlayerLayer", "CGColor", "NSApplication", "NSColor", "NSCursor", "NSEvent", "NSNotificationCenter", "NSScreen", "NSView", "activateIgnoringOtherApps:"
-            "addSubview:positioned:relativeTo:", "blackColor", "blood_mac_nswindow", "bloodstream_window_*", "bounds", "contentView", "convertRect:toView:"
-            "defaultCenter", "deminiaturize:", "frame", "initWithFrame:", "isKindOfClass:", "isMiniaturized", "isReadyForDisplay", "layer"
-            "makeKeyAndOrderFront:", "mouseLocation", "playerLayerWithPlayer:", "removeFromSuperview", "screens", "setAutoresizingMask:", "setBackgroundColor:"
+            "AVPlayerLayer", "CGColor", "NSApplication", "NSColor", "NSCursor", "NSEvent", "NSNotificationCenter", "NSProcessInfo", "NSScreen", "NSView", "activateIgnoringOtherApps:"
+            "addSubview:positioned:relativeTo:", "beginActivityWithOptions:reason:", "blackColor", "blood_mac_nswindow", "bloodstream_window_*", "bounds", "contentView", "convertRect:toView:"
+            "defaultCenter", "deminiaturize:", "endActivity:", "frame", "initWithFrame:", "isKindOfClass:", "isMiniaturized", "isReadyForDisplay", "layer"
+            "makeKeyAndOrderFront:", "mouseLocation", "playerLayerWithPlayer:", "processInfo", "removeFromSuperview", "screens", "setAutoresizingMask:", "setBackgroundColor:"
             "setCanHide:", "setCornerRadius:", "setHasShadow:", "setLayer:", "setMasksToBounds:", "setPlayer:", "setWantsLayer:"
             "sharedApplication", "subviews", "visibleFrame"
             "isKeyWindow", "name", "postNotificationName:object:", "removeObserver:", "setHiddenUntilMouseMoves:", "standardWindowButton:", "styleMask"

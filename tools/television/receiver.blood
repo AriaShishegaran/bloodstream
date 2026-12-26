@@ -142,7 +142,12 @@ priv fn Television.hear_film(mut t: Television, line: u64, what: (str, i64, str)
     let (kind, number, to) = (what.0.clone(), what.1, what.2.clone())
     if !(t.runs is .Ours) || to != t.session() { t.note("$kind went to $to, and nothing of that name runs"); return }
     if kind == "LOAD" { t.load(number, asked); return }
-    if kind == "GET_STATUS" { t.tell_film(.Some(line), number); return }
+    if kind == "GET_STATUS" {
+        // How it ended is said once, to all. Whoever asks after that hears of no film at all.
+        if t.film.any({ f => f.state is .Finished | .Failed }) { t.say(line, (to, FILM), object([("type", quoted("MEDIA_STATUS")), ("requestId", "$number"), ("status", "[]")])); return }
+        t.tell_film(.Some(line), number)
+        return
+    }
     if t.film.is_empty() || number_of(asked, "mediaSessionId") != .Some(t.film[0].number.to_f64()) {
         t.note("$kind for a film that is not there")
         t.say(line, (to, FILM), object([("type", quoted("INVALID_REQUEST")), ("requestId", "$number"), ("reason", quoted("INVALID_MEDIA_SESSION_ID"))]))

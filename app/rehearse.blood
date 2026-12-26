@@ -122,6 +122,12 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             .Happened("")
         }
         "until" => rehearse_until(a, rest)
+        // To `tools/television`, which listens on this Mac alone. No step finds a real one: that is somebody's.
+        "cast" => {
+            if !a.is_watching() || !(a.watch[0].stage is .Playing) { return .Failed("nothing plays that could be sent.") }
+            a.hear(.CastTo(bloodstream.engine.Device { name: "The stand-in", ip: "127.0.0.1", port: ((try std.num.parse_u64(rest)).ok() ?? 8009).to_u32() }))
+            .Happened("")
+        }
         "seek" => {
             let to = (try std.num.parse_f64(rest)).ok() ?? 0.0
             if first { a.hear(.SeekTo(to.to_f32())) }
@@ -182,7 +188,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|cast|back|failed cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
     }
 }
 
@@ -210,8 +216,14 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
             if a.is_watching() && a.watch[0].stage is .Playing && a.watch[0].picture is .Some(_) { .Happened(describe_watch(a)) } else { .Waiting }
         }
         "failed" => if a.is_watching() && a.watch[0].stage is .Failed(why) { .Happened(why.clone()) } else { .Waiting }
+        // On the television, or here again after it was there, with what the app said about that.
+        "cast" => {
+            if !a.is_watching() || !(a.watch[0].stage is .Casting) { return .Failed("it is not on the television. ${a.notice}") }
+            if a.watch[0].casting is .Some(c) && c.active && c.state == "PLAYING" { .Happened("${c.device} plays it at ${c.current_time.to_u64()} s.") } else { .Waiting }
+        }
+        "back" => if a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].stalled && a.watch[0].ahead > 0.0 { .Happened("${a.notice} ${describe_watch(a)}") } else { .Waiting }
         "there" => if a.is_watching() && !a.watch[0].going && !a.watch[0].stalled { .Happened(describe_watch(a)) } else { .Waiting }
-        _ => .Failed("one can wait until home, playing, there or failed.")
+        _ => .Failed("one can wait until home, playing, there, cast, back or failed.")
     }
 }
 
