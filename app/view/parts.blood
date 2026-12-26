@@ -50,6 +50,16 @@ pub fn button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, weight: We
     }
 }
 
+/// A small round button with only a symbol on it. `name` is what a screen reader says it does, since nobody can read a symbol aloud.
+pub fn icon_button(mut v: ui.View<Msg>, key: str, symbol: str, name: str, ink: Ink, move msg: Msg) {
+    // The name is the button's own text, drawn in no color and too small to show: the symbol lies over it.
+    let st = v.style(ui.Style { bg: .Some(ink.back.with_alpha(0.0)), hover_bg: .Some(ink.lifted), pressed_bg: .Some(ink.line), radius: 15.0, color: .Some(ink.text.with_alpha(0.0)), font: font(1.0, ui.FACE_REGULAR) })
+    v.stack(key, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 } }) { mut v =>
+        v.button_box("press", name, .Fill, .Fill, st, move msg)
+        v.system_symbol("symbol", symbol, 30.0, 13.0, 3, .Color { color: ink.soft })
+    }
+}
+
 /// One of several things to choose from.
 pub fn chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, ink: Ink, move msg: Msg) {
     let (fill, words) = if on { (ink.text, ink.back) } else { (ink.card, ink.soft) }
