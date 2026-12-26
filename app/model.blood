@@ -35,7 +35,26 @@ pub struct Desk {
     /// How many add-ons have not answered yet.
     pub asking: u64 = 0
     pub listing: bool = false
+    /// The list of sources shows only this quality, or every one.
+    pub only: Option<bloodstream.core.Quality> = .None
+    /// Which part of a long season shows: 0 is its first 30 episodes. Nothing for the part with the next episode.
+    pub part: Option<u64> = .None
 }
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Saved, Name, Year, Rating }
+
+/// What the library shows: films, shows or both, what was seen or not or both, and in which order.
+@derive(Copy, Eq)
+pub struct Shelf {
+    pub kind: Option<bloodstream.core.Kind> = .None
+    pub seen: Option<bool> = .None
+    pub sort: Sort = .Saved
+}
+
+/// What deletes something and was pressed once. It asks in place, and the next press answers.
+@derive(Copy, Eq, Show)
+pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64) }
 
 @derive(Eq)
 pub enum Stage {
@@ -121,6 +140,8 @@ pub struct App {
     pub notice: str = ""
     pub notice_until: u64 = 0
     pub addon: ui.TextField = ui.TextField {}
+    pub shelf: Shelf = Shelf {}
+    pub sure: Sure = .Nothing
     pub engine_up: bool = false
     pub width: f32 = 1180.0
     pub height: f32 = 760.0
