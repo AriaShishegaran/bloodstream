@@ -1,0 +1,121 @@
+/// Where each dot of the icon goes: a Play triangle, light at its upright edge, that turns to red toward its tip, dot by dot. A
+/// large icon is about 52 dots wide and follows the rules below. The two small ones have 26 and 12 dots, too few for any rule, so
+/// they are drawn by hand and never made from the large one.
+namespace bloodstream.icon
+
+/// How the dots lie in an icon.
+@derive(Copy, Eq)
+pub struct Grid {
+    /// The side of a dot, in pixels.
+    pub dot: u32
+    /// How many dots there are to a side if it is drawn by hand, and 0 if it follows the rules.
+    pub by_hand: u32
+}
+
+/// The dots for a rounded square of `body` pixels.
+pub fn Grid.of(body: u32) -> Grid {
+    if body >= 90 { return Grid { dot: (body.to_f64() / 52.0 + 0.5).to_u32(), by_hand: 0 } }
+    let across: u32 = if body >= 20 { 26 } else { 12 }
+    Grid { dot: std.num.max((body.to_f64() / across.to_f64() + 0.5).to_u32(), 1), by_hand: across }
+}
+
+/// The column and the row of the dot at `x`, `y` in a picture of `px` pixels. By the rules both count from the dot in the middle.
+/// By hand they count from the first dot of the drawing.
+pub fn Grid.dot_at(g: Grid, px: u32, x: u32, y: u32) -> (i64, i64) {
+    let from = (px / 2).to_i64() - (if g.by_hand > 0 { g.dot * g.by_hand / 2 } else { g.dot / 2 }).to_i64()
+    (floor_div(x.to_i64() - from, g.dot.to_i64()), floor_div(y.to_i64() - from, g.dot.to_i64()))
+}
+
+/// The ink of the dot at column `i` of row `j`. None where the ground shows.
+pub fn Grid.ink(g: Grid, i: i64, j: i64) -> Option<u32> {
+    if g.by_hand == 0 { return large(i, j) }
+    let across = g.by_hand.to_i64()
+    if i < 0 || j < 0 || i >= across || j >= across { return .None }
+    // Each row has a line break after it.
+    match (if g.by_hand == 26 { SMALL } else { TINY }).byte((j * (across + 1) + i).to_u64()) {
+        'o' => .Some(HOT)
+        '#' => .Some(RED)
+        _ => .None
+    }
+}
+
+/// `n` divided by `by`, down to the next whole number for those below zero too.
+priv fn floor_div(n: i64, by: i64) -> i64 { if n >= 0 { n / by } else { -((by - 1 - n) / by) } }
+
+// ---- by the rules, all of it counted in dots from the middle
+
+/// The column of the upright edge, and how many rows there are above the one in the middle. That edge is further from the middle
+/// than the tip is, since a triangle has most of its weight there.
+priv const LEFT: i64 = -13
+priv const HALF: i64 = 15
+
+/// The columns of row `j` that belong to Play, from the first to before the last. Each row away from the middle is two dots
+/// shorter, so its stairs are even. The three rows in the middle are equally long, and the outer ones are four dots long: no corner
+/// comes to a needle.
+pub fn columns_of(j: i64) -> (i64, i64) { if j.abs() > HALF { (LEFT, LEFT) } else { (LEFT, LEFT + 2 * (HALF + 2 - std.num.max(j.abs(), 1))) } }
+
+priv fn large(i: i64, j: i64) -> Option<u32> {
+    let (from, to) = columns_of(j)
+    if i < from || i >= to { return .None }
+    let along = ((i - LEFT).to_f64() + 0.5) / 32.0
+    // The rows below the middle mirror those above it.
+    .Some(if 1.12 - along * 1.55 > ordered(i, j.abs()) { HOT } else { RED })
+}
+
+/// How much ink it takes to have a dot at column `i` of row `j`: Bayer's matrix of 4 by 4, from 0 to 1.
+priv fn ordered(i: i64, j: i64) -> f64 {
+    let n: i64 = 0
+    for bit in 0..2i64 {
+        let (x, y) = ((i & 3) >> bit & 1, (j & 3) >> bit & 1)
+        n = n * 4 + (if y == 0 { x * 2 } else { 3 - x * 2 })
+    }
+    (n.to_f64() + 0.5) / 16.0
+}
+
+// ---- by hand: `#` is red and `o` is light
+
+/// For 32 and 64 pixels.
+priv const SMALL: str = """
+..........................
+..........................
+..........................
+..........................
+..........................
+......oo..................
+......oooo................
+......oooooo..............
+......ooooo#o#............
+......oooooo#o##..........
+......ooooo#o#o###........
+......oooooo#o######......
+......ooooo#o#o#######....
+......oooooo#o########....
+......ooooo#o#o#####......
+......oooooo#o####........
+......ooooo#o#o#..........
+......oooooo#o............
+......ooooo#..............
+......oooo................
+......oo..................
+..........................
+..........................
+..........................
+..........................
+..........................
+"""
+
+/// For 16 pixels.
+priv const TINY: str = """
+............
+............
+..oo........
+..ooo#......
+..oooo##....
+..ooo#o###..
+..oooo####..
+..ooo#o#....
+..oooo......
+..oo........
+............
+............
+"""

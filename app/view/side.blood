@@ -13,7 +13,8 @@ pub fn draw_side(a: App, mut v: ui.View<Msg>) {
     let pad = ui.Insets { left: INSET, top: LIGHTS, right: INSET, bottom: 12.0 }
     v.col("side", ui.Box { w: .Fixed { pt: SIDEBAR }, h: .Fill, gap: 2.0, pad, style: v.style(ui.Style { bg: .Some(ink.side) }) }) { mut v =>
         v.row("name", ui.Box { h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-            symbol(mut v, "drop", .Drop, ink.bright)
+            // The app's icon in small: light at its left, and red dots toward its tip.
+            v.stack("logo", ui.Box { w: .Hug, h: .Hug }) { mut v => symbol(mut v, "light", .LogoLight, ink.text); symbol(mut v, "red", .LogoRed, ink.bright) }
             v.text("text", "Bloodstream", v.style(ui.Style { color: .Some(ink.text), font: font(15.0, ui.FACE_BOLD) }))
         }
         v.spacer("above search", .Fill, .Fixed { pt: 12.0 })
