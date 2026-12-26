@@ -56,14 +56,17 @@ priv const LAST_LOOK: u64 = 32 * 1024 * 1024
 priv const LEAD: u64 = 256 * 1024
 
 /// A piece of a file from the engine.
-fn piece(e: bloodstream.engine.Engine, o: Order, from: u64, to: u64) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
-    let end = if o.size == 0 { to } else { std.num.min(to, o.size) }
-    if end <= from { return [] }
-    try { e.read(o.hash, o.file, from, end)? } catch { bloodstream.engine.Trouble.Away => fail Trouble.Away, bloodstream.engine.Trouble.Refused(_) => fail Trouble.Away }
+fn piece(e: bloodstream.engine.Engine, o: Order, from: u64, to: u64) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } { piece_while(e, o, (from, to), { => true })? }
+
+/// The same, for as long as `keep` says it is wanted.
+fn piece_while(e: bloodstream.engine.Engine, o: Order, span: (u64, u64), keep: () -> bool) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let end = if o.size == 0 { span.1 } else { std.num.min(span.1, o.size) }
+    if end <= span.0 { return [] }
+    try { e.read_while((o.hash.clone(), o.file), (span.0, end), keep)? } catch { bloodstream.engine.Trouble.Away => fail Trouble.Away, bloodstream.engine.Trouble.Refused(_) => fail Trouble.Away }
 }
 
 /// Reads what a Matroska file says before it begins, and where one can jump to in it.
-fn read_header(e: bloodstream.engine.Engine, o: Order, move first: Vec<u8>) -> bloodstream.media.Header needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+fn read_header(e: bloodstream.engine.Engine, o: Order, move first: Vec<u8>) -> bloodstream.media.Header needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let bytes = first
     loop {
         let read: Option<bloodstream.media.Header> = try { .Some(bloodstream.media.Header.read(bytes)?) } catch { bloodstream.media.Short { } => .None, std.Malformed { .. } => fail Trouble.Damaged }
@@ -76,7 +79,7 @@ fn read_header(e: bloodstream.engine.Engine, o: Order, move first: Vec<u8>) -> b
     }
 }
 
-priv fn find_cues(e: bloodstream.engine.Engine, o: Order, mut h: bloodstream.media.Header, at: u64) needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+priv fn find_cues(e: bloodstream.engine.Engine, o: Order, mut h: bloodstream.media.Header, at: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let look = FIRST_LOOK
     while look <= LAST_LOOK {
         let bytes = piece(e, o, at, at + look)?
@@ -121,7 +124,7 @@ priv fn short_language(code: str) -> str {
 }
 
 /// Makes a film ready to be repacked: which tracks go in, and what they are.
-fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.Header) -> Film needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.Header) -> Film needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let .Some(v) = h.video() else { fail .Format }
     let .Some(first) = h.first_cluster else { fail .Damaged }
     let parts = h.parts()
@@ -160,10 +163,10 @@ fn Film.plan(f: Film, i: u64) -> Option<Plan> {
     .Some(Plan { order: Order { hash: f.hash.clone(), file: f.file, size: f.size }, tick_ns: f.header.tick_ns, zero: f.parts[0].start, video: f.video, part: f.parts[i], next, outlets: f.outlets.clone(), texts })
 }
 
-fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32) -> Cut needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool) -> Cut needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let from = p.part.from
     let end = match p.part.to { .Some(to) => to, .None => p.order.size }
-    let bytes = piece(e, p.order, from, end + LEAD)?
+    let bytes = piece_while(e, p.order, (from, end + LEAD), keep)?
     let grown = LEAD
     let mine: Vec<bloodstream.media.Frame> = []
     loop {
@@ -171,7 +174,7 @@ fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32) -> Cut needs { b
         if bloodstream.media.frames_between(frames, p.video, p.part.start, p.next) is .Some(these) { mine = these; break }
         // The next beginning is not where the cues say. Then the cluster is the border, which is nearly as good.
         if grown > LAST_LOOK || from + bytes.len() >= p.order.size { mine = [f for f in frames if f.at < end]; break }
-        let more = piece(e, p.order, from + bytes.len(), from + bytes.len() + grown)?
+        let more = piece_while(e, p.order, (from + bytes.len(), from + bytes.len() + grown), keep)?
         if more.is_empty() { fail .Damaged }
         bytes.push_bytes(more)
         grown *= 2

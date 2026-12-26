@@ -5,22 +5,31 @@ namespace bloodstream.engine
 pub shareable extern service Sockets {
     priv fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket"
     priv fn connect(fd: i32, @ptr address: [u8], len: u32) -> i32 = "connect"
+    priv fn set_option(fd: i32, level: i32, name: i32, @ptr value: [u8], len: u32) -> i32 = "setsockopt"
 }
 
 /// A path has to fit into `sockaddr_un`, with a zero behind it.
 priv const LONGEST_PATH: u64 = 103
+priv const ADDRESS_LEN: u64 = 106
 
 /// Nothing when nobody listens there.
 fn dial(path: str) -> Option<std.os.Fd> needs { Sockets, std.sys.Net } {
     if path.len() > LONGEST_PATH { return .None }
     // How long it is, `AF_UNIX`, and the path.
-    let address: Vec<u8> = [106, 1]
+    let address: Vec<u8> = Vec.with_capacity(ADDRESS_LEN)
+    address.push(ADDRESS_LEN.to_u8())
+    address.push(1)
     address.push_bytes(std.bytes.of_str(path))
-    while address.len() < 106 { address.push(0) }
+    address.resize_u8(ADDRESS_LEN, 0)
     let raw = Sockets.socket(1, 1, 0)
     if raw < 0 { return .None }
     let fd = std.os.from_raw(raw)
-    if Sockets.connect(raw, address, 106) == 0 { return .Some(move fd) }
-    std.sys.Net.close_quiet(move fd)
-    .None
+    // An engine that falls while it is asked would otherwise end the app with it: macOS ends a program that writes to a
+    // socket nobody reads any more, unless the socket says not to.
+    let one: [u8; 4] = [1, 0, 0, 0]
+    if Sockets.set_option(raw, std.os.SOL_SOCKET, std.os.SO_NOSIGPIPE, one, 4) != 0 || Sockets.connect(raw, address, ADDRESS_LEN.to_u32()) != 0 {
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    }
+    .Some(move fd)
 }

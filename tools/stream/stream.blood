@@ -1,0 +1,247 @@
+/// Plays a torrent the way the app does: its own engine in a folder of its own, the relay, and the player without a window and
+/// without sound. It says when each thing happened, and leaves no file outside its folder and no process behind.
+///
+///     stream <file.torrent | magnet> [--seed film.mkv] [--folder dir] [--keep]
+///
+/// `--seed` makes a torrent of a film on this Mac and hands it out from a second engine, for a film that has no swarm. The exit
+/// code is 0 only when pictures came, and the clock of the film moved, at the start and after a jump each way.
+namespace bloodstream.tools.stream
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    // Started once more by itself, it is the engine.
+    if args.len() == 2 && args[0] == "engine" {
+        provide { std.tasks.PoolTasks, std.os.Libc, torr.sys.OsExt, bloodstream.engine.Sockets } { bloodstream.engine.host.run(args[1]) }
+        return 0
+    }
+    let .Some(ask) = Ask.from(args) else {
+        std.sys.Stdio.eprintln("usage: stream <file.torrent | magnet> [--seed film.mkv] [--folder dir] [--keep]")
+        return 2
+    }
+    provide { std.tasks.PoolTasks, std.os.Libc, bloodstream.engine.Sockets, bloodstream.player.Native } {
+        let good = try { trial(ask)? } catch {
+            Stop { why } => { std.sys.Stdio.eprintln("stopped: $why"); false }
+        }
+        if good { 0 } else { 1 }
+    }
+}
+
+priv struct Ask { source: str, seed: Option<str> = .None, folder: Option<str> = .None, keep: bool = false }
+
+priv fn Ask.from(args: Vec<str>) -> Option<Ask> {
+    let a = Ask { source: "" }
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i]
+        let next = args.get_cloned(i + 1)
+        if word == "--keep" { a.keep = true } else if word == "--seed" && next is .Some(film) { a.seed = .Some(film.clone()); i += 1 } else if word == "--folder" && next is .Some(dir) {
+            a.folder = .Some(dir.clone())
+            i += 1
+        } else if a.source.is_empty() && !word.starts_with("--") { a.source = word.clone() } else { return .None }
+        i += 1
+    }
+    if a.source.is_empty() && a.seed is .None { .None } else { .Some(a) }
+}
+
+/// Why a trial ended before it was through.
+@derive(Show)
+priv struct Stop { why: str }
+
+/// Says how long after the start something happened.
+@derive(Copy)
+priv struct Log { began: u64 }
+
+priv fn Log.say(l: Log, what: str) needs { std.sys.Stdio } {
+    let ms = (std.perf.now_ns() - l.began) / 1_000_000
+    let frac = "${1000 + ms % 1000}"
+    std.sys.Stdio.eprintln("${ms / 1000}.${frac[1..]} s  $what")
+}
+
+/// The pieces that a torrent made here is cut into.
+priv const PIECE: u64 = 256 * 1024
+
+priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    let log = Log { began: std.perf.now_ns() }
+    let folder = match a.folder { .Some(f) => f.clone(), .None => std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "bs-${std.perf.now_ns() % 1_000_000_007}") }
+    io(try std.sys.Fs.make_dir_all(folder))?
+    let program = try { std.os.self_path()? } catch { std.os.Errno { code } => fail Stop { why: "this program does not know where it is: $code" } }
+    let good = match a.seed {
+        .None => watch(program, folder, a.source, .None, log)?
+        .Some(film) => {
+            let name = std.path.file_name(film) ?? "film.mkv"
+            let bytes = io(try std.sys.Fs.read(film))?
+            let made = bloodstream.tools.torrent_of(name, bytes, PIECE)
+            let home = std.path.join(folder, "seeder")
+            let films = std.path.join(home, "films")
+            // Where the engine looks for the files of a torrent, so that it finds the film there and checks it.
+            let place = std.path.join(films, "${torr.sys.slug_name(name)}-${made.hash[..8]}")
+            io(try std.sys.Fs.make_dir_all(place))?
+            io(try std.sys.Fs.write(std.path.join(place, name), bytes))?
+            let torrent = std.path.join(folder, "film.torrent")
+            io(try std.sys.Fs.write(torrent, made.bytes.clone()))?
+            let port = io(try free_port())?
+            let child = io(try bloodstream.engine.host.start_trial(program, home, films, bloodstream.engine.host.Trial { port }))?
+            let seeder = bloodstream.engine.Engine.at(home)
+            let out = try {
+                seed(seeder, torrent, made.hash, log)?
+                watch(program, folder, made.link("127.0.0.1:$port"), .Some(bloodstream.engine.host.Trial {}), log)?
+            }
+            end(move child, seeder)
+            out?
+        }
+    }
+    if !a.keep { io(try std.sys.Fs.remove_tree(folder))? }
+    good
+}
+
+/// A port that nobody on this Mac listens on, for the second engine.
+priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+    let port: Result<u16, std.sys.IoError> = try std.sys.Net.local_port(l)
+    std.sys.Net.close_quiet(move l)
+    port?
+}
+
+/// Has the second engine check the film against the torrent, so that it can hand it out.
+priv fn seed(e: bloodstream.engine.Engine, torrent: str, hash: str, log: Log) needs { std.sys.Host, bloodstream.engine.Sockets } fails { Stop } {
+    wait_up(e)?
+    asked(try e.add_link(torrent, 0))?
+    let until = std.perf.now_ns() + 60_000_000_000
+    while std.perf.now_ns() < until {
+        if (try e.torrent(hash)) is .Ok(t) && t.finished {
+            log.say("the second engine has all of the film and hands it out")
+            return
+        }
+        std.time.sleep(std.time.millis(50))
+    }
+    fail Stop { why: "the second engine did not find the film whole" }
+}
+
+priv fn wait_up(e: bloodstream.engine.Engine) needs { std.sys.Net, std.sys.Clock, bloodstream.engine.Sockets } fails { Stop } {
+    let until = std.perf.now_ns() + 20_000_000_000
+    while std.perf.now_ns() < until {
+        if e.is_up() { return }
+        std.time.sleep(std.time.millis(20))
+    }
+    fail Stop { why: "the engine did not start" }
+}
+
+/// What went wrong with a file or a socket, as a reason to stop.
+priv fn io<T: ?Discard>(move r: Result<T, std.sys.IoError>) -> T fails { Stop } {
+    match move r { .Ok(v) => v, .Err(e) => fail Stop { why: "${e.path}: ${e.kind}" } }
+}
+
+priv fn asked<T>(move r: Result<T, bloodstream.engine.Trouble>) -> T fails { Stop } {
+    match move r { .Ok(v) => v, .Err(why) => fail Stop { why: "the engine said $why" } }
+}
+
+/// Ends an engine, and the process with it, however it is.
+priv fn end(move child: std.sys.IoChild, e: bloodstream.engine.Engine) needs { std.sys.Net, std.sys.Process, std.sys.Stdio, bloodstream.engine.Sockets } {
+    let heard = e.stop()
+    child.close_stdin()
+    let gone = (try child.wait_within(5_000_000_000)) is .Ok(.Some(_))
+    child.abort()
+    if !heard || !gone { std.sys.Stdio.eprintln("an engine had to be ended") }
+}
+
+/// Starts the engine that the app would have, adds the torrent, and plays the film.
+priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.engine.host.Trial>, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    let home = std.path.join(folder, "engine")
+    let films = std.path.join(home, "films")
+    let started = match trial { .Some(t) => try bloodstream.engine.host.start_trial(program, home, films, t), .None => try bloodstream.engine.host.start(program, home, films) }
+    let child = io(started)?
+    let e = bloodstream.engine.Engine.at(home)
+    let out = try { fetch(e, link, log)? }
+    end(move child, e)
+    out?
+}
+
+priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    wait_up(e)?
+    log.say("the engine is up")
+    let whole = if link.starts_with("magnet:") { link.clone() } else { io(try std.path.resolve(link))? }
+    let added = asked(try e.add_link(whole, 0))?
+    log.say("added")
+    let until = std.perf.now_ns() + 120_000_000_000
+    let t = added.clone()
+    while t.files.is_empty() {
+        if std.perf.now_ns() > until { fail Stop { why: "nobody said what is in the torrent" } }
+        std.time.sleep(std.time.millis(50))
+        t = asked(try e.torrent(added.info_hash))?
+    }
+    let .Some(file) = t.film() else { fail Stop { why: "there is no film in the torrent" } }
+    log.say("contents known: ${file.name}, ${file.size / 1_000_000} MB, ${t.peers.live} people have it")
+    let order = bloodstream.relay.Order { hash: t.info_hash.clone(), file: file.index, size: file.size }
+    let (relay, listener) = try { bloodstream.relay.Relay.open(e)? } catch {
+        std.sys.IoError { .. } => fail Stop { why: "the relay could not listen" }
+        std.os.Errno { .. } => fail Stop { why: "the relay could not listen" }
+    }
+    let out: Result<bool, Stop> = relay.serve_while(listener, { => try show(relay, order, log) })
+    relay.release()
+    std.sys.Net.close_quiet(move listener)
+    log.say("the relay has stopped")
+    out?
+}
+
+/// Has the relay look at the file, and plays it: its beginning, its middle, and back near the beginning.
+priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native } fails { Stop } {
+    let p = try { relay.prepare(order)? } catch { why => fail Stop { why: "the relay said $why" } }
+    let how = if p.url.ends_with(".m3u8") { "repacked, ${p.sounds.len()} sounds, ${p.captions.len()} subtitles" } else { "handed on as it is" }
+    log.say("prepared: $how")
+    let .Some(player) = bloodstream.player.Player.open(p.url, 0.0) else { fail Stop { why: "the player would not open it" } }
+    player.set_muted(true)
+    player.set_volume(0.0)
+    player.play()
+    let good = try {
+        sees(mut player, 0.0, "first picture", log)?
+        let length = if p.length > 0.0 { p.length } else { player.length() }
+        let middle = std.num.max(length / 2.0, 20.0)
+        player.seek(middle)
+        sees(mut player, middle, "after a jump to the middle", log)?
+        player.seek(10.0)
+        sees(mut player, 10.0, "after a jump back", log)?
+        true
+    }
+    player.close()
+    good?
+}
+
+/// How long a step may take before the trial gives up on it.
+priv const PATIENCE_NS: u64 = 90_000_000_000
+
+/// Waits for a picture near `at`, and then for the clock of the film to go on a second from there while pictures keep coming.
+priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) needs { std.sys.Stdio, bloodstream.player.Native } fails { Stop } {
+    let until = std.perf.now_ns() + PATIENCE_NS
+    let first: Option<f64> = .None
+    let pictures: u64 = 0
+    let was = bloodstream.player.State.Loading
+    while std.perf.now_ns() < until {
+        bloodstream.player.idle(0.01)
+        p.tend()
+        let state = p.state()
+        if state != was {
+            if state is .Failed(why) { fail Stop { why: "the player failed: $why" } }
+            was = state
+        }
+        let now = p.time()
+        // Pictures from before a jump do not count.
+        if now < at - 2.0 || now > at + 30.0 { continue }
+        if p.picture() is .Some(pic) {
+            pictures += 1
+            if first is .None {
+                first = .Some(now)
+                log.say("$what: ${pic.width}x${pic.height} at ${tenths(now)} s of the film")
+            }
+        }
+        if first is .Some(f) && now >= f + 1.0 && pictures >= 10 {
+            log.say("$what: the clock moved on to ${tenths(now)} s, $pictures pictures")
+            return
+        }
+    }
+    fail Stop { why: "no pictures came near ${tenths(at)} s (${pictures} so far, the player is ${was})" }
+}
+
+priv fn tenths(seconds: f64) -> str {
+    let t = (seconds * 10.0).to_i64()
+    "${t / 10}.${(t % 10).abs()}"
+}

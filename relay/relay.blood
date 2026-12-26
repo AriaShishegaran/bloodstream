@@ -38,7 +38,7 @@ pub fn Relay.release(move r: Relay) {
 
 /// Looks at a file, and says how to play it. It waits for its beginning, and for its end where a file says there where one can
 /// jump to. `Format` means that another source, or another player, has to do.
-pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net } fails { Trouble } {
+pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let first = piece(r.engine, o, 0, FIRST_LOOK)?
     if first.len() < 12 { fail .Damaged }
     let kind = first.view_of()[4..8]
@@ -73,7 +73,7 @@ pub fn Relay.caption(r: Relay, key: str, track: u64, time: f64) -> str {
 }
 
 /// Answers the player until `stop`.
-pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.tasks.Tasks } {
+pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
     std.tasks.parallel_for(WORKERS) { _ =>
         while !r.is_stopping() {
             let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
@@ -88,6 +88,30 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Soc
     }
 }
 
+/// Answers the player on other threads while `meanwhile` runs on this one, which may be the main thread that the player needs.
+/// When `meanwhile` is through, however it went, the relay stops and every worker has ended before this returns.
+@inline
+pub fn Relay.serve_while<T>(r: Relay, listener: std.os.Fd, meanwhile: () -> T) -> T needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    // A relay cannot go to another thread whole, but what it is made of can.
+    let films = r.films.share()
+    let stopping = r.stopping.share()
+    let (engine, secret, port) = (r.engine.clone(), r.secret.clone(), r.port)
+    let out = scope {
+        let server = fork {
+            let mine = Relay { engine: engine.clone(), secret: secret.clone(), port, films: films.share(), stopping: stopping.share() }
+            mine.serve(listener)
+            mine.release()
+        }
+        let done = meanwhile()
+        r.stop()
+        std.tasks.Task.join_ok(move server)
+        done
+    }
+    Shared.release_mutex(move films)
+    Shared.release_atomic(move stopping)
+    out
+}
+
 priv fn Relay.is_stopping(r: Relay) -> bool { r.stopping.with { s => s.load(.Acquire) } }
 
 /// Ends `serve`. Each worker waits for a caller, so each gets one.
@@ -99,9 +123,13 @@ pub fn Relay.stop(r: Relay) needs { std.sys.Net } {
     }
 }
 
-priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net } {
+/// A caller has this long to say what it wants. A player says it at once; whoever says nothing holds no worker.
+priv const ASKING_NS: u64 = 5_000_000_000
+
+priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
     let rest = std.bytes.Bytes.new()
-    let .Some(head) = bloodstream.engine.Head.read(caller, mut rest) else { return }
+    let until = std.perf.now_ns() + ASKING_NS
+    let .Some(head) = bloodstream.engine.Head.read_while(caller, mut rest, { => !r.is_stopping() && std.perf.now_ns() < until }) else { return }
     let .Some((method, path)) = head.asks() else { return say(caller, 400, "", []) }
     let steps = path.split("/")
     // Nobody is told whether it was the secret or the film that was wrong.
@@ -121,7 +149,7 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
     let .Some(i) = part else { return say(caller, 404, "", []) }
     let plan: Option<Plan> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].plan(i) } else { .None } }
     let .Some(p) = plan else { return say(caller, 404, "", []) }
-    match (try p.cut(r.engine, i.to_u32())) {
+    match (try p.cut(r.engine, i.to_u32(), { => r.wanted(caller) })) {
         .Ok(cut) => {
             r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].keep(i, cut.lines) } }
             say(caller, 200, "video/mp4", cut.bytes)
@@ -130,11 +158,14 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
     }
 }
 
-priv fn Relay.answer_direct(r: Relay, caller: std.os.Fd, key: str, range: Option<str>) needs { bloodstream.engine.Sockets, std.sys.Net } {
+/// Whether the caller still waits for its answer, and the relay is still there to give it.
+priv fn Relay.wanted(r: Relay, caller: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } { !r.is_stopping() && !bloodstream.engine.hung_up(caller) }
+
+priv fn Relay.answer_direct(r: Relay, caller: std.os.Fd, key: str, range: Option<str>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
     let words = key.split("-")
     let file: Option<u64> = if words.len() == 2 { try std.num.parse_u64(words[1]) } else { .None }
     let .Some(n) = file else { return say(caller, 404, "", []) }
-    if (try r.engine.pass_on((words[0].clone(), n.to_u32()), range, caller)) is .Err(_) { say(caller, 503, "", []) }
+    if (try r.engine.pass_on((words[0].clone(), n.to_u32()), range, caller, { => !r.is_stopping() })) is .Err(_) { say(caller, 503, "", []) }
 }
 
 /// Takes as long for a wrong secret as for a nearly right one.
@@ -149,6 +180,10 @@ priv fn say(to: std.os.Fd, status: u32, kind: str, body: [u8]) needs { std.sys.N
     let word = match status { 200 => "OK", 400 => "Bad Request", 404 => "Not Found", 405 => "Method Not Allowed", _ => "Unavailable" }
     let about = if kind.is_empty() { "" } else { "Content-Type: $kind\r\n" }
     let head = "HTTP/1.1 $status $word\r\n${about}Content-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-    // When the player has hung up there is nobody to tell.
-    if (try std.sys.Net.send(to, std.bytes.of_str(head))) is .Ok(_) && !body.is_empty() { let _ = try std.sys.Net.send(to, body) }
+    // When the player has hung up there is nobody to tell, and nothing to do about it.
+    let told: Result<(), std.sys.IoError> = try {
+        std.sys.Net.send(to, std.bytes.of_str(head))?
+        if !body.is_empty() { std.sys.Net.send(to, body)? }
+    }
+    if told is .Err(_) { return }
 }

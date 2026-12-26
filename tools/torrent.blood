@@ -1,0 +1,37 @@
+/// Makes a torrent of one file, so that a film on this Mac can be fetched as if from a swarm: `tools/stream --seed` does that.
+namespace bloodstream.tools
+
+/// A torrent file, and what it is known by.
+pub struct Made {
+    pub bytes: Vec<u8>
+    /// The info hash in hexadecimal, as a magnet link says it.
+    pub hash: str
+}
+
+/// The torrent of a file called `name` whose content is `bytes`, in pieces of `piece` bytes. It is private, so an engine asks
+/// no tracker and no stranger for it, and tells nobody that it has it.
+pub fn torrent_of(name: str, bytes: [u8], piece: u64) -> Made {
+    let step = std.num.max(piece, 16 * 1024)
+    let pieces = std.bytes.Bytes.with_capacity((bytes.len() / step + 1) * 20)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + step, bytes.len())
+        pieces.push_bytes(std.crypto.sha1(bytes[at..end]))
+        at = end
+    }
+    // The keys of a dictionary come in the order of their bytes.
+    let info = std.bytes.Bytes.new()
+    info.push_str("d6:lengthi${bytes.len()}e4:name${name.len()}:${name}12:piece lengthi${step}e6:pieces${pieces.len()}:")
+    info.push_bytes(pieces)
+    info.push_str("7:privatei1ee")
+    let hash = std.bytes.Bytes.new()
+    for b in std.crypto.sha1(info) { hash.push_hex(b.to_u64(), 2, .Lower) }
+    let out = std.bytes.Bytes.new()
+    out.push_str("d4:info")
+    out.push_bytes(info)
+    out.push_str("e")
+    Made { bytes: std.bytes.Bytes.into_vec(move out), hash: hash.to_str() ?? "" }
+}
+
+/// A magnet link that names `peer` ("127.0.0.1:6881") as one who has it.
+pub fn Made.link(m: Made, peer: str) -> str { "magnet:?xt=urn:btih:${m.hash}&x.pe=$peer" }

@@ -41,6 +41,7 @@ pub extern service Av {
     @objc("processInfo") priv fn process(c: mackit.base.Ref) -> mackit.base.Ref
     @objc("beginActivityWithOptions:reason:") priv fn begin(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
     @objc("endActivity:") priv fn end(p: mackit.base.Ref, activity: mackit.base.Ref)
+    priv fn run_loop(mode: mackit.base.Ref, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode"
 }
 
 /// Everything this package asks of macOS.
@@ -189,4 +190,12 @@ pub fn Player.close(mut p: Player) needs { Av, mackit.base.Cf } {
     if p.shown is .Some(b) { mackit.base.Cf.release(b) }
     p.shown = .None
     for o in [p.output, p.item, p.player] { mackit.base.Cf.release(o) }
+}
+
+/// Lets macOS do for `seconds` what it does on the main thread, which a player needs to get on. The app's window does this
+/// all along; a program without one, such as `tools/stream`, calls this instead.
+pub fn idle(seconds: f64) needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let _ = Av.run_loop(mackit.base.pooled("kCFRunLoopDefaultMode"), seconds, 0)
 }
