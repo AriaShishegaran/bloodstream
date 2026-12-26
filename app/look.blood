@@ -44,6 +44,13 @@ pub fn sample(name: str) -> Option<App> {
         "library" => a.page = .Section(.Library)
         "settings" => a.page = .Section(.Settings)
         "film" | "sources" => { a.open_sample(film); a.desk[0].listing = name == "sources" }
+        "many" => {
+            a.open_sample(film)
+            a.desk[0].sources = many_sources()
+            let wants = bloodstream.core.Wants { quality: a.settings.quality, speech: a.settings.speech.clone(), order: [x.name.clone() for x in a.settings.addons] }
+            wants.rank(mut a.desk[0].sources)
+            a.desk[0].listing = true
+        }
         "show" => a.open_sample(show)
         "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "failed" => a.watch_sample(film, name)
         _ => return .None
@@ -59,6 +66,23 @@ priv fn titles(kind: bloodstream.core.Kind, turn: u64) -> Vec<bloodstream.core.T
         let k = (i + turn) % 14
         let (name, year, rating) = films[k]
         out.push(bloodstream.core.Title { id: "tt$k${kind.word()}", kind, name: name.clone(), year: if kind is .Series { "$year–" } else { year.clone() }, rating, poster: "sample/poster/small/$k", genres: ["Drama", "Horror"] })
+    }
+    out
+}
+
+/// As many releases of one film as Torrentio has for a popular one: every quality, several languages, some that do not play.
+priv fn many_sources() -> Vec<bloodstream.core.Source> {
+    let qualities = ["2160p", "1080p", "1080p", "720p", "1080p", "480p"]
+    let rips = ["BluRay", "WEB-DL", "WEBRip", "BluRay", "HDTV", "BDRip", "CAM"]
+    let pictures = ["x264", "x265", "HEVC", "x264", "AV1", "XviD"]
+    let sounds = ["AAC", "DDP5.1", "AC3", "AAC", "DTS", "TrueHD", "Opus"]
+    let tongues = ["", "", "", "", "", "", "MULTI", "SPANISH", "FRENCH", "GERMAN", "iTA", "LATINO", "Dual", "RUS"]
+    let out: Vec<bloodstream.core.Source> = []
+    for i in 0..140u64 {
+        let tongue = tongues[i * 5 % tongues.len()]
+        let name = "Night.of.the.Living.Dead.1968.${qualities[i % qualities.len()]}${if tongue.is_empty() { "" } else { ".$tongue" }}.${rips[i * 3 % rips.len()]}.${pictures[i * 7 % pictures.len()]}.${sounds[i * 2 % sounds.len()]}-GRP$i.${if i % 4 == 0 { "mp4" } else { "mkv" }}"
+        let bytes: u64 = match qualities[i % qualities.len()] { "2160p" => 18_000_000_000, "1080p" => 2_400_000_000, "720p" => 1_100_000_000, _ => 700_000_000 } + i * 37_000_000
+        out.push(bloodstream.core.Source { name: name.clone(), from: "Torrentio", hash: "${i}h", seeders: .Some((2400 / (i + 1) + i % 9).to_u32()), bytes, facts: bloodstream.core.Facts.from_name(name) })
     }
     out
 }

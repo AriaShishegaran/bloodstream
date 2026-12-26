@@ -1,0 +1,85 @@
+/// The settings as a person uses them: the choices, the add-ons, and the deletes that ask first.
+namespace bloodstream
+
+priv fn addon_control(i: u64, key: str) -> ui.Id { ui.key("settings").child("page").child("addons").child("rows").index(i).child("row").child(key).child("action") }
+
+priv fn addon_sure(i: u64, key: str) -> ui.Id { ui.key("settings").child("page").child("addons").child("rows").index(i).child("sure").child("ask").child(key) }
+
+priv fn room_row(key: str) -> ui.Id { ui.key("settings").child("page").child("room").child("rows").child(key) }
+
+test "the switch of an add-on turns it off and on" {
+    let a = sampled("settings")
+    let name = a.settings.addons[1].name.clone()
+    assert a.settings.addons[1].on
+    press_on(mut a, draw_settings, addon_control(1, "on"))
+    assert !a.settings.addons[1].on && a.settings.addons[1].name == name && a.jobs.any({ j => j is .SaveSettings(_) })
+    press_on(mut a, draw_settings, addon_control(1, "on"))
+    assert a.settings.addons[1].on
+}
+
+test "forgetting the history asks first, and Keep keeps it" {
+    let a = sampled("settings")
+    let before = a.library.history().len()
+    assert before > 0
+    press_on(mut a, draw_settings, room_row("forget").child("row").child("ask"))
+    assert a.sure == .ForgetHistory && a.library.history().len() == before
+    assert shows_on(a, draw_settings, room_row("forget").child("sure").child("ask").child("yes"))
+    press_on(mut a, draw_settings, room_row("forget").child("sure").child("ask").child("no"))
+    assert a.sure == .Nothing && a.library.history().len() == before
+    press_on(mut a, draw_settings, room_row("forget").child("row").child("ask"))
+    press_on(mut a, draw_settings, room_row("forget").child("sure").child("ask").child("yes"))
+    assert a.library.history().is_empty() && a.sure == .Nothing
+}
+
+test "emptying the folder asks first" {
+    let a = sampled("settings")
+    let _ = std.mem.take(mut a.jobs)
+    press_on(mut a, draw_settings, room_row("empty").child("row").child("ask"))
+    assert a.sure == .EmptyFolder && !a.jobs.any({ j => j is .Empty })
+    press_on(mut a, draw_settings, room_row("empty").child("sure").child("ask").child("yes"))
+    assert a.jobs.any({ j => j is .Empty })
+}
+
+test "removing an add-on asks first, and any other press answers no" {
+    let a = sampled("settings")
+    let count = a.settings.addons.len()
+    let name = a.settings.addons[2].name.clone()
+    press_on(mut a, draw_settings, addon_control(2, "remove"))
+    assert a.sure == .RemoveAddon(2) && a.settings.addons.len() == count
+    a.hear(.Choose { which: .Look, word: "Light" })
+    assert a.sure == .Nothing && a.settings.addons.len() == count
+    press_on(mut a, draw_settings, addon_control(2, "remove"))
+    press_on(mut a, draw_settings, addon_sure(2, "yes"))
+    assert a.settings.addons.len() == count - 1 && !a.settings.addons.any({ x => x.name == name })
+}
+
+test "an add-on moves up, and the first has no way up" {
+    let a = sampled("settings")
+    let second = a.settings.addons[1].name.clone()
+    assert !shows_on(a, draw_settings, addon_control(0, "up"))
+    press_on(mut a, draw_settings, addon_control(1, "up"))
+    assert a.settings.addons[0].name == second
+}
+
+priv fn chip_of(group: str, row: str, i: u64) -> ui.Id { ui.key("settings").child("page").child(group).child("rows").child(row).child("choices").index(0).child("$i") }
+
+test "a choice is a chip, and pressing one chooses it" {
+    let a = sampled("settings")
+    press_on(mut a, draw_settings, chip_of("watching", "quality", 0))
+    assert a.settings.quality == .P2160
+    press_on(mut a, draw_settings, chip_of("watching", "subtitles", 0))
+    assert a.settings.subtitles == ""
+    press_on(mut a, draw_settings, chip_of("room", "room", 3))
+    assert a.settings.room == 50
+}
+
+test "a language the list does not offer still shows as chosen" {
+    let all = languages(.Speech, "heb", false)
+    assert all.any({ c => c.label == "Hebrew" && c.on }) && languages(.Subtitles, "", true)[0].on
+    assert language_name("spa") == "Spanish" && language_name("heb") == "Hebrew"
+}
+
+test "an add-on says in plain words what it has" {
+    assert addon_has(bloodstream.core.Addon { base: "https://a", catalogs: true, streams: true }) == "Titles  ·  Sources"
+    assert addon_has(bloodstream.core.Addon { base: "https://a" }) == "Nothing Bloodstream can use"
+}

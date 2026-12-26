@@ -57,7 +57,19 @@ pub enum Msg {
     RemoveAddon(u64)
     ForgetHistory
     EmptyFolder
+    /// Asks before something is deleted, or answers no.
+    Sure(Sure)
+    // The library
+    Shelve(Shelf)
+    // The page of a title
+    OnlyQuality(Option<bloodstream.core.Quality>)
+    OnlyHeard(str)
+    AllSources
+    Part(u64)
 }
+
+/// Whether the person did it, rather than time or a worker.
+priv fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Frame | .Second | .Resized { .. } | .Moved | .Aim { .. }) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
 pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
@@ -66,6 +78,8 @@ pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .S
 pub fn App.begin(mut a: App) { for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
 
 pub fn App.hear(mut a: App, msg: Msg) {
+    // A question before a delete is answered by the next press, whatever it is.
+    if msg.is_press() && !(msg is .Sure(_)) { a.sure = .Nothing }
     if a.is_watching() && msg.wakes_film() { a.watch[0].moved = a.now }
     match msg {
         .Woke | .Frame => {}
@@ -82,7 +96,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .AllGenres => a.genres_open = !a.genres_open
         .Typed(c) => { let _ = a.typed.apply_change(c); if a.typed.value.trim().len() >= 3 { a.search(a.typed.value.trim()) } }
         .Search(words) => { a.typed = ui.TextField { value: words.clone() }; a.search(words) }
-        .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n }
+        .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
         .Play { title, video } => a.watch_video(title, video)
         .Sources { video } => a.list_sources(video)
         .CloseSources => if !a.desk.is_empty() { a.desk[0].listing = false }
@@ -118,6 +132,12 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .RemoveAddon(i) => if i < a.settings.addons.len() { let base = a.settings.addons[i].base.clone(); a.settings.addons.retain({ x => x.base != base }); a.addons_changed() }
         .ForgetHistory => { a.library.forget_history(); a.save_library(); a.tell("Your history is empty.") }
         .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films that were kept are being removed.") }
+        .Sure(s) => a.sure = s
+        .Shelve(s) => a.shelf = s
+        .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }
+        .OnlyHeard(code) => if !a.desk.is_empty() { a.desk[0].heard = code.clone() }
+        .AllSources => if !a.desk.is_empty() { a.desk[0].everything = true }
+        .Part(n) => if !a.desk.is_empty() { a.desk[0].part = .Some(n) }
     }
 }
 

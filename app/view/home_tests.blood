@@ -45,14 +45,14 @@ test "the arrows turn a row, and each is there only while there is more on its s
     let w = window_on(a)
     let head = page_node().child("home").child("rows").index(0).child("head")
     assert in_sight(w, head.child("next")) && !in_sight(w, head.child("back"))
-    w.input_with(mut a, .Activate { id: head.child("next").child("press") }, draw, hearing)
+    w.input_with(mut a, .Activate { id: head.child("next").child("action") }, draw, hearing)
     drawn_again(mut w, a)
     assert a.rows[0].from == a.across() && in_sight(w, head.child("back"))
     for _ in 0..5u64 {
-        if in_sight(w, head.child("next")) { w.input_with(mut a, .Activate { id: head.child("next").child("press") }, draw, hearing); drawn_again(mut w, a) }
+        if in_sight(w, head.child("next")) { w.input_with(mut a, .Activate { id: head.child("next").child("action") }, draw, hearing); drawn_again(mut w, a) }
     }
     assert a.rows[0].from + a.across() == a.rows[0].titles.len() && !in_sight(w, head.child("next"))
-    w.input_with(mut a, .Activate { id: head.child("back").child("press") }, draw, hearing)
+    w.input_with(mut a, .Activate { id: head.child("back").child("action") }, draw, hearing)
     drawn_again(mut w, a)
     assert in_sight(w, head.child("next"))
 }

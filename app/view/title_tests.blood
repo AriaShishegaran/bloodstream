@@ -1,0 +1,167 @@
+/// The page of a title as a person uses it: what Play says and does, the episodes, and the list of sources.
+namespace bloodstream
+
+/// A window as wide as the page beside the navigation, and tall enough to hold all of it.
+priv fn window_for(a: App) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(8192, a.width - SIDEBAR, 3000.0)
+    w.prefer(.Instant)
+    w
+}
+
+/// Draws `page`, and presses what `id` names in it, as a click or Return would.
+priv fn press_on(mut a: App, page: (App, mut ui.View<Msg>) -> (), id: ui.Id) {
+    let w = window_for(a)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, page)
+    w.input_with(mut a, .Activate { id }, page, { mut a, move m, move c => a.hear(m); c })
+}
+
+/// Draws `page`, and says whether what `id` names is on it.
+priv fn shows_on(a: App, page: (App, mut ui.View<Msg>) -> (), id: ui.Id) -> bool {
+    let w = window_for(a)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, page)
+    w.rect_of(id) is .Some(_)
+}
+
+priv fn sampled(name: str) -> App { sample(name) ?? App {} }
+
+priv fn top_button(key: str) -> ui.Id { ui.key("title").child("scroll").child("head").child("over").child("about").child("facts").child("buttons").child(key) }
+
+priv fn episode_button(i: u64, key: str) -> ui.Id { ui.key("title").child("scroll").child("body").child("episodes").child("list").index(i).child(key) }
+
+priv fn sheet_row(i: u64) -> ui.Id { ui.key("title").child("sources").child("place").child("sheet").child("list").child("rows").index(i) }
+
+test "Play on a film goes on where somebody was, and says from where" {
+    let a = sampled("film")
+    let (words, msg) = play_now(a)
+    assert words == "Go on from 40:00" && msg is .Some(.Play { .. })
+    press_on(mut a, draw_title, top_button("play"))
+    assert a.is_watching() && a.watch[0].video == a.desk[0].title.id && a.watch[0].start == 2400.0
+}
+
+test "Play on a show goes on with the episode somebody is in" {
+    let a = sampled("show")
+    let id = a.desk[0].title.id.clone()
+    assert play_now(a).0 == "Go on with S1 E2"
+    press_on(mut a, draw_title, top_button("play"))
+    assert a.watch[0].video == "$id:1:2" && a.watch[0].label == "S1 E2"
+}
+
+test "Play on an episode asks for that episode" {
+    let a = sampled("show")
+    let id = a.desk[0].title.id.clone()
+    press_on(mut a, draw_title, episode_button(2, "play"))
+    assert a.is_watching() && a.watch[0].video == "$id:1:3"
+    assert a.jobs.any({ j => j is .Streams { video, .. } && video == "$id:1:3" })
+}
+
+test "an episode that is not out yet cannot be played, and says when it comes" {
+    let a = sampled("show")
+    a.hear(.Season(3))
+    // In the sample, the fifth episode of the third season comes out in February.
+    assert shows_on(a, draw_title, episode_button(19, "play")) && !shows_on(a, draw_title, episode_button(20, "play"))
+    assert shows_on(a, draw_title, episode_button(20, "comes"))
+    press_on(mut a, draw_title, episode_button(20, "play"))
+    assert !a.is_watching()
+    assert out_words(a.desk[0].detail.clone().unwrap_or(bloodstream.core.Detail { title: a.desk[0].title.clone() }).episodes[20], "Comes out") == "Comes out 5 Feb 2027"
+}
+
+test "a seen episode can be marked as not seen, and one not seen as seen" {
+    let a = sampled("show")
+    let id = a.desk[0].title.id.clone()
+    press_on(mut a, draw_title, episode_button(0, "seen").child("action"))
+    assert a.library.watch(id, "$id:1:1") is .Some(w) && w.finished
+    press_on(mut a, draw_title, episode_button(0, "seen").child("action"))
+    assert a.library.watch(id, "$id:1:1") is .None
+}
+
+test "a long season shows in parts, and the part with the next episode first" {
+    let a = sampled("show")
+    let d = a.desk[0].detail.clone().unwrap_or(bloodstream.core.Detail { title: a.desk[0].title.clone() })
+    for n in 9..=300u32 { d.episodes.push(bloodstream.core.Episode { id: "long:$n", season: 1, number: n, name: "Part $n" }) }
+    a.desk[0].detail = .Some(d)
+    // Somebody is in episode 2, which is in the first part of 30.
+    assert shows_on(a, draw_title, episode_button(1, "play")) && !shows_on(a, draw_title, episode_button(60, "play"))
+    a.hear(.Part(2))
+    assert shows_on(a, draw_title, episode_button(78, "play")) && !shows_on(a, draw_title, episode_button(1, "play"))
+}
+
+test "while the rest is on its way, and when it does not come, Play still works" {
+    let a = sampled("show")
+    let id = a.desk[0].title.id.clone()
+    a.desk[0].detail = .None
+    a.desk[0].load = .Failed
+    a.library = bloodstream.core.Library {}
+    assert play_now(a).0 == "Play S1 E1"
+    press_on(mut a, draw_title, top_button("play"))
+    assert a.watch[0].video == "$id:1:1"
+    let f = sampled("film")
+    f.desk[0].detail = .None
+    f.desk[0].load = .Waiting
+    press_on(mut f, draw_title, top_button("play"))
+    assert f.is_watching()
+}
+
+test "a source that is pressed is the one that plays" {
+    let a = sampled("sources")
+    let wanted = a.desk[0].sources[2].name.clone()
+    press_on(mut a, draw_title, sheet_row(2))
+    assert !a.desk[0].listing && a.watch[0].source is .Some(s) && s.name == wanted
+    assert a.jobs.any({ j => j is .Open { source, .. } && source.name == wanted })
+}
+
+test "a press beside the list of sources closes it, and so does Escape" {
+    let a = sampled("sources")
+    let w = window_for(a)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw_title)
+    w.input_with(mut a, .Down { x: 8.0, y: 8.0 }, draw_title, { mut a, move m, move c => a.hear(m); c })
+    w.input_with(mut a, .Up { x: 8.0, y: 8.0 }, draw_title, { mut a, move m, move c => a.hear(m); c })
+    assert !a.desk[0].listing
+    let b = sampled("sources")
+    let k = window_for(b)
+    let _ = k.step_with(b, mut sh, ui.OutlineText {}, draw_title)
+    k.input_with(mut b, .Key { key: .Escape }, draw_title, { mut a, move m, move c => a.hear(m); c })
+    assert !b.desk[0].listing
+}
+
+test "a source can be chosen with the keyboard" {
+    let a = sampled("sources")
+    let wanted = a.desk[0].sources[1].name.clone()
+    let w = window_for(a)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw_title)
+    w.input_with(mut a, .Focus { id: sheet_row(1) }, draw_title, { mut a, move m, move c => a.hear(m); c })
+    w.input_with(mut a, .Key { key: .Enter }, draw_title, { mut a, move m, move c => a.hear(m); c })
+    assert a.watch[0].source is .Some(s) && s.name == wanted
+}
+
+test "of 140 sources the few best show, and the rest when asked" {
+    let a = sampled("many")
+    assert a.desk[0].sources.len() == 140
+    assert shows_on(a, draw_title, sheet_row(4)) && !shows_on(a, draw_title, sheet_row(40))
+    press_on(mut a, draw_title, ui.key("title").child("sources").child("place").child("sheet").child("list").child("rows").child("all").child("button"))
+    assert a.desk[0].everything && shows_on(a, draw_title, sheet_row(40))
+}
+
+test "sources can be narrowed to a quality and to a language" {
+    let a = sampled("many")
+    a.hear(.OnlyQuality(.Some(.P2160)))
+    let shown = shown_sources(a)
+    assert !shown.is_empty() && shown.len() < 140 && shown.all({ i => a.desk[0].sources[i].facts.quality == .P2160 })
+    a.hear(.OnlyQuality(.None))
+    a.hear(.OnlyHeard("spa"))
+    let spanish = shown_sources(a)
+    assert !spanish.is_empty() && spanish.all({ i => heard_words(a.desk[0].sources[i].facts, "eng") == "In Spanish" })
+    a.hear(.OnlyHeard("eng"))
+    assert shown_sources(a).all({ i => a.desk[0].sources[i].facts.tongues.may_have("eng") })
+}
+
+test "a source says in plain words what one gets" {
+    let s = bloodstream.core.Source { name: "Night.of.the.Living.Dead.1968.1080p.SPANISH.WEB.x264.mkv", from: "Torrentio", hash: "h", seeders: .Some(1) }
+    s.facts = bloodstream.core.Facts.from_name(s.name)
+    assert source_about_words(s, "eng") == "1 person has it  ·  In Spanish  ·  From Torrentio"
+    assert source_about_words(bloodstream.core.Source { name: "x", url: "https://a/x.mp4" }, "eng") == "Plays straight from the web"
+    assert source_about_words(bloodstream.core.Source { name: "x", hash: "h", seeders: .Some(0) }, "eng") == "Nobody has it right now"
+}

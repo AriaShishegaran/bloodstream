@@ -1,0 +1,85 @@
+/// Ways to choose that the title page, the library and the settings share: chips that wrap onto new lines, a switch, and
+/// the question that a delete asks before it deletes.
+namespace bloodstream
+
+/// One chip: what it says, whether it is the chosen one, and what pressing it sends.
+pub struct Choice {
+    pub label: str
+    pub on: bool = false
+    pub msg: Msg
+}
+
+priv const CHOICE_GAP: f32 = 8.0
+
+/// Where each line of a wrapped row starts and ends, for things `widths` wide in a line `room` wide.
+pub fn lines_of(widths: [f32], room: f32, gap: f32) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let (start, used): (u64, f32) = (0, 0.0)
+    for i in 0..widths.len() {
+        let wanted = if i == start { widths[i] } else { used + gap + widths[i] }
+        if wanted > room && i > start {
+            out.push((start, i))
+            start = i
+            used = widths[i]
+        } else {
+            used = wanted
+        }
+    }
+    if start < widths.len() { out.push((start, widths.len())) }
+    out
+}
+
+/// Chips in as many lines as `room` needs.
+pub fn chips(mut v: ui.View<Msg>, key: str, all: [Choice], room: f32, ink: Ink) {
+    let widths = [v.measure_text(c.label, NAME) + 28.0 for c in all]
+    let lines = lines_of(widths, room, CHOICE_GAP)
+    v.col(key, ui.Box { gap: CHOICE_GAP }) { mut v =>
+        for n in 0..lines.len() {
+            v.row_ix(n, ui.Box { gap: CHOICE_GAP }) { mut v =>
+                for i in lines[n].0..lines[n].1 { chip(mut v, "$i", all[i].label, all[i].on, ink, all[i].msg.clone()) }
+            }
+        }
+    }
+}
+
+/// A switch in the colors of the app. `name` is what it turns on, for a screen reader.
+pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, ink: Ink, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
+        let track = if on { ink.accent } else { ink.line }
+        let st = v.style(ui.Style { bg: .Some(track), hover_bg: .Some(ui.Color.over_srgb(track, ink.text, 0.08)), radius: 12.0, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action"), animate: true })
+        v.button_box("action", name, .Fill, .Fill, st, move msg)
+        v.describe_switch(on)
+        let left: f32 = if on { 18.0 } else { 2.0 }
+        v.row("knob", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left, right: 20.0 - left } }) { mut v =>
+            v.decorative()
+            v.rect("dot", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { bg: .Some(ink.on_accent), radius: 10.0, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.25, animate: true }) })
+        }
+    }
+}
+
+/// Asks once more, in place, before something is deleted. No keeps it, and `yes` deletes.
+pub fn ask(mut v: ui.View<Msg>, key: str, question: str, yes: str, ink: Ink, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.text("question", question, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
+        button(mut v, "no", "", "Keep", .Plain, ink, .Sure(.Nothing))
+        button(mut v, "yes", "", yes, .Main, ink, move msg)
+    }
+}
+
+/// The name of a part of a page, with how many things are in it beside it.
+pub fn heading_counted(mut v: ui.View<Msg>, key: str, text: str, count: u64, ink: Ink) {
+    v.row(key, ui.Box { gap: 10.0, align: .Baseline }) { mut v =>
+        v.text("name", text, v.style(ui.Style { color: .Some(ink.text), font: HEADING }))
+        v.describe_heading()
+        if count > 0 { v.text("count", "$count", v.style(ui.Style { color: .Some(ink.faint), font: BODY })) }
+    }
+}
+
+/// Chips with a word before them, such as "Sort by", which every line of chips keeps clear of.
+pub fn chips_labelled(mut v: ui.View<Msg>, key: str, said: (str, Vec<Choice>), width: f32, ink: Ink) {
+    let (label, all) = said
+    v.row(key, ui.Box { gap: 12.0, align: .Start }) { mut v =>
+        v.col("label", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 30.0 }, justify: .Center }) { mut v => v.text("text", label, v.style(ui.Style { color: .Some(ink.faint), font: NAME })) }
+        chips(mut v, "chips", all, width - 76.0, ink)
+    }
+}

@@ -214,8 +214,8 @@ priv fn draw_row(mut v: ui.View<Msg>, a: App, i: u64, r: Row) {
         v.row("head", ui.Box { w: .Fixed { pt: posters_width(a) }, h: .Fixed { pt: ROW_HEAD }, gap: 2.0, align: .Center }) { mut v =>
             line(mut v, "name", r.name, (HEADING, ink.text), posters_width(a) - 70.0)
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-            if r.from > 0 { icon_button(mut v, "back", "chevron.left", "Earlier in ${r.name}", ink, .Turn { row: i, on: false }) }
-            if end < r.titles.len() { icon_button(mut v, "next", "chevron.right", "More in ${r.name}", ink, .Turn { row: i, on: true }) }
+            if r.from > 0 { icon_button(mut v, "back", "chevron.left", "Earlier in ${r.name}", .Quiet, ink, .Turn { row: i, on: false }) }
+            if end < r.titles.len() { icon_button(mut v, "next", "chevron.right", "More in ${r.name}", .Quiet, ink, .Turn { row: i, on: true }) }
         }
         v.row("posters", ui.Box { h: .Fixed { pt: a.poster_height() }, gap: GAP }) { mut v => for k in r.from..end { poster(mut v, k, a, r.titles[k]) } }
     }

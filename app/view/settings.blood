@@ -1,4 +1,207 @@
-/// The settings, all on one page.
+/// The settings, all on one page: how films play, how the app looks, the room films take, and the add-ons.
 namespace bloodstream
 
-pub fn draw_settings(a: App, mut v: ui.View<Msg>) { empty(mut v, a, "Not drawn yet", "") }
+/// Languages as add-ons write them: every one that a release can say it is in, the most asked for first. The settings offer
+/// the first `OFFERED`, and `language_name` says what each is called.
+pub const LANGUAGES: [str; 25] = ["eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "pol", "tur", "rus", "ara", "hin", "jpn", "kor", "chi", "ukr", "nor", "dan", "fin", "cze", "hun", "rum", "gre", "heb"]
+priv const OFFERED: u64 = 16
+
+priv const ROOMS: [u32; 5] = [5, 10, 20, 50, 100]
+
+/// Rows have this much room on either side inside their card.
+priv const INSIDE: f32 = 16.0
+
+pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    let wide = std.num.min(a.content_width(), 700.0)
+    v.scroll("settings", ui.Box { h: .Fill }) { mut v =>
+        v.col("page", ui.Box { w: .Fixed { pt: wide + 2.0 * MARGIN }, gap: 30.0, pad: ui.Insets { left: MARGIN, top: 22.0, right: MARGIN, bottom: 56.0 } }) { mut v =>
+            v.text("name", "Settings", v.style(ui.Style { color: .Some(ink.text), font: HUGE }))
+            v.describe_heading()
+            draw_watching(a, mut v, wide)
+            draw_look(a, mut v, wide)
+            draw_room(a, mut v, wide)
+            draw_addons(a, mut v, wide)
+        }
+    }
+}
+
+/// A name over a card of rows.
+priv fn group(mut v: ui.View<Msg>, key: str, title: str, ink: Ink, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { gap: 10.0 }) { mut v =>
+        v.text("title", title, v.style(ui.Style { color: .Some(ink.text), font: HEADING }))
+        v.describe_heading()
+        v.col("rows", ui.Box { style: v.style(ui.Style { bg: .Some(ink.card), border: .Some(ink.line), border_w: 1.0, radius: 12.0 }) }) { mut v => body(mut v) }
+    }
+}
+
+priv fn divider(mut v: ui.View<Msg>, key: str, ink: Ink) {
+    v.row(key, ui.Box { pad: ui.Insets.xy(INSIDE, 0.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ink.line) }) }) }
+}
+
+/// What a row is called and what it does, at `width`.
+priv fn words(mut v: ui.View<Msg>, said: (str, str), width: f32, ink: Ink) {
+    let (title, detail) = said
+    v.col("words", ui.Box { w: .Fixed { pt: width }, gap: 3.0 }) { mut v =>
+        v.text("title", title, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
+        if !detail.is_empty() { paragraph(mut v, "detail", detail, (SMALL, ink.soft), (width, 3)) }
+    }
+}
+
+/// A row whose choices are chips under its words.
+priv fn choice_row(mut v: ui.View<Msg>, key: str, said: (str, str), all: [Choice], wide: f32, ink: Ink) {
+    v.col(key, ui.Box { gap: 12.0, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
+        words(mut v, said, wide - 2.0 * INSIDE, ink)
+        chips(mut v, "choices", all, wide - 2.0 * INSIDE, ink)
+    }
+}
+
+/// A row with one control to its right, and below it the question a delete asks, when it asks.
+priv fn action_row(mut v: ui.View<Msg>, key: str, said: (str, str), room: (f32, f32), ink: Ink, side: (mut ui.View<Msg>) -> ()) {
+    let (wide, beside) = room
+    v.row(key, ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
+        words(mut v, said, wide - 2.0 * INSIDE - 16.0 - beside, ink)
+        side(mut v)
+    }
+}
+
+/// One of `words` for each choice, with `now` chosen: the settings that are a word.
+priv fn worded(which: Setting, all: [str], now: str) -> Vec<Choice> { [Choice { label: w.clone(), on: w == now, msg: .Choose { which, word: w.clone() } } for w in all] }
+
+priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    let s = a.settings
+    let screen = match s.screen { .Here => "Here", .Iina => "IINA", .Vlc => "VLC", .Mpv => "mpv" }
+    group(mut v, "watching", "Watching", ink) { mut v =>
+        choice_row(mut v, "quality", ("Picture quality", "What Play picks by itself. A lower one starts sooner on a slow connection."), worded(.Quality, ["4K", "1080p", "720p", "480p"], s.quality.words()), wide, ink)
+        divider(mut v, "1", ink)
+        choice_row(mut v, "subtitles", ("Subtitles", "Shown when a film has them in this language."), languages(.Subtitles, s.subtitles, true), wide, ink)
+        divider(mut v, "2", ink)
+        choice_row(mut v, "speech", ("Language to hear", "For films that come with more than one."), languages(.Speech, s.speech, false), wide, ink)
+        divider(mut v, "3", ink)
+        choice_row(mut v, "screen", ("Where to play", "Another player opens the film on its own, and Bloodstream cannot keep your place in it then."), worded(.Screen, ["Here", "IINA", "VLC", "mpv"], screen), wide, ink)
+    }
+}
+
+/// A chip for each language, and for none when `none` may be chosen. A language the person has that is not in the list
+/// is there too.
+priv fn languages(which: Setting, now: str, none: bool) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    if none { out.push(Choice { label: "Off", on: now.is_empty(), msg: .Choose { which, word: "" } }) }
+    for code in LANGUAGES[..OFFERED] { out.push(Choice { label: language_name(code), on: code == now, msg: .Choose { which, word: code.clone() } }) }
+    if !now.is_empty() && !LANGUAGES[..OFFERED].any({ l => l == now }) { out.push(Choice { label: language_name(now), on: true, msg: .Choose { which, word: now.clone() } }) }
+    out
+}
+
+priv fn draw_look(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    let s = a.settings
+    group(mut v, "look", "Look", ink) { mut v =>
+        choice_row(mut v, "theme", ("Dark or light", ""), worded(.Look, ["Dark", "Light"], if s.look is .Light { "Light" } else { "Dark" }), wide, ink)
+        divider(mut v, "1", ink)
+        choice_row(mut v, "density", ("Posters", "Compact fits more on each row."), worded(.Density, ["Cozy", "Compact"], if s.density is .Compact { "Compact" } else { "Cozy" }), wide, ink)
+    }
+}
+
+priv fn draw_room(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    let rooms: Vec<str> = ["$n GB" for n in ROOMS]
+    let known = false
+    for n in ROOMS { if n == a.settings.room { known = true } }
+    if !known { rooms.push("${a.settings.room} GB") }
+    group(mut v, "room", "Room on this Mac", ink) { mut v =>
+        choice_row(mut v, "room", ("Room for films", "Films stay on this Mac while you watch them, and a while after. When there is no more room, the oldest go first."), worded(.Room, rooms, "${a.settings.room} GB"), wide, ink)
+        divider(mut v, "1", ink)
+        draw_deleting(a, mut v, "empty", ("Empty the folder", "Removes every film that is kept now. Your library and history stay."), (.EmptyFolder, "Empty…"), wide)
+        divider(mut v, "2", ink)
+        draw_deleting(a, mut v, "forget", ("Forget the history", "Forgets what you watched and where you got to. What you saved stays."), (.ForgetHistory, "Forget…"), wide)
+    }
+}
+
+/// A row whose button deletes something. The first press asks, in place, and only the second deletes.
+priv fn draw_deleting(a: App, mut v: ui.View<Msg>, key: str, said: (str, str), what: (Sure, str), wide: f32) {
+    let ink = a.ink()
+    let (sure, label) = what
+    let asking = a.sure == sure
+    v.col(key, ui.Box {}) { mut v =>
+        action_row(mut v, "row", said, (wide, if asking { 0.0 } else { v.measure_text(label, NAME) + 32.0 }), ink) { mut v =>
+            if !asking { button(mut v, "ask", "", label, .Plain, ink, .Sure(sure)) }
+        }
+        if asking {
+            v.row("sure", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, bottom: 14.0 } }) { mut v =>
+                match sure {
+                    .EmptyFolder => ask(mut v, "ask", "Remove every film that is kept?", "Empty", ink, .EmptyFolder)
+                    _ => ask(mut v, "ask", "Forget everything you watched?", "Forget", ink, .ForgetHistory)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_addons(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    v.col("addons", ui.Box { gap: 10.0 }) { mut v =>
+        v.text("title", "Add-ons", v.style(ui.Style { color: .Some(ink.text), font: HEADING }))
+        v.describe_heading()
+        paragraph(mut v, "about", "An add-on is a service that tells Bloodstream about titles, sources or subtitles. Every add-on that is on sees which titles you look at.", (BODY, ink.soft), (wide, 3))
+        v.spacer("gap", .Fill, .Fixed { pt: 2.0 })
+        v.col("rows", ui.Box { style: v.style(ui.Style { bg: .Some(ink.card), border: .Some(ink.line), border_w: 1.0, radius: 12.0 }) }) { mut v =>
+            for i in 0..a.settings.addons.len() {
+                draw_addon(a, mut v, i, wide)
+                divider(mut v, "line $i", ink)
+            }
+            draw_add(a, mut v, wide)
+        }
+    }
+}
+
+/// "Titles · Sources", or that it has nothing the app can use.
+pub fn addon_has(x: bloodstream.core.Addon) -> str {
+    let parts: Vec<str> = []
+    if x.catalogs { parts.push("Titles") }
+    if x.streams { parts.push("Sources") }
+    if x.subtitles { parts.push("Subtitles") }
+    if parts.is_empty() { "Nothing Bloodstream can use" } else { std.text.join(parts, "  ·  ") }
+}
+
+/// One add-on: its name, what it has, where it is, and buttons to move it up, remove it, and turn it on or off.
+priv fn draw_addon(a: App, mut v: ui.View<Msg>, i: u64, wide: f32) {
+    let ink = a.ink()
+    let x: view bloodstream.core.Addon = a.settings.addons[i]
+    let name = if x.name.is_empty() { x.base.clone() } else { x.name.clone() }
+    let asking = a.sure == .RemoveAddon(i)
+    let room = wide - 2.0 * INSIDE - 16.0 - 3.0 * 32.0 - 16.0 - 40.0
+    v.col_ix(i, ui.Box {}) { mut v =>
+        v.row("row", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(INSIDE, 12.0) }) { mut v =>
+            v.col("words", ui.Box { w: .Fixed { pt: room }, gap: 3.0, style: v.style(ui.Style { opacity: if x.on { 1.0 } else { 0.55 } }) }) { mut v =>
+                line(mut v, "name", name, (NAME, ink.text), room)
+                line(mut v, "has", addon_has(x), (SMALL, ink.soft), room)
+                line(mut v, "base", x.base, (SMALL, ink.faint), room)
+            }
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            // The first has no way up. Its place is kept, so that the buttons of all line up.
+            if i > 0 { icon_button(mut v, "up", "arrow.up", "Move $name up", .Quiet, ink, .RaiseAddon(i)) } else { v.spacer("up", .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }) }
+            icon_button(mut v, "remove", "trash", "Remove $name", .Quiet, ink, .Sure(.RemoveAddon(i)))
+            v.spacer("gap", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+            switch(mut v, "on", "Use $name", x.on, ink, .SwitchAddon(i))
+        }
+        if asking {
+            v.row("sure", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, bottom: 12.0 } }) { mut v => ask(mut v, "ask", "Remove $name?", "Remove", ink, .RemoveAddon(i)) }
+        }
+    }
+}
+
+/// The field to add an add-on by its address. Return adds it too.
+priv fn draw_add(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    // The field shows its hint in its own color, so the hint is faint until something is typed.
+    let st = v.style(ui.Style { bg: .Some(ink.back), border: .Some(ink.line), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 0.0), color: .Some(if a.addon.value.is_empty() { ink.faint } else { ink.text }), caret_ink: .Some(ink.text), font: BODY })
+    v.col("add", ui.Box { gap: 8.0, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
+        v.text("title", "Add an add-on", v.style(ui.Style { color: .Some(ink.text), font: NAME }))
+        v.row("field", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.text_field("address", "Its address, such as https://example.com/manifest.json", a.addon, ui.FieldSpec { w: .Fixed { pt: wide - 2.0 * INSIDE - 10.0 - 80.0 }, h: .Fixed { pt: 36.0 }, style: st }, { move c => .AddonTyped(c) })
+            v.on_key(.Enter, ui.Mods {}, .AddAddon)
+            button(mut v, "add", "plus", "Add", .Main, ink, .AddAddon)
+        }
+    }
+}
