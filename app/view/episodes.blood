@@ -73,8 +73,8 @@ priv fn draw_episode(a: App, mut v: ui.View<Msg>, d: bloodstream.core.Detail, i:
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
         if out {
             let mark: Msg = .Seen { title: t.clone(), video: e.id.clone(), label: e.short(), seen: !seen }
-            icon_button(mut v, "seen", if seen { "checkmark.circle.fill" } else { "checkmark.circle" }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, .Quiet, ink, mark)
-            button(mut v, "play", "play.fill", if going { "Go on" } else { "Play" }, if next { .Main } else { .Plain }, ink, .Play { title: t.clone(), video: e.id.clone() })
+            icon_button(mut v, "seen", if seen { .SeenOn } else { .Seen }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, .Quiet, ink, mark)
+            button(mut v, "play", .Some(.Play), if going { "Go on" } else { "Play" }, if next { .Main } else { .Plain }, ink, .Play { title: t.clone(), video: e.id.clone() })
         } else {
             v.text("comes", out_words(e, "Comes out"), v.style(ui.Style { color: .Some(ink.faint), font: SMALL }))
         }
@@ -95,12 +95,7 @@ priv fn episode_about(a: App, e: bloodstream.core.Episode, next: bool) -> str {
     std.text.join(parts, "  ·  ")
 }
 
-/// A thin line along the bottom of a still: how much of it was watched.
+/// How much of it was watched, along the bottom of a still.
 priv fn draw_progress(mut v: ui.View<Msg>, done: f64, ink: Ink) {
-    v.col("progress", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
-        v.decorative()
-        v.stack("track", ui.Box { h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(ink.back.with_alpha(0.6)), radius: 2.0, clip_children: true }) }) { mut v =>
-            v.rect("done", ui.Box { w: .Fixed { pt: (STILL.w - 16.0) * std.num.clamp(done, 0.0, 1.0).to_f32() }, h: .Fill, style: v.style(ui.Style { bg: .Some(ink.accent), radius: 2.0 }) })
-        }
-    }
+    v.col("progress", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(8.0) }) { mut v => progress(mut v, "done", STILL.w - 16.0, done, (ink.bright, CINEMA.text.with_alpha(0.6))) }
 }

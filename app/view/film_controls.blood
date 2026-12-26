@@ -8,7 +8,7 @@ priv const CONTROLS_TOP: f32 = 114.0
 priv const SIDE: f32 = 22.0
 priv const CLOCK_W: f32 = 64.0
 priv const BAR_H: f32 = 22.0
-priv const KNOB: f32 = 13.0
+priv const KNOB: f32 = 12.0
 priv const TIP_W: f32 = 68.0
 priv const VOLUME_W: f32 = 84.0
 
@@ -29,7 +29,7 @@ priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
     let width = a.width - left - SIDE - 50.0
     v.col("top", ui.Box { h: .Fixed { pt: 96.0 }, pad: ui.Insets { left, top: 8.0, right: SIDE, bottom: 0.0 }, style: shade }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center }) { mut v =>
-            icon_button(mut v, "back", "chevron.backward", "Back to the page", .Quiet, CINEMA, .CloseFilm)
+            icon_button(mut v, "back", .Left, "Back to the page", .Quiet, CINEMA, .CloseFilm)
             v.col("name", ui.Box { gap: 1.0 }) { mut v =>
                 line(mut v, "title", w.title.name, (TITLE, CINEMA.text), width)
                 let episode = episode_words(w)
@@ -87,26 +87,19 @@ priv fn draw_bar(w: Watching, track: f32, parts: (f32, f32), mut v: ui.View<Msg>
     let near = aim is .Some(_) || held
     v.stack("bar", ui.Box { h: .Fixed { pt: BAR_H } }) { mut v =>
         v.on_drag { ev => bar_drag(ev, aim) }
-        draw_line(mut v, (track, if near { 6.0 } else { 4.0 }), (here, gone), CINEMA.accent)
+        draw_line(mut v, (track, if near { 6.0 } else { 4.0 }), (here, gone), CINEMA.bright)
         let size = if near { KNOB + 3.0 } else { KNOB }
         let x = std.num.max(std.num.min(gone * track - size / 2.0, track - size), 0.0)
         v.row("knob", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.rect("dot", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(CINEMA.text), corners: .Circle, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.45 }) })
+            v.rect("dot", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(CINEMA.text), radius: 3.0, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.45 }) })
         }
     }
     v.on_input { move e => bar_input(e, aim, held) }
 }
 
-/// A thin line of `size`, lighter as far as `parts.0` reaches, and in `ink` as far as `parts.1`.
+/// A thin line of `size`: in `ink` as far as `parts.1`, whole and quiet as far as `parts.0`, and every second dot after that.
 priv fn draw_line(mut v: ui.View<Msg>, size: (f32, f32), parts: (f32, f32), ink: ui.Color) {
-    let (width, thick) = size
-    v.col("track", ui.Box { h: .Fill, justify: .Center }) { mut v =>
-        let back = v.style(ui.Style { bg: .Some(CINEMA.text.with_alpha(0.26)), corners: .Capsule, clip_children: true })
-        v.stack("line", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: thick }, style: back }) { mut v =>
-            if parts.0 > 0.0 { v.rect("here", ui.Box { w: .Fixed { pt: parts.0 * width }, h: .Fill, style: v.style(ui.Style { bg: .Some(CINEMA.text.with_alpha(0.34)) }) }) }
-            if parts.1 > 0.0 { v.rect("gone", ui.Box { w: .Fixed { pt: parts.1 * width }, h: .Fill, style: v.style(ui.Style { bg: .Some(ink), corners: .Capsule }) }) }
-        }
-    }
+    v.col("track", ui.Box { h: .Fill, justify: .Center }) { mut v => line_of_dots(mut v, "line", size, parts, (ink, CINEMA.text.with_alpha(0.42))) }
 }
 
 /// Pressing the bar holds it, and letting go jumps. Steps of less than a point say nothing.
@@ -157,18 +150,18 @@ priv fn draw_buttons(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     let casting = w.stage is .Casting
     let playing = if casting { w.casting is .Some(c) && c.state == "PLAYING" } else { !w.paused }
     v.row("buttons", ui.Box { h: .Fixed { pt: 40.0 }, gap: 2.0, align: .Center }) { mut v =>
-        icon_button(mut v, "play", if playing { "pause.fill" } else { "play.fill" }, if playing { "Pause" } else { "Play" }, .Quiet, CINEMA, .PlayPause)
-        icon_button(mut v, "earlier", "gobackward.10", "Back 10 seconds", .Quiet, CINEMA, .Skip(-10.0))
-        icon_button(mut v, "later", "goforward.10", "Forward 10 seconds", .Quiet, CINEMA, .Skip(10.0))
+        icon_button(mut v, "play", if playing { .Pause } else { .Play }, if playing { "Pause" } else { "Play" }, .Quiet, CINEMA, .PlayPause)
+        icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, CINEMA, .Skip(-10.0))
+        icon_button(mut v, "later", .On10, "Forward 10 seconds", .Quiet, CINEMA, .Skip(10.0))
         v.spacer("gap", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
         icon_button(mut v, "mute", speaker(a), if a.muted { "Turn the sound on" } else { "Mute" }, .Quiet, CINEMA, .Mute)
         draw_volume(a, mut v)
         v.spacer("middle", .Fill, .Fixed { pt: 1.0 })
-        if next { button(mut v, "next", "forward.end.fill", "Next episode", .Quiet, CINEMA, .NextEpisode) }
-        if !casting && has_choices(w) { icon_button(mut v, "captions", if w.captions == .Off { "captions.bubble" } else { "captions.bubble.fill" }, "Subtitles", menu_weight(w, .Captions), CINEMA, .OpenMenu(.Captions)) }
-        icon_button(mut v, "cast", "tv", "Play on a television", menu_weight(w, .Cast), CINEMA, .OpenMenu(.Cast))
-        if w.sources.len() > 1 { icon_button(mut v, "sources", "rectangle.stack", "Other sources", menu_weight(w, .Sources), CINEMA, .OpenMenu(.Sources)) }
-        icon_button(mut v, "full", if a.full { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" }, if a.full { "Leave full screen" } else { "Full screen" }, .Quiet, CINEMA, .Full)
+        if next { button(mut v, "next", .Some(.Next), "Next episode", .Quiet, CINEMA, .NextEpisode) }
+        if !casting && has_choices(w) { icon_button(mut v, "captions", if w.captions == .Off { .Words } else { .WordsOn }, "Subtitles", menu_weight(w, .Captions), CINEMA, .OpenMenu(.Captions)) }
+        icon_button(mut v, "cast", .Screen, "Play on a television", menu_weight(w, .Cast), CINEMA, .OpenMenu(.Cast))
+        if w.sources.len() > 1 { icon_button(mut v, "sources", .Stack, "Other sources", menu_weight(w, .Sources), CINEMA, .OpenMenu(.Sources)) }
+        icon_button(mut v, "full", if a.full { .Smaller } else { .Larger }, if a.full { "Leave full screen" } else { "Full screen" }, .Quiet, CINEMA, .Full)
     }
 }
 
@@ -181,9 +174,9 @@ priv fn has_choices(w: Watching) -> bool {
     match w.playable { .Some(p) => !p.captions.is_empty() || p.sounds.len() > 1, .None => false }
 }
 
-priv fn speaker(a: App) -> str {
-    if a.muted || a.volume <= 0.0 { return "speaker.slash.fill" }
-    if a.volume < 0.34 { "speaker.wave.1.fill" } else if a.volume < 0.67 { "speaker.wave.2.fill" } else { "speaker.wave.3.fill" }
+priv fn speaker(a: App) -> Mark {
+    if a.muted || a.volume <= 0.0 { return .Mute }
+    if a.volume < 0.5 { .Low } else { .Loud }
 }
 
 /// How loud: a short line to press or drag.

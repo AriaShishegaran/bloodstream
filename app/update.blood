@@ -22,6 +22,8 @@ pub enum Msg {
     /// The grid was scrolled to `top`. `end` says that its last titles are in sight.
     Scrolled { top: f32, end: bool }
     AllGenres
+    /// Shows all the choices of a setting, or puts them away again.
+    Unfold(Setting)
     Typed(ui.FieldChange)
     Search(str)
     Season(u32)
@@ -94,6 +96,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .More => a.more()
         .Scrolled { top, end } => a.scroll_grid(top, end)
         .AllGenres => a.genres_open = !a.genres_open
+        .Unfold(which) => a.unfolded = if a.unfolded == .Some(which) { .None } else { .Some(which) }
         .Typed(c) => { let _ = a.typed.apply_change(c); if a.typed.value.trim().len() >= 3 { a.search(a.typed.value.trim()) } }
         .Search(words) => { a.typed = ui.TextField { value: words.clone() }; a.search(words) }
         .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
@@ -121,7 +124,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .StopCast => a.stop_cast()
         .NextEpisode => if a.next_episode() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .CloseFilm => a.stop_watching()
-        .Choose { which, word } => a.set(which, word)
+        .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
         .AddAddon => match bloodstream.core.Addon.base_from(a.addon.value) {
             .Some(base) => if a.settings.addons.any({ x => x.base == base }) { a.tell("You have that add-on already.") } else { a.jobs.push(.Manifest { base }) }
@@ -521,7 +524,7 @@ priv fn App.take_casting(mut a: App, now: Result<bloodstream.engine.Casting, blo
 
 /// Every picture that the page shows now.
 pub fn App.pictures_shown(a: App) -> Vec<str> {
-    let out: Vec<str> = []
+    let out = a.own_pictures()
     if a.is_watching() { return [a.watch[0].title.poster.clone(), a.watch[0].backdrop()] }
     let step = a.across()
     match a.page {

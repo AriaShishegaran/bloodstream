@@ -138,6 +138,8 @@ pub struct App {
     pub shows: Option<Row> = .None
     /// Every genre of the grid shows, and not only one line of them.
     pub genres_open: bool = false
+    /// The setting whose choices all show, since there are too many to have them there always.
+    pub unfolded: Option<Setting> = .None
     pub typed: ui.TextField = ui.TextField {}
     /// One list for each add-on that searches.
     pub found: Vec<Row> = []

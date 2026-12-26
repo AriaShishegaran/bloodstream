@@ -1,0 +1,175 @@
+/// The squares that Bloodstream shares with Blast: its icons are made of them, what is picked comes apart into them, and a wide
+/// picture dissolves into the page. They fade as print does, by dots that lie further apart, and not by paler ink.
+/// The formulas are those of Blast (MIT, github.com/erik-kroon/blast), after dithercn (MIT, github.com/opencoredev/dithercn).
+namespace bloodstream
+
+/// The side of a dot, in points: in rows and buttons, and in the wide pictures.
+pub const DOT: f32 = 2.0
+priv const WIDE_DOT: u64 = 3
+
+/// So many points at the end of a row, and of a button, are left to its dots. Words stand before them.
+pub const ROW_END: f32 = 84.0
+pub const BUTTON_END: f32 = 40.0
+/// What a button has for them after its words.
+pub const TAIL: f32 = 26.0
+
+// ---- small ones, drawn as they are needed
+
+/// Every edge of a square lies on a pixel, so none of them is softened.
+priv const SHARP: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+
+/// A box `w` by `h` at `x`, `y`, as two triangles.
+priv fn square(mut out: Vec<ui.engine.TriInst>, at: (f32, f32), size: (f32, f32), ink: ui.Color) {
+    let ((x, y), (w, h)) = (at, size)
+    out.push(ui.engine.tri_solid(x, y, x + w, y, x, y + h, ink, 1.0, ui.engine.NO_CLIP, SHARP))
+    out.push(ui.engine.tri_solid(x + w, y + h, x, y + h, x + w, y, ink, 1.0, ui.engine.NO_CLIP, SHARP))
+}
+
+/// `size` points of dots in `ink`. `tone` says how much of it there is at a point, from 0 to 1. Dots that touch are one box.
+priv fn dots(mut v: ui.View<Msg>, size: (f32, f32), ink: ui.Color, tone: (f32, f32) -> f32) {
+    let across = std.f32.ceil(size.0 / DOT).to_u64()
+    let out: Vec<ui.engine.TriInst> = []
+    for j in 0..std.f32.ceil(size.1 / DOT).to_u64() {
+        let from: Option<u64> = .None
+        for i in 0..=across {
+            let inked = i < across && tone((i.to_f32() + 0.5) * DOT, (j.to_f32() + 0.5) * DOT) > ordered(i, j)
+            if inked && from is .None { from = .Some(i) }
+            if inked { continue }
+            if from is .Some(first) { square(mut out, (first.to_f32() * DOT, j.to_f32() * DOT), ((i - first).to_f32() * DOT, DOT), ink) }
+            from = .None
+        }
+    }
+    v.tris(out)
+}
+
+/// One of the app's icons: 16 points a side, and as sharp as it was drawn.
+pub fn symbol(mut v: ui.View<Msg>, key: str, m: Mark, ink: ui.Color) {
+    v.stack(key, ui.Box { w: .Fixed { pt: GRID.to_f32() }, h: .Fixed { pt: GRID.to_f32() } }) { mut v =>
+        v.decorative()
+        let drawing = m.drawing()
+        let out: Vec<ui.engine.TriInst> = []
+        for y in 0..GRID {
+            let from: Option<u64> = .None
+            for x in 0..=GRID {
+                let inked = x < GRID && drawing.byte(y * (GRID + 1) + x) == '#'
+                if inked && from is .None { from = .Some(x) }
+                if inked { continue }
+                if from is .Some(first) { square(mut out, (first.to_f32(), y.to_f32()), ((x - first).to_f32(), 1.0), ink) }
+                from = .None
+            }
+        }
+        v.tris(out)
+    }
+}
+
+/// Every second dot in both directions around `m`, as large as its pixels, all over a tile.
+pub fn tile_dots(mut v: ui.View<Msg>, m: Mark, ink: ui.Color) {
+    v.stack("dots", ui.Box { h: .Fill }) { mut v =>
+        let drawing = m.drawing()
+        let before = ((TILE - GRID.to_f32()) / 2.0).to_u64()
+        let out: Vec<ui.engine.TriInst> = []
+        for y in 0..TILE.to_u64() / 2 { for x in 0..TILE.to_u64() / 2 {
+            let (px, py) = (x * 2, y * 2)
+            let on = px >= before && py >= before && px < before + GRID && py < before + GRID && drawing.byte((py - before) * (GRID + 1) + px - before) == '#'
+            if !on { square(mut out, (px.to_f32(), py.to_f32()), (1.0, 1.0), ink) }
+        } }
+        v.tris(out)
+    }
+}
+
+/// What is picked or matters most, `size` points large: whole at its left, and in its last `end` points it comes apart into dots.
+pub fn burning(mut v: ui.View<Msg>, key: str, size: (f32, f32), end: f32, ink: ui.Color) {
+    v.row(key, ui.Box { w: .Fixed { pt: size.0 }, h: .Fixed { pt: size.1 } }) { mut v =>
+        v.decorative()
+        v.rect("whole", ui.Box { w: .Fixed { pt: size.0 - end }, h: .Fill, style: v.style(ui.Style { bg: .Some(ink) }) })
+        v.stack("end", ui.Box { w: .Fixed { pt: end }, h: .Fill }) { mut v => dots(mut v, (end, size.1), ink) { x, y => leaning(x / end, y / size.1) } }
+    }
+}
+
+/// How far somebody got: whole up to there, and every second dot after it.
+pub fn progress(mut v: ui.View<Msg>, key: str, width: f32, done: f64, look: (ui.Color, ui.Color)) { line_of_dots(mut v, key, (width, DOT * 2.0), (0.0, std.num.clamp(done, 0.0, 1.0).to_f32()), look) }
+
+/// A line of `size`: in the first of `look` as far as `parts.1`, whole in the second as far as `parts.0`, and then every second dot of
+/// it. Both parts are from 0 to 1.
+pub fn line_of_dots(mut v: ui.View<Msg>, key: str, size: (f32, f32), parts: (f32, f32), look: (ui.Color, ui.Color)) {
+    let on_dot: fn(f32) -> f32 = { x => std.f32.floor(x / DOT + 0.5) * DOT }
+    let gone = on_dot(size.0 * parts.1)
+    let here = std.num.max(on_dot(size.0 * parts.0), gone)
+    v.stack(key, ui.Box { w: .Fixed { pt: size.0 }, h: .Fixed { pt: size.1 } }) { mut v =>
+        v.decorative()
+        let out: Vec<ui.engine.TriInst> = []
+        if gone > 0.0 { square(mut out, (0.0, 0.0), (gone, size.1), look.0) }
+        if here > gone { square(mut out, (gone, 0.0), (here - gone, size.1), look.1) }
+        for j in 0..(size.1 / DOT).to_u64() { for i in (here / DOT).to_u64()..(size.0 / DOT).to_u64() { if (i + j) % 2 == 0 { square(mut out, (i.to_f32() * DOT, j.to_f32() * DOT), (DOT, DOT), look.1) } } }
+        v.tris(out)
+    }
+}
+
+/// How much is left at a point of the end of a row, from its left and its top, both from 0 to 1. It leans forward, as if it moved.
+priv fn leaning(way: f32, down: f32) -> f32 { std.f32.pow(std.num.clamp(1.0 - way - (down * 2.0 - 1.0) * 0.16, 0.0, 1.0), 1.2) }
+
+/// How much ink it takes to have a dot at `i`, `j`: Bayer's matrix of 4 by 4, from 0 to 1.
+priv fn ordered(i: u64, j: u64) -> f32 {
+    let n: u64 = 0
+    for bit in 0..2u64 {
+        let (x, y) = (i >> bit & 1, j >> bit & 1)
+        n = n * 4 + (if y == 0 { x * 2 } else { 3 - x * 2 })
+    }
+    (n.to_f32() + 0.5) / 16.0
+}
+
+// ---- large ones, painted once
+
+/// The pictures that the app paints itself are named like this, and none is fetched.
+priv const OWN: str = "own:"
+
+/// Pixels to a point. A display with fewer takes every second one, which looks the same, since a dot is several pixels wide.
+priv const SCALE: u64 = 2
+
+/// The page as it comes up over a wide picture, `size` points large. It is whole below `from` of its height wherever words stand,
+/// which is as far as `reach` of its width, and lower and lower after that. Above it the dots begin.
+@derive(Copy)
+pub struct Rise { pub size: (f32, f32), pub from: f32, pub reach: f32 }
+
+pub fn Rise.name(r: Rise, page: u32) -> str { own_name("rise", page, r.size, (r.from, r.reach)) }
+/// Every second dot in both directions, for what is still on its way.
+pub fn even_name(ink: u32) -> str { own_name("even", ink, EVEN, (0.0, 0.0)) }
+
+priv fn own_name(what: str, ink: u32, size: (f32, f32), shape: (f32, f32)) -> str { "$OWN$what:$ink:${size.0.to_u64()}:${size.1.to_u64()}:${(shape.0 * 100.0).to_u64()}:${(shape.1 * 100.0).to_u64()}" }
+
+/// The picture with that name, or nothing when it is no name of ours.
+pub fn paint_own(name: str) -> Option<Pixels> {
+    if !name.starts_with(OWN) { return .None }
+    let numbers = [std.num.parse_u64(p) ?? 0 for p in name.split(":")]
+    if numbers.len() != 7 { return .None }
+    let (ink, w, h) = (numbers[2].to_u32(), numbers[3], numbers[4])
+    if w == 0 || h == 0 || w > 6000 || h > 2000 { return .None }
+    let r = Rise { size: (w.to_f32(), h.to_f32()), from: numbers[5].to_f32() / 100.0, reach: numbers[6].to_f32() / 100.0 }
+    if name.starts_with("${OWN}rise") { return .Some(paint_dots(ink, (w, h), WIDE_DOT) { i, j => r.tone(i.to_f32() * WIDE_DOT.to_f32() / r.size.0, j.to_f32() * WIDE_DOT.to_f32() / r.size.1) > ordered(i, j) }) }
+    .Some(paint_dots(ink, (w, h), 2) { i, j => i % 2 == 0 && j % 2 == 0 })
+}
+
+/// How much of the page there is at a point, from 0 to 1.
+priv fn Rise.tone(r: Rise, x: f32, y: f32) -> f32 {
+    let past = std.num.clamp((x - r.reach) / (1.0 - r.reach), 0.0, 1.0)
+    let whole = r.from + (1.0 - r.from) * past * past * (3.0 - 2.0 * past)
+    // The dots lean, as those of a row do: there are more of them at the left.
+    let high = 0.36 - 0.10 * x
+    std.f32.pow(std.num.clamp((y - whole + high) / high, 0.0, 1.0), 1.35)
+}
+
+/// `size` points of squares `dot` points wide, in `ink` wherever `inked` says so.
+priv fn paint_dots(ink: u32, size: (u64, u64), dot: u64, inked: (u64, u64) -> bool) -> Pixels {
+    let (w, h, side) = (size.0 * SCALE, size.1 * SCALE, dot * SCALE)
+    let bytes: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for j in 0..(h + side - 1) / side {
+        let line: Vec<u8> = Vec.with_capacity(w * 4)
+        for i in 0..(w + side - 1) / side {
+            let cover: u8 = if inked(i, j) { 255 } else { 0 }
+            // Where there is no dot the ink is there too, and cannot be seen, so that no edge is darker than its dot.
+            for _ in 0..std.num.min(side, w - i * side) { line.push((ink >> 16 & 255).to_u8()); line.push((ink >> 8 & 255).to_u8()); line.push((ink & 255).to_u8()); line.push(cover) }
+        }
+        for _ in 0..std.num.min(side, h - j * side) { bytes.append_copy(line) }
+    }
+    Pixels { width: w.to_u32(), height: h.to_u32(), bytes }
+}

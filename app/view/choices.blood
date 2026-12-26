@@ -42,17 +42,41 @@ pub fn chips(mut v: ui.View<Msg>, key: str, all: [Choice], room: f32, ink: Ink) 
     }
 }
 
+/// One of a few that belong together, side by side in one well. The one that is on is dark red.
+pub fn segments(mut v: ui.View<Msg>, key: str, all: [Choice], ink: Ink) {
+    let well = v.style(ui.Style { bg: .Some(ink.side), border: .Some(ink.line), border_w: 1.0, radius: ROUND })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, gap: 2.0, align: .Center, pad: ui.Insets.xy(3.0, 0.0), style: well }) { mut v =>
+        for i in 0..all.len() {
+            let on = all[i].on
+            let (fill, words) = if on { (ink.chosen, ink.text) } else { (ink.side.with_alpha(0.0), ink.soft) }
+            let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if on { fill } else { ink.lifted }), border: .Some(if on { ink.edge } else { ink.edge.with_alpha(0.0) }), border_w: 1.0, radius: 6.0 })
+            v.row("$i", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: st }) { mut v =>
+                v.on_click(all[i].msg.clone())
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                v.text("label", all[i].label, v.style(ui.Style { color: .Some(words), font: NAME }))
+            }
+        }
+    }
+}
+
+/// How wide `segments` are.
+pub fn segments_width(mut v: ui.View<Msg>, all: [Choice]) -> f32 {
+    let w: f32 = 6.0
+    for c in all { w += std.f32.ceil(v.measure_text(c.label, NAME)) + 24.0 }
+    w
+}
+
 /// A switch in the colors of the app. `name` is what it turns on, for a screen reader.
 pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, ink: Ink, move msg: Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
-        let track = if on { ink.accent } else { ink.line }
-        let st = v.style(ui.Style { bg: .Some(track), hover_bg: .Some(ui.Color.over_srgb(track, ink.text, 0.08)), radius: 12.0, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action"), animate: true })
+        let track = if on { ink.hot } else { ink.line }
+        let st = v.style(ui.Style { bg: .Some(track), hover_bg: .Some(ui.Color.over_srgb(track, ink.text, 0.08)), radius: 7.0, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action"), animate: true })
         v.button_box("action", name, .Fill, .Fill, st, move msg)
         v.describe_switch(on)
-        let left: f32 = if on { 18.0 } else { 2.0 }
-        v.row("knob", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left, right: 20.0 - left } }) { mut v =>
+        let left: f32 = if on { 19.0 } else { 3.0 }
+        v.row("knob", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left, right: 22.0 - left } }) { mut v =>
             v.decorative()
-            v.rect("dot", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { bg: .Some(ink.on_accent), radius: 10.0, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.25, animate: true }) })
+            v.rect("dot", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(ink.on_hot), radius: 5.0, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.25, animate: true }) })
         }
     }
 }
@@ -61,8 +85,8 @@ pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, ink: Ink, move
 pub fn ask(mut v: ui.View<Msg>, key: str, question: str, yes: str, ink: Ink, move msg: Msg) {
     v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
         v.text("question", question, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
-        button(mut v, "no", "", "Keep", .Plain, ink, .Sure(.Nothing))
-        button(mut v, "yes", "", yes, .Main, ink, move msg)
+        button(mut v, "no", .None, "Keep", .Plain, ink, .Sure(.Nothing))
+        button(mut v, "yes", .None, yes, .Main, ink, move msg)
     }
 }
 

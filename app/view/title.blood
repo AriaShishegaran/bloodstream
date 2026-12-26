@@ -15,18 +15,37 @@ pub fn draw_title(a: App, mut v: ui.View<Msg>) {
 /// How wide the poster beside the name is. A small window has a smaller one.
 priv fn poster_side(a: App) -> f32 { if a.width - SIDEBAR < 800.0 { 128.0 } else { 168.0 } }
 
+/// How high the wide picture is.
+fn App.title_band(a: App) -> f32 { std.f32.floor(std.num.clamp((a.width - SIDEBAR) * 0.45, 270.0, 480.0)) }
+
+/// How far down the poster begins, from the top of the page.
+priv fn App.poster_top(a: App) -> f32 { std.num.max(a.title_band() - 50.0 - poster_side(a) * 1.1, 16.0) + 50.0 }
+
+/// Where the page is whole under the name and the story, which stand at the bottom of the poster. How high they are is a guess from
+/// how long they are, since only the drawing can measure words.
+fn App.title_rise(a: App) -> Rise {
+    let side = poster_side(a)
+    let room = a.content_width() - side - 28.0
+    let story = match a.desk[0].detail { .Some(d) => lines_in(d.synopsis, 6.7, std.num.min(room, 620.0), 4.0) * 20.0, .None => 60.0 }
+    let words = lines_in(a.desk[0].title.name, 18.0, room, 2.0) * 48.0 + 20.0 + story + BUTTON + 48.0
+    a.rise_over(a.title_band(), a.poster_top() + side * 1.5 - words - 14.0, MARGIN + side + 28.0 + std.num.min(room, 640.0))
+}
+
+/// About how many lines `text` takes, `most` at the most, with letters `letter` wide.
+priv fn lines_in(text: str, letter: f32, room: f32, most: f32) -> f32 { std.num.min(std.f32.ceil(text.len().to_f32() * letter / room), most) }
+
 /// The backdrop, and over its lower part the poster, the name, what it is, and the buttons.
 priv fn draw_head(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
     let page = a.width - SIDEBAR
-    let band = std.num.clamp(page * 0.42, 250.0, 420.0)
+    let band = a.title_band()
     let side = poster_side(a)
     let room = a.content_width() - side - 28.0
     v.stack("head", ui.Box {}) { mut v =>
         draw_title_backdrop(a, mut v, page, band)
         v.col("over", ui.Box { pad: ui.Insets { left: MARGIN, top: 14.0, right: MARGIN } }) { mut v =>
-            button(mut v, "back", "chevron.left", "Back", .Plain, ink, .Back)
-            v.spacer("room", .Fill, .Fixed { pt: std.num.max(band - 50.0 - side * 1.1, 16.0) })
+            button(mut v, "back", .Some(.Left), "Back", .Plain, ink, .Back)
+            v.spacer("room", .Fill, .Fixed { pt: a.poster_top() - 50.0 })
             v.row("about", ui.Box { gap: 28.0, align: .End }) { mut v =>
                 v.col("poster", ui.Box { w: .Hug, style: v.style(ui.Style { radius: ROUND, shadow_blur: 30.0, shadow_dy: 12.0, shadow_alpha: if ink.theme is .Light { 0.16 } else { 0.45 } }) }) { mut v =>
                     picture(mut v, "picture", a, a.desk[0].title.poster, ui.Size { w: side, h: side * 1.5 })
@@ -44,11 +63,7 @@ priv fn draw_title_backdrop(a: App, mut v: ui.View<Msg>, page: f32, band: f32) {
     v.stack("backdrop", ui.Box { w: .Fixed { pt: page }, h: .Fixed { pt: band }, style: v.style(ui.Style { bg: .Some(ink.card), clip_children: true }) }) { mut v =>
         v.decorative()
         if a.pictures.image(url) is .Some(id) { v.image_styled("picture", ui.Size { w: page, h: std.num.max(page * 9.0 / 16.0, band) }, id, v.style(ui.Style { fade_enter: true })) }
-        v.col("fade", ui.Box { h: .Fill }) { mut v =>
-            v.spacer("clear", .Fill, .Fixed { pt: band * 0.25 })
-            v.rect("down", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: ink.back.with_alpha(0.0), to: ink.back, vertical: true }) }) })
-        }
-        v.rect("left", ui.Box { h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: ink.back.with_alpha(0.85), to: ink.back.with_alpha(0.0) }) }) })
+        rise(mut v, a, a.title_rise())
     }
 }
 
@@ -138,19 +153,19 @@ priv fn draw_title_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
     let wide = v.measure_text("$words$save_words${if film { seen_words } else { "" }}Choose a source", NAME) + 4.0 * 60.0 <= room
     v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
         match play {
-            .Some(m) => button(mut v, "play", "play.fill", words, .Main, ink, m)
+            .Some(m) => button(mut v, "play", .Some(.Play), words, .Main, ink, m)
             .None => draw_not_yet(mut v, words, ink)
         }
         let save: Msg = .Save(t.clone())
         let mark: Msg = .Seen { title: t.clone(), video: t.id.clone(), label: "", seen: !seen }
         if wide {
-            button(mut v, "save", if saved { "checkmark" } else { "plus" }, save_words, .Plain, ink, save)
-            if film { button(mut v, "seen", if seen { "eye.fill" } else { "eye" }, seen_words, .Plain, ink, mark) }
+            button(mut v, "save", .Some(if saved { .Check } else { .Plus }), save_words, .Plain, ink, save)
+            if film { button(mut v, "seen", .Some(if seen { .EyeOn } else { .Eye }), seen_words, .Plain, ink, mark) }
         } else {
-            icon_button(mut v, "save", if saved { "checkmark" } else { "plus" }, if saved { "Saved. Press to remove it from your library" } else { "Save to your library" }, .Plain, ink, save)
-            if film { icon_button(mut v, "seen", if seen { "eye.fill" } else { "eye" }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, .Plain, ink, mark) }
+            icon_button(mut v, "save", if saved { .Check } else { .Plus }, if saved { "Saved. Press to remove it from your library" } else { "Save to your library" }, .Plain, ink, save)
+            if film { icon_button(mut v, "seen", if seen { .EyeOn } else { .Eye }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, .Plain, ink, mark) }
         }
-        button(mut v, "sources", "list.bullet", "Choose a source", .Quiet, ink, .Sources { video: video_now(a) })
+        button(mut v, "sources", .Some(.List), "Choose a source", .Quiet, ink, .Sources { video: video_now(a) })
     }
 }
 

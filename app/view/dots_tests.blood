@@ -1,0 +1,52 @@
+/// The icons and the dots: that every icon is whole, and that the page is whole under words and gone where the picture is.
+namespace bloodstream
+
+test "every icon has 16 rows of 16 pixels, some ink, and nothing else in it" {
+    for m in EVERY_MARK {
+        let rows = m.drawing().split("\n")
+        assert "$m has ${rows.len()} rows" == "$m has 16 rows"
+        for r in rows { assert "$m: ${r.len()}" == "$m: 16" && r.replace("#", "").replace(".", "").is_empty() }
+        assert m.drawing().contains("#")
+    }
+}
+
+/// The cover of the pixel in the middle of a point.
+priv fn cover(p: Pixels, x: f32, y: f32) -> u8 { p.bytes[((y * 2.0).to_u64() * p.width.to_u64() + (x * 2.0).to_u64()) * 4 + 3] }
+
+test "the page is whole under words, the picture is untouched above them, and there are dots between" {
+    let r = Rise { size: (960.0, 420.0), from: 0.6, reach: 0.5 }
+    let .Some(p) = paint_own(r.name(0x0F080A)) else { assert false; return }
+    assert (p.width, p.height) == (1920, 840) && p.bytes.len() == 1920 * 840 * 4 && p.bytes[0] == 0x0F
+    let (whole, clear, mixed): (bool, bool, u64) = (true, true, 0)
+    for x in 0..470u64 {
+        for y in 256..419u64 { if cover(p, x.to_f32(), y.to_f32()) != 255 { whole = false } }
+        for y in 0..60u64 { if cover(p, x.to_f32(), y.to_f32()) != 0 { clear = false } }
+        if cover(p, x.to_f32(), 180.0) == 255 { mixed += 1 }
+    }
+    assert whole && clear && mixed > 40 && mixed < 430
+    // Past the words, more of the picture is left.
+    assert cover(p, 940.0, 256.0) == 0 && cover(p, 940.0, 419.0) == 255
+}
+
+test "only names of our own are painted, and nonsense among them is not" {
+    for name in ["", "https://a/b.jpg", "own:", "own:rise:1:2", "own:even:1:0:10:0:0", "own:rise:1:99999:10:0:0"] { assert "$name ${paint_own(name) is .None}" == "$name true" }
+    let p = Pictures {}
+    assert p.want(["https://a/b.jpg", even_name(0x24181A)]) == ["https://a/b.jpg"] && p.arrived.len() == 1
+}
+
+priv fn light(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+test "words on what burns, on a choice and on a button can be read, dark and light" {
+    for ink in [DARK, LIGHT, CINEMA] {
+        for (what, words, ground) in [
+            ("text", ink.text, ink.back), ("soft", ink.soft, ink.card), ("faint", ink.faint, ink.back), ("picked", ink.text, ink.burn), ("picked, at its end", ink.text, ink.ash), ("chosen", ink.text, ink.chosen)
+            ("button", ink.on_hot, ink.hot), ("button, at its end", ink.on_hot, ink.ember), ("tile", ink.on_tile, ink.tile), ("tile dot", ink.on_tile, ink.tile_dot)
+        ] {
+            // A veil lies over a film, which can be anything: it is not measured here.
+            if ground.a < 1.0 { continue }
+            let (x, y) = (light(words) + 0.05, light(ground) + 0.05)
+            let c = std.num.max(x, y) / std.num.min(x, y)
+            assert "$what ${c >= 4.5}" == "$what true"
+        }
+    }
+}

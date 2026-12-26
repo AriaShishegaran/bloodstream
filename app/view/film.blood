@@ -96,8 +96,8 @@ priv fn draw_waiting(a: App, w: Watching, mut v: ui.View<Msg>) {
         if w.stage is .Opening && w.source is .Some(s) { line(mut v, "source", source_words(s), (SMALL, CINEMA.faint), a.width - 80.0) }
         v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 18.0 })
         v.row("ways", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
-            button(mut v, "cancel", "", "Cancel", .Plain, CINEMA, .CloseFilm)
-            if slow && w.sources.len() > 1 { button(mut v, "other", "", "Choose another source", .Plain, CINEMA, .OpenMenu(.Sources)) }
+            button(mut v, "cancel", .None, "Cancel", .Plain, CINEMA, .CloseFilm)
+            if slow && w.sources.len() > 1 { button(mut v, "other", .None, "Choose another source", .Plain, CINEMA, .OpenMenu(.Sources)) }
         }
     }
 }
@@ -167,7 +167,7 @@ priv fn draw_failed(a: App, w: Watching, why: str, mut v: ui.View<Msg>) {
                 v.col("others", ui.Box { gap: 1.0 }) { mut v => source_rows(w, width, std.num.min(w.sources.len(), if a.height < 700.0 { 3 } else { 5 }), mut v) }
             }
             v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 12.0 })
-            button(mut v, "back", "chevron.backward", "Back", .Plain, CINEMA, .CloseFilm)
+            button(mut v, "back", .Some(.Left), "Back", .Plain, CINEMA, .CloseFilm)
         }
     }
 }
@@ -178,13 +178,13 @@ priv fn draw_failed(a: App, w: Watching, why: str, mut v: ui.View<Msg>) {
 priv fn draw_casting(w: Watching, mut v: ui.View<Msg>) {
     let (device, state) = match w.casting { .Some(c) => (c.device.clone(), c.state.clone()), .None => ("the television", "") }
     v.col("casting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0) }) { mut v =>
-        v.system_symbol("tv", "tv", 64.0, 48.0, 1, .Color { color: CINEMA.soft })
+        symbol(mut v, "tv", .Screen, CINEMA.soft)
         v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
         v.text("where", "Playing on $device", v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
         let how = match state { "PAUSED" => "Paused", "BUFFERING" | "LOADING" => "Getting ready on the television", "IDLE" => "The television stopped", _ => "" }
         if !how.is_empty() { v.text("how", how, v.style(ui.Style { color: .Some(CINEMA.soft), font: BODY })) }
         v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 14.0 })
-        button(mut v, "here", "macbook", "Watch here again", .Plain, CINEMA, .StopCast)
+        button(mut v, "here", .Some(.Laptop), "Watch here again", .Plain, CINEMA, .StopCast)
     }
 }
 

@@ -86,7 +86,7 @@ priv fn draw_none(a: App, mut v: ui.View<Msg>, nothing: bool, how: str) {
     let ink = a.ink()
     v.row("none", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         line(mut v, "words", if nothing { how } else { "Nothing here matches what you picked above." }, (BODY, ink.faint), a.content_width() - 140.0)
-        if !nothing { button(mut v, "all", "", "Show everything", .Quiet, ink, .Shelve(Shelf { sort: a.shelf.sort })) }
+        if !nothing { button(mut v, "all", .None, "Show everything", .Quiet, ink, .Shelve(Shelf { sort: a.shelf.sort })) }
     }
 }
 
@@ -97,19 +97,19 @@ priv fn draw_watched(a: App, mut v: ui.View<Msg>, i: u64, g: bloodstream.core.Go
     let going = !w.finished && w.position >= 60.0 && w.length > 0.0
     let words = std.num.min(a.content_width(), HISTORY_W) - 46.0 - 14.0 - 230.0
     v.row_ix(i, ui.Box { gap: 14.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-        v.row("open", ui.Box { w: .Hug, gap: 14.0, align: .Center, style: v.style(ui.Style { radius: ROUND, hover_opacity: .Some(0.8) }) }) { mut v =>
+        v.row("open", ui.Box { w: .Hug, gap: 14.0, align: .Center, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
             v.on_click(.Open(t.clone()))
-            picture(mut v, "poster", a, t.poster, ui.Size { w: 46.0, h: 69.0 })
+            poster_picture(mut v, a, t.poster, 46.0)
             v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
                 line(mut v, "name", t.name, (NAME, ink.text), words)
                 line(mut v, "about", watched_words(a, w), (SMALL, ink.faint), words)
-                if going { draw_watched_bar(mut v, w.position / w.length, std.num.min(words, 220.0), ink) }
+                if going { progress(mut v, "bar", std.num.min(words, 220.0), w.position / w.length, (ink.bright, ink.faint.with_alpha(0.5))) }
             }
         }
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
         let what = if w.label.is_empty() { t.name.clone() } else { "${t.name}, ${w.label}" }
-        icon_button(mut v, "seen", if w.finished { "checkmark.circle.fill" } else { "checkmark.circle" }, if w.finished { "$what is seen. Press to mark it as not seen" } else { "Mark $what as seen" }, .Quiet, ink, .Seen { title: t.clone(), video: w.video.clone(), label: w.label.clone(), seen: !w.finished })
-        button(mut v, "play", "play.fill", if going { "Go on" } else if w.finished { "Play again" } else { "Play" }, .Plain, ink, .Play { title: t.clone(), video: w.video.clone() })
+        icon_button(mut v, "seen", if w.finished { .SeenOn } else { .Seen }, if w.finished { "$what is seen. Press to mark it as not seen" } else { "Mark $what as seen" }, .Quiet, ink, .Seen { title: t.clone(), video: w.video.clone(), label: w.label.clone(), seen: !w.finished })
+        button(mut v, "play", .Some(.Play), if going { "Go on" } else if w.finished { "Play again" } else { "Play" }, .Plain, ink, .Play { title: t.clone(), video: w.video.clone() })
     }
 }
 
@@ -121,12 +121,4 @@ priv fn watched_words(a: App, w: bloodstream.core.Watch) -> str {
     if !day.is_empty() { parts.push(day) }
     if w.finished { parts.push("Seen") } else { let left = remaining_words(w.position, w.length); if !left.is_empty() { parts.push(left) } }
     std.text.join(parts, "  ·  ")
-}
-
-/// How much of it was watched, as a line `width` long.
-priv fn draw_watched_bar(mut v: ui.View<Msg>, done: f64, width: f32, ink: Ink) {
-    v.stack("bar", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(ink.lifted), radius: 2.0, clip_children: true }) }) { mut v =>
-        v.decorative()
-        v.rect("done", ui.Box { w: .Fixed { pt: width * std.num.clamp(done, 0.0, 1.0).to_f32() }, h: .Fill, style: v.style(ui.Style { bg: .Some(ink.accent), radius: 2.0 }) })
-    }
 }

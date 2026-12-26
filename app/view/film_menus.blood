@@ -96,13 +96,13 @@ priv fn device_row(mut v: ui.View<Msg>, ix: u64, d: bloodstream.engine.Device, o
     let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(CINEMA.card), pressed_bg: .Some(CINEMA.lifted) })
     v.row_ix(ix, ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(.CastTo(d.clone()))
-        v.system_symbol("tv", "tv", 20.0, 16.0, 1, .Color { color: if d.busy { CINEMA.faint } else { CINEMA.text } })
+        symbol(mut v, "tv", .Screen, if d.busy { CINEMA.faint } else { CINEMA.text })
         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
             line(mut v, "name", d.name, (NAME, if d.busy { CINEMA.soft } else { CINEMA.text }), MENU_W - 70.0)
             let about = if d.busy { if d.model.is_empty() { "In use" } else { "In use · ${d.model}" } } else { d.model.clone() }
             if !about.is_empty() { line(mut v, "about", about, (SMALL, CINEMA.faint), MENU_W - 70.0) }
         }
-        if on { v.system_symbol("on", "checkmark", 16.0, 12.0, 2, .Color { color: CINEMA.text }) }
+        if on { symbol(mut v, "on", .Check, CINEMA.text) }
     }
 }
 
@@ -133,7 +133,7 @@ priv fn source_row(mut v: ui.View<Msg>, ix: u64, s: bloodstream.core.Source, sta
     let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(CINEMA.card), pressed_bg: .Some(CINEMA.lifted) })
     v.row_ix(ix, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 7.0), style: look }) { mut v =>
         v.on_click(.PlaySource(s.clone()))
-        if on { v.system_symbol("on", "checkmark", 16.0, 12.0, 2, .Color { color: CINEMA.text }) } else if marks { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
+        if on { symbol(mut v, "on", .Check, CINEMA.text) } else if marks { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
             let what = s.summary()
             line(mut v, "what", if what.is_empty() { s.name.clone() } else { what }, (NAME, if failed { CINEMA.soft } else { CINEMA.text }), width - 56.0)
@@ -170,7 +170,7 @@ priv fn choice(mut v: ui.View<Msg>, ix: u64, words: (str, str), on: bool, move m
     let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(CINEMA.card), pressed_bg: .Some(CINEMA.lifted) })
     v.row_ix(ix, ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(move msg)
-        if on { v.system_symbol("on", "checkmark", 16.0, 12.0, 2, .Color { color: CINEMA.text }) } else { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
+        if on { symbol(mut v, "on", .Check, CINEMA.text) } else { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
         let used = std.num.min(v.measure_text(words.0, NAME), 160.0)
         line(mut v, "label", words.0, (NAME, CINEMA.text), used + 1.0)
         if !words.1.is_empty() { line(mut v, "detail", words.1, (SMALL, CINEMA.faint), MENU_W - 64.0 - used) }
