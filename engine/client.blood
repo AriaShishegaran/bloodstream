@@ -54,6 +54,7 @@ pub struct Casting {
     pub current_time: f64 = 0.0
     pub duration: f64 = 0.0
     pub volume: f64 = 0.0
+    pub muted: bool = false
     pub error: Option<str> = .None
 }
 

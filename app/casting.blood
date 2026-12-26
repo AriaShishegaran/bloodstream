@@ -22,6 +22,33 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
 /// Asks something of the television that has the film.
 pub fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
 
+pub fn App.is_casting(a: App) -> bool { a.is_watching() && a.watch[0].stage is .Casting }
+
+/// How loud it is where the film plays, and whether it is mute there. A television has a volume of its own, and this Mac's stays as it was.
+pub fn App.loudness(a: App) -> (f64, bool) {
+    if a.is_casting() && a.watch[0].casting is .Some(c) { return (c.volume, c.muted) }
+    (a.volume, a.muted)
+}
+
+/// Turns the television up or down. Not before it has said how loud it is: until then nobody knows what a little less is, and a guess could
+/// be very loud. Shown at once, and said there when `now`.
+pub fn App.turn_television(mut a: App, level: f64, muted: bool, now: bool) {
+    if !a.is_casting() || !(a.watch[0].casting is .Some(c) && c.active && c.state != "LOADING") { return }
+    let was = a.loudness().1
+    let to = std.f64.clamp(level, 0.0, 1.0)
+    let next = a.watch[0].casting.clone() ?? return
+    next.volume = to
+    next.muted = muted
+    a.watch[0].casting = .Some(next)
+    a.watch[0].louder_at = a.now
+    if !now { return }
+    if was != muted { a.cast_order("mute", if muted { 1.0 } else { 0.0 }) }
+    if !muted { a.cast_order("volume", to) }
+}
+
+/// So long what somebody chose counts, and not what the television said before it heard of it.
+priv const HEARD: u64 = 2_500_000_000
+
 /// Back from the television to this screen, as somebody wished.
 pub fn App.stop_cast(mut a: App) {
     a.cast_order("stop", 0.0)
@@ -47,7 +74,8 @@ priv fn App.come_back(mut a: App, quiet: bool) {
 /// that goes.
 pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble>) {
     if !a.watch.any({ w => w.stage is .Casting }) { return }
-    let device = match a.watch[0].casting { .Some(c) if !c.device.is_empty() => c.device.clone(), _ => "The television" }
+    // By the name that somebody picked it by. The engine may only know its address.
+    let device = match a.watch[0].there { .Some(d) if !d.name.is_empty() => d.name.clone(), _ => "The television" }
     match now {
         .Ok(c) => {
             a.watch[0].misses = 0
@@ -63,7 +91,11 @@ pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine
                 if a.watch[0].length - a.watch[0].time < LAST || a.is_over() { a.finish_cast() } else { a.end_cast("$device stopped the film. It waits here.", true) }
                 return
             }
-            if c.active { a.watch[0].casting = .Some(c.clone()) }
+            if c.active {
+                let said = bloodstream.engine.Casting { device: device.clone(), ..c.clone() }
+                if a.watch[0].louder_at > 0 && a.now < a.watch[0].louder_at + HEARD { let (level, quiet) = a.loudness(); said.volume = level; said.muted = quiet }
+                a.watch[0].casting = .Some(said)
+            }
             a.keep_place()
             a.tend_coming()
         }

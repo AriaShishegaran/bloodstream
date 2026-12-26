@@ -217,7 +217,7 @@ priv fn right_tools(a: App, w: Watching) -> Vec<Tool> {
     out
 }
 
-priv fn mute_tool(a: App) -> Tool { Tool { key: "mute", mark: speaker(a), name: if a.muted { "Turn the sound on" } else { "Mute" }, cap: "M", msg: .Mute } }
+priv fn mute_tool(a: App) -> Tool { Tool { key: "mute", mark: speaker(a), name: if a.loudness().1 { "Turn the sound on" } else { "Mute" }, cap: "M", msg: .Mute } }
 
 /// The outer groups begin and end with a symbol on the line of the bar's ends, so their buttons reach over it.
 priv fn draw_tool(mut v: ui.View<Msg>, a: App, t: Tool) { icon_button(mut v, t.key, t.mark, t.name, if t.open { .Plain } else { .Quiet }, a.cinema(), t.msg.clone()) }
@@ -287,15 +287,18 @@ priv fn has_choices(w: Watching) -> bool {
 }
 
 priv fn speaker(a: App) -> Mark {
-    if a.muted || a.volume <= 0.0 { return .Mute }
-    if a.volume < 0.5 { .Low } else { .Loud }
+    let (level, muted) = a.loudness()
+    if muted || level <= 0.0 { return .Mute }
+    if level < 0.5 { .Low } else { .Loud }
 }
 
 /// How loud: a short line to press or drag, with a knob as the bar has one.
 priv fn draw_volume(a: App, mut v: ui.View<Msg>) {
-    let level = if a.muted { 0.0 } else { std.num.clamp(a.volume.to_f32(), 0.0, 1.0) }
+    let (loud, muted) = a.loudness()
+    let level = if muted { 0.0 } else { std.num.clamp(loud.to_f32(), 0.0, 1.0) }
+    let there = a.is_casting()
     v.stack("volume", ui.Box { w: .Fixed { pt: VOLUME_W }, h: .Fixed { pt: 28.0 } }) { mut v =>
-        v.on_drag { ev => volume_drag(ev, level) }
+        v.on_drag { ev => volume_drag(ev, level, there) }
         draw_line(mut v, (VOLUME_W, 4.0), (0.0, level), CINEMA.soft)
         knob(mut v, level, VOLUME_W, 9.0)
     }
@@ -309,7 +312,8 @@ priv fn knob(mut v: ui.View<Msg>, part: f32, wide: f32, size: f32) {
     }
 }
 
-priv fn volume_drag(ev: ui.DragEvent, level: f32) -> Option<Msg> {
+priv fn volume_drag(ev: ui.DragEvent, level: f32, there: bool) -> Option<Msg> {
     let r = ev.ratio_x()
+    if there { return match ev.kind { .Cancel => .None, .End => .Some(.Volume(r)), _ => .Some(.VolumeHeld(r)) } }
     if ev.kind is .Cancel || apart(r, level) * ev.rect.w < 1.0 { .None } else { .Some(.Volume(r)) }
 }

@@ -75,16 +75,23 @@ priv fn fit(shape: (u64, u64), room: (f32, f32)) -> ui.Size {
     ui.Size { w: std.f32.floor(pw * scale), h: std.f32.floor(ph * scale) }
 }
 
-/// The wide picture of the title over the whole window, or its poster, dimmed so that words can be read over it.
+/// The wide picture of the title over the whole window, dimmed so that words can be read over it.
 priv fn draw_backdrop(a: App, w: Watching, mut v: ui.View<Msg>) {
     let wide = w.backdrop()
     if a.pictures.image(wide) is .Some(id) {
         // Wide pictures are 16 by 9. This one covers the window, and what is too much is cut off.
         let scale = std.num.max(a.width / 16.0, a.height / 9.0)
         v.image_styled("backdrop", ui.Size { w: 16.0 * scale, h: 9.0 * scale }, id, v.style(ui.Style { opacity: 0.38, fade_enter: true }))
-    } else if a.pictures.image(w.title.poster) is .Some(id) {
-        v.image_styled("poster", fit((2, 3), (a.width, a.height * 0.8)), id, v.style(ui.Style { opacity: 0.3, fade_enter: true }))
     }
+}
+
+/// The poster above the words, for a title without a wide picture: it is upright, and mostly has words of its own.
+priv fn draw_small_poster(a: App, w: Watching, mut v: ui.View<Msg>) {
+    if a.pictures.image(w.backdrop()) is .Some(_) { return }
+    let .Some(id) = a.pictures.image(w.title.poster) else { return }
+    let high = std.num.min(a.height * 0.32, 300.0)
+    v.image_styled("poster", ui.Size { w: std.f32.floor(high / 1.5), h: std.f32.floor(high) }, id, v.style(ui.Style { radius: ROUND, fade_enter: true }))
+    v.spacer("under", .Fixed { pt: 1.0 }, .Fixed { pt: 14.0 })
 }
 
 // ---- before it plays
@@ -93,6 +100,7 @@ priv fn draw_backdrop(a: App, w: Watching, mut v: ui.View<Msg>) {
 priv fn draw_waiting(a: App, w: Watching, mut v: ui.View<Msg>) {
     let slow = ago(a, w.since) > SLOW
     v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0) }) { mut v =>
+        draw_small_poster(a, w, mut v)
         film_name(a, w, mut v)
         v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 22.0 })
         v.row("state", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
@@ -201,13 +209,15 @@ priv fn draw_over(a: App, w: Watching, mut v: ui.View<Msg>) {
 priv fn draw_casting(a: App, w: Watching, mut v: ui.View<Msg>) {
     let (device, state) = match w.casting { .Some(c) => (c.device.clone(), c.state.clone()), .None => ("the television", "") }
     v.col("casting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0) }) { mut v =>
+        draw_small_poster(a, w, mut v)
         symbol(mut v, "tv", .Screen, CINEMA.soft)
         v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
-        v.text("where", "Playing on $device", v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
-        let how = match state { "PAUSED" => "Paused", "BUFFERING" | "LOADING" => "Getting ready on the television", "IDLE" => "The television stopped", _ => "" }
+        v.text("where", if state == "LOADING" { "On its way to $device" } else { "Playing on $device" }, v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
+        let how = match state { "PAUSED" => "Paused", "BUFFERING" | "LOADING" => "Getting ready there", "IDLE" => "The television stopped", _ => "" }
         if !how.is_empty() { v.text("how", how, v.style(ui.Style { color: .Some(CINEMA.soft), font: BODY })) }
         v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 14.0 })
-        button(mut v, "here", .Some(.Laptop), "Watch here again", .Plain, a.cinema(), .StopCast)
+        // It burns, so Return does it.
+        button(mut v, "here", .Some(.Laptop), "Watch here again", .Main, a.cinema(), .StopCast)
     }
 }
 
@@ -331,7 +341,7 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.key(.Left, ui.Mods { opt: true }, .Chapter(false))
     v.key(.Right, ui.Mods { opt: true }, .Chapter(true))
     // There is one offer at a time at most, and Return takes it.
-    if a.up_next() is .Some(_) { v.key(.Enter, plain, .NextEpisode) } else if a.skippable() is .Some(_) { v.key(.Enter, plain, .SkipPart) }
+    if a.up_next() is .Some(_) { v.key(.Enter, plain, .NextEpisode) } else if a.skippable() is .Some(_) { v.key(.Enter, plain, .SkipPart) } else if w.stage is .Casting { v.key(.Enter, plain, .StopCast) }
     v.key(.Up, plain, .Louder(0.1))
     v.key(.Down, plain, .Louder(-0.1))
     v.key(.Char { ch: 'k' }, plain, .PlayPause)

@@ -53,6 +53,8 @@ pub enum Msg {
     /// The pointer over the bar, from 0 to 1, or gone from it. Letting go of the bar jumps there.
     Aim { at: Option<f32>, held: bool }
     Volume(f32)
+    /// The volume of a television is held. It goes there once it is let go, since each word to it takes a moment.
+    VolumeHeld(f32)
     /// So much louder than it is by then, or quieter. Every press counts, however quick.
     Louder(f64)
     Mute
@@ -106,7 +108,7 @@ pub enum Msg {
 pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_)) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
-pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
 
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { a.engine_gone_at = a.now; for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
@@ -168,10 +170,16 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .SkipPart => if a.skippable() is .Some((_, to)) { a.seek(to) }
         .SeekTo(to) => a.seek(to.to_f64())
         .Aim { at, held } => a.aim(at, held)
-        .Volume(v) => { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume); a.cast_order("volume", a.volume) }
+        .Volume(v) => if a.is_casting() { a.turn_television(v.to_f64(), false, true) } else { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume) }
+        .VolumeHeld(v) => a.turn_television(v.to_f64(), false, false)
         // In whole tenths, so that many small steps do not go astray.
-        .Louder(by) => a.hear(.Volume((((a.volume + by) * 10.0).round() / 10.0).to_f32()))
-        .Mute => { a.muted = !a.muted; a.orders.push(.Volume) }
+        .Louder(by) => {
+            // A step on a television is half as large: it is a large thing, and mostly not turned up far.
+            let steps: f64 = if a.is_casting() { 20.0 } else { 10.0 }
+            let (level, _) = a.loudness()
+            a.hear(.Volume(((level * steps + (if by > 0.0 { 1.0 } else { -1.0 })).round() / steps).to_f32()))
+        }
+        .Mute => if a.is_casting() { let (level, quiet) = a.loudness(); a.turn_television(level, !quiet, true) } else { a.muted = !a.muted; a.orders.push(.Volume) }
         // From the small window it is the way back, and to all of the screen at once.
         .Full => if a.floats() { a.take_float(false); a.fill_screen(true) } else { a.fill_screen(!a.full) }
         .OpenMenu(m) => a.open_menu(m)
