@@ -16,7 +16,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let .Some(player) = bloodstream.player.Player.open(url, 0.0) else { std.sys.Stdio.eprintln("the player would not open it"); return 1 }
         player.set_muted(true)
         player.play()
-        let good = try_all(mut player, rounds)
+        let good = try_all(mut player, rounds, std.perf.now_ns())
         player.close()
         if good { 0 } else { 1 }
     }
@@ -48,14 +48,15 @@ priv fn ways() -> Vec<Way> {
 
 /// What one way of skipping was like. Times in thousandths of a second.
 @derive(Copy)
-priv struct Seen { took: u64, plays: u64, off: f64, alone: u64, behind: f64, still: u64 }
+priv struct Seen { took: u64, plays: u64, off: f64, alone: u64, behind: f64, still: u64, pressed: u64 = 0 }
 
-/// Skips in every way, `rounds` times over. False when a picture did not come.
-pub fn try_all(mut p: bloodstream.player.Player, rounds: u64) -> bool needs { std.sys.Stdio, bloodstream.player.Native } {
-    let began = std.perf.now_ns()
-    if !(until(mut p, 0.0, 2.0, began) is .Some(_)) { std.sys.Stdio.eprintln("the film did not begin: ${p.state()}"); return false }
+/// Skips in every way, `rounds` times over. False when a picture did not come. `began` is what the times of the presses count from,
+/// by `std.perf.now_ns`, to set them beside what else happened in the program.
+pub fn try_all(mut p: bloodstream.player.Player, rounds: u64, began: u64) -> bool needs { std.sys.Stdio, bloodstream.player.Native } {
+    let opened = std.perf.now_ns()
+    if !(until(mut p, 0.0, 60.0, opened) is .Some(_)) { std.sys.Stdio.eprintln("the film did not begin: ${p.state()}"); return false }
     let length = p.length()
-    std.sys.Stdio.eprintln("the first picture after ${(std.perf.now_ns() - began) / 1_000_000} ms, of a film of ${length.to_u64()} s")
+    std.sys.Stdio.eprintln("the first picture after ${(std.perf.now_ns() - opened) / 1_000_000} ms, of a film of ${length.to_u64()} s")
     let (good, all): (bool, Vec<u64>) = (true, [])
     for r in 0..rounds {
         for w in ways() {
@@ -64,7 +65,7 @@ pub fn try_all(mut p: bloodstream.player.Player, rounds: u64) -> bool needs { st
             match skip(mut p, w, length) {
                 .Some(s) => {
                     all.push(s.took)
-                    std.sys.Stdio.eprintln("${pad(w.name, 24)} ${pad("${s.took} ms", 8)} plays ${pad("${s.plays} ms", 8)} off by ${pad(tenths(s.off), 5)} s   sound alone ${pad("${s.alone} ms", 8)} picture behind ${pad("${(s.behind * 1000.0).to_i64()} ms", 8)} still ${s.still} ms")
+                    std.sys.Stdio.eprintln("${pad(w.name, 24)} ${pad("${s.took} ms", 8)} plays ${pad("${s.plays} ms", 8)} off by ${pad(tenths(s.off), 5)} s   sound alone ${pad("${s.alone} ms", 8)} picture behind ${pad("${(s.behind * 1000.0).to_i64()} ms", 8)} still ${s.still} ms   pressed at ${tenths((s.pressed - began).to_f64() / 1_000_000_000.0)} s")
                 }
                 .None => { good = false; std.sys.Stdio.eprintln("${pad(w.name, 24)} no picture in 20 s. ${p.state()} at ${tenths(p.time())} s") }
             }
@@ -96,7 +97,7 @@ priv fn skip(mut p: bloodstream.player.Player, w: Way, length: f64) -> Option<Se
 
 /// Waits for a picture of about `goal`, and looks on for a second. None when it does not come within `patience` seconds.
 priv fn until(mut p: bloodstream.player.Player, goal: f64, patience: f64, asked: u64) -> Option<Seen> needs { bloodstream.player.Native } {
-    let s = Seen { took: 0, plays: 0, off: 0.0, alone: 0, behind: 0.0, still: 0 }
+    let s = Seen { took: 0, plays: 0, off: 0.0, alone: 0, behind: 0.0, still: 0, pressed: asked }
     let (came, last, last_time): (u64, u64, f64) = (0, 0, 0.0)
     // When the clock was first seen to go on from about `goal`.
     let (clock_was, moving): (f64, u64) = (-1.0, 0)

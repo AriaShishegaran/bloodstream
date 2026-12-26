@@ -66,19 +66,47 @@ test "a line is kept once, however often it is read" {
     assert f.lines.len() == 1 && f.lines[0].1.len() == 2 && f.lines[0].1[0].text == "Before"
 }
 
-test "while a newer question for a file waits, an older answer pauses, and the newer one reminds the engine of its piece" {
-    let s = Streams {}
+test "a range says where it begins, and where it ends when it does" {
+    assert ends_of(.Some("bytes=799145984-")) == (799_145_984, .None) && ends_of(.Some("bytes=0-1")) == (0, .Some(1))
+    assert ends_of(.None) == (0, .None) && ends_of(.Some("bytes=0-1,5-9")) == (0, .None)
+}
+
+test "a long question is not handed to the engine while a short one of the file waits, and a long answer gives way to it" {
     let t: u64 = 1_000_000_000_000
-    s.all.push(Stream { id: 1, key: "f", from: 799_145_984, waiting: false, since: t })
-    s.all.push(Stream { id: 2, key: "f", from: 796_983_296, waiting: true, since: t + 1_000 })
-    s.all.push(Stream { id: 3, key: "other", from: 0, waiting: false, since: t })
+    let s = Streams {}
+    // After quick presses: the player's short question for the picture it needs, a read-ahead from before that already flows, and a
+    // new read-ahead from the place of the jump.
+    s.all.push(Stream { id: 1, key: "f", from: 139_264_000, asked: t, polled: t })
+    s.all.push(Stream { id: 2, key: "f", from: 100_000_000, long: true, waiting: false, asked: t - 9_000_000_000, polled: t })
+    s.all.push(Stream { id: 3, key: "f", from: 151_060_480, long: true, polled: t })
+    s.all.push(Stream { id: 4, key: "other", from: 0, long: true, waiting: false, asked: t, polled: t })
+    s.next = 5
+    assert !s.may_ask(3, t + 10) && s.step(2, 5_000_000, t + 10) == .Pause && s.step(4, 10, t + 10) == .Go
+    // When the short one has its bytes, the new read-ahead goes to the engine.
+    assert s.step(1, 65_536, t + 2_800_000_000) == .Go && s.may_ask(3, t + 2_800_000_000)
+}
+
+test "a question that waits reminds the engine after a moment, and again when another question went to the engine since" {
+    let t: u64 = 1_000_000_000_000
+    let s = Streams {}
+    s.all.push(Stream { id: 1, key: "f", from: 140_378_112, asked: t, polled: t })
+    s.all.push(Stream { id: 2, key: "f", from: 0, long: true, polled: t })
+    s.next = 3
+    assert s.step(1, 0, t + 100_000_000) == .Go && s.step(1, 0, t + 200_000_000) == .Nudge(140_378_112) && s.step(1, 0, t + 300_000_000) == .Go
+    s.asked(2, t + 400_000_000)
+    assert s.step(1, 0, t + 500_000_000) == .Nudge(140_378_112) && s.step(1, 0, t + 600_000_000) == .Go
+}
+
+test "after a second far jump, the read-ahead from the first gives way until the player has had enough of the new one" {
+    let t: u64 = 1_000_000_000_000
+    let s = Streams {}
+    s.all.push(Stream { id: 1, key: "f", from: 1_210_646_528, long: true, waiting: false, asked: t, polled: t })
+    s.all.push(Stream { id: 2, key: "f", from: 796_983_296, long: true, waiting: false, asked: t + 2_000_000_000, polled: t + 2_000_000_000 })
+    s.all.push(Stream { id: 3, key: "f", from: 0, waiting: false, asked: t, polled: t })
     s.next = 4
-    assert s.step(1, 5_000_000, t + 2_000) == .Pause && s.step(3, 10, t + 2_000) == .Go
-    // The newer one waits half a second before it reminds the engine, and does so three times at most.
-    assert s.step(2, 0, t + 400_000_000) == .Go
-    assert s.step(2, 0, t + 1_500_000_000) == .Nudge(796_983_296) && s.step(2, 0, t + 4_500_000_000) == .Nudge(796_983_296)
-    assert s.step(2, 0, t + 7_500_000_000) == .Nudge(796_983_296) && s.step(2, 0, t + 10_500_000_000) == .Go
-    // When its bytes come, the older one goes on.
-    assert s.step(2, 65_536, t + 4_000_000_000) == .Go && s.step(1, 5_000_000, t + 4_000_000_000) == .Go
-    assert start_of(.Some("bytes=799145984-")) == 799_145_984 && start_of(.Some("bytes=0-1")) == 0 && start_of(.None) == 0
+    // Its first bytes came: the newer one keeps the lead for as long as it looks for more.
+    assert s.step(2, 4_000_000, t + 2_500_000_000) == .Go && s.step(1, 90_000_000, t + 2_600_000_000) == .Pause && s.step(3, 10, t + 2_600_000_000) == .Go
+    assert s.step(2, 8_000_000, t + 3_000_000_000) == .Go && s.step(1, 90_000_000, t + 3_500_000_000) == .Pause
+    // The player reads no more of it, as when its sound lies elsewhere in the file: then the old one goes on.
+    assert s.step(1, 90_000_000, t + 4_100_000_000) == .Go
 }

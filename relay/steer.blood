@@ -1,12 +1,18 @@
 /// Which of the player's questions for one file the engine answers first. The engine fetches first the piece that the last question
-/// it was asked reaches, and an answer that runs on asks again for each next piece of its own. After a jump the player asks for the
-/// rest of the file from there on, and a moment later for the picture it needs first: that question would wait a minute, and the
-/// film with it. So while a newer question waits for its first bytes, the older answers of the same file pause, which stops the
-/// engine from moving on with them, and the newer one reminds the engine of its piece.
+/// it was asked reaches, and an answer that runs on asks again for each next piece of its own. The player asks two kinds of question:
+/// short ones, for the bytes of the picture and the sound that it needs now, and long ones that read ahead to the end of the file.
+/// After a jump it asks both, in either order, and keeps reading ahead from where it was before.
+///
+/// So a long question is not handed to the engine while a short one of the same file waits; a long answer gives way to a short
+/// question that waits, and to a newer long one for as long as that one is hungry, which is until the player has had enough of it;
+/// and a question that waits reminds the engine of its piece. A film whose sound and picture lie far apart in the file is read in two
+/// places that are both wanted: the player stops reading the one it has enough of, and then the other goes on.
 namespace bloodstream.relay
 
-/// One question that is handed on: which file, from where, and whether its first bytes came yet.
-struct Stream { id: u64, key: str, from: u64, waiting: bool, since: u64, nudges: u32 = 0 }
+/// One question that is handed on: which file, from where, whether it reads ahead to the end, and whether its first bytes came yet.
+/// `asked` is when it went to the engine, 0 while it is held back, `polled` when it last looked for bytes: an answer that has not
+/// for a while is held up by the player, who reads no more of it.
+struct Stream { id: u64, key: str, from: u64, long: bool = false, waiting: bool = true, asked: u64 = 0, polled: u64 = 0, nudged: u64 = 0, nudges: u32 = 0 }
 
 /// The questions that are handed on now.
 struct Streams { next: u64 = 1, all: Vec<Stream> = [] }
@@ -15,29 +21,53 @@ struct Streams { next: u64 = 1, all: Vec<Stream> = [] }
 @derive(Copy, Eq)
 priv enum Step { Go, Pause, Nudge(u64) }
 
-/// A question reminds the engine of its piece after it waited this long, again when a reminder has waited as long as it may, and this
-/// often at most: each reminder that still waits holds one of the few questions that the engine answers at once. An older answer pauses
-/// this long at most, in case the newer one never gets its bytes.
-priv const NUDGE_AFTER_NS: u64 = 500_000_000
-priv const NUDGE_PATIENCE_NS: u64 = 3_000_000_000
+/// The engine answers at once with bytes that are here: a question without an answer after this long waits for a piece, and reminds
+/// the engine of it, and again when another question of the file went to the engine since, this often at most. A reminder holds one
+/// of the few questions that the engine answers at once until its piece is here.
+priv const NUDGE_AFTER_NS: u64 = 150_000_000
 priv const NUDGES: u32 = 3
+/// An answer that has not looked for bytes this long is held up by the player, and is not hungry.
+priv const FULL_NS: u64 = 1_000_000_000
+/// A long answer gives way this long at most, so that nothing waits for ever.
 priv const LONGEST_PAUSE_NS: u64 = 30_000_000_000
 priv const PAUSE_STEP_NS: u64 = 50_000_000
+/// A question for more than this reads ahead. The player's short questions ask for 64 kB to a few MB.
+priv const SHORT: u64 = 32 * 1024 * 1024
 
-/// Notes a question for the file `key` that asks for bytes from `from` on, and says what it is called.
-fn Relay.begin(r: Relay, key: str, from: u64) -> u64 {
+/// Notes a question for the file `key` that asks for `range`, and says what it is called.
+fn Relay.begin(r: Relay, key: str, range: Option<str>) -> u64 {
+    let (from, to) = ends_of(range)
+    let long = match to { .Some(last) => last < from || last - from >= SHORT, .None => true }
+    let now = std.perf.now_ns()
     r.streams.with_mutex { mut s =>
         let id = s.next
         s.next += 1
-        s.all.push(Stream { id, key: key.clone(), from, waiting: true, since: std.perf.now_ns() })
+        s.all.push(Stream { id, key: key.clone(), from, long, polled: now })
         id
     }
 }
 
 fn Relay.end(r: Relay, id: u64) { r.streams.with_mutex { mut s => s.all.retain({ x => x.id != id }) } }
 
-/// Whether question `id` goes on, after `got` bytes of its answer came. It waits here while a newer question for the same file waits,
-/// and false means that it is not wanted any more.
+/// Waits until question `id` may go to the engine: a long one waits while a short one of the same file does. False when the player
+/// does not want it any more, as happens to most of the long ones asked while a person skips again and again.
+fn Relay.hold(r: Relay, id: u64, caller: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let held = std.perf.now_ns()
+    loop {
+        if r.is_stopping() || bloodstream.engine.hung_up(caller) { return false }
+        let now = std.perf.now_ns()
+        let may: bool = r.streams.with_mutex { mut s => s.may_ask(id, now) || now - held > LONGEST_PAUSE_NS }
+        if may {
+            r.streams.with_mutex { mut s => s.asked(id, now) }
+            return true
+        }
+        let until = now + PAUSE_STEP_NS
+        let _woke = bloodstream.engine.ready(caller, { => std.perf.now_ns() < until })
+    }
+}
+
+/// Whether question `id` goes on, after `got` bytes of its answer came. It waits here while it has to give way, and false means
+/// that it is not wanted any more.
 fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32)) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
     let paused = std.perf.now_ns()
     loop {
@@ -47,10 +77,7 @@ fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32))
         match step {
             .Go => return true
             .Nudge(at) => {
-                // A question of one byte at the piece: the engine fetches first what the last question reaches. When it is here,
-                // the question it reminds of has its bytes too.
-                let until = std.perf.now_ns() + NUDGE_PATIENCE_NS
-                let _reminded = (try r.engine.read_while(path, (at, at + 1), { => std.perf.now_ns() < until && !r.is_stopping() && !bloodstream.engine.hung_up(caller) })).is_ok()
+                r.engine.remind(path, at)
                 return true
             }
             .Pause => {
@@ -63,26 +90,46 @@ fn Relay.steer(r: Relay, id: u64, got: u64, caller: std.os.Fd, path: (str, u32))
     }
 }
 
+/// Whether a short question of the file of `me`, other than `me`, waits for its first bytes.
+priv fn Streams.short_waits(s: Streams, me: Stream) -> bool { s.all.find_index({ x => x.key == me.key && x.id != me.id && x.waiting && !x.long }) is .Some(_) }
+
+fn Streams.may_ask(mut s: Streams, id: u64, now: u64) -> bool {
+    let .Some(i) = s.all.find_index({ x => x.id == id }) else { return true }
+    s.all[i].polled = now
+    let me = s.all[i].clone()
+    !me.long || !s.short_waits(me)
+}
+
+fn Streams.asked(mut s: Streams, id: u64, now: u64) { if s.all.find_index({ x => x.id == id }) is .Some(i) { s.all[i].asked = now } }
+
 fn Streams.step(mut s: Streams, id: u64, got: u64, now: u64) -> Step {
     let .Some(i) = s.all.find_index({ x => x.id == id }) else { return .Go }
+    s.all[i].polled = now
     if got > 0 { s.all[i].waiting = false }
     let me = s.all[i].clone()
     if me.waiting {
-        // Whatever else is asked or was asked just before: an answer that has ended can have taken the engine elsewhere a moment ago.
-        if now - me.since > NUDGE_AFTER_NS && me.nudges < NUDGES {
-            s.all[i].nudges += 1
-            return .Nudge(me.from)
-        }
-        return .Go
+        if me.nudges >= NUDGES || me.asked == 0 || (me.long && s.short_waits(me)) { return .Go }
+        // Once it has waited a moment, and again when another question of the file went to the engine since the last reminder.
+        let first = me.nudged == 0 && now - me.asked > NUDGE_AFTER_NS
+        let again = me.nudged > 0 && s.all.find_index({ x => x.key == me.key && x.id != me.id && x.asked > me.nudged }) is .Some(_)
+        if !first && !again { return .Go }
+        s.all[i].nudges += 1
+        s.all[i].nudged = now
+        return .Nudge(me.from)
     }
-    if s.all.find_index({ x => x.key == me.key && x.id > me.id && x.waiting }) is .Some(_) { .Pause } else { .Go }
+    // A short answer is soon through. A long one gives way to a short question that waits, and to a newer long one that is hungry.
+    if !me.long { return .Go }
+    let newer = s.all.find_index({ x => x.key == me.key && x.id > me.id && x.long && now - x.polled < FULL_NS })
+    if s.short_waits(me) || newer is .Some(_) { .Pause } else { .Go }
 }
 
-/// Where a range that the player asks for begins: "bytes=799145984-" is 799145984.
-fn start_of(range: Option<str>) -> u64 {
-    let .Some(r) = range else { return 0 }
-    if !r.starts_with("bytes=") { return 0 }
+/// Where a range that the player asks for begins, and where it ends when it says: "bytes=799145984-" is 799145984 and nothing.
+fn ends_of(range: Option<str>) -> (u64, Option<u64>) {
+    let .Some(r) = range else { return (0, .None) }
+    if !r.starts_with("bytes=") || r.contains(",") { return (0, .None) }
     let rest: str = r[6..].clone()
-    let from: Option<u64> = try std.num.parse_u64(rest.split("-")[0].trim())
-    from ?? 0
+    let ends = rest.split("-")
+    let from: Option<u64> = try std.num.parse_u64(ends[0].trim())
+    let to: Option<u64> = if ends.len() == 2 { try std.num.parse_u64(ends[1].trim()) } else { .None }
+    (from ?? 0, to)
 }
