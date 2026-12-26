@@ -6,9 +6,9 @@ priv const MS: u64 = 1_000_000
 test "a press sends the film at once, and it plays when a picture of the new place is there" {
     let c = Course {}
     let _ = c.ask(100.0, false, 10 * MS)
-    assert c.is_going() && c.step(10 * MS) == .Some(100.0)
+    assert c.is_going() && c.step(12.0, 10 * MS) == .Some(100.0)
     // Told once is enough, and a picture of the old place changes nothing.
-    assert c.step(20 * MS) is .None && !c.saw(12.0)
+    assert c.step(12.0, 20 * MS) is .None && !c.saw(12.0)
     assert c.saw(99.4) && !c.is_going()
 }
 
@@ -18,75 +18,84 @@ test "quick presses are not all sent, and the film ends where the last one wants
     for i in 0..10u64 {
         let now = i * 33 * MS
         let _ = c.ask(10.0 + i.to_f64() * 10.0, false, now)
-        if c.step(now) is .Some(to) { sent.push(to) }
+        if c.step(12.0, now) is .Some(to) { sent.push(to) }
     }
     assert sent.len() < 4
-    assert c.step(500 * MS) == .Some(100.0) && c.saw(100.0)
+    assert c.step(12.0, 500 * MS) == .Some(100.0) && c.saw(100.0)
 }
 
 test "a picture on the way sends the film on at once, without a sound" {
     let c = Course {}
     let _ = c.ask(10.0, false, 0)
-    assert c.step(0) == .Some(10.0)
+    assert c.step(12.0, 0) == .Some(10.0)
     let _ = c.ask(20.0, false, 30 * MS)
-    assert c.step(30 * MS) is .None
-    assert !c.saw(10.0) && c.step(60 * MS) == .Some(20.0)
+    assert c.step(12.0, 30 * MS) is .None
+    assert !c.saw(10.0) && c.step(12.0, 60 * MS) == .Some(20.0)
 }
 
 test "a place that is not here does not keep the next one waiting" {
     let c = Course {}
     let _ = c.ask(3000.0, false, 0)
-    assert c.step(0) == .Some(3000.0)
+    assert c.step(12.0, 0) == .Some(3000.0)
     let _ = c.ask(3010.0, false, 5000 * MS)
-    assert c.step(5000 * MS) == .Some(3010.0)
+    assert c.step(12.0, 5000 * MS) == .Some(3010.0)
 }
 
 test "while the bar moves over a part that is not here, nothing is sent until it rests" {
     let c = Course {}
     let _ = c.ask(100.0, true, 0)
-    assert c.step(0) == .Some(100.0)
+    assert c.step(12.0, 0) == .Some(100.0)
     for i in 1..20u64 {
         let _ = c.ask(100.0 + i.to_f64(), true, i * 50 * MS)
-        assert c.step(i * 50 * MS) is .None
+        assert c.step(12.0, i * 50 * MS) is .None
     }
-    assert c.step(1100 * MS) == .Some(119.0)
+    assert c.step(12.0, 1100 * MS) == .Some(119.0)
 }
 
 test "a film whose bar is held shows the place and does not play until it is let go" {
     let c = Course {}
     let _ = c.ask(50.0, true, 0)
-    assert c.step(0) == .Some(50.0) && !c.saw(50.0) && c.is_going()
+    assert c.step(12.0, 0) == .Some(50.0) && !c.saw(50.0) && c.is_going()
     // Over a part that is here, the picture follows the bar without a wait.
     let _ = c.ask(51.0, true, 60 * MS)
-    assert c.step(60 * MS) == .Some(51.0) && !c.saw(51.0)
+    assert c.step(12.0, 60 * MS) == .Some(51.0) && !c.saw(51.0)
     assert c.ask(51.0, false, 400 * MS) && !c.is_going()
 }
 
 test "letting go somewhere else sends the film there at once" {
     let c = Course {}
     let _ = c.ask(50.0, true, 0)
-    assert c.step(0) == .Some(50.0)
+    assert c.step(12.0, 0) == .Some(50.0)
     assert !c.ask(80.0, false, 20 * MS)
-    assert c.step(20 * MS) == .Some(80.0)
+    assert c.step(12.0, 20 * MS) == .Some(80.0)
 }
 
 test "a place that is still being fetched is waited for, and never heard before it is seen" {
     let c = Course {}
     let _ = c.ask(100.0, false, 0)
-    assert c.step(0) == .Some(100.0)
+    assert c.step(12.0, 0) == .Some(100.0)
     for i in 1..100u64 { assert c.lacks(false, i * 1000 * MS) == .Wait && c.is_going() }
 }
 
-test "a film whose picture stands still for a while plays on after a jump all the same" {
+test "a picture that began long before the place and still shows there is the picture of that place" {
     let c = Course {}
     let _ = c.ask(100.0, false, 0)
-    assert c.step(0) == .Some(100.0)
-    // The picture that shows at 100 began long before, so it is not known as one of that place.
-    assert !c.saw(91.0)
+    assert c.step(12.0, 0) == .Some(100.0) && c.lacks(true, 50 * MS) == .Wait
+    // One of where the film came from is not.
+    assert !c.saw(12.04) && c.is_going()
+    assert c.saw(91.0) && !c.is_going()
+}
+
+test "a film that is here and shows nothing is looked into, less and less often, and plays on in the end" {
+    let c = Course {}
+    let _ = c.ask(100.0, false, 0)
+    assert c.step(12.0, 0) == .Some(100.0)
     // It took five seconds to come, and those do not count.
-    assert c.lacks(false, 5000 * MS) == .Wait && c.lacks(true, 5000 * MS) == .Wait
-    assert c.lacks(true, 5400 * MS) == .LookAgain && c.lacks(true, 5500 * MS) == .Wait
-    assert c.lacks(true, 7100 * MS) == .GoOn && !c.is_going()
+    assert c.lacks(false, 5000 * MS) == .Wait
+    let looks: Vec<u64> = []
+    for i in 0..99u64 { if c.lacks(true, (5000 + i * 100) * MS) == .LookAgain { looks.push(i * 100) } }
+    assert looks.len() > 3 && looks[0] == 200 && looks[1] == 500 && looks[2] == 1100
+    assert c.lacks(true, 15_100 * MS) == .GoOn && !c.is_going()
 }
 
 test "a film begins with little, and with more each time it had to stop" {
@@ -96,4 +105,14 @@ test "a film begins with little, and with more each time it had to stop" {
     assert !s.is_enough(3.0) && s.is_enough(4.0)
     for _ in 0..10u64 { s.ran_out() }
     assert s.is_enough(16.0)
+}
+
+test "a place that only seemed to be here is waited for again, and the time before does not count" {
+    let c = Course {}
+    let _ = c.ask(100.0, false, 0)
+    assert c.step(12.0, 0) == .Some(100.0)
+    assert c.lacks(true, 50 * MS) == .Wait && c.lacks(false, 100 * MS) == .Wait
+    // It comes for real after three seconds, and its picture has its time from then on.
+    assert c.lacks(true, 3000 * MS) == .Wait && c.lacks(true, 3100 * MS) == .Wait && c.is_going()
+    assert c.saw(100.0)
 }
