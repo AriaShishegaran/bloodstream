@@ -1,8 +1,15 @@
 /// The program. It is the app, and started once more by the app, it is the torrent engine.
+///
+/// `bloodstream` opens the window. `bloodstream engine CONFIG` is the engine. `bloodstream look PAGE FILE` photographs a page,
+/// and `bloodstream rehearse FOLDER STEP...` runs the whole app without a window, in a home of its own inside FOLDER.
 namespace bloodstream
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
+    if args.len() >= 2 && args[0] == "engine" {
+        provide { std.tasks.PoolTasks, std.os.Libc, torr.sys.OsExt, bloodstream.engine.Sockets } { bloodstream.engine.host.run(args[1]) }
+        return 0
+    }
     if args.len() >= 3 && args[0] == "look" {
         let .Some(a) = sample(args[1]) else { std.sys.Stdio.eprintln("There is no page called ${args[1]}."); return 2 }
         if args.contains("--light") { a.settings.look = .Light }
@@ -11,5 +18,30 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         let good = provide { ui.WindowHost } { look(move a, args[2], size) }
         return if good { 0 } else { 1 }
     }
-    0
+    let rehearsal: Option<Script> = .None
+    let places = if args.len() >= 1 && args[0] == "rehearse" {
+        if args.len() < 3 { std.sys.Stdio.eprintln("Say where, and what: bloodstream rehearse FOLDER search:night open:0 play until:playing shot:film.png close"); return 2 }
+        let folder = std.path.normalize(args[1])
+        rehearsal = .Some(Script.from_words(folder, args[2..].to_vec()))
+        Places.inside(folder)
+    } else {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home.is_empty() { std.sys.Stdio.eprintln("Bloodstream needs to know your home folder."); return 1 }
+        Places.mac(home)
+    }
+    // The engine is this program once more, started from where it is on the disk.
+    let program: str = provide { std.os.Libc } { (try std.os.self_path()).ok() ?? "" }
+    if program.is_empty() { std.sys.Stdio.eprintln("Bloodstream cannot find itself on the disk."); return 1 }
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac, MainLoop, Ignition.Itself(program, tmp) } {
+        run_bloodstream(places, move rehearsal)
+    }
+}
+
+/// The engine is this program, started with other words. It is told where the temporary folder is, and nothing else of ours.
+priv layer Ignition.Itself(move program: str, move tmp: str): Ignition needs { std.sys.Fs, std.sys.Process } {
+    fn start(home: str, films: str) -> std.sys.IoChild fails { std.sys.IoError } {
+        let env = std.sys.EnvMap.from([("TMPDIR", tmp.clone())]) ?? std.sys.EnvMap.empty()
+        provide { std.sys.Env.Fixed(env) } { bloodstream.engine.host.start(program, home, films)? }
+    }
 }

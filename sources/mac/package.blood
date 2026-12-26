@@ -1,0 +1,20 @@
+/// Reaches the web the way every Mac app does, with URLSession. It speaks to servers old and new, checks certificates as macOS
+/// does, and goes through the proxy or the VPN that the person set up.
+Package {
+    name: "bloodstream.sources.mac"
+    caps: [.Clock, .Fs]
+    deps: [
+        Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "NSMutableData", "NSMutableURLRequest", "NSURLSession", "NSURLSessionConfiguration", "URL", "absoluteString", "appendData:"
+            "bloodstream_web_*", "cancel", "code", "countOfBytesReceived", "dataTaskWithRequest:", "dispatch_semaphore_create"
+            "dispatch_semaphore_signal", "dispatch_semaphore_wait", "ephemeralSessionConfiguration", "invalidateAndCancel", "requestWithURL:"
+            "response", "resume", "sessionWithConfiguration:", "setDelegate:", "setHTTPAdditionalHeaders:", "setHTTPCookieAcceptPolicy:"
+            "setHTTPShouldSetCookies:", "setTimeoutIntervalForRequest:", "setTimeoutIntervalForResource:", "setURLCache:", "statusCode"
+        ]
+        macos: Link { frameworks: ["CFNetwork", "Foundation"] }
+    }
+}

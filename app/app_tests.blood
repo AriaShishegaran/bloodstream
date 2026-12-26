@@ -130,7 +130,7 @@ test "home fills with what the add-ons have, and only once" {
     let m = bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list] }
     a.land(.Manifest { base: a.settings.addons[0].base.clone(), all: .Ok(m.clone()) })
     assert [r.name.clone() for r in a.rows] == ["Popular films", "Horror films"]
-    a.land(.List { spot: .Home(0), asked: a.rows[0].asked.clone(), titles: .Ok([film()]) })
+    a.land(.List { spot: .Home, list: a.rows[0].list.clone(), asked: a.rows[0].asked.clone(), titles: .Ok([film()]) })
     a.land(.Manifest { base: a.settings.addons[0].base.clone(), all: .Ok(m) })
     assert a.rows.len() == 2 && a.rows[0].titles.len() == 1
     a.hear(.Search("night"))
@@ -194,4 +194,17 @@ test "a show gone on with from the library knows its episodes, and goes on to th
     a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
     a.follow(.Ended, 6000.0, 6000.0)
     assert a.watch[0].video == "e2" && a.watch[0].label == "S1 E2"
+}
+
+test "a list that comes late goes to its own row, and not to one that asked the same of another add-on" {
+    let a = started()
+    let slow = bloodstream.sources.Shown { base: "https://titles", kind: .Movie, id: "top", name: "Popular" }
+    let quick = bloodstream.sources.Shown { base: "https://sources", kind: .Movie, id: "old", name: "Old movies" }
+    a.settings.addons[1].catalogs = true
+    a.land(.Manifest { base: "https://sources", all: .Ok(bloodstream.sources.Manifest { addon: a.settings.addons[1].clone(), lists: [quick.clone()] }) })
+    // The other one answers now, and its row goes first.
+    a.land(.Manifest { base: "https://titles", all: .Ok(bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [slow] }) })
+    a.land(.List { spot: .Home, list: quick, asked: bloodstream.sources.Asked {}, titles: .Ok([film()]) })
+    assert [r.name.clone() for r in a.rows] == ["Popular films", "Old movies"]
+    assert a.rows[0].titles.is_empty() && a.rows[1].titles.len() == 1
 }

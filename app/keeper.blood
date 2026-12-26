@@ -1,0 +1,72 @@
+/// The engine's keeper: starts it, says when it answers, starts it again when it falls, and stops it at the end.
+///
+/// The engine is this same program, started once more as `bloodstream engine CONFIG`. It holds a pipe from the app and
+/// ends when that closes, so it goes when the app goes, however the app went: a second one is never left over.
+namespace bloodstream
+
+/// How the engine is begun. The program provides it, since only it knows how to be the engine.
+pub shareable service Ignition {
+    /// Starts the engine with its things in `home`, fetching into `films`.
+    fn start(home: str, films: str) -> std.sys.IoChild fails { std.sys.IoError };
+}
+
+/// It is started again after a fall, but not more often than this.
+priv const MOST_FALLS: u64 = 3
+/// How long a start may take until it answers.
+priv const ANSWER_NS: u64 = 20_000_000_000
+
+/// Keeps the engine until `hands` says stop. Tells the window through `out` whenever it comes or goes.
+pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs { Ignition, bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    let e = tools.engine
+    // An engine that answers in our home before we started one was left by a Bloodstream that did not end well. Nobody else
+    // can have our home, since a second Bloodstream does not get this far.
+    if e.is_up() { e.stop(); let _ = until(ANSWER_NS / 4, hands) { !e.is_up() } }
+    let falls: u64 = 0
+    while !hands.is_stopping() {
+        let started: Result<std.sys.IoChild, std.sys.IoError> = try Ignition.start(tools.places.engine(), tools.films.folder)
+        let .Ok(child) = started else {
+            tell(out, tools.bell, .Trouble("Bloodstream could not start the part that fetches films. Is the disk full?"))
+            return
+        }
+        let since = std.sys.Clock.now()
+        let up = false
+        // Waits for it to answer, or to end, or for the end of everything. Once it answers, waits for it to end, and looks less
+        // often, since an engine that answers needs nothing.
+        while !hands.is_stopping() && (try child.wait_within(if up { 1_000_000_000 } else { 100_000_000 })) is .Ok(.None) {
+            if !up && e.is_up() { up = true; tell(out, tools.bell, .Engine { up: true }) }
+            if !up && std.sys.Clock.now() - since > ANSWER_NS { break }
+        }
+        if hands.is_stopping() || !up { let _ = stop(e, move child) } else { child.abort() }
+        if hands.is_stopping() { return }
+        tell(out, tools.bell, .Engine { up: false })
+        falls += 1
+        if falls > MOST_FALLS {
+            tell(out, tools.bell, .Trouble("The part of Bloodstream that fetches films keeps stopping. Open Bloodstream again to try once more."))
+            return
+        }
+        std.time.sleep(std.time.millis((500 * falls).to_i64()))
+    }
+}
+
+/// Asks it to stop, closes its pipe, gives it some seconds, and then lets go of it. Whatever of it is still there then is
+/// stopped the hard way, and with it anything it started. Says whether it stopped by itself.
+priv fn stop(e: bloodstream.engine.Engine, move child: std.sys.IoChild) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Process } {
+    e.stop()
+    child.close_stdin()
+    let calm = (try child.wait_within(5_000_000_000)) is .Ok(.Some(_))
+    child.abort()
+    calm
+}
+
+/// Waits until `done` says yes, or `most` nanoseconds went by, or everything ends. Says whether it was yes.
+priv fn until(most: u64, hands: Hands, done: () -> bool from { done }) -> bool needs { std.sys.Clock } {
+    let since = std.sys.Clock.now()
+    loop {
+        if done() { return true }
+        if hands.is_stopping() || std.sys.Clock.now() - since > most { return false }
+        std.time.sleep(std.time.millis(100))
+    }
+}
+
+/// Hands the window an answer, and wakes it.
+pub fn tell(out: std.sync.Sink<Done>, bell: i32, move d: Done) needs { std.sys.Net } { if out.send(d).is_ok() { let _ = ring_bell(bell) } }

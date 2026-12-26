@@ -238,7 +238,7 @@ priv fn App.search(mut a: App, words: str) {
         for l in move a.lists(kind) {
             if !l.searches { continue }
             let asked = bloodstream.sources.Asked { search: words.clone() }
-            a.jobs.push(.List { spot: .Found(a.found.len()), list: l.clone(), asked: asked.clone() })
+            a.jobs.push(.List { spot: .Found, list: l.clone(), asked: asked.clone() })
             a.found.push(Row { name: if kind is .Movie { "Films" } else { "Shows" }, list: l, asked })
         }
     }
@@ -388,7 +388,7 @@ priv fn App.addons_changed(mut a: App) {
 pub fn App.land(mut a: App, done: Done) {
     match done {
         .Manifest { base, all } => a.take_manifest(base, all)
-        .List { spot, asked, titles } => a.take_list(spot, asked, titles)
+        .List { spot, list, asked, titles } => a.take_list(spot, (list.clone(), asked.clone()), titles)
         .Detail { id, detail } => a.take_detail(id, detail)
         .Streams { video, sources } => a.take_sources(video, sources)
         .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(a.few_captions(all)); a.choose_captions() }
@@ -440,7 +440,7 @@ priv fn App.fill_home(mut a: App) {
         if a.rows.any({ r => r.name == name }) { continue }
         if old.find_index({ r => r.list == list && r.asked.genre == genre }) is .Some(i) { a.rows.push(old[i].clone()); continue }
         let asked = bloodstream.sources.Asked { genre }
-        a.jobs.push(.List { spot: .Home(a.rows.len()), list: list.clone(), asked: asked.clone() })
+        a.jobs.push(.List { spot: .Home, list: list.clone(), asked: asked.clone() })
         a.rows.push(Row { name, list, asked })
     }
 }
@@ -452,15 +452,17 @@ priv fn home_name(l: bloodstream.sources.Shown) -> str {
     "${l.name} ${if l.kind is .Movie { "films" } else { "shows" }}"
 }
 
-priv fn App.take_list(mut a: App, spot: Spot, asked: bloodstream.sources.Asked, titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
+/// The rows can have changed since they asked. An answer goes to the one that still waits for just this.
+priv fn App.take_list(mut a: App, spot: Spot, of: (bloodstream.sources.Shown, bloodstream.sources.Asked), titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
     match spot {
-        // The rows can have changed since. Then the answer belongs to the one that asked the same.
-        .Home(i) => if i < a.rows.len() && a.rows[i].asked == asked && a.rows[i].load != .Here { fill(mut a.rows[i], titles) }
-        .Found(i) => if i < a.found.len() && a.found[i].asked == asked { fill(mut a.found[i], titles) }
-        .Films => if a.films.clone() is .Some(r) && r.asked == asked { let own = r.clone(); fill(mut own, titles); a.films = .Some(own) }
-        .Shows => if a.shows.clone() is .Some(r) && r.asked == asked { let own = r.clone(); fill(mut own, titles); a.shows = .Some(own) }
+        .Home => if a.rows.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.rows[i], titles) }
+        .Found => if a.found.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.found[i], titles) }
+        .Films => if a.films.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.films = .Some(own) }
+        .Shows => if a.shows.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.shows = .Some(own) }
     }
 }
+
+priv fn Row.awaits(r: Row, of: (bloodstream.sources.Shown, bloodstream.sources.Asked)) -> bool { r.load is .Waiting && r.list == of.0 && r.asked == of.1 }
 
 priv fn fill(mut r: Row, titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
     match titles {

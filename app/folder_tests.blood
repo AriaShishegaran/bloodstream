@@ -1,0 +1,79 @@
+/// The folder of films: what goes when it is full, what never goes, and what is not ours.
+namespace bloodstream
+
+priv const FOLDER: str = "/films"
+
+priv fn put_film(name: str, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(FOLDER, "$name/Sub"))?
+    std.sys.Fs.write(std.path.join(FOLDER, "$name/Sub/film.mkv"), Vec.filled(bytes, 7u8))?
+}
+
+test "only the folders that the engine names are films" {
+    assert hash8_of("Night-of-the-Living-Dead-ab12CD34") == .Some("ab12cd34")
+    assert hash8_of(".torr-state") is .None && hash8_of("Holiday photos") is .None && hash8_of("x-ab12cd3g") is .None
+    assert hash8_of("../x-ab12cd34") is .None
+}
+
+test "what was watched longest ago goes first, and what plays never" {
+    provide { std.sys.MemFs } {
+        let f = Films { folder: FOLDER }
+        put_film("Old-aaaaaaaa", 300)?
+        put_film("Playing-bbbbbbbb", 300)?
+        put_film("New-cccccccc", 300)?
+        f.note("aaaaaaaa11", 100)
+        f.note("bbbbbbbb22", 50)
+        f.note("cccccccc33", 900)
+        let all = f.list()
+        assert all.len() == 3 && all[0].bytes == 300
+        let gone = plan_trim(all, 400, ["bbbbbbbb22"])
+        assert [s.name.clone() for s in gone] == ["Old-aaaaaaaa", "New-cccccccc"]
+        assert plan_trim(f.list(), 900, []).is_empty()
+    }
+}
+
+test "a folder is removed with all that is in it, and nothing else is" {
+    provide { std.sys.MemFs } {
+        let f = Films { folder: FOLDER }
+        put_film("Old-aaaaaaaa", 10)?
+        std.sys.Fs.write(std.path.join(FOLDER, "notes.txt"), std.bytes.of_str("mine"))?
+        let all = f.list()
+        assert all.len() == 1 && f.remove(all[0])
+        assert !std.sys.Fs.exists(std.path.join(FOLDER, "Old-aaaaaaaa"))?
+        assert std.sys.Fs.exists(std.path.join(FOLDER, "notes.txt"))?
+        assert !f.remove(Shelved { name: "../elsewhere-aaaaaaaa", hash8: "aaaaaaaa", bytes: 0, at: 0 })
+    }
+}
+
+test "a damaged record of what was watched is set aside, and the folder is still kept" {
+    provide { std.sys.MemFs } {
+        let f = Films { folder: FOLDER }
+        put_film("Old-aaaaaaaa", 10)?
+        std.sys.Fs.write(std.path.join(FOLDER, ".watched.json"), std.bytes.of_str("{\"films\":[{\"hash8\":"))?
+        assert f.list().len() == 1
+        f.note("aaaaaaaa", 5)
+        assert f.list()[0].at == 5
+    }
+}
+
+test "a link in the folder is not followed out of it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("films")?
+        defer std.test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let films = std.path.join(root, "films")
+        let outside = std.path.join(root, "outside")
+        std.sys.Fs.make_dir_all(films)?
+        std.sys.Fs.make_dir_all(outside)?
+        std.sys.Fs.write(std.path.join(outside, "keep.mkv"), Vec.filled(50, 1u8))?
+        // A film whose folder is a link, and a film with a link inside.
+        std.os.symlink(outside, std.path.join(films, "Linked-aaaaaaaa"))?
+        std.sys.Fs.make_dir_all(std.path.join(films, "Real-bbbbbbbb"))?
+        std.os.symlink(outside, std.path.join(films, "Real-bbbbbbbb/inside"))?
+        let f = Films { folder: films }
+        let all = f.list()
+        assert all.len() == 1 && all[0].name == "Real-bbbbbbbb" && all[0].bytes == 0
+        assert f.remove(all[0])
+        assert !f.remove(Shelved { name: "Linked-aaaaaaaa", hash8: "aaaaaaaa", bytes: 0, at: 0 })
+        assert std.sys.Fs.read(std.path.join(outside, "keep.mkv"))?.len() == 50
+    }
+}

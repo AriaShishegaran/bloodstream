@@ -1,0 +1,110 @@
+/// The folder that films go to while they are watched, and how it is kept within the room the person gave it.
+///
+/// The engine keeps no list of its torrents: after a restart it knows none of them, and what it fetched stays on the disk
+/// in a folder `<name>-<first 8 letters of the torrent>` for each. When the same torrent comes again, the engine checks what
+/// is there and fetches only the rest. So the folder is what counts, and it is looked at as it is on the disk.
+namespace bloodstream
+
+pub struct Films { pub folder: str }
+
+/// The folder of one torrent.
+@derive(Eq, Show)
+pub struct Shelved {
+    /// Its name in the folder of films.
+    pub name: str
+    /// The first 8 letters of its torrent, as in the name.
+    pub hash8: str
+    pub bytes: u64
+    /// When it was last watched, in seconds since 1970.
+    pub at: i64
+}
+
+/// When each torrent was last watched, for what the engine leaves no word of.
+@derive(Eq, std.Json)
+priv struct Seen { hash8: str, at: i64 }
+
+@derive(Eq, std.Json)
+priv struct Watched { films: Vec<Seen> = [] }
+
+/// Its name begins with a point, so that the engine does not take it for a film.
+priv fn Films.record(f: Films) -> str { std.path.join(f.folder, ".watched.json") }
+
+/// What the folder holds. Links are not followed: what one points at is not ours.
+pub fn Films.list(f: Films) -> Vec<Shelved> needs { std.sys.Fs } {
+    let (watched, _) = load_json(f.record(), Watched {}, 0)
+    let out: Vec<Shelved> = []
+    for e in (try std.sys.Fs.list(f.folder)).ok() ?? [] {
+        let .Some(hash8) = hash8_of(e.name) else { continue }
+        let path = std.path.join(f.folder, e.name)
+        let .Ok(about) = (try std.sys.Fs.stat(path)) else { continue }
+        if about.kind != .Dir { continue }
+        let (bytes, newest) = measure_dir(path, 0)
+        let at = match watched.films.find_index({ s => s.hash8 == hash8 }) { .Some(i) => watched.films[i].at, .None => newest }
+        out.push(Shelved { name: e.name.clone(), hash8, bytes, at })
+    }
+    out
+}
+
+/// The 8 letters at the end of a name that the engine gave, or nothing for any other name.
+pub fn hash8_of(name: str) -> Option<str> {
+    if name.starts_with(".") || name.len() < 10 || name.contains("/") { return .None }
+    let tail = name[name.len() - 9..].clone()
+    if !tail.starts_with("-") { return .None }
+    let letters = std.text.lower(tail[1..].clone())
+    if std.bytes.of_str(letters).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) { .Some(letters) } else { .None }
+}
+
+/// How many bytes are in `dir`, and when the newest of them was written, in seconds. Links count as nothing.
+priv fn measure_dir(dir: str, depth: u64) -> (u64, i64) needs { std.sys.Fs } {
+    let (bytes, newest): (u64, i64) = (0, 0)
+    // Nothing that a torrent makes is this deep, and a loop of folders would never end.
+    if depth > 32 { return (bytes, newest) }
+    for e in (try std.sys.Fs.list(dir)).ok() ?? [] {
+        let path = std.path.join(dir, e.name)
+        let .Ok(about) = (try std.sys.Fs.stat(path)) else { continue }
+        match about.kind {
+            .File => { bytes += about.len; newest = std.num.max(newest, about.modified.ns / 1_000_000_000) }
+            .Dir => { let (b, n) = measure_dir(path, depth + 1); bytes += b; newest = std.num.max(newest, n) }
+            _ => {}
+        }
+    }
+    (bytes, newest)
+}
+
+/// Notes that the torrent `hash` was watched until `wall`.
+pub fn Films.note(f: Films, hash: str, wall: i64) needs { std.sys.Fs } {
+    if hash.len() < 8 { return }
+    let hash8 = std.text.lower(hash[..8].clone())
+    let (w, _) = load_json(f.record(), Watched {}, wall)
+    w.films.retain({ s => s.hash8 != hash8 })
+    w.films.push(Seen { hash8, at: wall })
+    let _ = save_whole(f.record(), std.json.encode(w))
+}
+
+/// What has to go so that no more than `room` bytes are left: what was watched longest ago first. What `keep` names (whole
+/// torrents or their first 8 letters) stays, even when the folder stays too full because of it.
+pub fn plan_trim(move all: Vec<Shelved>, room: u64, keep: [str]) -> Vec<Shelved> {
+    let total: u64 = 0
+    for s in all { total += s.bytes }
+    let out: Vec<Shelved> = []
+    if total <= room { return out }
+    let order = all
+    order.sort_by { a, b => a.at.cmp(b.at) }
+    for s in move order {
+        if total <= room { break }
+        if keep.any({ k => k.starts_with(s.hash8) }) { continue }
+        total -= s.bytes
+        out.push(s)
+    }
+    out
+}
+
+/// Removes the folder of one torrent, and whatever is in it. Only a folder right inside ours, and a link is removed as
+/// the link it is, never followed.
+pub fn Films.remove(f: Films, s: Shelved) -> bool needs { std.sys.Fs } {
+    if hash8_of(s.name) is .None { return false }
+    let path = std.path.join(f.folder, s.name)
+    let .Ok(about) = (try std.sys.Fs.stat(path)) else { return false }
+    if about.kind != .Dir { return false }
+    (try std.sys.Fs.remove_tree(path)) is .Ok(_)
+}
