@@ -35,6 +35,8 @@ pub fn Script.from_words(folder: str, words: [str]) -> Script {
     Script { steps: [w.clone() for w in words if w != "--sound"], folder: folder.clone(), sound: words.any({ w => w == "--sound" }) }
 }
 
+/// How far the pointer goes at once, in points.
+priv const POINTER_STEP: f32 = 24.0
 /// How long a step may wait for what it waits for.
 priv const PATIENT_NS: u64 = 240_000_000_000
 
@@ -129,8 +131,19 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, s: Scri
             }
             if waited < 400_000_000 || !a.steps.is_empty() { .Waiting } else { .Happened("${a.main_word()}: ${a.picked_words()}") }
         }
+        "point" => {
+            // The pointer goes there in small steps, one for each turn, as a hand moves it, and rests for the last of them.
+            let to = [((try std.num.parse_f64(n)).ok() ?? 0.0).to_f32() for n in rest.split(",")]
+            if to.len() != 2 { return .Failed("say where, as point:600,700.") }
+            let (dx, dy) = (to[0] - a.pointer_x, to[1] - a.pointer_y)
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            if far < 0.5 { return .Happened(if a.pick.is_none() { "nothing is lit there." } else { "${a.main_word()}: ${a.picked_words()}" }) }
+            let part = std.num.min(POINTER_STEP / far, 1.0)
+            let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, ((a.pointer_x + dx * part) * 16.0).to_i32(), ((a.pointer_y + dy * part) * 16.0).to_i32()) }
+            .Waiting
+        }
         "close" => { a.hear(.CloseFilm); .Happened("") }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS shot:FILE close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y shot:FILE close.")
     }
 }
 

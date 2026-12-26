@@ -35,7 +35,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Settings.** One page. A few choices show side by side, many of them once they are asked for.
 
-**The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes.
+**The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them.
 
 ## Keys
 
