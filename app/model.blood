@@ -227,6 +227,8 @@ pub struct App {
     pub shows: Option<Row> = .None
     pub live: Option<Row> = .None
     pub tube: Tube = Tube {}
+    /// Nobody is there: this is a rehearsal. No other app is opened on their screen, it only says which one would be.
+    pub pretends: bool = false
     /// Every genre of the grid shows, and not only one line of them.
     pub genres_open: bool = false
     /// The setting whose choices all show, since there are too many to have them there always.

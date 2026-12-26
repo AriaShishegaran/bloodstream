@@ -768,7 +768,7 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
             for r in a.rows { for i in r.from..std.num.min(r.from + step, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
         }
         .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
-        .Section(.Search) => { for t in a.results().shown(step) { out.push(t.poster.clone()) }; for c in a.clips_named(a.searched) { out.push(bloodstream.tube.picture_url(c.id)) } }
+        .Section(.Search) => { for t in a.results().shown(step) { out.push(t.poster.clone()) }; for c in a.clips_named(a.searched) { out.push(bloodstream.tube.picture_url(c.id)) }; if a.tube.found.clone() is .Some((_, c)) { out.push(c.picture.clone()) } }
         .Section(.Tube) => for c in a.clips() { out.push(bloodstream.tube.picture_url(c.id)) }
         .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.library.history() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
         .Section(.Settings) => {}

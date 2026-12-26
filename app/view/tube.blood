@@ -83,16 +83,18 @@ pub fn draw_link(mut v: ui.View<Msg>, a: App, l: bloodstream.tube.Link) {
     let (ink, wide) = (a.ink(), posters_width(a))
     let lit = ink.lights(v, "top")
     let finding = !a.tube.finding.is_empty()
+    // Who that is, when the name leaves a doubt.
+    let known: Option<bloodstream.core.Channel> = if a.tube.found.clone() is .Some((who, c)) && l is .Named(n) && who == n { .Some(c) } else { .None }
     let (title, about, press): (str, str, Msg) = match l {
         .Video(id) => ("Play this video", "YouTube", .PlayClip { id: id.clone(), title: "" })
-        .Named(n) => (if finding { "Looking for $n…" } else { "Follow $n" }, "A channel on YouTube. Its newest videos show on their own page.", .Follow(a.searched.clone()))
+        .Named(n) => if known is .Some(c) { ("Follow ${c.name}?", "That is who $n is on YouTube.", .Follow(a.searched.clone())) } else { (if finding { "Looking for $n…" } else { "Follow $n" }, "A channel on YouTube. Its newest videos show on their own page.", .Follow(a.searched.clone())) }
         .Channel(_) => (if finding { "Looking for the channel…" } else { "Follow this channel" }, "Its newest videos show on their own page.", .Follow(a.searched.clone()))
     }
     v.stack("top", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 84.0 }, style: v.style(ui.Style { bg: .Some(ink.ground(lit, ink.card, ink.ash)), radius: 12.0, clip_children: true }) }) { mut v =>
         v.on_click(press)
         if lit == .Bright { burning(mut v, "burning", (wide, 84.0), 420.0, ink.burn) }
         v.row("line", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-            tile(mut v, "tile", .Tube, ink)
+            if known is .Some(c) && !c.picture.is_empty() { picture(mut v, "picture", a, c.picture, ui.Size { w: 52.0, h: 52.0 }) } else { tile(mut v, "tile", .Tube, ink) }
             v.col("words", ui.Box { gap: 4.0 }) { mut v =>
                 line(mut v, "name", title, (HEADING, ink.text), wide - 100.0)
                 line(mut v, "about", about, (BODY, ink.soft), wide - 100.0)
