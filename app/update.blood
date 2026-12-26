@@ -253,7 +253,7 @@ priv fn App.set_desk(mut a: App, t: bloodstream.core.Title) {
 }
 
 /// The add-on that knows most about a title: the first with lists, since all others only borrow its names.
-priv fn App.home_of(a: App, _t: bloodstream.core.Title) -> str { let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
+pub fn App.home_of(a: App, _t: bloodstream.core.Title) -> str { let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
 
 priv fn App.ask_desk(mut a: App, video: str) {
     let kind = a.desk[0].title.kind
@@ -472,6 +472,7 @@ priv fn fill(mut r: Row, titles: Result<Vec<bloodstream.core.Title>, bloodstream
 }
 
 priv fn App.take_detail(mut a: App, id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble>) {
+    if detail is .Ok(d) { a.learn_episodes(d) }
     if !a.desk.any({ d => d.title.id == id }) { return }
     match detail {
         .Ok(d) => {

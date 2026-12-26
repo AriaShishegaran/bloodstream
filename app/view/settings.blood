@@ -77,7 +77,7 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
         divider(mut v, "1", ink)
         choice_row(mut v, "subtitles", ("Subtitles", "Shown when a film has them in this language."), languages(.Subtitles, s.subtitles, true), wide, ink)
         divider(mut v, "2", ink)
-        choice_row(mut v, "speech", ("Language to hear", "For films that come with more than one."), languages(.Speech, s.speech, false), wide, ink)
+        choice_row(mut v, "speech", ("Language to hear", "What Play looks for, and what it takes when a film comes with several."), languages(.Speech, s.speech, false), wide, ink)
         divider(mut v, "3", ink)
         choice_row(mut v, "screen", ("Where to play", "Another player opens the film on its own, and Bloodstream cannot keep your place in it then."), worded(.Screen, ["Here", "IINA", "VLC", "mpv"], screen), wide, ink)
     }

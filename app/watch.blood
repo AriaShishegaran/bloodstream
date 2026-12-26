@@ -27,10 +27,22 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
         if a.desk[0].video == video { w.sources = a.desk[0].sources.clone(); w.asking = a.desk[0].asking }
     }
     if w.detail is .Some(d) && d.episode(video) is .Some(i) { w.label = d.episodes[i].short() }
+    // From the library nobody knows yet which episode this is, or which one follows it.
+    if title.kind is .Series && w.detail is .None {
+        if a.library.watch(title.id, video) is .Some(before) { w.label = before.label.clone() }
+        a.jobs.push(.Detail { base: a.home_of(title), kind: title.kind, id: title.id.clone() })
+    }
     if w.sources.is_empty() && w.asking == 0 { w.asking = a.ask_streams(title.kind, video) }
     a.watch.push(w)
     for x in a.addons({ x => x.subtitles }) { a.jobs.push(.Captions { base: x.base.clone(), kind: title.kind, video: video.clone() }) }
     a.choose()
+}
+
+/// The episodes of the show that plays came, for a film that began without them.
+pub fn App.learn_episodes(mut a: App, d: bloodstream.core.Detail) {
+    if !a.watch.any({ w => w.title.id == d.title.id && w.detail is .None }) { return }
+    if d.episode(a.watch[0].video) is .Some(i) { a.watch[0].label = d.episodes[i].short() }
+    a.watch[0].detail = .Some(d.clone())
 }
 
 /// The add-ons that are on and that `can`.

@@ -182,3 +182,16 @@ test "a row of posters fills the page at every width" {
         assert w > 125.0 && w < 175.0 && left >= 0.0 && left < n
     }
 }
+
+test "a show gone on with from the library knows its episodes, and goes on to the next" {
+    let a = started()
+    a.library.note(show(), bloodstream.core.Watch { video: "e1", label: "S1 E1", position: 700.0, length: 6000.0, at: a.wall })
+    a.hear(.Play { title: show(), video: "e1" })
+    assert a.watch[0].label == "S1 E1" && a.jobs.any({ j => j is .Detail { id, .. } && id == SHOW })
+    let episodes: Vec<bloodstream.core.Episode> = [bloodstream.core.Episode { id: "e1", season: 1, number: 1 }, bloodstream.core.Episode { id: "e2", season: 1, number: 2 }]
+    a.land(.Detail { id: SHOW, detail: .Ok(bloodstream.core.Detail { title: show(), episodes }) })
+    a.land(.Streams { video: "e1", sources: [source("Show S01E01 1080p", "a")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
+    a.follow(.Ended, 6000.0, 6000.0)
+    assert a.watch[0].video == "e2" && a.watch[0].label == "S1 E2"
+}

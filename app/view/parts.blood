@@ -71,6 +71,7 @@ pub fn chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, ink: Ink, move 
     let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if on { fill } else { ink.lifted }), border: .Some(if on { fill } else { ink.line }), border_w: 1.0, radius: 15.0 })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(13.0, 0.0), style: st }) { mut v =>
         v.on_click(move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         v.text("label", label, v.style(ui.Style { color: .Some(words), font: NAME }))
     }
 }
