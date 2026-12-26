@@ -290,7 +290,7 @@ pub fn App.save_library(mut a: App) { a.jobs.push(.SaveLibrary(std.json.encode(a
 
 /// It is over: on to the next episode, or back to the title.
 priv fn App.finish(mut a: App) {
-    if a.watch[0].rushed is .Some(_) { a.learn_ending() }
+    if a.rush_now() is .Some(_) { a.learn_ending() }
     let (title, next) = (a.watch[0].title.clone(), a.next_episode())
     let seen = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), at: a.wall }
     // Closing would note the last second again, and it is seen.
@@ -346,7 +346,7 @@ pub fn App.up_next(a: App) -> Option<(u64, f64)> {
     let w = a.watch[0]
     if !(w.stage is .Playing) || w.length <= 0.0 || w.menu != .Closed || w.held { return .None }
     let left = w.length - w.time
-    if w.time < a.over_at() && w.rushed is .None { return .None }
+    if w.time < a.over_at() && !a.is_after_next() { return .None }
     let video = a.next_episode()?
     let d = w.detail.clone()?
     .Some((d.episode(video)?, std.f64.max(left, 0.0)))

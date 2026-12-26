@@ -54,20 +54,32 @@ priv fn is_spoken(text: str) -> bool {
 
 // ---- what the person does about it
 
-/// The film goes from where it is to `to`. Whoever skips ahead near the end looks for what comes next, and whoever goes back does not.
+/// A hurry is over so long after the last skip: whoever watches on wants to watch on.
+priv const RUSH_LASTS: u64 = 20_000_000_000
+/// So many seconds before the end one skip is enough to say what somebody wants. Before that it can be over a dull minute.
+priv const LAST_MINUTES: f64 = 180.0
+
+/// The film goes from where it is to `to`. Whoever goes back is in no hurry.
 pub fn App.note_skip(mut a: App, to: f64) {
     let w: view Watching = a.watch[0]
-    if w.length <= 0.0 { return }
-    let from = w.time
-    if to < from { a.watch[0].rushed = .None } else if to > from && w.rushed is .None && w.length - from < end_part(w.length) { a.watch[0].rushed = .Some(from) }
+    let (from, near) = (w.time, w.length > 0.0 && w.length - w.time < end_part(w.length))
+    if to == from { return }
+    let before = a.rush_now()
+    a.watch[0].rush = if to < from || !near { .None } else { .Some(Rush { from: match before { .Some(r) => r.from, .None => from }, times: 1 + (match before { .Some(r) => r.times, .None => 0 }), at: a.now }) }
 }
+
+/// The hurry that somebody is in right now.
+pub fn App.rush_now(a: App) -> Option<Rush> { let r = a.watch[0].rush?; if a.now < r.at + RUSH_LASTS { .Some(r) } else { .None } }
+
+/// Whether somebody skips ahead to get to what comes next.
+pub fn App.is_after_next(a: App) -> bool { a.rush_now() is .Some(r) && (r.times > 1 || a.watch[0].length - a.watch[0].time < LAST_MINUTES) }
 
 /// The person goes on to the next episode, or ends this one by skipping. Where they did so is where the credits of this show begin.
 /// Going on from a card that was there already says nothing new.
 pub fn App.learn_ending(mut a: App) {
     if !a.is_watching() || !(a.watch[0].title.kind is .Series) || a.watch[0].length <= 0.0 { return }
     let w: view Watching = a.watch[0]
-    let from = w.rushed ?? w.time
+    let from = match a.rush_now() { .Some(r) => r.from, .None => w.time }
     let left = w.length - from
     if from >= a.over_at() || left >= end_part(w.length) || left < 10.0 { return }
     let id = w.title.id.clone()

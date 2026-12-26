@@ -59,17 +59,28 @@ test "a short last chapter without a name is the credits, and a long one is not"
     }
 }
 
-test "whoever skips ahead near the end gets the card at once, and whoever goes back loses it" {
-    let a = episode_with(200.0)
+test "whoever is in a hurry near the end gets the card at once, and whoever only skips a dull minute does not" {
+    let a = episode_with(330.0)
+    a.hear(.Skip(10.0))
     assert !shows_card(a)
+    a.hear(.Skip(10.0))
+    assert shows_card(a)
+    // They watch on, so that was not what they wanted.
+    a.now += 21_000_000_000
+    assert !shows_card(a)
+    a.hear(.Skip(10.0))
+    assert !shows_card(a)
+    // In the last minutes once is enough, and going back takes it away.
+    a.watch[0].time = 3600.0 - 185.0
+    a.now += 21_000_000_000
     a.hear(.Skip(10.0))
     assert shows_card(a)
     a.hear(.Skip(-30.0))
     assert !shows_card(a)
-    // In the middle a skip is only a skip.
+    // In the middle a skip is only a skip, however often.
     a.watch[0].time = 1800.0
-    a.hear(.Skip(60.0))
-    assert !shows_card(a) && a.watch[0].rushed is .None
+    for _ in 0..5u64 { a.hear(.Skip(60.0)) }
+    assert !shows_card(a) && a.watch[0].rush is .None
 }
 
 test "a show is known by where the person went on the last time" {
@@ -80,7 +91,7 @@ test "a show is known by where the person went on the last time" {
     for _ in 0..4u64 { a.hear(.Skip(60.0)) }
     assert shows_card(a) && a.library.credits(id) == 0.0
     a.hear(.NextEpisode)
-    assert a.library.credits(id) == 300.0 && a.watch[0].video.ends_with(":1:3") && a.watch[0].rushed is .None
+    assert a.library.credits(id) == 300.0 && a.watch[0].video.ends_with(":1:3") && a.watch[0].rush is .None
     // The next one: the card is there by itself, and taking it late changes nothing.
     a.watch[0].stage = .Playing
     a.watch[0].length = 3500.0
