@@ -111,3 +111,7 @@ scripts/bundle                               # the app
 - The add-ons above, which are services of their own, with their own terms.
 
 Bloodstream is not made by, or connected with, Stremio, OpenSubtitles or any film studio.
+
+## License
+
+[MIT](LICENSE). That is for Bloodstream itself, not for the films, or for what the add-ons say.
