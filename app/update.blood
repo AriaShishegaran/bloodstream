@@ -105,6 +105,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
     // A question before a delete is answered by the next press, whatever it is.
     if msg.is_press() && !(msg is .Sure(_)) { a.sure = .Nothing }
     if a.is_watching() && msg.wakes_film() { a.watch[0].moved = a.now }
+    if a.is_from_keys(msg) { a.pointed = false }
     match msg {
         .Woke | .Ready | .Frame => {}
         .Second => { a.tick_watch(); a.remember(); if a.now > a.notice_until { a.notice = "" } }

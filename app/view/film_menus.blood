@@ -156,8 +156,8 @@ priv fn source_about(s: bloodstream.core.Source, failed: bool) -> str {
 
 // ---- the parts of a menu
 
-/// The ground of a row. The lit one is dark red, as what is picked is everywhere.
-priv fn menu_row(mut v: ui.View<Msg>, lit: bool) -> ui.StyleId { v.style(ui.Style { radius: 8.0, bg: .Some(if lit { CINEMA.chosen } else { CINEMA.back.with_alpha(0.0) }) }) }
+/// The ground of a row. Where the keys went it is dark red, as what is picked is everywhere.
+priv fn menu_row(mut v: ui.View<Msg>, lit: Lit) -> ui.StyleId { v.style(ui.Style { radius: 8.0, bg: .Some(CINEMA.ground(lit, CINEMA.back.with_alpha(0.0), CINEMA.chosen)) }) }
 
 priv fn menu_heading(mut v: ui.View<Msg>, key: str, text: str) {
     v.row(key, ui.Box { h: .Fixed { pt: 30.0 }, align: .End, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 6.0 } }) { mut v =>

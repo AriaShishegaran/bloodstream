@@ -17,7 +17,7 @@ pub fn sample(name: str) -> Option<App> {
     ]
     a.films = .Some(Row { name: "Popular", list: list.clone(), titles: titles(.Movie, 0), load: .Here })
     a.shows = .Some(Row { name: "Popular", list: shows, titles: titles(.Series, 5), load: .Here })
-    let (film, show) = (titles(.Movie, 0)[2].clone(), titles(.Series, 5)[0].clone())
+    let (film, show) = (titles(.Movie, 0)[1].clone(), titles(.Series, 5)[0].clone())
     a.library.note(film, bloodstream.core.Watch { video: film.id.clone(), position: 2400.0, length: 5760.0, at: a.wall - 3600 })
     a.library.note(show, bloodstream.core.Watch { video: "${show.id}:1:2", label: "S1 E2", position: 700.0, length: 1500.0, at: a.wall - 90_000 })
     let _ = a.library.toggle_saved(titles(.Movie, 0)[4], a.wall)
@@ -102,9 +102,12 @@ priv fn many_sources() -> Vec<bloodstream.core.Source> {
 
 priv fn App.open_sample(mut a: App, t: bloodstream.core.Title) {
     a.page = .Title(t.clone())
-    let d = bloodstream.core.Detail { title: t.clone(), backdrop: "sample/wide", synopsis: "A ragtag group barricades itself in an old farmhouse to stay safe from what walks outside. The night is long, the radio says little, and the people inside trust each other less with every hour that goes by.", runtime: "96 min", cast: ["Duane Jones", "Judith O'Dea", "Karl Hardman"], directors: ["George A. Romero"] }
+    let film = bloodstream.core.Detail { title: t.clone(), backdrop: "sample/wide", synopsis: "A ragtag group barricades itself in an old farmhouse to stay safe from what walks outside. The night is long, the radio says little, and the people inside trust each other less with every hour that goes by.", runtime: "96 min", cast: ["Duane Jones", "Judith O'Dea", "Karl Hardman"], directors: ["George A. Romero"] }
+    let show = bloodstream.core.Detail { title: t.clone(), backdrop: "sample/wide", synopsis: "A showman comes to a small town with a sleepwalker who can tell people how long they will live. By the next morning the first of them is dead, and two friends begin to follow the showman home.", runtime: "26 min", cast: ["Werner Krauss", "Conrad Veidt", "Lil Dagover"], directors: ["Robert Wiene"] }
+    let d = if t.kind is .Series { show } else { film }
     if t.kind is .Series {
-        for s in 1..=3u32 { for n in 1..=8u32 { d.episodes.push(bloodstream.core.Episode { id: "${t.id}:$s:$n", season: s, number: n, name: "Where Is Everybody, Part $n", released: if s == 3 && n > 4 { "2027-02-0$n" } else { "1959-10-0$n" }, still: "sample/$n", synopsis: "A man finds himself alone in a town that somebody left just now." }) } }
+        let names = ["The Fair", "The Sleepwalker", "How Long Will I Live", "The Town Clerk", "Over the Rooftops", "The Empty Box", "The Old Book", "The Director"]
+        for s in 1..=3u32 { for n in 1..=8u32 { d.episodes.push(bloodstream.core.Episode { id: "${t.id}:$s:$n", season: s, number: n, name: names[(n - 1).to_u64()].clone(), released: if s == 3 && n > 4 { "2027-02-0$n" } else { "1920-02-0$n" }, still: "sample/$n", synopsis: "Francis follows the showman through the town, and finds one more door that stood open all night." }) } }
     }
     let sources: Vec<bloodstream.core.Source> = []
     for (name, seeders, bytes) in [("Night.of.the.Living.Dead.1968.1080p.BluRay.x264.AAC.mp4", 412u32, 2_100_000_000u64), ("Night.of.the.Living.Dead.1968.2160p.WEB.HDR.x265.DDP5.1.mkv", 96, 14_300_000_000), ("Night.of.the.Living.Dead.1968.720p.WEB.h264.mkv", 58, 900_000_000), ("Night.of.the.Living.Dead.1968.1080p.BluRay.DTS.x264.mkv", 31, 8_000_000_000)] {
@@ -123,7 +126,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     w.playable = .Some(bloodstream.relay.Playable { key: "k", url: "", length: 5760.0, captions: choices, sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, bloodstream.relay.Choice { number: 2, language: "fre" }], sound: 1 })
     w.torrent = .Some(bloodstream.engine.Torrent { state: "downloading", progress_pct: 37.5, download_bps: 6_200_000, peers: bloodstream.engine.Peers { live: 24, seeders: 18, seen: 412 } })
     w.captions = .Inside(3)
-    w.said = "They’re coming to get you, Barbara.\nStop it! You’re ignorant."
+    w.said = if t.kind is .Series { "How long will I live?\nUntil the break of dawn." } else { "They’re coming to get you, Barbara.\nStop it! You’re ignorant." }
     w.offered = [bloodstream.sources.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.sources.Caption { language: "swe", url: "https://b" }]
     w.devices = [bloodstream.engine.Device { name: "Living Room TV", model: "Chromecast" }, bloodstream.engine.Device { name: "Bedroom", model: "Google TV", busy: true }]
     w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
@@ -133,8 +136,9 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     a.watch = [w]
 }
 
-/// Draws a sample, and saves it as a PNG. `width` and `height` are in points, and the picture has twice as many pixels.
-pub fn look(move a: App, path: str, large: (f32, f32)) -> bool needs { ui.WindowHost } {
+/// Draws a sample, and saves it as a PNG. `width` and `height` are in points, and the picture has twice as many pixels. The pointer
+/// comes to `point` when there is one.
+pub fn look(move a: App, path: str, large: (f32, f32), point: Option<(f32, f32)>) -> bool needs { ui.WindowHost } {
     let size = large
     a.width = size.0
     a.height = size.1
@@ -158,6 +162,8 @@ pub fn look(move a: App, path: str, large: (f32, f32)) -> bool needs { ui.Window
                 if a.is_watching() && ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let p = painted("sample/wide"); let _ = w.upload_external(slot, p.bytes, p.width.to_u64(), p.height.to_u64(), .Rgba8) }
             }
         }
+        // It comes from a little to the side, since it says something only by moving.
+        if point is .Some(p) && turn >= 20 && turn < 24 { r.with_window(win) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, ((p.0 - (23 - turn).to_f32()) * 16.0).to_i32(), (p.1 * 16.0).to_i32()) } }
         // The pick settles as it does in the window. What it says is for somebody to hear, and there is nobody.
         if win == .Main && r.find_slot(win) is .Some(ix) && move r.take_slot(ix) is .Some(slot) { let _ = a.tend_pick(mut slot.session.scene); r.restore_slot(ix, move slot) }
         r.invalidate_all()

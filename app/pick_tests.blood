@@ -155,3 +155,46 @@ priv fn typed(f: ui.TextField, letter: str) -> ui.FieldChange { ui.FieldChange {
 test "names fit by the beginnings of their words, and the whole name fits best" {
     for (name, words, n) in [("Dune", "dune", 3u64), ("Dune: Part Two", "dune", 2), ("Night of the Living Dead", "living night", 1), ("Night of the Living Dead", "iving", 0), ("Dune", " ", 0)] { assert "$name $words ${fits_name(name, words)}" == "$name $words $n" }
 }
+
+/// The pointer goes into something and on to its middle, and the pick with it.
+priv fn Used.point(mut u: Used, id: ui.Id) {
+    let r = u.w.rect_of(id) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    for part in [0.4f32, 0.5] {
+        u.w.input_with(mut u.a, .Move { x: r.x + r.w * part, y: r.y + r.h * part }, draw, { mut a, move m, move c => a.hear(m); c })
+        u.settle()
+    }
+}
+
+test "what the pointer goes to is lit softly, and the first key makes it bright again" {
+    let u = use_sample("films")
+    u.go([.Right])
+    let second = u.a.pick
+    u.go([.Left])
+    assert u.a.pick != second && !u.a.pointed
+    u.point(second)
+    assert u.a.pick == second && u.a.pointed
+    // An arrow goes on from there.
+    u.go([.Right])
+    assert u.a.pick != second && !u.a.pointed
+    // A page that a press opens has its pick softly too, until a key is used on it, and one that Return opens at once.
+    u.point(second)
+    let .Some(m) = u.a.means.clone() else { assert false; return }
+    u.say(m)
+    assert u.a.page is .Title(_) && u.on().starts_with("play") && u.a.pointed
+    u.say(.Back)
+    assert u.a.page == .Section(.Films) && !u.a.pointed
+    u.point(second)
+    u.say(.Press)
+    assert u.a.page is .Title(_) && !u.a.pointed
+}
+
+test "a section is lit softly when it was pressed at the side, and brightly when its key was" {
+    let u = use_sample("home")
+    let films = ui.key("root").child("window").child("side").child("Films")
+    u.point(films)
+    assert u.on() == "go films" && u.a.pointed
+    u.say(.Go(.Films))
+    assert u.a.page == .Section(.Films) && u.a.pointed
+    u.say(.Go(.Shows))
+    assert u.a.page == .Section(.Shows) && !u.a.pointed
+}

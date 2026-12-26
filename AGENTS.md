@@ -29,13 +29,13 @@ export BLOOD_CACHE_DIR="$TMPDIR/cache-NAME" BLOOD_PKG_CACHE="$TMPDIR/blood-pkgs"
 blood pkg fetch                                         # once in a new checkout
 blood test app                                          # one package, while you work
 blood build bloodstream.main --dev -o build/bloodstream
-build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small. Needs the graphics card
+build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small, --point:X,Y. Needs the graphics card
 scripts/check                                           # everything, at the end
 ```
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast casting failed`. Look at the picture after each change to a view, dark and light, large and `--small`.
+`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast casting failed`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
 
 ## Rules
 
@@ -44,7 +44,7 @@ A bare `blood check` also checks the program inside the engine's package, which 
 - `blood-lint.json` allows nothing. No file over 750 lines, no `util`, no public function with six parameters, no public item in a test.
 - Every file begins with a `///` that says what it is for. Comments say why, in short, plain, friendly words.
 - What the app says to a person is a sentence they can act on. No jargon: not “torrent”, “seeders” or “HLS” where “source”, “people have it” or nothing does.
-- It looks like Blast. Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`. The bright red is only for tiny things. What is picked or matters most burns (`burning` in `dots.blood`), words never stand on dots, and icons are 16 by 16 pixels drawn by hand in `pixels.blood`, not SF Symbols.
+- It looks like Blast. Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`. The bright red is only for tiny things. What the keys picked or what matters most burns (`burning` in `dots.blood`), what the pointer is on is only a little lighter (`Lit` in `theme.blood`), words never stand on dots, and icons are 16 by 16 pixels drawn by hand in `pixels.blood`, not SF Symbols.
 - Tests say what a user of the code can see.
 - What an add-on, a torrent or a file says is untrusted. A reader of bytes has a test with damaged bytes.
 - It is somebody's Mac. Never open a window on it, take the focus, play a sound, or touch files outside the checkout and your own temporary folder. Test with films that belong to everybody or are Creative Commons, such as Blender's.

@@ -33,13 +33,43 @@ pub struct Ink {
     /// `back`, and the dots of what is on its way, for the pictures that the app paints itself.
     pub page: u32
     pub waiting: u32
-    /// What is lit now. It travels with the colors, since everything that can be pressed is drawn with them.
+    /// The breath of light on what the pointer is on: a color to mix in, or over a film a veil.
+    pub touch: ui.Color
+    /// What is lit now, and whether the pointer went there rather than the keys. It travels with the colors, since everything that can
+    /// be pressed is drawn with them.
     pub pick: ui.Id = ui.Id.none()
+    pub pointed: bool = false
 }
 
-/// Whether what `key` names, inside of what is being drawn, is the pick.
-pub fn Ink.lights(ink: Ink, v: ui.View<Msg>, key: str) -> bool { !ink.pick.is_none() && v.scope_id().child(key) == ink.pick }
-pub fn Ink.lights_ix(ink: Ink, v: ui.View<Msg>, ix: u64) -> bool { !ink.pick.is_none() && v.scope_id().index(ix) == ink.pick }
+/// How something is lit. Whoever goes there with the keys has to find it on the page, so it is `Bright`, with an edge around it or
+/// burning. Whoever points at it knows where it is, so it is `Soft`: a little lighter than it was, and nothing more.
+@derive(Copy, Eq, Show)
+pub enum Lit { Off, Soft, Bright }
+
+priv fn Ink.lit_if(ink: Ink, id: ui.Id) -> Lit { if ink.pick.is_none() || id != ink.pick { .Off } else if ink.pointed { .Soft } else { .Bright } }
+
+/// How what `key` names, inside of what is being drawn, is lit.
+pub fn Ink.lights(ink: Ink, v: ui.View<Msg>, key: str) -> Lit { ink.lit_if(v.scope_id().child(key)) }
+pub fn Ink.lights_ix(ink: Ink, v: ui.View<Msg>, ix: u64) -> Lit { ink.lit_if(v.scope_id().index(ix)) }
+
+/// How much of `Ink.touch` is mixed in.
+priv const TOUCH: f32 = 0.07
+
+/// The ground of something that is `rest` while nobody is there, and `bright` where the keys went. A `rest` that cannot be seen has the
+/// color of what is behind it, so that the light is mixed as the eye sees it: the graphics card makes a veil far brighter than it says.
+pub fn Ink.ground(ink: Ink, lit: Lit, rest: ui.Color, bright: ui.Color) -> ui.Color {
+    match lit {
+        .Off => rest
+        .Bright => bright
+        .Soft => if ink.touch.a == 1.0 || rest.a == 1.0 { rest.with_alpha(1.0).over_srgb(ink.touch, TOUCH) } else { ink.touch.with_alpha(rest.a + ink.touch.a) }
+    }
+}
+
+/// Its words, which come forward however it is lit.
+pub fn Ink.words(ink: Ink, lit: Lit, rest: ui.Color) -> ui.Color { if lit == .Off { rest } else { ink.text } }
+
+/// Its edge, which only the keys brighten: around what is quiet in red, and around what is `red` already as the words.
+pub fn Ink.ring(ink: Ink, lit: Lit, red: bool, rest: ui.Color) -> ui.Color { if lit != .Bright { rest } else if red { ink.text } else { ink.bright } }
 
 priv const DARK_PAGE: u32 = 0x0F080A
 priv const LIGHT_PAGE: u32 = 0xFBF5F0
@@ -49,30 +79,30 @@ pub const DARK: Ink = Ink {
     theme: .Dark, back: solid(DARK_PAGE), side: solid(0x0A0507), card: solid(0x1A1113), lifted: solid(0x261B1C), line: solid(0x2C2021)
     text: solid(0xFFF1EA), soft: solid(0xCBB0AA), faint: solid(0x9C807B), bright: solid(0xFF4057)
     burn: solid(0x4A0F1C), ash: solid(0x21090E), hot: solid(0x9C2139), ember: solid(0x57111F), on_hot: solid(0xFFF6F1)
-    chosen: solid(0x561322), edge: solid(0x8E3444), tile: solid(0x470F1A), tile_dot: solid(0x67202E), on_tile: solid(0xFBE3DB), page: DARK_PAGE, waiting: 0x24181A
+    chosen: solid(0x561322), edge: solid(0x8E3444), tile: solid(0x470F1A), tile_dot: solid(0x67202E), on_tile: solid(0xFBE3DB), page: DARK_PAGE, waiting: 0x24181A, touch: solid(0xFFF1EA)
 }
 
 pub const LIGHT: Ink = Ink {
     theme: .Light, back: solid(LIGHT_PAGE), side: solid(0xF3E9E2), card: solid(0xFEFCFA), lifted: solid(0xEFE4E0), line: solid(0xE6D8D4)
     text: solid(0x230B0F), soft: solid(0x643F40), faint: solid(0x7D5C5A), bright: solid(0xC91631)
     burn: solid(0xEDC4C1), ash: solid(0xF3DEDA), hot: solid(0x9A2C3C), ember: solid(0xB5505C), on_hot: solid(0xFFF6F1)
-    chosen: solid(0xEFC9C6), edge: solid(0xC98A8C), tile: solid(0x963846), tile_dot: solid(0xA84F60), on_tile: solid(0xFFF6F1), page: LIGHT_PAGE, waiting: 0xEADCD7
+    chosen: solid(0xEFC9C6), edge: solid(0xC98A8C), tile: solid(0x963846), tile_dot: solid(0xA84F60), on_tile: solid(0xFFF6F1), page: LIGHT_PAGE, waiting: 0xEADCD7, touch: solid(0x230B0F)
 }
 
 /// A film is always on black, whatever the look of the app: light words, and veils of a warm white over it.
 pub const CINEMA: Ink = Ink {
-    theme: .Dark, back: solid(0x000000), side: solid(0x000000), card: veil(0.10), lifted: veil(0.16), line: veil(0.14)
+    theme: .Dark, back: solid(0x000000), side: solid(0x000000), card: veil(0.10), lifted: veil(0.08), line: veil(0.14)
     text: solid(0xFFF1EA), soft: solid(0xE2CDC6), faint: solid(0xAC948F), bright: solid(0xFF4057)
     burn: solid(0x4A0F1C), ash: solid(0x21090E), hot: solid(0x9C2139), ember: solid(0x57111F), on_hot: solid(0xFFF6F1)
-    chosen: solid(0x561322), edge: solid(0x8E3444), tile: solid(0x470F1A), tile_dot: solid(0x67202E), on_tile: solid(0xFBE3DB), page: 0, waiting: 0x24181A
+    chosen: solid(0x561322), edge: solid(0x8E3444), tile: solid(0x470F1A), tile_dot: solid(0x67202E), on_tile: solid(0xFBE3DB), page: 0, waiting: 0x24181A, touch: veil(0.03)
 }
 
 pub fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 priv fn veil(a: f32) -> ui.Color { ui.Color.from_rgb(0xFFDCD2, a) }
 
-pub fn App.ink(a: App) -> Ink { if a.settings.look is .Light { Ink { pick: a.pick, ..LIGHT } } else { Ink { pick: a.pick, ..DARK } } }
+pub fn App.ink(a: App) -> Ink { if a.settings.look is .Light { Ink { pick: a.pick, pointed: a.pointed, ..LIGHT } } else { Ink { pick: a.pick, pointed: a.pointed, ..DARK } } }
 /// The same over a film.
-pub fn App.cinema(a: App) -> Ink { Ink { pick: a.pick, ..CINEMA } }
+pub fn App.cinema(a: App) -> Ink { Ink { pick: a.pick, pointed: a.pointed, ..CINEMA } }
 
 pub fn font(size: f32, face: u8) -> ui.Font { ui.Font { size_pt: size, face, explicit_face: true, line_height: size * 1.4 } }
 

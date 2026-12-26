@@ -195,7 +195,7 @@ priv fn draw_play(mut v: ui.View<Msg>, a: App, t: Tool) {
     let ink = a.cinema()
     v.stack(t.key, ui.Box { w: .Fixed { pt: ROW }, h: .Fixed { pt: ROW } }) { mut v =>
         let lit = ink.lights(v, "action")
-        let st = v.style(ui.Style { bg: .Some(if lit { ink.lifted } else { ink.back.with_alpha(0.0) }), border: .Some(if lit { ink.bright } else { ink.bright.with_alpha(0.0) }), border_w: LIT, radius: ROUND + 1.0, font: ui.Font.sized(0.0, 0) })
+        let st = v.style(ui.Style { bg: .Some(ink.ground(lit, ink.back.with_alpha(0.0), ink.lifted)), border: .Some(ink.ring(lit, false, ink.bright.with_alpha(0.0))), border_w: LIT, radius: ROUND + 1.0, font: ui.Font.sized(0.0, 0) })
         v.button_box("action", t.name, .Fill, .Fill, st, t.msg.clone())
         v.row("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => symbol_at(mut v, "drawing", t.mark, ink.text, 1.5) }
     }
