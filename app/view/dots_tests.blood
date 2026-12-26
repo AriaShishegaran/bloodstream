@@ -10,22 +10,21 @@ test "every icon has 16 rows of 16 pixels, some ink, and nothing else in it" {
     }
 }
 
-/// The cover of the pixel in the middle of a point.
-priv fn cover(p: Pixels, x: f32, y: f32) -> u8 { p.bytes[((y * 2.0).to_u64() * p.width.to_u64() + (x * 2.0).to_u64()) * 4 + 3] }
+/// How much of the page is over the picture at a point.
+priv fn cover(p: Pixels, x: u64, y: u64) -> u8 { p.bytes[(y / COARSE * p.width.to_u64() + x / COARSE) * 4 + 3] }
 
-test "the page is whole under words, the picture is untouched above them, and there are dots between" {
+test "the page is whole under words, the picture is untouched at the top, and one fades into the other without a step" {
     let r = Rise { size: (960.0, 420.0), from: 0.6, reach: 0.5 }
     let .Some(p) = paint_own(r.name(0x0F080A)) else { assert false; return }
-    assert (p.width, p.height) == (1920, 840) && p.bytes.len() == 1920 * 840 * 4 && p.bytes[0] == 0x0F
-    let (whole, clear, mixed): (bool, bool, u64) = (true, true, 0)
+    assert (p.width, p.height) == (240, 105) && p.bytes.len() == 240 * 105 * 4 && p.bytes[0] == 0x0F
     for x in 0..470u64 {
-        for y in 256..419u64 { if cover(p, x.to_f32(), y.to_f32()) != 255 { whole = false } }
-        for y in 0..60u64 { if cover(p, x.to_f32(), y.to_f32()) != 0 { clear = false } }
-        if cover(p, x.to_f32(), 180.0) == 255 { mixed += 1 }
+        for y in 256..419u64 { assert cover(p, x, y) == 255 }
+        for y in 0..24u64 { assert cover(p, x, y) < 8 }
+        let before: u8 = 0
+        for y in 0..105u64 { let now = cover(p, x, y * COARSE); assert now >= before && now - before < 16; before = now }
     }
-    assert whole && clear && mixed > 40 && mixed < 430
     // Past the words, more of the picture is left.
-    assert cover(p, 940.0, 256.0) == 0 && cover(p, 940.0, 419.0) == 255
+    assert cover(p, 940, 200) < 40 && cover(p, 940, 419) > 240
 }
 
 test "only names of our own are painted, and nonsense among them is not" {

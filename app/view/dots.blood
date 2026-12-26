@@ -3,9 +3,8 @@
 /// The formulas are those of Blast (MIT, github.com/erik-kroon/blast), after dithercn (MIT, github.com/opencoredev/dithercn).
 namespace bloodstream
 
-/// The side of a dot, in points: in rows and buttons, and in the wide pictures.
+/// The side of a dot, in points. Dots are for what is picked, for lines and for what is on its way, and never over a picture.
 pub const DOT: f32 = 2.0
-priv const WIDE_DOT: u64 = 3
 
 /// So many points at the end of a row, and of a button, are left to its dots. Words stand before them.
 pub const ROW_END: f32 = 84.0
@@ -143,7 +142,7 @@ priv const OWN: str = "own:"
 priv const SCALE: u64 = 2
 
 /// The page as it comes up over a wide picture, `size` points large. It is whole below `from` of its height wherever words stand,
-/// which is as far as `reach` of its width, and lower and lower after that. Above it the dots begin.
+/// which is as far as `reach` of its width, and lower and lower after that. Above it the picture fades into it.
 @derive(Copy)
 pub struct Rise { pub size: (f32, f32), pub from: f32, pub reach: f32 }
 
@@ -161,17 +160,34 @@ pub fn paint_own(name: str) -> Option<Pixels> {
     let (ink, w, h) = (numbers[2].to_u32(), numbers[3], numbers[4])
     if w == 0 || h == 0 || w > 6000 || h > 2000 { return .None }
     let r = Rise { size: (w.to_f32(), h.to_f32()), from: numbers[5].to_f32() / 100.0, reach: numbers[6].to_f32() / 100.0 }
-    if name.starts_with("${OWN}rise") { return .Some(paint_dots(ink, (w, h), WIDE_DOT) { i, j => r.tone(i.to_f32() * WIDE_DOT.to_f32() / r.size.0, j.to_f32() * WIDE_DOT.to_f32() / r.size.1) > ordered(i, j) }) }
+    if name.starts_with("${OWN}rise") { return .Some(paint_fade(ink, (w, h)) { x, y => r.tone(x, y) }) }
     .Some(paint_dots(ink, (w, h), 2) { i, j => i % 2 == 0 && j % 2 == 0 })
 }
 
-/// How much of the page there is at a point, from 0 to 1.
+/// How much of the page there is at a point, from 0 to 1. It begins and ends without an edge.
 priv fn Rise.tone(r: Rise, x: f32, y: f32) -> f32 {
     let past = std.num.clamp((x - r.reach) / (1.0 - r.reach), 0.0, 1.0)
     let whole = r.from + (1.0 - r.from) * past * past * (3.0 - 2.0 * past)
-    // The dots lean, as those of a row do: there are more of them at the left.
-    let high = 0.36 - 0.10 * x
-    std.f32.pow(std.num.clamp((y - whole + high) / high, 0.0, 1.0), 1.35)
+    let high = std.num.min(0.52 - 0.12 * x, whole)
+    let t = std.num.clamp((y - whole + high) / high, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// So many points of a fade are one pixel. It has nothing in it that is smaller, and the graphics card smooths what is between.
+priv const COARSE: u64 = 4
+
+/// `ink` over `size` points, as much of it as `tone` says for each place, from 0 to 1 both ways. A picture under it can have large letters
+/// or a face in it, and dots over those look like damage. So this one is soft.
+priv fn paint_fade(ink: u32, size: (u64, u64), tone: (f32, f32) -> f32) -> Pixels {
+    let (w, h) = ((size.0 + COARSE - 1) / COARSE, (size.1 + COARSE - 1) / COARSE)
+    let bytes: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for j in 0..h { for i in 0..w {
+        let t = tone((i.to_f32() + 0.5) / w.to_f32(), (j.to_f32() + 0.5) / h.to_f32())
+        for shift in [16u32, 8, 0] { bytes.push((ink >> shift & 255).to_u8()) }
+        // The card adds light up, and the eye does not: half of the light still looks like three quarters of it.
+        bytes.push(((1.0 - std.f32.pow(1.0 - t, 2.2)) * 255.0 + 0.5).to_u8())
+    } }
+    Pixels { width: w.to_u32(), height: h.to_u32(), bytes }
 }
 
 /// `size` points of squares `dot` points wide, in `ink` wherever `inked` says so.
