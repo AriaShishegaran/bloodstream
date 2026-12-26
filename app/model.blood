@@ -51,7 +51,7 @@ pub enum Stage {
 }
 
 /// Lines for the film, and where they come from.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum Captions { Off, Inside(u64), Outside(u64) }
 
 @derive(Copy, Eq)

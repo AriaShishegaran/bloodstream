@@ -4,6 +4,6 @@ set -eu
 cd "$(dirname "$0")/.."
 . scripts/env
 blood check $OURS
-blood lint $OURS
+blood lint $LINTED
 blood test $OURS
 blood build bloodstream.main -o build/bloodstream

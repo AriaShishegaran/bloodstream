@@ -33,7 +33,7 @@ pub fn Shelf.fetch(s: Shelf, url: str, fresh: i64) -> Vec<u8> needs { http.Clien
     match (try download(url)) {
         .Ok(body) => {
             // A full disk is no reason not to show what came.
-            let _ = try std.sys.Fs.write_atomic(place, body)
+            if (try std.sys.Fs.write_atomic(place, body)) is .Err(_) { let _ = s.forget(url) }
             body
         }
         .Err(why) => {
@@ -43,8 +43,8 @@ pub fn Shelf.fetch(s: Shelf, url: str, fresh: i64) -> Vec<u8> needs { http.Clien
     }
 }
 
-/// Drops the answer that is kept for `url`.
-pub fn Shelf.forget(s: Shelf, url: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(s.place(url)) }
+/// Drops the answer that is kept for `url`. Says whether there was one.
+pub fn Shelf.forget(s: Shelf, url: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.remove(s.place(url))) is .Ok(_) }
 
 /// Removes what was kept longest ago, until no more than `most` bytes are left.
 pub fn Shelf.trim(s: Shelf, most: u64) needs { std.sys.Fs } {

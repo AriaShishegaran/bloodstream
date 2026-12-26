@@ -13,6 +13,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays |
 | `player` | AVFoundation. Hands out pictures, which the app draws as a texture |
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
+| `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
 | `tools` | Programs for whoever works on this |
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.

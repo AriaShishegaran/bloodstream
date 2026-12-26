@@ -94,7 +94,10 @@ priv fn App.why_none(a: App) -> str {
 }
 
 /// Begins with `source`, where the last one was left.
-pub fn App.open_source(mut a: App, source: bloodstream.core.Source) {
+pub fn App.open_source(mut a: App, source: bloodstream.core.Source) { a.open_with(source, .None) }
+
+/// The same with one of its sounds, or the one that suits the person.
+pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<u64>) {
     if !a.is_watching() { return }
     a.leave_player()
     a.tries += 1
@@ -108,7 +111,7 @@ pub fn App.open_source(mut a: App, source: bloodstream.core.Source) {
     a.watch[0].picture = .None
     a.watch[0].stalled = false
     a.watch[0].menu = .Closed
-    a.jobs.push(.Open { source: source.clone(), language: a.settings.speech.clone(), sound: .None, try_number: n })
+    a.jobs.push(.Open { source: source.clone(), language: a.settings.speech.clone(), sound, try_number: n })
 }
 
 /// Closes the player, and remembers where it was for the next one.
@@ -176,7 +179,7 @@ pub fn App.choose_captions(mut a: App) {
 pub fn App.pick_captions(mut a: App, which: Captions) {
     if !a.is_watching() { return }
     if which is .Outside(i) && i < a.watch[0].offered.len() { a.jobs.push(.CaptionFile { url: a.watch[0].offered[i].url.clone(), try_number: a.watch[0].try_number }) }
-    a.watch[0].captions = which.clone()
+    a.watch[0].captions = which
     a.watch[0].lines = []
     a.watch[0].said = ""
     a.watch[0].menu = .Closed

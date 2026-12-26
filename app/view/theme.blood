@@ -1,7 +1,6 @@
 /// The colors and the sizes of type that everything is drawn with. Nothing else in the app names a color.
 namespace bloodstream
 
-@derive(Copy)
 pub struct Ink {
     pub theme: ui.tokens.Theme
     /// Behind everything, behind the navigation, and behind a card.

@@ -1,0 +1,15 @@
+/// The program, and nothing else. A package with a program in it cannot be linted together with the engine's, which has one of its
+/// own that only its repository can check. So everything that is worth a look is in `app`.
+Package {
+    name: "bloodstream.program"
+    entry: "bloodstream.main"
+    deps: [
+        Dep { name: "bloodstream", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
+        Dep { name: "bloodstream.engine.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty], allow_ffi: true }
+        // MIT, by Ilias Ism.
+        Dep { name: "torr", source: .Git { url: "https://github.com/Illyism/bloodtorrent.git", branch: "main" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {}
+}

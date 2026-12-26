@@ -8,6 +8,7 @@ pub struct Pixels { pub width: u32, pub height: u32, pub bytes: Vec<u8> }
 @derive(Copy, Eq)
 priv enum Fetched { Waiting, Here(ui.ImageId), Missing }
 
+@derive(Copy)
 priv struct Held { fetched: Fetched, seen: u64, bytes: u64 }
 
 pub struct Pictures {
@@ -60,7 +61,7 @@ pub fn Pictures.keep(mut p: Pictures, url: str, id: ui.ImageId, bytes: u64) {
 }
 
 /// Lets go of what was not seen for longest, until the rest has room. The images that come back are to be freed.
-pub fn Pictures.make_room(mut p: Pictures) -> Vec<ui.ImageId> {
+pub fn Pictures.trim(mut p: Pictures) -> Vec<ui.ImageId> {
     let total: u64 = 0
     let old: Vec<(u64, str)> = []
     for (url, h) in move p.held.entries() {

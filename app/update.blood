@@ -102,8 +102,8 @@ pub fn App.hear(mut a: App, msg: Msg) {
             .None => a.tell("That is no address of an add-on. It begins with https:// and often ends with manifest.json.")
         }
         .SwitchAddon(i) => if i < a.settings.addons.len() { a.settings.addons[i].on = !a.settings.addons[i].on; a.addons_changed() }
-        .RaiseAddon(i) => if i > 0 && i < a.settings.addons.len() { let x = a.settings.addons[i].clone(); let _ = try a.settings.addons.remove(i); let _ = try a.settings.addons.insert(i - 1, x); a.addons_changed() }
-        .RemoveAddon(i) => if i < a.settings.addons.len() { let _ = try a.settings.addons.remove(i); a.addons_changed() }
+        .RaiseAddon(i) => if i > 0 && i < a.settings.addons.len() { let x = a.settings.addons[i].clone(); a.settings.addons[i] = a.settings.addons[i - 1].clone(); a.settings.addons[i - 1] = x; a.addons_changed() }
+        .RemoveAddon(i) => if i < a.settings.addons.len() { let base = a.settings.addons[i].base.clone(); a.settings.addons.retain({ x => x.base != base }); a.addons_changed() }
         .ForgetHistory => { a.library.forget_history(); a.save_library(); a.tell("Your history is empty.") }
         .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films that were kept are being removed.") }
     }
@@ -114,7 +114,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
 priv fn App.go(mut a: App, to: Page) {
     if a.page == to { return }
     a.back.push(a.page.clone())
-    if a.back.len() > 40 { let _ = try a.back.remove(0) }
+    if a.back.len() > 40 { a.back = a.back.slice(1, a.back.len()) }
     a.enter(to)
 }
 
@@ -272,10 +272,7 @@ priv fn App.open_menu(mut a: App, m: Menu) {
 priv fn App.pick_sound(mut a: App, n: u64) {
     if !a.is_watching() { return }
     let .Some(source) = a.watch[0].source.clone() else { return }
-    a.open_source(source)
-    // It is the same source, with another of its sounds.
-    let _ = try a.jobs.pop()
-    a.jobs.push(.Open { source, language: a.settings.speech.clone(), sound: .Some(n), try_number: a.watch[0].try_number })
+    a.open_with(source, .Some(n))
 }
 
 priv fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
