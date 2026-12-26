@@ -1,0 +1,312 @@
+/// The pick: the one thing on the screen that is lit, and that Return presses. Arrows take it to the nearest thing that can be
+/// pressed in their direction, and the pointer to whatever it is over. Nobody lists what there is to pick: it is read from the
+/// window as it was drawn, so a new page, sheet or menu has it too. See `docs/ux.md`.
+namespace bloodstream
+
+@derive(Copy, Eq, Show)
+pub enum Way { Left, Right, Up, Down }
+
+/// Something that can be pressed, and where it is.
+@derive(Copy)
+pub struct Target { pub id: ui.Id, pub at: ui.Rect }
+
+/// How far two stretches of a line are apart. 0 when they touch.
+priv fn apart_by(a: (f32, f32), b: (f32, f32)) -> f32 { std.num.max(std.num.max(b.0 - a.1, a.0 - b.1), 0.0) }
+
+/// The nearest of `spots` from `from`, going `way`. What lies straight ahead comes before what is off to the side, and of two that
+/// are equally near the one that begins at the same edge.
+pub fn nearest(spots: [Target], from: ui.Rect, way: Way) -> Option<ui.Id> {
+    let best: Option<(f32, ui.Id)> = .None
+    let across = way is .Left | .Right
+    for s in spots {
+        let r = s.at
+        // Things that lie over each other a little, as a badge does, still count as beside each other.
+        let ahead = match way {
+            .Down => r.y - (from.y + from.h)
+            .Up => from.y - (r.y + r.h)
+            .Right => r.x - (from.x + from.w)
+            .Left => from.x - (r.x + r.w)
+        }
+        if ahead < -6.0 { continue }
+        let side = if across { apart_by((from.y, from.y + from.h), (r.y, r.y + r.h)) } else { apart_by((from.x, from.x + from.w), (r.x, r.x + r.w)) }
+        // Left and right stay on the line.
+        if across && side > 0.0 { continue }
+        let edge = if across { (r.y + r.h / 2.0) - (from.y + from.h / 2.0) } else { r.x - from.x }
+        let far = std.num.max(ahead, 0.0) + side * 2.0 + (if edge < 0.0 { -edge } else { edge }) * 0.12
+        let nearer = match best { .Some(b) => far < b.0, .None => true }
+        if nearer { best = .Some((far, s.id)) }
+    }
+    match best { .Some(b) => .Some(b.1), .None => .None }
+}
+
+/// How far a view `high` has to be scrolled from `now` so that something from `top` to `bottom` of what is in it can be seen, with a
+/// little of what is around it. The top of a page comes back whole.
+pub fn scroll_for(now: f32, high: f32, top: f32, bottom: f32) -> f32 {
+    let (above, below): (f32, f32) = (64.0, 28.0)
+    if bottom + below < high * 0.8 { return 0.0 }
+    if top - above < now { return std.num.max(top - above, 0.0) }
+    if bottom + below > now + high { return bottom + below - high }
+    now
+}
+
+// ---- where things are
+
+priv fn page_id() -> ui.Id { ui.key("root").child("window").child("page") }
+priv fn side_id() -> ui.Id { ui.key("root").child("window").child("side") }
+priv fn sheet_id() -> ui.Id { page_id().child("title").child("sources").child("place").child("sheet") }
+priv fn menu_id() -> ui.Id { ui.key("root").child("film").child("menus").child("panel") }
+priv fn section_id(s: Section) -> ui.Id { side_id().child(match s { .Home => "Home", .Films => "Films", .Shows => "Shows", .Library => "Library", .Settings => "Settings", .Search => "search" }) }
+
+/// The posters of row `i` of the first page.
+priv fn row_posters(i: u64) -> ui.Id { page_id().child("home").child("rows").index(i).child("posters") }
+
+/// The part of the window that the pick stays in: a sheet or a menu when one is open, or else all of it.
+pub fn App.pick_room(a: App) -> ui.Id {
+    if a.is_watching() {
+        if a.watch[0].menu != .Closed { return menu_id() }
+        return ui.key("root").child("film").child(match a.watch[0].stage { .Finding | .Opening => "waiting", .Failed(_) => "failed", .Playing => "controls", .Casting => "casting" })
+    }
+    if a.desk.any({ d => d.listing }) && a.page is .Title(_) { sheet_id() } else { ui.key("root").child("window") }
+}
+
+/// A film that plays, with nothing open over it. Its keys are its own, and only the pointer picks something.
+pub fn App.is_film_bare(a: App) -> bool { a.is_watching() && a.watch[0].menu == .Closed && a.watch[0].stage is .Playing | .Casting }
+
+/// What a person most likely wants on this page, the likeliest first.
+pub fn App.likely(a: App) -> Vec<ui.Id> {
+    if a.is_watching() { return a.likely_in_menu() }
+    let p = page_id()
+    match a.page {
+        .Section(.Home) => { let b = p.child("home").child("hero").child("words").child("buttons"); [b.child("play"), b.child("details"), row_posters(0).index(0)] }
+        .Section(.Films) | .Section(.Shows) => [p.child("grid").index(0).index(0)]
+        .Section(.Search) => [p.child("search").child("found").child("top"), p.child("search").child("found").child("films").index(0).index(0), p.child("search").child("found").child("shows").index(0).index(0)]
+        .Section(.Library) => { let l = p.child("library").child("page"); [l.child("saved").index(0).index(0), l.child("history").child("list").index(0)] }
+        .Section(.Settings) => [p.child("settings").child("page").child("watching").child("rows").child("quality").child("choices").child("0")]
+        .Title(_) => {
+            if a.desk.any({ d => d.listing }) { return match best_source(a) { .Some(i) => [sheet_id().child("list").child("rows").index(i)], .None => [] } }
+            [p.child("title").child("scroll").child("head").child("over").child("about").child("facts").child("buttons").child("play")]
+        }
+    }
+}
+
+/// In a menu over a film, what is chosen now.
+priv fn App.likely_in_menu(a: App) -> Vec<ui.Id> {
+    let w: view Watching = a.watch[0]
+    match w.menu {
+        .Captions => {
+            let list = menu_id().child("subtitles").child("list")
+            let inside: Vec<u64> = match w.playable { .Some(p) => [c.number for c in p.captions], .None => [] }
+            [list.index(match w.captions { .Off => 0, .Inside(n) => 1 + (inside.find_index({ x => x == n }) ?? 0), .Outside(n) => 1000 + n })]
+        }
+        .Sources => { let now = match w.source { .Some(s) => s.key(), .None => "" }; [menu_id().child("sources").child("list").index(w.sources.find_index({ s => s.key() == now }) ?? 0)] }
+        .Cast | .Closed => []
+    }
+}
+
+// ---- what the pick means
+
+/// The title that the pick stands for, and which video of it.
+pub fn App.meant(a: App) -> Option<(bloodstream.core.Title, str)> {
+    match a.means {
+        .Some(.Open(t)) => .Some((t.clone(), ""))
+        .Some(.Play { title, video }) => .Some((title.clone(), video.clone()))
+        _ => if a.page is .Title(t) { .Some((t.clone(), "")) } else { .None }
+    }
+}
+
+/// What Command-Return does, and what it is called: a poster plays right away, and what would play lets one choose the source.
+pub fn App.other(a: App) -> Option<(str, Msg)> {
+    if a.is_watching() { return .None }
+    if a.desk.any({ d => d.listing }) { return .Some(("Close", .CloseSources)) }
+    match a.means {
+        .Some(.Open(t)) => .Some(("Play", a.play_soon(t)))
+        .Some(.Play { title, video }) if a.page == .Title(title.clone()) => .Some(("Choose a source", .Sources { video: video.clone() }))
+        _ => .None
+    }
+}
+
+/// Plays a title that nobody has opened: where somebody was in it, or from its beginning.
+priv fn App.play_soon(a: App, t: bloodstream.core.Title) -> Msg {
+    if t.kind is .Movie { return .Play { title: t.clone(), video: t.id.clone() } }
+    let last: Option<bloodstream.core.Watch> = if a.library.entry(t.id) is .Some(i) { a.library.entries[i].latest() } else { .None }
+    // Add-ons name the first episode like this.
+    .Play { title: t.clone(), video: match last { .Some(w) => w.video.clone(), .None => "${t.id}:1:1" } }
+}
+
+/// What Command-E says: that a film or an episode was seen, or not.
+pub fn App.seen_meant(a: App) -> Option<Msg> {
+    let (t, video) = a.meant()?
+    if t.kind is .Movie { return .Some(.Seen { title: t.clone(), video: t.id.clone(), label: "", seen: !a.has_seen(t.id, t.id) }) }
+    if video.is_empty() || a.page != .Title(t.clone()) || a.desk.is_empty() { return .None }
+    let .Some(d) = a.desk[0].detail else { return .None }
+    let i = d.episode(video)?
+    .Some(.Seen { title: t.clone(), video: video.clone(), label: d.episodes[i].short(), seen: !a.has_seen(t.id, video) })
+}
+
+pub fn App.has_seen(a: App, id: str, video: str) -> bool { a.library.watch(id, video) is .Some(w) && w.finished }
+
+/// What Return does to the pick, in a word.
+pub fn App.main_word(a: App) -> str {
+    match a.means {
+        .Some(.Open(_)) => "Open"
+        .Some(.Play { title, video }) => if a.library.resume_at(title.id, video) > 0.0 { "Go on" } else { "Play" }
+        .Some(.PlaySource(_)) => "Play this one"
+        .Some(.Choose { .. }) | .Some(.Genre(_)) | .Some(.List(_)) | .Some(.OnlyQuality(_)) | .Some(.OnlyHeard(_)) | .Some(.Shelve(_)) | .Some(.Season(_)) | .Some(.Part(_)) => "Choose"
+        .Some(.Go(_)) => "Open"
+        .Some(_) => "Press"
+        .None => ""
+    }
+}
+
+// ---- what the window says
+
+/// Everything in `room` that can be pressed, as it was drawn last.
+priv fn spots_in(w: ui.Scene<Msg>, room: ui.Id) -> Vec<Target> {
+    let out: Vec<Target> = []
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = d.find(room) else { return out }
+    let all = std.num.min(d.end[at.to_u64()].to_u64(), w.slab.shown.presented.len())
+    for i in at.to_u64() + 1..all {
+        if d.msg[i] is .None { continue }
+        let r = w.slab.shown.presented[i]
+        if r.w > 0.0 && r.h > 0.0 { out.push(Target { id: d.id[i], at: r }) }
+    }
+    out
+}
+
+/// What pressing `id` says, in the frame that is shown.
+priv fn said_by(w: ui.Scene<Msg>, id: ui.Id) -> Option<Msg> {
+    let .Some(b) = w.routing.displayed.block else { return .None }
+    for x in w.bindings[b].actions { if x.key == id.bits { return .Some(w.bindings[b].msgs[x.msg.to_u64()].clone()) } }
+    .None
+}
+
+/// Scrolls whatever the pick is in, as far as it needs to be seen.
+priv fn App.bring_up(mut a: App, mut w: ui.Scene<Msg>) -> bool {
+    let .Some(node) = w.slab.v.decl.find(a.pick) else { return false }
+    let i = node.to_u64()
+    if i >= w.slab.shown.presented.len() { return false }
+    let at = w.slab.shown.presented[i]
+    let up = w.slab.v.decl.parent[i]
+    while up != ui.NO_NODE {
+        let k = up.to_u64()
+        if w.slab.v.decl.kind[k] is .Scroll {
+            let (view, scroll) = (w.slab.shown.presented[k], w.slab.v.decl.id[k])
+            let now = w.eph.scroll_of(scroll)
+            let most = std.num.max(ui.engine.content_h_laid(w.slab.v.decl, k, w.slab.laid.target) - view.h, 0.0)
+            let to = std.num.min(scroll_for(now, view.h, at.y - view.y + now, at.y + at.h - view.y + now), most)
+            return to != now && w.eph.scroll_by(scroll, to - now, most, w.now_ns)
+        }
+        if w.slab.v.decl.kind[k] is .List { .. } { return a.bring_line_up(w, at, w.slab.shown.presented[k]) }
+        up = w.slab.v.decl.parent[k]
+    }
+    false
+}
+
+/// The same for the long lists of films and shows, which know themselves how far they are scrolled.
+priv fn App.bring_line_up(mut a: App, w: ui.Scene<Msg>, at: ui.Rect, view: ui.Rect) -> bool {
+    let .Some(r) = a.grid() else { return false }
+    let now = r.top
+    let to = scroll_for(now, view.h, at.y - view.y + now, at.y + at.h - view.y + now)
+    if to == now { return false }
+    // The last lines are in sight, so the next titles are asked for.
+    let last = match said_by(w, a.pick) { .Some(.Open(t)) => (r.titles.find_index({ x => x.id == t.id }) ?? 0) + 2 * a.across() >= r.titles.len(), _ => false }
+    a.hear(.Scrolled { top: to, end: last })
+    true
+}
+
+/// What the loop has to do next for the pick.
+pub enum Errand {
+    Nothing
+    /// Something else is lit.
+    Lit
+    /// The app has to hear this, as if it had been pressed.
+    Say(Msg)
+}
+
+/// After every turn: takes the pick where an arrow, the pointer or a new page wants it, and says what pressing it would.
+pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
+    let (was, room) = (a.pick, a.pick_room())
+    // The pointer says so only by moving. A page that scrolls under it changes nothing.
+    let moved = w.eph.pointer_x != a.pointer_x || w.eph.pointer_y != a.pointer_y
+    a.pointer_x = w.eph.pointer_x
+    a.pointer_y = w.eph.pointer_y
+    let spots = spots_in(w, room)
+    if a.is_film_bare() { a.pick = ui.Id.none() }
+    if moved && spots.any({ s => s.id == w.eph.hover }) { a.pick = w.eph.hover; a.wants_nothing() }
+    if !a.settle && a.want.is_none() && !spots.any({ s => s.id == a.pick }) { a.settle = true }
+    a.grant(mut w, spots)
+    let more = false
+    if (try a.steps.remove(0)) is .Ok(way) {
+        more = true
+        match a.stepped(w, spots, way) { .Lit => { a.grant(mut w, spots); let _ = a.bring_up(mut w) }, other => return other }
+    }
+    a.means = said_by(w, a.pick)
+    // Return presses what the arrows before it led to, and waits for a page that is still on its way.
+    if a.pressing && a.steps.is_empty() && !a.settle && a.means is .Some(m) { a.pressing = false; return .Say(m.clone()) }
+    if a.pick != was || more { .Lit } else { .Nothing }
+}
+
+/// Puts the pick where it was wished to be, once that is there.
+priv fn App.grant(mut a: App, mut w: ui.Scene<Msg>, spots: [Target]) {
+    let wished = if spots.any({ s => s.id == a.want }) { a.want } else if a.settle { a.likeliest(spots) } else { ui.Id.none() }
+    if wished.is_none() { return }
+    a.pick = wished
+    a.wants_nothing()
+    let _ = a.bring_up(mut w)
+}
+
+/// Of several choices side by side, the one that is on: whoever comes to them from elsewhere comes to that one.
+priv fn chosen_beside(w: ui.Scene<Msg>, from: ui.Id, to: ui.Id) -> ui.Id {
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let (.Some(x), .Some(y)) = (d.find(from), d.find(to)) else { return to }
+    let group = d.parent[y.to_u64()]
+    if group == ui.NO_NODE || d.parent[x.to_u64()] == group { return to }
+    for m in d.marks { if m.flags & ui.SELECTED != 0 && d.parent[m.node.to_u64()] == group && d.msg[m.node.to_u64()] is .Some(_) { return d.id[m.node.to_u64()] } }
+    to
+}
+
+priv fn App.wants_nothing(mut a: App) { a.want = ui.Id.none(); a.settle = false }
+
+/// The likeliest of `spots`, or the first of a sheet or a menu.
+priv fn App.likeliest(a: App, spots: [Target]) -> ui.Id {
+    let likely = a.likely()
+    for id in likely { if spots.any({ s => s.id == id }) { return id } }
+    if spots.is_empty() || a.is_film_bare() || a.pick_room() == ui.key("root").child("window") { return ui.Id.none() }
+    // What a sheet waits for comes later, and then the pick goes there.
+    if likely.is_empty() && !a.is_watching() { ui.Id.none() } else { spots[0].id }
+}
+
+/// One step of an arrow.
+priv fn App.stepped(mut a: App, w: ui.Scene<Msg>, spots: [Target], way: Way) -> Errand {
+    let .Some(from) = spots.find_index({ s => s.id == a.pick }) else { return .Lit }
+    let at = spots[from].at
+    let side = spots_in(w, side_id())
+    let in_side = side.any({ s => s.id == a.pick })
+    // The column at the side is a place of its own: one goes there and back, and up and down stay on one side.
+    let near = [s for s in spots if s.id != a.pick && side.any({ x => x.id == s.id }) == in_side]
+    if in_side && way == .Right { a.want = a.before_side; a.settle = true; return .Lit }
+    if nearest(near, at, way) is .Some(id) { a.pick = chosen_beside(w, a.pick, id); return .Lit }
+    if a.row_turned(w, way) is .Some(turn) { return .Say(turn) }
+    if way == .Left && !in_side && !side.is_empty() && !a.is_watching() && a.pick_room() == ui.key("root").child("window") {
+        a.before_side = a.pick
+        a.pick = section_id(a.marked() ?? .Home)
+    }
+    .Lit
+}
+
+/// At the end of a row of posters that has more of them, an arrow turns the row, and the pick goes on where it would have been.
+priv fn App.row_turned(mut a: App, w: ui.Scene<Msg>, way: Way) -> Option<Msg> {
+    if a.page != .Section(.Home) || way is .Up | .Down { return .None }
+    let .Some(node) = w.slab.v.decl.find(a.pick) else { return .None }
+    let up = w.slab.v.decl.parent[node.to_u64()]
+    if up == ui.NO_NODE { return .None }
+    let line = w.slab.v.decl.id[up.to_u64()]
+    for i in 0..a.rows.len() {
+        if line != row_posters(i) { continue }
+        let (r, step) = (a.rows[i].from, a.across())
+        if way == .Right && r + step < a.rows[i].titles.len() { a.want = row_posters(i).index(r + step); return .Some(.Turn { row: i, on: true }) }
+        if way == .Left && r > 0 { a.want = row_posters(i).index(r - 1); return .Some(.Turn { row: i, on: false }) }
+    }
+    .None
+}

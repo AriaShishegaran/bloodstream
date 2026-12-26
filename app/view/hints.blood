@@ -1,0 +1,59 @@
+/// The line at the bottom of every page, as Blast has it: what is picked, in full, and what the keys do to it.
+namespace bloodstream
+
+pub const HINTS_H: f32 = 40.0
+
+/// How high a page is, over that line.
+pub fn App.page_height(a: App) -> f32 { a.height - HINTS_H }
+
+pub fn draw_hints(a: App, mut v: ui.View<Msg>) {
+    let ink = a.ink()
+    v.col("hints", ui.Box { h: .Fixed { pt: HINTS_H }, style: v.style(ui.Style { bg: .Some(ink.back) }) }) { mut v =>
+        v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ink.line) }) })
+        v.row("words", ui.Box { h: .Fill, gap: 18.0, align: .Center, pad: ui.Insets { left: MARGIN, top: 0.0, right: 18.0, bottom: 0.0 } }) { mut v =>
+            let keys = a.key_hints()
+            let used: f32 = 0.0
+            for (word, cap) in keys { used += std.f32.ceil(v.measure_text(word, NAME)) + std.f32.ceil(v.measure_text(cap, CAP)) + 14.0 + 8.0 + 18.0 }
+            line(mut v, "what", a.picked_words(), (NAME, ink.soft), std.num.max(a.width - SIDEBAR - MARGIN - 18.0 - used - 24.0, 60.0))
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            for i in 0..keys.len() { hint(mut v, i, keys[i], ink) }
+        }
+    }
+}
+
+priv const CAP: ui.Font = font(12.0, ui.FACE_MEDIUM)
+
+/// A word, and the key that does it on a cap.
+priv fn hint(mut v: ui.View<Msg>, ix: u64, said: (str, str), ink: Ink) {
+    v.row_ix(ix, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.text("word", said.0, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
+        v.row("cap", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(ink.lifted), radius: 5.0 }) }) { mut v =>
+            v.text("key", said.1, v.style(ui.Style { color: .Some(ink.soft), font: CAP }))
+        }
+    }
+}
+
+/// What can be done with the pick: the word, and its key.
+pub fn App.key_hints(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if a.seen_meant() is .Some(.Seen { seen, .. }) && !a.desk.any({ d => d.listing }) { out.push((if seen { "Mark Seen" } else { "Mark Unseen" }, "⌘E")) }
+    if a.meant() is .Some((t, _)) && !a.desk.any({ d => d.listing }) { out.push((if a.library.is_saved(t.id) { "Remove" } else { "Save" }, "⌘S")) }
+    if a.other() is .Some((word, _)) { out.push((word, "⌘↵")) }
+    let main = a.main_word()
+    if !main.is_empty() { out.push((main, "↵")) }
+    out
+}
+
+/// The name of what is picked, whole, since a poster has no room for a long one, and what is known about it.
+pub fn App.picked_words(a: App) -> str {
+    let named: (str, bloodstream.core.Title) = match a.means {
+        .Some(.Open(t)) => (t.name.clone(), t.clone())
+        .Some(.Play { title, video }) => {
+            if a.page is .Title(_) && !a.desk.is_empty() && a.desk[0].detail is .Some(d) && d.episode(video) is .Some(i) { return "${d.episodes[i].short()}  ·  ${d.episodes[i].name}" }
+            (title.name.clone(), title.clone())
+        }
+        _ => return if a.typed.value.is_empty() { "Type to search" } else { "" }
+    }
+    let more = about(named.1)
+    if more.is_empty() { named.0 } else { "${named.0}  ·  $more" }
+}

@@ -1,0 +1,64 @@
+# How Bloodstream is used
+
+Somebody opens Bloodstream to watch something. Everything else is in the way, so each screen is judged by one question: how many presses until it plays?
+
+| What they want | Presses |
+|---|---|
+| Go on with what they were watching | **Return**, right after opening the app |
+| Watch something they know | Type three letters, **Command-Return** |
+| Read about it first | Type three letters, **Return**, and **Return** again to play |
+| Look around | Arrows and **Return** |
+
+## The rules
+
+1. **There is one pick.** It is what Return presses. Every page has one from the start, on what a person most likely wants there.
+2. **Arrows go to the nearest thing** in that direction: buttons, choices, posters, episodes, the column at the side. Whatever can be pressed can be reached, on every page, in every sheet and in every menu, and nobody has to list it anywhere.
+3. **Typing searches**, from any page and from the first letter, without a field to go to first. What is known already shows at once, and what the add-ons say comes in under it.
+4. **Escape goes back one step**, and Back leads to exactly where one was: the same pick, at the same place on the page.
+5. **Return does the main thing, Command-Return the other one.** On a poster: open it, or play it right away. On a title or an episode: play it, or choose the source.
+6. **The pick follows the pointer too.** Only one thing is ever lit, whoever moved it there, and the line at the bottom says what it is and what the keys do to it.
+7. **Nothing moves by itself.** A page scrolls just as far as the pick needs. Keys take effect at once, with no animation to wait for.
+
+## Screen by screen
+
+**Home.** At the top is what they are in the middle of, with how much is left, and Return goes on with it. Only when there is nothing to go on with is it a film to discover. The rows below turn when an arrow goes past their end.
+
+**Films and Shows.** The pick is on the first poster. The lists and genres are above it.
+
+**Search.** The first result is the pick while one still types, and it burns. Return opens it, Command-Return plays it, Down goes on to the others.
+
+**A title.** The pick is on Play. A show has its episodes right below, before who made it, since that is what one comes for, and the next one burns. An episode is one thing to press, not a row of buttons.
+
+**Choosing a source.** The best one is the pick, so Return without reading anything is right. Command-Return opens and closes the list.
+
+**Library.** What was saved, then what was watched. Return on something half seen goes on with it.
+
+**Settings.** One page. A few choices show side by side, many of them once they are asked for.
+
+**The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes.
+
+## Keys
+
+| | |
+|---|---|
+| Arrows, Return | go to something, press it |
+| Command-Return | play a poster right away, choose the source of a title or an episode |
+| Letters | search |
+| Escape, Command-[ | back |
+| Command-1 to 4 | Home, Films, Shows, Library |
+| Command-, | Settings |
+| Command-S | save to the library, or take it out |
+| Command-E | seen, or not seen |
+
+While a film plays:
+
+| | |
+|---|---|
+| Space, K | play and pause |
+| Left and Right, J and L | 10 seconds. With Shift, a minute |
+| 0 to 9 | to that tenth of the film |
+| Up and Down, M | louder and quieter, mute |
+| F | full screen |
+| C, S, T | subtitles on and off, sources, television |
+| N | the next episode |
+| Escape | close the menu, leave full screen, close the film |

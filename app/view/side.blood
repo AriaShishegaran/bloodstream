@@ -29,9 +29,9 @@ pub fn draw_side(a: App, mut v: ui.View<Msg>) {
 }
 
 /// The section that is marked: the page's own, or for a title's page the section it was opened from.
-priv fn App.marked(a: App) -> Option<Section> {
+pub fn App.marked(a: App) -> Option<Section> {
     if a.page is .Section(s) { return .Some(s) }
-    for i in 0..a.back.len() { if a.back[a.back.len() - 1 - i] is .Section(s) { return .Some(s) } }
+    for i in 0..a.back.len() { if a.back[a.back.len() - 1 - i].page is .Section(s) { return .Some(s) } }
     .None
 }
 
@@ -40,14 +40,16 @@ priv fn item(mut v: ui.View<Msg>, a: App, s: Section, icon: Mark, label: str, ma
     let ink = a.ink()
     let width = SIDEBAR - 2.0 * INSET
     let fill = if marked { ink.ash } else { ink.side.with_alpha(0.0) }
-    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if marked { fill } else { ink.card }), pressed_bg: .Some(if marked { fill } else { ink.lifted }), radius: 8.0, clip_children: true })
+    let lit = ink.lights(v, label)
+    let st = v.style(ui.Style { bg: .Some(if lit && !marked { ink.card } else { fill }), radius: 8.0, clip_children: true })
     v.stack(label, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: ITEM }, style: st }) { mut v =>
         v.on_click(.Go(s))
         if marked { v.describe(ui.SELECTED, ""); burning(mut v, "burning", (width, ITEM), ROW_END, ink.burn) }
         v.row("words", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             tile(mut v, "tile", icon, ink)
-            v.text("label", label, v.style(ui.Style { color: .Some(if marked { ink.text } else { ink.soft }), font: NAME }))
+            v.text("label", label, v.style(ui.Style { color: .Some(if marked || lit { ink.text } else { ink.soft }), font: NAME }))
         }
+        if lit { edge(mut v, ui.Size { w: width, h: ITEM }, ink.bright, 8.0) }
     }
 }
 
@@ -56,11 +58,24 @@ priv fn search_field(mut v: ui.View<Msg>, a: App, here: bool) {
     let ink = a.ink()
     // An empty field shows its name in its place, quietly.
     let words = if a.typed.value.is_empty() { ink.faint } else { ink.text }
-    let st = v.style(ui.Style { bg: .Some(ink.card), border: .Some(if here { ink.edge } else { ink.line }), border_w: 1.0, radius: 8.0, color: .Some(words), caret_ink: .Some(ink.bright), font: NAME, pad: ui.Insets { left: 34.0, top: 0.0, right: 8.0, bottom: 0.0 } })
-    v.stack("search", ui.Box { h: .Fixed { pt: FIELD } }) { mut v =>
-        v.text_field("field", "Search", a.typed, ui.FieldSpec { h: .Fixed { pt: FIELD }, style: st }, { move c => .Typed(c) })
-        v.on_key(.Enter, ui.Mods {}, .Search(a.typed.value.trim()))
-        v.row("glass", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => symbol(mut v, "symbol", .Search, ink.faint) }
+    let well = v.style(ui.Style { bg: .Some(ink.card), border: .Some(if here { ink.edge } else { ink.line }), border_w: 1.0, radius: 8.0 })
+    // The caret is as high as the field, so the field is only as high as its words, and the well around it has the room.
+    let st = v.style(ui.Style { bg: .Some(ink.card), color: .Some(words), caret_ink: .Some(ink.bright), font: NAME, pad: ui.Insets { left: 34.0, top: 0.0, right: 8.0, bottom: 0.0 } })
+    v.stack("search", ui.Box { h: .Fixed { pt: FIELD }, pad: ui.Insets.xy(0.0, (FIELD - 18.0) / 2.0), style: well }) { mut v =>
+        v.text_field("field", "Search", a.typed, ui.FieldSpec { h: .Fixed { pt: 18.0 }, style: st }, { move c => .Typed(c) })
+        let plain = ui.Mods {}
+        v.on_key(.Enter, plain, .Press)
+        v.on_key(.Escape, plain, .Back)
+        v.on_key(.Down, plain, .Step(.Down))
+        v.on_key(.Up, plain, .Step(.Up))
+        v.on_key(.Tab, plain, .Step(.Down))
+        v.on_key(.Tab, ui.Mods { shift: true }, .Step(.Up))
+        // They belong to the words while somebody types, and to the pick once it was taken elsewhere.
+        if a.typed.value.is_empty() || a.among { v.on_key(.Left, plain, .Step(.Left)); v.on_key(.Right, plain, .Step(.Right)) }
+        if a.typed.value.is_empty() { v.on_key(.Space, plain, .Press); v.on_key(.Backspace, plain, .Back) }
+        // It has the focus nearly always, which is nothing to point out.
+        v.rect("no ring", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { focus_for: v.scope_id().child("field") }) })
+        v.row("glass", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => symbol(mut v, "symbol", .Search, ink.faint) }
     }
 }
 

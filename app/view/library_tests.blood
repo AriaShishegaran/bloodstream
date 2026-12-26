@@ -3,7 +3,7 @@ namespace bloodstream
 
 priv fn shelf_chip(row: str, i: u64) -> ui.Id { ui.key("library").child("page").child("top").child("shelf").child(row).child("chips").index(0).child("$i") }
 
-priv fn history_button(i: u64, key: str) -> ui.Id { ui.key("library").child("page").child("history").child("list").index(i).child(key) }
+priv fn history_row(i: u64) -> ui.Id { ui.key("library").child("page").child("history").child("list").index(i) }
 
 priv fn film_titled(name: str, year: str, rating: u32) -> bloodstream.core.Title { bloodstream.core.Title { id: name.clone(), name: name.clone(), year: year.clone(), rating } }
 
@@ -33,14 +33,14 @@ test "saved titles sort by name, year and rating" {
 test "the history can be gone on with, where somebody was" {
     let a = sampled("library")
     let first = a.library.history()[0].clone()
-    press_on(mut a, draw_library, history_button(0, "play"))
+    press_on(mut a, draw_library, history_row(0))
     assert a.is_watching() && a.watch[0].video == first.watch.video && a.watch[0].start == first.watch.position
 }
 
 test "something in the history can be marked as seen" {
     let a = sampled("library")
     let first = a.library.history()[0].clone()
-    press_on(mut a, draw_library, history_button(0, "seen").child("action"))
+    press_on(mut a, draw_library, history_row(0).child("line").child("seen").child("action"))
     assert a.library.watch(first.title.id, first.watch.video) is .Some(w) && w.finished
 }
 

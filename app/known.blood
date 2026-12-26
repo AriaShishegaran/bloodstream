@@ -1,0 +1,31 @@
+/// Titles that the app has seen already: in the library, in the rows and in the lists. They are what a search shows from the first
+/// letter, while the add-ons are still asked.
+namespace bloodstream
+
+/// How well a name fits what was typed: 3 when it is just that, 2 when it begins so, 1 when each word typed begins one of its words,
+/// and 0 when it does not fit.
+pub fn fits_name(name: str, words: str) -> u64 {
+    let (low, want) = (std.text.lower(name), std.text.lower(words).trim().clone())
+    if want.is_empty() { return 0 }
+    if low == want { return 3 }
+    if low.starts_with(want) { return 2 }
+    let has = std.text.split_whitespace(low)
+    for w in std.text.split_whitespace(want) { if !has.any({ h => h.starts_with(w) }) { return 0 } }
+    1
+}
+
+/// Those that fit `words`, each once, the best first.
+pub fn App.known(a: App, words: str) -> Vec<bloodstream.core.Title> {
+    let out: Vec<(u64, bloodstream.core.Title)> = []
+    for e in a.library.entries { add_fitting(mut out, e.title, words) }
+    for r in a.rows { for t in r.titles { add_fitting(mut out, t, words) } }
+    if a.films is .Some(r) { for t in r.titles { add_fitting(mut out, t, words) } }
+    if a.shows is .Some(r) { for t in r.titles { add_fitting(mut out, t, words) } }
+    out.sort_by { x, y => y.0.cmp(x.0) }
+    [t.1.clone() for t in out]
+}
+
+priv fn add_fitting(mut out: Vec<(u64, bloodstream.core.Title)>, t: bloodstream.core.Title, words: str) {
+    let n = fits_name(t.name, words)
+    if n > 0 && !out.any({ o => o.1.id == t.id }) { out.push((n, t.clone())) }
+}

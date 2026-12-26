@@ -29,7 +29,7 @@ priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
     let width = a.width - left - SIDE - 50.0
     v.col("top", ui.Box { h: .Fixed { pt: 96.0 }, pad: ui.Insets { left, top: 8.0, right: SIDE, bottom: 0.0 }, style: shade }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center }) { mut v =>
-            icon_button(mut v, "back", .Left, "Back to the page", .Quiet, CINEMA, .CloseFilm)
+            icon_button(mut v, "back", .Left, "Back to the page", .Quiet, a.cinema(), .CloseFilm)
             v.col("name", ui.Box { gap: 1.0 }) { mut v =>
                 line(mut v, "title", w.title.name, (TITLE, CINEMA.text), width)
                 let episode = episode_words(w)
@@ -150,18 +150,18 @@ priv fn draw_buttons(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     let casting = w.stage is .Casting
     let playing = if casting { w.casting is .Some(c) && c.state == "PLAYING" } else { !w.paused }
     v.row("buttons", ui.Box { h: .Fixed { pt: 40.0 }, gap: 2.0, align: .Center }) { mut v =>
-        icon_button(mut v, "play", if playing { .Pause } else { .Play }, if playing { "Pause" } else { "Play" }, .Quiet, CINEMA, .PlayPause)
-        icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, CINEMA, .Skip(-10.0))
-        icon_button(mut v, "later", .On10, "Forward 10 seconds", .Quiet, CINEMA, .Skip(10.0))
+        icon_button(mut v, "play", if playing { .Pause } else { .Play }, if playing { "Pause" } else { "Play" }, .Quiet, a.cinema(), .PlayPause)
+        icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, a.cinema(), .Skip(-10.0))
+        icon_button(mut v, "later", .On10, "Forward 10 seconds", .Quiet, a.cinema(), .Skip(10.0))
         v.spacer("gap", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
-        icon_button(mut v, "mute", speaker(a), if a.muted { "Turn the sound on" } else { "Mute" }, .Quiet, CINEMA, .Mute)
+        icon_button(mut v, "mute", speaker(a), if a.muted { "Turn the sound on" } else { "Mute" }, .Quiet, a.cinema(), .Mute)
         draw_volume(a, mut v)
         v.spacer("middle", .Fill, .Fixed { pt: 1.0 })
-        if next { button(mut v, "next", .Some(.Next), "Next episode", .Quiet, CINEMA, .NextEpisode) }
-        if !casting && has_choices(w) { icon_button(mut v, "captions", if w.captions == .Off { .Words } else { .WordsOn }, "Subtitles", menu_weight(w, .Captions), CINEMA, .OpenMenu(.Captions)) }
-        icon_button(mut v, "cast", .Screen, "Play on a television", menu_weight(w, .Cast), CINEMA, .OpenMenu(.Cast))
-        if w.sources.len() > 1 { icon_button(mut v, "sources", .Stack, "Other sources", menu_weight(w, .Sources), CINEMA, .OpenMenu(.Sources)) }
-        icon_button(mut v, "full", if a.full { .Smaller } else { .Larger }, if a.full { "Leave full screen" } else { "Full screen" }, .Quiet, CINEMA, .Full)
+        if next { button(mut v, "next", .Some(.Next), "Next episode", .Quiet, a.cinema(), .NextEpisode) }
+        if !casting && has_choices(w) { icon_button(mut v, "captions", if w.captions == .Off { .Words } else { .WordsOn }, "Subtitles", menu_weight(w, .Captions), a.cinema(), .OpenMenu(.Captions)) }
+        icon_button(mut v, "cast", .Screen, "Play on a television", menu_weight(w, .Cast), a.cinema(), .OpenMenu(.Cast))
+        if w.sources.len() > 1 { icon_button(mut v, "sources", .Stack, "Other sources", menu_weight(w, .Sources), a.cinema(), .OpenMenu(.Sources)) }
+        icon_button(mut v, "full", if a.full { .Smaller } else { .Larger }, if a.full { "Leave full screen" } else { "Full screen" }, .Quiet, a.cinema(), .Full)
     }
 }
 

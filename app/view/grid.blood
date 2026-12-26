@@ -65,12 +65,12 @@ priv fn grid(mut v: ui.View<Msg>, a: App, r: Row) {
     for _ in 0..body.lines { heights.push(ui.engine.units(tall)) }
     heights.push(ui.engine.units(body.foot))
     let total = head + body.lines.to_f32() * tall + body.foot
-    let list = ui.VList.from(heights.len(), 0, heights, [false for _ in 0..body.lines + 2], a.height, tall)
+    let list = ui.VList.from(heights.len(), 0, heights, [false for _ in 0..body.lines + 2], a.page_height(), tall)
     let _ = list.scroll_to(ui.engine.units(r.top))
     let at = list.shown()
     let top = ui.engine.points(list.offset())
     // The last titles are in sight once less than a line of posters is left below.
-    let sight = Sight { top, most: std.num.max(total - a.height, 0.0), near: total - body.foot - tall - a.height }
+    let sight = Sight { top, most: std.num.max(total - a.page_height(), 0.0), near: total - body.foot - tall - a.page_height() }
     v.list("grid", ui.Box { h: .Fill }, at) { mut v =>
         for i in at.first..at.end {
             if i == 0 { grid_head(mut v, a, r, top_part) } else if i <= body.lines {
@@ -79,7 +79,7 @@ priv fn grid(mut v: ui.View<Msg>, a: App, r: Row) {
         }
     }
     v.on_input { move e => sight.wheel(e) }
-    let page = a.height - tall / 2.0
+    let page = a.page_height() - tall / 2.0
     v.key(.PageDown, ui.Mods {}, sight.to(top + page))
     v.key(.PageUp, ui.Mods {}, sight.to(top - page))
 }
@@ -194,7 +194,7 @@ priv fn poster_line(mut v: ui.View<Msg>, a: App, r: Row, n: u64, at: (f32, Sight
     let step = a.across()
     let y = head + n.to_f32() * a.line_height()
     // Brought up from below, a little of the next line shows too, so that the keyboard has somewhere to go on to.
-    let (low, high) = (y - 20.0, y + a.line_height() + 48.0 - a.height)
+    let (low, high) = (y - 20.0, y + a.line_height() + 48.0 - a.page_height())
     let top = sight.top
     v.row_ix(n, ui.Box { h: .Fixed { pt: a.line_height() }, gap: GAP, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
         for k in n * step..std.num.min((n + 1) * step, r.titles.len()) {

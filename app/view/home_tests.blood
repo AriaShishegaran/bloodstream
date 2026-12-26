@@ -108,13 +108,6 @@ test "a poster that gets the focus from the keyboard brings its line into sight"
     assert a.films is .Some(r) && r.top > 0.0
 }
 
-test "Tab goes on through a long grid, which scrolls along" {
-    let a = long_grid()
-    let w = window_on(a)
-    for _ in 0..60u64 { w.input_with(mut a, .Key { key: .Tab }, draw, hearing); drawn_again(mut w, a) }
-    assert a.films is .Some(r) && r.top > 600.0
-}
-
 test "when every row failed, the page says why and leads to Settings" {
     let a = sample_of("home-failed")
     let w = window_on(a)
@@ -124,23 +117,25 @@ test "when every row failed, the page says why and leads to Settings" {
     assert a.page == .Section(.Settings)
 }
 
-test "the keyboard reaches Play at the top of the first page, and Return presses it" {
+test "in the search field Return presses the pick, arrows move it, and with nothing typed Space and Backspace are keys too" {
     let a = sample_of("home")
     let w = window_on(a)
-    let play = page_node().child("home").child("hero").child("words").child("buttons").child("play")
-    for _ in 0..24u64 { if w.focused() != play { w.input_with(mut a, .Key { key: .Tab }, draw, hearing) } }
-    assert w.focused() == play
+    let field = ui.key("root").child("window").child("side").child("search").child("field")
+    w.input_with(mut a, .Focus { id: field }, draw, hearing)
     w.input_with(mut a, .Key { key: .Enter }, draw, hearing)
-    assert a.is_watching()
-}
-
-test "Return in the search field looks for what is typed there" {
-    let a = sample_of("home")
-    a.typed = ui.TextField { value: "nosferatu" }
-    let w = window_on(a)
-    w.input_with(mut a, .Focus { id: ui.key("root").child("window").child("side").child("search").child("field") }, draw, hearing)
-    w.input_with(mut a, .Key { key: .Enter }, draw, hearing)
-    assert a.page == .Section(.Search) && a.searched == "nosferatu"
+    assert a.pressing
+    w.input_with(mut a, .Key { key: .Right }, draw, hearing)
+    assert a.steps == [.Right]
+    // While somebody types, left and right belong to the words, and up and down still to the pick.
+    for ch in ["n", "o"] { w.input_with(mut a, .Commit { text: ch.clone() }, draw, hearing) }
+    assert a.typed.value == "no" && a.page == .Section(.Search)
+    a.steps = []
+    w.input_with(mut a, .Key { key: .Left }, draw, hearing)
+    assert a.steps.is_empty()
+    w.input_with(mut a, .Key { key: .Down }, draw, hearing)
+    assert a.steps == [.Down]
+    w.input_with(mut a, .Key { key: .Escape }, draw, hearing)
+    assert a.page == .Section(.Home) && a.typed.value.is_empty()
 }
 
 test "Films opened before any add-on answered fills as soon as one does" {

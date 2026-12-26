@@ -48,10 +48,12 @@ pub fn draw_home(a: App, mut v: ui.View<Msg>) {
 }
 
 /// How wide a line of posters is. What stands over one ends where it ends.
-priv fn posters_width(a: App) -> f32 { a.across().to_f32() * (a.poster_width() + GAP) - GAP }
+pub fn posters_width(a: App) -> f32 { a.across().to_f32() * (a.poster_width() + GAP) - GAP }
 
-/// How high the title at the top is: most of a window, never all of it.
-priv fn App.hero_height(a: App) -> f32 { std.f32.floor(std.num.clamp(a.height * (if a.settings.density is .Compact { 0.48 } else { 0.58 }), 300.0, 540.0)) }
+/// How high the title at the top is: most of a window, never all of it. In steps, since each height has a page of dots of its own.
+priv fn App.hero_height(a: App) -> f32 { in_steps(std.num.clamp(a.page_height() * (if a.settings.density is .Compact { 0.48 } else { 0.58 }), 300.0, 540.0)) }
+
+pub fn in_steps(h: f32) -> f32 { std.f32.floor(h / 12.0) * 12.0 }
 
 /// The title at the top, over its wide picture, with what can be done with it.
 priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
@@ -64,19 +66,28 @@ priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
             let iw = std.num.max(w, h * 16.0 / 9.0)
             v.image_styled("backdrop", ui.Size { w: iw, h: iw * 9.0 / 16.0 }, id, v.style(ui.Style { fade_enter: true }))
         }
-        if wide.is_empty() {
-            // Without a wide picture, the poster stands at the right.
+        if a.pictures.image(wide) is .None {
+            // Without a wide picture the poster is one, dimmed, and stands at the right as well.
+            if a.pictures.image(t.poster) is .Some(id) { v.image_styled("dimmed", ui.Size { w, h: w * 1.5 }, id, v.style(ui.Style { opacity: 0.4, fade_enter: true })) }
             let ph = h - 2.0 * PAGE_TOP
             v.row("art", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v => picture(mut v, "poster", a, t.poster, ui.Size { w: ph / 1.5, h: ph }) }
         }
         rise(mut v, a, a.hero_rise())
         v.col("words", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 26.0 } }) { mut v =>
             let width = a.hero_words()
-            if a.rows.find_index({ r => !r.titles.is_empty() }) is .Some(i) { line(mut v, "from", a.rows[i].name, (NAME, ink.soft), width) }
+            let going = a.going_first()
+            let from = if going is .Some(_) { "Where you left off" } else if a.rows.find_index({ r => !r.titles.is_empty() }) is .Some(i) { a.rows[i].name.clone() } else { "" }
+            line(mut v, "from", from, (NAME, ink.soft), width)
             v.spacer("above", .Fill, .Fixed { pt: 4.0 })
             paragraph(mut v, "name", t.name, (HUGE, ink.text), (width, 2))
             v.spacer("below", .Fill, .Fixed { pt: 6.0 })
-            line(mut v, "about", about(t), (BODY, ink.soft), width)
+            match going {
+                .Some(g) => v.row("going", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    if !g.watch.finished { progress(mut v, "done", 160.0, g.watch.position / std.num.max(g.watch.length, 1.0), (ink.bright, ink.faint.with_alpha(0.5))) }
+                    line(mut v, "words", going_words(g.watch), (BODY, ink.soft), width - 172.0)
+                }
+                .None => line(mut v, "about", about(t), (BODY, ink.soft), width)
+            }
             v.spacer("buttons above", .Fill, .Fixed { pt: 18.0 })
             hero_buttons(mut v, a, t)
         }
@@ -115,20 +126,23 @@ pub fn App.own_pictures(a: App) -> Vec<str> {
     out
 }
 
-/// Play for a film, its page, and the library.
+/// Go on, or Play for a film, and its page, and the library.
 priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     let ink = a.ink()
-    let film = t.kind is .Movie
     let saved = a.library.is_saved(t.id)
+    let play: Option<(str, Msg)> = match a.going_first() {
+        .Some(g) => if g.watch.finished { .None } else { .Some(("Go on", .Play { title: t.clone(), video: g.watch.video.clone() })) }
+        .None => if t.kind is .Movie { .Some(("Play", .Play { title: t.clone(), video: t.id.clone() })) } else { .None }
+    }
     v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
-        if film { button(mut v, "play", .Some(.Play), "Play", .Main, ink, .Play { title: t.clone(), video: t.id.clone() }) }
-        button(mut v, "details", .Some(.Info), "Details", if film { .Plain } else { .Main }, ink, .Open(t.clone()))
+        if play is .Some((words, m)) { button(mut v, "play", .Some(.Play), words, .Main, ink, m.clone()) }
+        button(mut v, "details", .Some(.Info), "Details", if play is .Some(_) { .Plain } else { .Main }, ink, .Open(t.clone()))
         button(mut v, "save", .Some(if saved { .Check } else { .Plus }), if saved { "Saved" } else { "Save" }, .Plain, ink, .Save(t.clone()))
     }
 }
 
 /// "1968 · ★ 7.8 · Horror, Drama"
-priv fn about(t: bloodstream.core.Title) -> str {
+pub fn about(t: bloodstream.core.Title) -> str {
     let parts: Vec<str> = []
     if !t.year.is_empty() { parts.push(t.year.clone()) }
     if !t.stars().is_empty() { parts.push("★ ${t.stars()}") }
@@ -180,8 +194,10 @@ priv fn say(mut v: ui.View<Msg>, a: App, title: str, about: str) {
 
 /// What somebody is in the middle of. Pressing one goes on where they left it.
 priv fn draw_going(mut v: ui.View<Msg>, a: App) {
-    let going = a.library.going()
-    if going.is_empty() { return }
+    // The first of them is at the top of the page.
+    let all = a.library.going()
+    if all.len() < 2 { return }
+    let going = all[1..].to_vec()
     let ink = a.ink()
     v.col("going", ui.Box { gap: 12.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: ROW_HEAD }, align: .Center }) { mut v => heading(mut v, "name", "Continue Watching", ink) }
@@ -198,9 +214,10 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: bloodstream.core.Goi
     // A finished episode means the next one, and its page knows which that is.
     let press: Msg = if w8.finished { .Open(g.title.clone()) } else { .Play { title: g.title.clone(), video: w8.video.clone() } }
     let done = if w8.finished || w8.length <= 0.0 { 1.0 } else { std.num.clamp(w8.position / w8.length, 0.0, 1.0) }
+    let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(move press)
-        poster_picture(mut v, a, g.title.poster, w)
+        poster_picture(mut v, a, g.title.poster, (w, lit))
         v.col("bar", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { mut v => progress(mut v, "done", w, done, (ink.bright, ink.faint.with_alpha(0.5))) }
         line(mut v, "name", g.title.name, (NAME, ink.text), w)
         line(mut v, "about", going_words(w8), (SMALL, ink.faint), w)
