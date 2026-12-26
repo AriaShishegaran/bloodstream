@@ -1,0 +1,94 @@
+/// Chapters as somebody uses them: the keys that go from one to the next, the offer to skip an intro, and the credits that bring the
+/// next episode.
+namespace bloodstream
+
+test "a chapter is an intro, a recap or the credits only when its whole name says so" {
+    for name in ["Intro", "INTRO", "02. Intro", "Opening", "Opening Credits", "op", "NCOP", "Title Sequence", "Main Titles"] { assert "$name ${stretch_of(name) == .Some(.Intro)}" == "$name true" }
+    for name in ["Recap", "Previously on", "The Story So Far"] { assert "$name ${stretch_of(name) == .Some(.Recap)}" == "$name true" }
+    for name in ["Credits", "End Credits", "Ending", "ED", "Outro", "Ending (2)"] { assert "$name ${stretch_of(name) == .Some(.Credits)}" == "$name true" }
+    for name in ["", "Chapter 1", "1", "The Opening", "Opening Night", "Happy Ending", "Introduction", "Red", "Copy"] { assert "$name ${stretch_of(name) is .None}" == "$name true" }
+}
+
+/// An episode of 24 minutes, with an intro after its first scene.
+priv fn with_chapters(all: [(f64, str)], time: f64) -> App {
+    let a = sample("episode") ?? App {}
+    a.watch[0].length = 1440.0
+    a.watch[0].time = time
+    if a.watch[0].playable.clone() is .Some(p) {
+        p.chapters = [bloodstream.relay.Chapter { start: x.0, name: x.1.clone() } for x in all]
+        a.watch[0].playable = .Some(p)
+    }
+    a
+}
+
+priv fn usual() -> Vec<(f64, str)> { [(0.0, "Prologue"), (60.0, "Opening"), (150.0, "Part A"), (700.0, "Part B"), (1290.0, "Ending"), (1380.0, "Preview")] }
+
+test "the intro is offered to be skipped in its first seconds, and with the controls until it is over" {
+    let a = with_chapters(usual(), 30.0)
+    assert a.skippable() is .None && !a.offers_skip()
+    a.watch[0].time = 61.0
+    // The controls went long ago.
+    a.now += 60_000_000_000
+    assert a.skippable() == .Some((Stretch.Intro, 150.0)) && a.offers_skip()
+    a.watch[0].time = 75.0
+    assert a.skippable() is .Some(_) && !a.offers_skip()
+    a.watch[0].moved = a.now
+    assert a.offers_skip()
+    a.hear(.SkipPart)
+    assert a.watch[0].time == 150.0 && a.skippable() is .None
+    // Once more does nothing, however quick the key was pressed twice.
+    a.hear(.SkipPart)
+    assert a.watch[0].time == 150.0
+}
+
+test "what is called an intro and is no such thing is left alone" {
+    // Six minutes, or in the second half, or nearly over.
+    assert with_chapters([(0.0, "Opening"), (360.0, "Two")], 10.0).skippable() is .None
+    assert with_chapters([(0.0, "One"), (900.0, "Opening"), (990.0, "Two")], 910.0).skippable() is .None
+    assert with_chapters(usual(), 149.0).skippable() is .None
+    // Without chapters there is nothing to say.
+    assert with_chapters([], 61.0).skippable() is .None
+}
+
+test "the credits of an episode bring the next one, and those of a film can be skipped when something comes after them" {
+    let a = with_chapters(usual(), 1280.0)
+    assert a.up_next() is .None
+    a.watch[0].time = 1291.0
+    assert a.up_next() is .Some((_, left)) && left == 149.0
+    assert a.skippable() is .None
+    // Without a chapter that says so it is a matter of time.
+    let b = with_chapters([], 1291.0)
+    assert b.up_next() is .None
+    b.watch[0].time = 1415.0
+    assert b.up_next() is .Some(_)
+    let film = sample("playing") ?? App {}
+    if film.watch[0].playable.clone() is .Some(p) {
+        p.chapters = [bloodstream.relay.Chapter { start: 0.0, name: "One" }, bloodstream.relay.Chapter { start: 5000.0, name: "End Credits" }, bloodstream.relay.Chapter { start: 5600.0, name: "One more thing" }]
+        film.watch[0].playable = .Some(p)
+    }
+    film.watch[0].time = 5010.0
+    assert film.skippable() == .Some((Stretch.Credits, 5600.0))
+}
+
+test "from chapter to chapter: on to the next, back to where this one began, and from there to the one before" {
+    let a = with_chapters(usual(), 400.0)
+    a.hear(.Chapter(true))
+    assert a.watch[0].time == 700.0
+    a.hear(.Chapter(true))
+    assert a.watch[0].time == 1290.0
+    a.watch[0].time = 1200.0
+    a.hear(.Chapter(false))
+    assert a.watch[0].time == 700.0
+    a.hear(.Chapter(false))
+    a.hear(.Chapter(false))
+    a.hear(.Chapter(false))
+    a.hear(.Chapter(false))
+    assert a.watch[0].time == 0.0
+    a.watch[0].time = 1400.0
+    a.hear(.Chapter(true))
+    assert a.watch[0].time == 1400.0
+    let none = with_chapters([], 400.0)
+    none.hear(.Chapter(true))
+    none.hear(.Chapter(false))
+    assert none.watch[0].time == 400.0
+}

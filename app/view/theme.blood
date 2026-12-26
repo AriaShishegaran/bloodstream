@@ -61,7 +61,7 @@ pub fn Ink.ground(ink: Ink, lit: Lit, rest: ui.Color, bright: ui.Color) -> ui.Co
     match lit {
         .Off => rest
         .Bright => bright
-        .Soft => if ink.touch.a == 1.0 || rest.a == 1.0 { rest.with_alpha(1.0).over_srgb(ink.touch, TOUCH) } else { ink.touch.with_alpha(rest.a + ink.touch.a) }
+        .Soft => if ink.touch.a == 1.0 || rest.a == 1.0 { rest.with_alpha(1.0).over_srgb(ink.touch, TOUCH) } else if rest.a == 0.0 { ink.touch } else { rest.over_srgb(ink.touch, TOUCH).with_alpha(std.num.min(rest.a + ink.touch.a, 1.0)) }
     }
 }
 

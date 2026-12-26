@@ -41,7 +41,9 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **From outside.** The media keys, the buttons of a headset and Control Center do to the film what its own keys do, in whichever window it is, and also while another app is in front. Control Center says which film or episode it is, and where. They are other apps' again once the film is closed.
 
-**The next episode.** When 15 to 45 seconds are left, a card says which one comes and when. It begins by itself when the one that plays is over, in the same window. N plays it now, and X says no to it, this once. Settings can turn it off for all of them: then the card is there, and nothing begins by itself.
+**Chapters.** When the file has them, the bar is cut where they begin. The name of the one that plays stands beside the time, and over the bar the name of the one under the pointer. Option with Left and Right goes from one to the next. A chapter whose whole name is Intro, Opening, Recap or the like, and which lasts no longer than such a thing does, can be skipped: the offer stands in the corner for ten seconds, and for as long as the controls are there, and Return takes it. A film whose credits have something after them offers to skip those.
+
+**The next episode.** When the credits begin, if a chapter says so, or else when 15 to 45 seconds are left, a card says which one comes and when. It begins by itself when the one that plays is over, in the same window. N or Return plays it now, and X says no to it, this once. Settings can turn it off for all of them: then the card is there, and nothing begins by itself.
 
 **Skipping.** It feels like one thing or it feels broken, so: the old sound stops with the press, the bar is where it was put from then on, and sound and picture of the new place begin together. Every press counts, however quick, from where the last one goes. While the bar is held the picture follows it, and taking the pointer away goes back. A part that is not here yet begins as soon as two seconds of it are.
 
@@ -63,7 +65,8 @@ While a film plays:
 | | |
 |---|---|
 | Space, K | play and pause |
-| Left and Right, J and L | 10 seconds. With Shift, a minute |
+| Left and Right, J and L | 10 seconds. With Shift, a minute. With Option, a chapter |
+| Return | what is offered in the corner: skip the intro, or play the next episode |
 | 0 to 9 | to that tenth of the film |
 | Up and Down, M | louder and quieter, mute |
 | F | full screen |

@@ -343,8 +343,8 @@ pub fn App.up_next(a: App) -> Option<(u64, f64)> {
     let w = a.watch[0]
     if !(w.stage is .Playing) || w.length <= 0.0 || w.menu != .Closed || w.held { return .None }
     let left = w.length - w.time
-    // About as long as its credits: longer after a long one.
-    if left > std.f64.clamp(w.length * 0.02, 15.0, 45.0) { return .None }
+    // When its credits begin, if the file says so, or else for about as long as they are: longer after a long one.
+    if left > (match w.credits_at() { .Some(at) => w.length - at, .None => std.f64.clamp(w.length * 0.02, 15.0, 45.0) }) { return .None }
     let video = a.next_episode()?
     let d = w.detail.clone()?
     .Some((d.episode(video)?, std.f64.max(left, 0.0)))

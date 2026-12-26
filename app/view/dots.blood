@@ -94,16 +94,29 @@ pub fn progress(mut v: ui.View<Msg>, key: str, width: f32, done: f64, look: (ui.
 
 /// A line of `size`: in the first of `look` as far as `parts.1`, whole in the second as far as `parts.0`, and then every second dot of
 /// it. Both parts are from 0 to 1.
-pub fn line_of_dots(mut v: ui.View<Msg>, key: str, size: (f32, f32), parts: (f32, f32), look: (ui.Color, ui.Color)) {
+pub fn line_of_dots(mut v: ui.View<Msg>, key: str, size: (f32, f32), parts: (f32, f32), look: (ui.Color, ui.Color)) { let whole: [f32; 0] = []; cut_line(mut v, key, size, parts, whole, look) }
+
+/// The same, cut through at each of `cuts`, which are points from its beginning, in order. A cut is two dots wide: one would be lost
+/// among the dots of what is still to come.
+pub fn cut_line(mut v: ui.View<Msg>, key: str, size: (f32, f32), parts: (f32, f32), cuts: [f32], look: (ui.Color, ui.Color)) {
     let on_dot: fn(f32) -> f32 = { x => std.f32.floor(x / DOT + 0.5) * DOT }
     let gone = on_dot(size.0 * parts.1)
     let here = std.num.max(on_dot(size.0 * parts.0), gone)
     v.stack(key, ui.Box { w: .Fixed { pt: size.0 }, h: .Fixed { pt: size.1 } }) { mut v =>
         v.decorative()
         let out: Vec<ui.engine.TriInst> = []
-        if gone > 0.0 { square(mut out, (0.0, 0.0), (gone, size.1), look.0) }
-        if here > gone { square(mut out, (gone, 0.0), (here - gone, size.1), look.1) }
-        for j in 0..(size.1 / DOT).to_u64() { for i in (here / DOT).to_u64()..(size.0 / DOT).to_u64() { if (i + j) % 2 == 0 { square(mut out, (i.to_f32() * DOT, j.to_f32() * DOT), (DOT, DOT), look.1) } } }
+        let from: f32 = 0.0
+        for k in 0..=cuts.len() {
+            // From after one cut to before the next.
+            let to = if k < cuts.len() { std.num.min(on_dot(cuts[k]) - DOT, size.0) } else { size.0 }
+            if to > from {
+                if gone > from { square(mut out, (from, 0.0), (std.num.min(gone, to) - from, size.1), look.0) }
+                let quiet = std.num.max(from, gone)
+                if std.num.min(here, to) > quiet { square(mut out, (quiet, 0.0), (std.num.min(here, to) - quiet, size.1), look.1) }
+                for i in (std.num.max(from, here) / DOT).to_u64()..(to / DOT).to_u64() { for j in 0..(size.1 / DOT).to_u64() { if (i + j) % 2 == 0 { square(mut out, (i.to_f32() * DOT, j.to_f32() * DOT), (DOT, DOT), look.1) } } }
+            }
+            if k < cuts.len() { from = std.num.max(from, on_dot(cuts[k]) + DOT) }
+        }
         v.tris(out)
     }
 }

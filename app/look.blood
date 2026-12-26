@@ -53,6 +53,8 @@ pub fn sample(name: str) -> Option<App> {
         }
         "show" => a.open_sample(show)
         "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "failed" => a.watch_sample(film, name)
+        // An episode in the first seconds of its intro.
+        "intro" => { a.watch_sample(show, name); a.watch[0].time = 48.0; a.watch[0].said = "" }
         // An episode, its end with the card of the next one, the film in its small window, and the pages beside that.
         "episode" | "ending" | "float" | "beside" => {
             a.watch_sample(if name == "episode" || name == "ending" { show } else { film }, name)
@@ -123,7 +125,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     let source = a.desk[0].sources[0].clone()
     let w = Watching { title: t.clone(), detail: a.desk[0].detail.clone(), video: t.id.clone(), try_number: 1, since: a.now, moved: a.now, time: 2400.0, length: 5760.0, source: .Some(source), sources: a.desk[0].sources.clone(), file: 0, picture: .Some((1920, 1080)) }
     let choices: Vec<bloodstream.relay.Choice> = [bloodstream.relay.Choice { number: 3, language: "eng" }, bloodstream.relay.Choice { number: 4, language: "ger", name: "Full" }]
-    w.playable = .Some(bloodstream.relay.Playable { key: "k", url: "", length: 5760.0, captions: choices, sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, bloodstream.relay.Choice { number: 2, language: "fre" }], sound: 1 })
+    w.playable = .Some(bloodstream.relay.Playable { key: "k", url: "", length: 5760.0, captions: choices, sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, bloodstream.relay.Choice { number: 2, language: "fre" }], sound: 1, chapters: sample_chapters(t.kind) })
     w.torrent = .Some(bloodstream.engine.Torrent { state: "downloading", progress_pct: 37.5, download_bps: 6_200_000, peers: bloodstream.engine.Peers { live: 24, seeders: 18, seen: 412 } })
     w.captions = .Inside(3)
     w.said = if t.kind is .Series { "How long will I live?\nUntil the break of dawn." } else { "They’re coming to get you, Barbara.\nStop it! You’re ignorant." }
@@ -134,6 +136,12 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     if name == "cast" { w.menu = .Cast }
     if name == "casting" { w.casting = .Some(bloodstream.engine.Casting { active: true, device: "Living Room TV", state: "PLAYING", current_time: 2400.0, duration: 5760.0 }) }
     a.watch = [w]
+}
+
+/// The parts of a film, and of an episode as such files have them.
+priv fn sample_chapters(kind: bloodstream.core.Kind) -> Vec<bloodstream.relay.Chapter> {
+    let all: Vec<(f64, str)> = if kind is .Series { [(0.0, "Recap"), (42.0, "Intro"), (132.0, "The Town"), (1900.0, "The Tent at Night"), (3700.0, "Over the Rooftops"), (5670.0, "Credits")] } else { [(0.0, "The Cemetery"), (700.0, "The Farmhouse"), (1810.0, "Boards and Nails"), (3150.0, "The Cellar"), (4120.0, "The Truck"), (5210.0, "Morning")] }
+    [bloodstream.relay.Chapter { start: x.0, name: x.1.clone() } for x in all]
 }
 
 /// Draws a sample, and saves it as a PNG. `width` and `height` are in points, and the picture has twice as many pixels. The pointer

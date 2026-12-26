@@ -39,6 +39,10 @@ pub enum Msg {
     Moved
     PlayPause
     Skip(f64)
+    /// To the next chapter, or to the one before.
+    Chapter(bool)
+    /// Past the intro, or whatever else is offered to be skipped.
+    SkipPart
     SeekTo(f32)
     /// The pointer over the bar, from 0 to 1, or gone from it. Letting go of the bar jumps there.
     Aim { at: Option<f32>, held: bool }
@@ -96,7 +100,7 @@ pub enum Msg {
 pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_)) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
-pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
 
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
@@ -150,6 +154,8 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Moved => if a.is_watching() { a.watch[0].moved = a.now }
         .PlayPause => a.play_pause()
         .Skip(by) => if a.is_watching() { a.seek(a.watch[0].time + by) }
+        .Chapter(on) => if a.is_watching() && a.watch[0].chapter_beside(on) is .Some(to) { a.seek(to) }
+        .SkipPart => if a.skippable() is .Some((_, to)) { a.seek(to) }
         .SeekTo(to) => a.seek(to.to_f64())
         .Aim { at, held } => a.aim(at, held)
         .Volume(v) => { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume); a.cast_order("volume", a.volume) }
