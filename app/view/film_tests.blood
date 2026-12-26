@@ -168,6 +168,22 @@ test "the stalled sign waits half a second, so that a jump does not blink" {
     assert w.rect_of(film_node(["stalled"])) is .Some(_)
 }
 
+test "a menu over the film takes presses, and a press on the film closes it" {
+    let a = film_at("captions")
+    let w = film_scene(a)
+    let off = film_node(["menus", "panel", "subtitles", "list"]).index(0)
+    assert w.rect_of(off) is .Some(_)
+    let .Some(r) = w.rect_of(off) else { return }
+    act(mut w, mut a, .Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    act(mut w, mut a, .Up { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    assert a.watch[0].captions == .Off && a.watch[0].menu == .Closed
+    a.watch[0].menu = .Cast
+    w.invalidate()
+    act(mut w, mut a, .Down { x: 200.0, y: 300.0 })
+    act(mut w, mut a, .Up { x: 200.0, y: 300.0 })
+    assert a.watch[0].menu == .Closed && !a.watch[0].paused
+}
+
 test "a film fills the window in its own shape" {
     assert fit((1920, 1080), (1180.0, 760.0)) == ui.Size { w: 1180.0, h: 663.0 }
     assert fit((1440, 1080), (1180.0, 760.0)) == ui.Size { w: 1013.0, h: 760.0 }
