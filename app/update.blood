@@ -349,7 +349,7 @@ pub fn App.land(mut a: App, done: Done) {
         .List { spot, asked, titles } => a.take_list(spot, asked, titles)
         .Detail { id, detail } => a.take_detail(id, detail)
         .Streams { video, sources } => a.take_sources(video, sources)
-        .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(all); a.choose_captions() }
+        .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(a.few_captions(all)); a.choose_captions() }
         .CaptionFile { try_number, lines } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].lines = lines.clone(); if lines.is_empty() { a.tell("Those subtitles did not come.") } }
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
