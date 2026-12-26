@@ -198,3 +198,22 @@ test "a section is lit softly when it was pressed at the side, and brightly when
     u.say(.Go(.Shows))
     assert u.a.page == .Section(.Shows) && !u.a.pointed
 }
+
+test "Return pressed twice on Play does not cancel the film, and an arrow leads to the way out" {
+    let u = use_sample("home")
+    u.say(.Press)
+    assert u.a.is_watching() && u.a.watch[0].stage is .Finding
+    for _ in 0..3u64 { u.say(.Press) }
+    assert u.a.is_watching() && u.a.pick.is_none()
+    // Nothing of it is left for what comes after.
+    u.a.watch[0].stage = .Failed("No.")
+    u.settle()
+    assert u.a.is_watching() && !u.a.pressing
+    u.a.watch[0].stage = .Finding
+    u.a.pick = ui.Id.none()
+    u.settle()
+    u.go([.Down])
+    assert !u.a.pick.is_none()
+    u.say(.Press)
+    assert !u.a.is_watching()
+}

@@ -338,7 +338,7 @@ priv fn escape(a: App, w: Watching) -> Msg {
 /// Subtitles off, or on again: in the person's language when there are such, or else the first there are.
 priv fn captions_switch(a: App, w: Watching) -> Msg {
     if w.captions != .Off { return .PickCaptions(.Off) }
-    let want = a.settings.subtitles
+    let want = { let kept = a.wants_captions(); if kept.is_empty() { a.settings.subtitles.clone() } else { kept } }
     let inside: Vec<bloodstream.relay.Choice> = if w.playable is .Some(p) { p.captions.clone() } else { [] }
     for c in inside { if !c.forced && !want.is_empty() && bloodstream.relay.same_language(c.language, want) { return .PickCaptions(.Inside(c.number)) } }
     for i in 0..w.offered.len() { if !want.is_empty() && bloodstream.relay.same_language(w.offered[i].language, want) { return .PickCaptions(.Outside(i)) } }

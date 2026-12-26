@@ -130,6 +130,6 @@ test "the subtitles of an add-on are asked for once near the end, and nobody is 
     let asked: u64 = 0
     for j in a.jobs { if j is .CaptionFile { .. } { asked += 1 } }
     assert asked == 1
-    a.land(.CaptionFile { try_number: a.watch[0].try_number, lines: [] })
+    a.land(.CaptionFile { url: "https://a", try_number: a.watch[0].try_number, lines: [] })
     assert a.notice.is_empty()
 }

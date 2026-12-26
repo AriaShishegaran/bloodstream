@@ -16,6 +16,8 @@ pub struct Watch {
     pub at: i64 = 0
     /// What it was played from, to go on with the same release.
     pub source: str = ""
+    /// Marked as seen by hand, and never played here. It says nothing of where somebody is.
+    pub ticked: bool = false
 }
 
 @derive(Eq, std.Json)
@@ -26,6 +28,10 @@ pub struct Entry {
     pub watches: Vec<Watch> = []
     /// How many seconds before its end somebody goes on from an episode of this show. 0 until they did so once.
     pub credits: f64 = 0.0
+    /// The subtitles and the sound that somebody chose for it, by their language, or "off". Never by the numbers of the tracks, since every
+    /// file has its own. Nothing until they chose: then it is as Settings say.
+    pub captions: str = ""
+    pub sound: str = ""
 }
 
 @derive(Eq, std.Json)
@@ -70,7 +76,7 @@ pub fn Library.note(mut l: Library, title: Title, now: Watch) {
     let i = l.entry_for(title)
     let k = l.entries[i].watch_for(now.video, now.label)
     let seen = l.entries[i].watches[k].finished
-    l.entries[i].watches[k] = Watch { finished: is_finished(now.position, now.length) || (seen && now.position < LOOK_SECONDS), ..now.clone() }
+    l.entries[i].watches[k] = Watch { finished: now.finished || is_finished(now.position, now.length) || (seen && now.position < LOOK_SECONDS), ..now.clone() }
 }
 
 /// Marks a film or an episode as seen. `video` says which, and when that was.
@@ -80,6 +86,15 @@ pub fn Library.mark_seen(mut l: Library, title: Title, video: Watch) {
     l.entries[i].watches[k].finished = true
     l.entries[i].watches[k].position = 0.0
     l.entries[i].watches[k].at = video.at
+}
+
+/// The same by hand. Where somebody is in a show stays as it was, since they did not watch it now.
+pub fn Library.tick_seen(mut l: Library, title: Title, video: Watch) {
+    let i = l.entry_for(title)
+    if l.entries[i].watches.find_index({ w => w.video == video.video }) is .Some(k) {
+        l.entries[i].watches[k].finished = true
+        l.entries[i].watches[k].position = 0.0
+    } else { l.entries[i].watches.push(Watch { finished: true, position: 0.0, ticked: true, ..video.clone() }) }
 }
 
 /// Marks it as not seen, which forgets the place in it too.
@@ -92,6 +107,12 @@ pub fn Library.mark_unseen(mut l: Library, id: str, video: str) {
 /// How long before the end of an episode of this show the person goes on to the next one, or 0.
 pub fn Library.credits(l: Library, id: str) -> f64 { if l.entry(id) is .Some(i) { l.entries[i].credits } else { 0.0 } }
 pub fn Library.learn_credits(mut l: Library, id: str, seconds: f64) { if l.entry(id) is .Some(i) { l.entries[i].credits = seconds } }
+
+/// What somebody chose for this title.
+pub fn Library.captions(l: Library, id: str) -> str { if l.entry(id) is .Some(i) { l.entries[i].captions.clone() } else { "" } }
+pub fn Library.sound(l: Library, id: str) -> str { if l.entry(id) is .Some(i) { l.entries[i].sound.clone() } else { "" } }
+pub fn Library.keep_captions(mut l: Library, title: Title, language: str) { let i = l.entry_for(title); l.entries[i].captions = language.clone() }
+pub fn Library.keep_sound(mut l: Library, title: Title, language: str) { let i = l.entry_for(title); l.entries[i].sound = language.clone() }
 
 /// Saves a title, or lets go of it. Says whether it is saved now.
 pub fn Library.toggle_saved(mut l: Library, title: Title, at: i64) -> bool {
@@ -134,9 +155,18 @@ pub fn Library.going(l: Library) -> Vec<Going> {
     out
 }
 
+/// Where somebody is: what they watched last. What was only looked at counts when there is nothing else, and so does what was marked by
+/// hand.
 pub fn Entry.latest(e: Entry) -> Option<Watch> {
+    let weight: fn(Watch) -> i64 = { w => (if w.finished || w.position >= LOOK_SECONDS { 2 } else { 0 }) + (if w.ticked { 0 } else { 1 }) }
     let best: Option<u64> = .None
-    for i in 0..e.watches.len() { if best is .Some(b) && e.watches[b].at >= e.watches[i].at { continue } else { best = .Some(i) } }
+    for i in 0..e.watches.len() {
+        if best is .Some(b) {
+            let (x, y) = (weight(e.watches[b]), weight(e.watches[i]))
+            if x > y || x == y && e.watches[b].at >= e.watches[i].at { continue }
+        }
+        best = .Some(i)
+    }
     if best is .Some(b) { .Some(e.watches[b].clone()) } else { .None }
 }
 

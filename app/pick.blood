@@ -109,7 +109,7 @@ priv fn App.likely_in_menu(a: App) -> Vec<ui.Id> {
 /// The title that the pick stands for, and which video of it.
 pub fn App.meant(a: App) -> Option<(bloodstream.core.Title, str)> {
     match a.means {
-        .Some(.Open(t)) => .Some((t.clone(), ""))
+        .Some(.Open(t)) | .Some(.PlayOn(t)) => .Some((t.clone(), ""))
         .Some(.Play { title, video }) => .Some((title.clone(), video.clone()))
         // The desk knows more of it than the list it was opened from.
         _ => if a.page is .Title(t) { .Some((if a.desk.any({ d => d.title.id == t.id }) { a.desk[0].title.clone() } else { t.clone() }, "")) } else { .None }
@@ -122,6 +122,7 @@ pub fn App.other(a: App) -> Option<(str, Msg)> {
     if a.desk.any({ d => d.listing }) { return .Some(("Close", .CloseSources)) }
     match a.means {
         .Some(.Open(t)) => .Some(("Play", a.play_soon(t)))
+        .Some(.PlayOn(t)) => .Some(("Open", .Open(t.clone())))
         .Some(.Play { title, video }) if a.page == .Title(title.clone()) => .Some(("Choose a source", .Sources { video: video.clone() }))
         _ => .None
     }
@@ -131,8 +132,8 @@ pub fn App.other(a: App) -> Option<(str, Msg)> {
 priv fn App.play_soon(a: App, t: bloodstream.core.Title) -> Msg {
     if t.kind is .Movie { return .Play { title: t.clone(), video: t.id.clone() } }
     let last: Option<bloodstream.core.Watch> = if a.library.entry(t.id) is .Some(i) { a.library.entries[i].latest() } else { .None }
-    // Add-ons name the first episode like this.
-    .Play { title: t.clone(), video: match last { .Some(w) => w.video.clone(), .None => "${t.id}:1:1" } }
+    // Add-ons name the first episode like this. After one that was finished comes another, and the page knows which.
+    match last { .Some(w) if w.finished => .PlayOn(t.clone()), .Some(w) => .Play { title: t.clone(), video: w.video.clone() }, .None => .Play { title: t.clone(), video: "${t.id}:1:1" } }
 }
 
 /// What Command-E says: that a film or an episode was seen, or not.
@@ -151,6 +152,7 @@ pub fn App.has_seen(a: App, id: str, video: str) -> bool { a.library.watch(id, v
 pub fn App.main_word(a: App) -> str {
     match a.means {
         .Some(.Open(_)) => "Open"
+        .Some(.PlayOn(_)) => "Next episode"
         .Some(.Play { title, video }) => if a.library.resume_at(title.id, video) > 0.0 { "Go on" } else { "Play" }
         .Some(.PlaySource(_)) => "Play this one"
         .Some(.Choose { .. }) | .Some(.Genre(_)) | .Some(.List(_)) | .Some(.OnlyQuality(_)) | .Some(.OnlyHeard(_)) | .Some(.Shelve(_)) | .Some(.Season(_)) | .Some(.Part(_)) => "Choose"
@@ -244,7 +246,7 @@ pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
     // Over a film nothing is lit but what is under the pointer, for as long as it is there.
     let bare = a.is_film_bare()
     a.on_controls = bare && is_inside(w, w.eph.hover, room.child("controls"))
-    if bare && !under { a.pick = ui.Id.none() }
+    if bare && !under || a.is_on_its_way() && !spots.any({ s => s.id == a.pick }) { a.pick = ui.Id.none() }
     if (moved || bare) && under { a.pick = w.eph.hover; a.pointed = true; a.wants_nothing() }
     if !a.settle && a.want.is_none() && !spots.any({ s => s.id == a.pick }) { a.settle = true }
     a.grant(mut w, spots)
@@ -254,6 +256,7 @@ pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
         match a.stepped(w, spots, way) { .Lit => { a.grant(mut w, spots); let _ = a.bring_up(mut w) }, other => return other }
     }
     a.means = said_by(w, a.pick)
+    if a.pressing && a.pressed_in != a.pick_room() { a.pressing = false }
     // Return presses what the arrows before it led to, and waits for a page that is still on its way.
     if a.pressing && a.steps.is_empty() && !a.settle && a.means is .Some(m) { a.pressing = false; return .Say(m.clone()) }
     if a.pick != was || more { .Lit } else { .Nothing }
@@ -296,13 +299,21 @@ priv fn App.likeliest(a: App, spots: [Target]) -> ui.Id {
     let likely = a.likely()
     for id in likely { if spots.any({ s => s.id == id }) { return id } }
     if spots.is_empty() || a.is_film_bare() || a.pick_room() == ui.key("root").child("window") { return ui.Id.none() }
+    // While a film is on its way there is only the way out, and nobody means that by pressing Return once more. Escape does, or an arrow first.
+    if a.is_on_its_way() { return ui.Id.none() }
     // What a sheet waits for comes later, and then the pick goes there.
     if likely.is_empty() && !a.shows_film() { ui.Id.none() } else { spots[0].id }
 }
 
+/// A film was asked for and does not play yet.
+priv fn App.is_on_its_way(a: App) -> bool { a.shows_film() && a.watch[0].menu == .Closed && a.watch[0].stage is .Finding | .Opening }
+
 /// One step of an arrow.
 priv fn App.stepped(mut a: App, w: ui.Scene<Msg>, spots: [Target], way: Way) -> Errand {
-    let .Some(from) = spots.find_index({ s => s.id == a.pick }) else { return .Lit }
+    let .Some(from) = spots.find_index({ s => s.id == a.pick }) else {
+        if a.is_on_its_way() && !spots.is_empty() { a.pick = spots[0].id; a.wants_nothing() }
+        return .Lit
+    }
     let at = spots[from].at
     let side = spots_in(w, side_id())
     let in_side = side.any({ s => s.id == a.pick })

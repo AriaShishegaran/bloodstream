@@ -38,13 +38,16 @@ priv fn playable() -> bloodstream.relay.Playable {
     bloodstream.relay.Playable { key: "k", url: "http://127.0.0.1:1/s/k/film.m3u8", length: 6000.0, captions: [bloodstream.relay.Choice { number: 3, language: "ger" }, bloodstream.relay.Choice { number: 4, language: "eng" }] }
 }
 
+/// The add-on that is waited for, or the first that has sources.
+priv fn asked(a: App) -> str { if a.is_watching() && !a.watch[0].asking.is_empty() { a.watch[0].asking[0].clone() } else { a.addons({ x => x.streams })[0].base.clone() } }
+
 test "one press of Play finds a source, opens it and plays it" {
     let a = started()
     a.hear(.Open(film()))
     let _ = taken(mut a)
     a.hear(.Play { title: film(), video: FILM })
-    assert a.watch[0].stage == .Finding && a.watch[0].asking == 1
-    a.land(.Streams { video: FILM, sources: [source("Film 720p", "a"), source("Film 1080p", "b")] })
+    assert a.watch[0].stage == .Finding && a.watch[0].asking.len() == 1
+    a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 720p", "a"), source("Film 1080p", "b")] })
     let now = opened(taken(mut a))
     assert now is .Some((name, _)) && name == "Film 1080p"
     a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
@@ -55,7 +58,7 @@ test "one press of Play finds a source, opens it and plays it" {
 test "a source that will not play is followed by the next, and an old answer changes nothing" {
     let a = started()
     a.hear(.Play { title: film(), video: FILM })
-    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
     let first = a.watch[0].try_number
     let _ = taken(mut a)
     a.land(.Opened { try_number: first, file: 0, film: .Err(.Format) })
@@ -71,7 +74,7 @@ test "a slow add-on is not waited for once there is something to play" {
     let a = started()
     a.settings.addons.push(bloodstream.core.Addon { base: "https://slow", name: "Slow", streams: true })
     a.hear(.Play { title: film(), video: FILM })
-    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a")] })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a")] })
     assert a.watch[0].stage == .Finding
     a.now += 3_500_000_000
     a.hear(.Second)
@@ -81,14 +84,14 @@ test "a slow add-on is not waited for once there is something to play" {
 test "nobody has it, and it says so" {
     let a = started()
     a.hear(.Play { title: film(), video: FILM })
-    a.land(.Streams { video: FILM, sources: [] })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [] })
     assert a.watch[0].stage is .Failed(why) && why.contains("add more in Settings")
 }
 
 test "the place is kept, and the next time it goes on there" {
     let a = started()
     a.hear(.Play { title: film(), video: FILM })
-    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a")] })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a")] })
     a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
     a.follow(.Playing, 1234.0, 6000.0)
     a.hear(.CloseFilm)
@@ -104,7 +107,7 @@ test "after an episode comes the next one" {
     let episodes: Vec<bloodstream.core.Episode> = [bloodstream.core.Episode { id: "e1", season: 1, number: 1 }, bloodstream.core.Episode { id: "e2", season: 1, number: 2 }]
     a.land(.Detail { id: SHOW, detail: .Ok(bloodstream.core.Detail { title: show(), episodes }) })
     a.hear(.Play { title: show(), video: "e1" })
-    a.land(.Streams { video: "e1", sources: [source("Show S01E01 1080p", "a")] })
+    a.land(.Streams { base: asked(a), video: "e1", sources: [source("Show S01E01 1080p", "a")] })
     a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
     a.follow(.Ended, 6000.0, 6000.0)
     assert a.watch[0].video == "e2" && a.watch[0].label == "S1 E2"
@@ -114,7 +117,7 @@ test "after an episode comes the next one" {
 test "a television takes over, and gives back" {
     let a = started()
     a.hear(.Play { title: film(), video: FILM })
-    a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a")] })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a")] })
     a.land(.Opened { try_number: a.watch[0].try_number, file: 2, film: .Ok(playable()) })
     a.follow(.Playing, 100.0, 6000.0)
     a.hear(.CastTo(bloodstream.engine.Device { name: "TV", ip: "10.0.0.2" }))
@@ -190,7 +193,7 @@ test "a show gone on with from the library knows its episodes, and goes on to th
     assert a.watch[0].label == "S1 E1" && a.jobs.any({ j => j is .Detail { id, .. } && id == SHOW })
     let episodes: Vec<bloodstream.core.Episode> = [bloodstream.core.Episode { id: "e1", season: 1, number: 1 }, bloodstream.core.Episode { id: "e2", season: 1, number: 2 }]
     a.land(.Detail { id: SHOW, detail: .Ok(bloodstream.core.Detail { title: show(), episodes }) })
-    a.land(.Streams { video: "e1", sources: [source("Show S01E01 1080p", "a")] })
+    a.land(.Streams { base: asked(a), video: "e1", sources: [source("Show S01E01 1080p", "a")] })
     a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(playable()) })
     a.follow(.Ended, 6000.0, 6000.0)
     assert a.watch[0].video == "e2" && a.watch[0].label == "S1 E2"
@@ -232,7 +235,7 @@ test "a source that nobody sends is given up sooner than one that is only slow" 
     for (live, waits) in [(0u32, false), (3, true)] {
         let a = started()
         a.hear(.Play { title: film(), video: FILM })
-        a.land(.Streams { video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
+        a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a"), source("Film 720p", "b")] })
         let first = a.watch[0].try_number
         a.land(.Status { try_number: first, torrent: bloodstream.engine.Torrent { state: "resolving", peers: bloodstream.engine.Peers { live } } })
         a.now += 20_000_000_000
@@ -316,7 +319,136 @@ test "somebody whose add-ons have nothing hears of the one that is off, and only
         let a = started()
         a.settings.addons.push(bloodstream.core.Addon { base: "https://more", name: "More", streams: true, on })
         a.hear(.Play { title: film(), video: FILM })
-        for _ in 0..4u64 { a.land(.Streams { video: FILM, sources: [] }) }
+        for _ in 0..4u64 { a.land(.Streams { base: asked(a), video: FILM, sources: [] }) }
         assert a.watch[0].stage is .Failed(why) && why.contains("turn on") == !on
     }
+}
+
+test "an add-on that was asked twice is waited for once, and the slow one is still heard" {
+    let a = App { now: 1_000_000_000_000 }
+    for x in mut a.settings.addons { if x.streams { x.on = true } }
+    assert a.addons({ x => x.streams }).len() >= 2
+    let t = bloodstream.core.Title { id: FILM, kind: .Movie, name: "Film" }
+    a.hear(.Play { title: t.clone(), video: FILM })
+    a.hear(.CloseFilm)
+    a.hear(.Play { title: t, video: FILM })
+    let (quick, slow) = (a.watch[0].asking[0].clone(), a.watch[0].asking[1].clone())
+    for _ in 0..2u64 { a.land(.Streams { base: quick.clone(), video: FILM, sources: [] }) }
+    assert a.watch[0].stage == .Finding && a.watch[0].asking.len() == a.addons({ x => x.streams }).len() - 1
+    for x in a.watch[0].asking.clone() { a.land(.Streams { base: x.clone(), video: FILM, sources: if x == slow { [source("Film 1080p", "a")] } else { [] } }) }
+    assert a.watch[0].stage == .Opening
+}
+
+test "pause is what the person said last, however late the player hears of it" {
+    let a = sample("playing") ?? App {}
+    a.hear(.PlayPause)
+    // It still says what it did before.
+    a.now += 100_000_000
+    a.follow(.Playing, 2400.0, 5760.0)
+    assert a.watch[0].paused
+    a.follow(.Loading, 2400.0, 5760.0)
+    a.hear(.PlayPause)
+    assert !a.watch[0].paused && a.orders[a.orders.len() - 1] == .Play
+    // Headphones are taken off, and macOS pauses the film by itself.
+    a.now += 2_000_000_000
+    a.follow(.Paused, 2400.0, 5760.0)
+    assert a.watch[0].paused
+}
+
+test "another sound keeps the film paused, and the subtitles are found anew by their language" {
+    let a = sample("playing") ?? App {}
+    a.settings.subtitles = "eng"
+    a.hear(.PlayPause)
+    a.hear(.PickSound(2))
+    assert a.watch[0].stage == .Opening && a.watch[0].captions == .Off
+    let id = a.watch[0].title.id.clone()
+    assert a.library.sound(id) == "fre"
+    let p = bloodstream.relay.Playable { key: "other", url: "", length: 5760.0, captions: [bloodstream.relay.Choice { number: 9, language: "ger" }, bloodstream.relay.Choice { number: 12, language: "eng" }] }
+    a.orders = []
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(p) })
+    assert a.watch[0].captions == .Inside(12) && a.watch[0].paused && a.orders[a.orders.len() - 1] == .Pause
+}
+
+test "subtitles that were turned off stay off, for what comes late and for the next episode" {
+    let a = sample("episode") ?? App {}
+    a.settings.subtitles = "eng"
+    a.hear(.PickCaptions(.Off))
+    a.choose_captions()
+    let (title, video) = (a.watch[0].title.clone(), a.watch[0].video.clone())
+    a.land(.Captions { video, all: [bloodstream.sources.Caption { language: "eng", url: "https://x" }] })
+    assert a.watch[0].captions == .Off
+    a.hear(.NextEpisode)
+    assert a.wants_captions().is_empty() && a.library.captions(title.id) == "off"
+    // Another show has nothing to do with it.
+    a.watch_video(bloodstream.core.Title { id: "tt99", kind: .Series, name: "Another" }, "tt99:1:1")
+    assert a.wants_captions() == "eng"
+}
+
+test "the lines of subtitles that were given up do not show under the ones that were picked after them" {
+    let a = sample("playing") ?? App {}
+    let n = a.watch[0].try_number
+    a.hear(.PickCaptions(.Outside(0)))
+    a.hear(.PickCaptions(.Outside(1)))
+    let line: fn(str) -> bloodstream.media.Line = { t => bloodstream.media.Line { from: 0.0, to: 9.0, text: t.clone() } }
+    a.land(.CaptionFile { url: "https://b", try_number: n, lines: [line("B")] })
+    a.land(.CaptionFile { url: "https://a", try_number: n, lines: [line("A")] })
+    assert a.watch[0].lines.len() == 1 && a.watch[0].lines[0].text == "B"
+}
+
+test "an episode that was left in its credits is seen, and the show goes on after it" {
+    let a = sample("episode") ?? App {}
+    let (t, first) = (a.watch[0].title.clone(), a.watch[0].video.clone())
+    a.library.forget_history()
+    // Its last chapter is called Credits, and six per cent are left.
+    a.watch[0].time = 5672.0
+    a.wall += 10
+    a.hear(.NextEpisode)
+    assert a.has_seen(t.id, first) && a.watch[0].video.ends_with(":1:3")
+    // They look at the next one for half a minute and close it. Home still has the show.
+    a.watch[0].stage = .Playing
+    a.watch[0].length = 3000.0
+    a.watch[0].time = 30.0
+    a.wall += 40
+    a.hear(.CloseFilm)
+    let all = a.library.going()
+    assert all.len() == 1 && all[0].watch.finished && all[0].watch.video == first
+    // Return there plays that same next one, by way of its page.
+    a.page = .Section(.Home)
+    a.desk = []
+    a.hear(.PlayOn(t.clone()))
+    assert a.page is .Title(_) && !a.is_watching() && a.desk[0].plays
+    let d = (sample("show") ?? App {}).desk[0].detail.clone()
+    let .Some(known) = d else { assert false; return }
+    a.land(.Detail { id: t.id.clone(), detail: .Ok(known) })
+    assert a.is_watching() && a.watch[0].video.ends_with(":1:3")
+}
+
+test "marking an old episode as seen does not move where somebody is, and what was seen elsewhere is passed over" {
+    let a = sample("show") ?? App {}
+    let t = a.desk[0].title.clone()
+    let .Some(d) = a.desk[0].detail.clone() else { assert false; return }
+    a.library.forget_history()
+    let tick: fn(str, u32) -> Msg = { id, n => .Seen { title: bloodstream.core.Title { id: id.clone(), kind: .Series, name: "Show" }, video: "$id:1:$n", label: "S1 E$n", seen: true } }
+    a.library.mark_seen(t, bloodstream.core.Watch { video: "${t.id}:1:4", label: "S1 E4", at: a.wall })
+    a.wall += 100
+    a.hear(tick(t.id, 1))
+    assert a.next_up(d) is .Some(i) && d.episodes[i].id.ends_with(":1:5")
+    a.hear(tick(t.id, 5))
+    a.hear(tick(t.id, 6))
+    assert a.next_up(d) is .Some(i) && d.episodes[i].id.ends_with(":1:7")
+}
+
+test "when something comes again after nothing did, all that is missing is asked for once more" {
+    let a = sample("home-failed") ?? App {}
+    a.jobs = []
+    let t = bloodstream.core.Title { id: "tt5", kind: .Movie, name: "Film" }
+    a.hear(.Open(t.clone()))
+    a.land(.Detail { id: "tt5", detail: .Err(.Strange) })
+    assert a.desk[0].load == .Failed && a.missed
+    a.hear(.Back)
+    a.jobs = []
+    a.hear(.Open(t.clone()))
+    assert a.jobs.any({ j => j is .Detail { id, .. } && id == "tt5" })
+    a.land(.Detail { id: "tt5", detail: .Ok(bloodstream.core.Detail { title: t }) })
+    assert a.rows.all({ r => r.load == .Waiting }) && a.jobs.filter({ j => j is .List { spot: .Home, .. } }).len() == a.rows.len() && !a.missed
 }
