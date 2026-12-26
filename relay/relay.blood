@@ -192,7 +192,7 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
     }
     if body is .Some(b) { return say(caller, 200, kind, b) }
     let .Some(i) = part else { return say(caller, 404, "", []) }
-    let plan: Option<Plan> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].plan(i) } else { .None } }
+    let plan: Option<Plan> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].asked = i; all[k].plan(i) } else { .None } }
     let .Some(p) = plan else { return say(caller, 404, "", []) }
     match (try p.cut(r.engine, i.to_u32(), { => r.wanted(caller) })) {
         .Ok(cut) => {
@@ -208,7 +208,7 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
             say(caller, 200, "video/mp4", cut.bytes)
             // After a jump, a line on screen now can come from the part that was jumped over. It is read once the player has its part.
             let .Some(b) = back else { return }
-            if (try b.lines_on_screen(r.engine, { => !r.is_stopping() })) is .Ok(lines) {
+            if (try b.lines_on_screen(r.engine, { => !r.is_stopping() && r.near(steps[2], i) })) is .Ok(lines) {
                 r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].keep_lines(lines) } }
             }
         }
@@ -218,6 +218,9 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
 
 /// Whether the sound of the film `key` failed in parts in a row, so that another source has to do: ffmpeg could not recode it.
 pub fn Relay.gives_up(r: Relay, key: str) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].deaf >= DEAF_MOST } else { false } } }
+
+/// Whether the person is still at part `i` of the film `key`: see `Film.near`.
+priv fn Relay.near(r: Relay, key: str, i: u64) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].near(i) } else { false } } }
 
 /// Whether the caller still waits for its answer, and the relay is still there to give it.
 priv fn Relay.wanted(r: Relay, caller: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } { !r.is_stopping() && !bloodstream.engine.hung_up(caller) }

@@ -68,6 +68,8 @@ struct Film {
     recode: Option<Recode> = .None
     /// How many parts in a row went out without their sound, because ffmpeg failed.
     deaf: u64 = 0
+    /// The part that the player asked for last.
+    asked: u64 = 0
 }
 
 /// How much is read to see what a file is, and to find the first frames of the sound.
@@ -414,3 +416,9 @@ fn Film.last_lines(f: Film) -> Vec<bloodstream.media.Line> {
     out.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
     out
 }
+
+/// About a minute of parts.
+priv const NEAR_PARTS: u64 = 12
+
+/// Whether the person is still at part `i`: no part of another place was asked for since, before it or more than a minute after it.
+fn Film.near(f: Film, i: u64) -> bool { f.asked >= i && f.asked <= i + NEAR_PARTS }
