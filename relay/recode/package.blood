@@ -1,0 +1,10 @@
+/// Runs the program that recodes the sound of a film that macOS does not play, ffmpeg, inside macOS's sandbox. A package of its own,
+/// since it is the one part of the relay that starts programs.
+Package {
+    name: "bloodstream.relay.recode"
+    caps: [.Clock, .Fs, .Process]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler]
+    deps: [
+        Dep { name: "bloodstream.media" }
+    ]
+}

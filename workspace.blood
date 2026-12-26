@@ -1,5 +1,5 @@
 /// Bloodstream: find a film or a show, press Play, and watch it while it downloads.
 Workspace {
-    members: ["core", "media", "sources", "sources/mac", "engine", "engine/host", "relay", "player", "window", "wishes", "app", "program", "tools", "tools/skips", "tools/stream", "icon"]
+    members: ["core", "media", "sources", "sources/mac", "engine", "engine/host", "relay", "relay/recode", "player", "window", "wishes", "app", "program", "tools", "tools/skips", "tools/stream", "icon"]
     toolchain: "0.0.23"
 }

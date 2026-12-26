@@ -1,5 +1,5 @@
 # Sourced by the other scripts. The packages that are Bloodstream's own: a bare `blood check` would also check the program that
 # comes with the engine's package, which only its own repository can.
-OURS="core media sources sources/mac engine engine/host relay player window wishes app program tools tools/skips tools/stream icon"
+OURS="core media sources sources/mac engine engine/host relay relay/recode player window wishes app program tools tools/skips tools/stream icon"
 # What lint takes: see `program/package.blood`. `tools/stream` holds the engine as well, for the same reason.
-LINTED="core media sources sources/mac engine engine/host relay player window wishes app tools tools/skips icon"
+LINTED="core media sources sources/mac engine engine/host relay relay/recode player window wishes app tools tools/skips icon"
