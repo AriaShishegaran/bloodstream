@@ -1,0 +1,48 @@
+/// What macOS and a person see of the icon: the right pictures, the margin of macOS's own icons, and a red drop with Play in it.
+namespace bloodstream.icon
+
+/// The color at `x`, `y` of an icon `px` wide, as `0xRRGGBB`, and its cover.
+priv fn color_at(pixels: [u8], px: u32, x: u32, y: u32) -> (u32, u8) {
+    let i = ((y * px + x) * 4).to_u64()
+    ((pixels[i].to_u32() << 16) | (pixels[i + 1].to_u32() << 8) | pixels[i + 2].to_u32(), pixels[i + 3])
+}
+
+/// The row of an icon `px` wide where the shapes have the height `y`.
+priv fn row_of(px: u32, y: f64) -> u32 { (px.to_f64() / 2.0 - y * body_in(px).to_f64() / 2.0).to_u32() }
+
+test "the iconset has every picture that iconutil asks for" {
+    let names = [n.clone() for (n, _) in iconset()]
+    assert names == ["icon_16x16.png", "icon_16x16@2x.png", "icon_32x32.png", "icon_32x32@2x.png", "icon_128x128.png", "icon_128x128@2x.png", "icon_256x256.png", "icon_256x256@2x.png", "icon_512x512.png", "icon_512x512@2x.png"]
+    assert [px for (_, px) in iconset()] == [16u32, 32, 32, 64, 128, 256, 256, 512, 512, 1024]
+}
+
+test "the icon keeps the margin of macOS's own icons" {
+    // What Calculator's icon measures at these sizes.
+    for (px, body) in [(16u32, 12u32), (32, 26), (64, 52), (128, 102), (256, 206), (512, 412), (1024, 824)] {
+        assert (body_in(px).to_i64() - body.to_i64()).abs() <= 2 && (px - body_in(px)) % 2 == 0
+    }
+}
+
+test "at every size the corners are empty, the drop is red and Play is cut out of it" {
+    for (_, px) in iconset() {
+        let pixels = draw(px)
+        assert pixels.len() == px.to_u64() * px.to_u64() * 4
+        let (_, corner) = color_at(pixels, px, 0, 0)
+        assert corner == 0
+        let m = Mark.at(body_in(px))
+        let middle = px / 2
+        // Halfway between the tip and Play, and in the middle of Play.
+        let (red, cover) = color_at(pixels, px, middle, row_of(px, m.low + m.round * 0.78))
+        assert red == RED && cover == 255
+        let (cut, _) = color_at(pixels, px, middle, row_of(px, m.low))
+        assert cut != RED && (cut >> 16) < 0x80
+    }
+}
+
+test "Play does not stick out of the drop at any size" {
+    for body in [12u32, 26, 52, 106, 824] {
+        let m = Mark.at(body)
+        // Play's right tip, and its upper corner, are inside the round part with some red around them.
+        assert m.play * 0.58 < m.round * 0.8 && std.f64.hypot(m.play * 0.25, m.play * 0.42) < m.round * 0.8
+    }
+}
