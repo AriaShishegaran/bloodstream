@@ -1,0 +1,86 @@
+/// Films on a television: sending one there, what is asked of it, and what went wrong when it does not play.
+namespace bloodstream
+
+/// So many times in a row nobody may answer until the film comes back to this screen. Once is a hiccup of the network.
+priv const MISSES: u32 = 3
+
+pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
+    if !a.is_watching() { return }
+    a.watch[0].menu = .Closed
+    let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
+    if hash.is_empty() { a.tell("Only torrents can be sent to a television."); return }
+    let start = a.watch[0].time
+    a.note_place()
+    if a.watch[0].stage is .Playing { a.orders.push(.Close) }
+    a.watch[0].stage = .Casting
+    a.watch[0].casting = .Some(bloodstream.engine.Casting { device: d.name.clone(), state: "LOADING", current_time: start, duration: a.watch[0].length })
+    a.jobs.push(.Cast { hash, file: a.watch[0].file, to: d.clone(), start })
+}
+
+/// Asks something of the television that has the film.
+pub fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
+
+/// Back from the television to this screen.
+pub fn App.stop_cast(mut a: App) {
+    if !a.is_watching() || !(a.watch[0].stage is .Casting) { return }
+    a.cast_order("stop", 0.0)
+    a.watch[0].start = a.watch[0].time
+    a.watch[0].casting = .None
+    let .Some(p) = a.watch[0].playable.clone() else { a.close_film(); return }
+    a.watch[0].stage = .Playing
+    a.watch[0].since = a.now
+    a.orders.push(.Open { url: p.url.clone(), start: a.watch[0].start })
+}
+
+/// What the engine says of the television. `begins` when it is the answer to a film that was sent there, and else it was only asked how
+/// that goes.
+pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble>) {
+    if !a.watch.any({ w => w.stage is .Casting }) { return }
+    let device = match a.watch[0].casting { .Some(c) if !c.device.is_empty() => c.device.clone(), _ => "The television" }
+    match now {
+        .Ok(c) => {
+            a.watch[0].misses = 0
+            if c.error is .Some(why) && !c.active { a.end_cast(cast_trouble(why, device)); return }
+            if c.current_time > 0.0 { a.watch[0].time = c.current_time }
+            if c.duration > 0.0 { a.watch[0].length = c.duration }
+            // It takes some seconds until the television says anything of its own.
+            if c.active { a.watch[0].casting = .Some(c.clone()) }
+        }
+        .Err(t) => {
+            if begins { a.end_cast(match t { .Refused { why, .. } => cast_trouble(why, device), .Away => "The film could not be sent to the television. Try again." }); return }
+            a.watch[0].misses += 1
+            if a.watch[0].misses >= MISSES { a.end_cast("$device does not answer any more, so the film is here again.") }
+        }
+    }
+}
+
+priv fn App.end_cast(mut a: App, words: str) {
+    a.stop_cast()
+    a.tell(words)
+}
+
+/// What a person can do about it, by the reason that the engine gives. That one is for telling the cases apart, and not to be read.
+pub fn cast_trouble(why: str, device: str) -> str {
+    for (sign, words) in TROUBLES { if why.contains(sign) { return words.replace("TV", device) } }
+    "$device did not take the film."
+}
+
+/// A part of the engine's reason, and what it means, with TV for the name of the television. The first that fits counts.
+priv const TROUBLES: [(str, str); 16] = [
+    ("ffmpeg", "This source cannot be sent to a television yet. One that is an MP4 can, once all of it is here.")
+    ("not buffer in time", "Too little of the film is here for a television. Try again in a moment.")
+    ("finding peers", "Too little of the film is here for a television. Try again in a moment.")
+    ("could not connect to Chromecast", "TV does not answer. Is it on, and in the same network?")
+    ("no Cast device", "TV does not answer. Is it on, and in the same network?")
+    ("handshake", "TV does not answer. Is it on, and in the same network?")
+    ("receiver status", "TV does not answer. Is it on, and in the same network?")
+    ("rejected Default Media", "TV would not start a film. End what plays there, and try again.")
+    ("Default Media Receiver", "TV would not start a film. End what plays there, and try again.")
+    ("media transport", "TV would not start a film. End what plays there, and try again.")
+    ("interrupted", "Somebody ended the film on TV.")
+    ("could not load", "TV cannot play this source. Another one may do.")
+    ("load failed", "TV cannot play this source. Another one may do.")
+    ("rejected media", "TV cannot play this source. Another one may do.")
+    ("playback", "TV cannot play this source. Another one may do.")
+    ("could not fetch", "TV cannot play this source. Another one may do.")
+]

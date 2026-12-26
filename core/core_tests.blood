@@ -47,6 +47,42 @@ test "Play takes the quality that was asked for, from many" {
     assert [s.name.clone() for s in all] == ["Film 1080p", "Film 720p", "Film 2160p", "Film 1080p CAM", "Film 1080p b"]
 }
 
+/// A film of 96 minutes: how large it is in tenths of a gigabyte, and how many have it.
+priv fn release(name: str, tenths: u64, seeders: u32) -> Source { Source { name: name.clone(), hash: name.clone(), bytes: tenths * 100_000_000, seeders: .Some(seeders), facts: Facts.from_name(name) } }
+
+test "of one quality the best picture is taken that comes smoothly, and not the smallest file" {
+    let all: Vec<Source> = [release("Film 1080p BluRay x264 small", 15, 191), release("Film 1080p BluRay x264 good", 98, 97), release("Film 1080p BluRay x264 remux", 310, 90), release("Film 1080p WEB x265", 30, 60)]
+    let first: fn(Vec<Source>, Wants) -> str = { x, w => let y = x.clone(); w.rank(mut y); y[0].name.clone() }
+    let film = Wants { seconds: 5760.0 }
+    // Nobody measured the line yet, and then it is known to be fast, slow, and very slow.
+    assert first(all, film) == "Film 1080p WEB x265"
+    assert first(all, Wants { speed: 18e6, ..film.clone() }) == "Film 1080p BluRay x264 good"
+    assert first(all, Wants { speed: 1.5e6, ..film.clone() }) == "Film 1080p WEB x265"
+    assert first(all, Wants { speed: 0.8e6, ..film.clone() }) == "Film 1080p BluRay x264 small"
+    // When none of them comes smoothly, the one that begins first.
+    assert first(all, Wants { speed: 0.1e6, ..film.clone() }) == "Film 1080p BluRay x264 small"
+    // A good one that hardly anybody has is no good.
+    let thin: Vec<Source> = [release("Film 1080p BluRay x264 small", 15, 191), release("Film 1080p BluRay x264 good", 98, 6)]
+    assert first(thin, Wants { speed: 18e6, ..film.clone() }) == "Film 1080p BluRay x264 small"
+    // Neither is a thrifty one that thirteen are said to have, and where nobody has plenty it is as it was before.
+    let few: Vec<Source> = [release("Film 1080p BluRay x265", 15, 13), release("Film 1080p BluRay x264 small", 15, 191)]
+    assert first(few, Wants { speed: 18e6, ..film.clone() }) == "Film 1080p BluRay x264 small"
+    let lonely: Vec<Source> = [release("Film 1080p x264 good", 98, 30), release("Film 1080p x264 small", 15, 20)]
+    assert first(lonely, Wants { speed: 18e6, ..film.clone() }) == "Film 1080p x264 small"
+    // Beyond what anybody sees, the smaller one, which begins sooner.
+    let rich: Vec<Source> = [release("Film 1080p x264 remux", 310, 400), release("Film 1080p x264 good", 98, 400)]
+    assert first(rich, Wants { speed: 90e6, ..film }) == "Film 1080p x264 good"
+}
+
+test "how fast films come is learned, and one bad evening does not undo it" {
+    let l = Library {}
+    l.learn_speed(20e6)
+    assert l.speed == 20e6
+    l.learn_speed(0.0)
+    l.learn_speed(4e6)
+    assert l.speed == 12e6
+}
+
 test "what failed goes last" {
     let all: Vec<Source> = [source("Film 1080p", 80, 2), source("Film 720p", 90, 1)]
     Wants { failed: ["Film 1080p"] }.rank(mut all)

@@ -438,8 +438,6 @@ priv fn App.aim(mut a: App, at: Option<f32>, held: bool) {
     }
 }
 
-priv fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
-
 priv fn App.open_menu(mut a: App, m: Menu) {
     if !a.is_watching() { return }
     a.watch[0].moved = a.now
@@ -454,31 +452,6 @@ priv fn App.pick_sound(mut a: App, n: u64) {
     let (title, language) = (a.watch[0].title.clone(), match a.watch[0].playable { .Some(p) => language_of(p.sounds, n), .None => "" })
     if !language.is_empty() { a.library.keep_sound(title, language); a.save_library() }
     a.open_with(source, .Some(n))
-}
-
-priv fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
-    if !a.is_watching() { return }
-    a.watch[0].menu = .Closed
-    let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
-    if hash.is_empty() { a.tell("Only torrents can be sent to a television."); return }
-    let start = a.watch[0].time
-    a.note_place()
-    if a.watch[0].stage is .Playing { a.orders.push(.Close) }
-    a.watch[0].stage = .Casting
-    a.watch[0].casting = .Some(bloodstream.engine.Casting { device: d.name.clone(), state: "LOADING", current_time: start, duration: a.watch[0].length })
-    a.jobs.push(.Cast { hash, file: a.watch[0].file, to: d.clone(), start })
-}
-
-/// Back from the television to this screen.
-priv fn App.stop_cast(mut a: App) {
-    if !a.is_watching() || !(a.watch[0].stage is .Casting) { return }
-    a.cast_order("stop", 0.0)
-    a.watch[0].start = a.watch[0].time
-    a.watch[0].casting = .None
-    let .Some(p) = a.watch[0].playable.clone() else { a.close_film(); return }
-    a.watch[0].stage = .Playing
-    a.watch[0].since = a.now
-    a.orders.push(.Open { url: p.url.clone(), start: a.watch[0].start })
 }
 
 // ---- settings
@@ -571,9 +544,9 @@ pub fn App.land(mut a: App, done: Done) {
         .CaptionFile { url, try_number, lines } => a.take_lines(url, try_number, lines)
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
-        .Status { try_number, torrent } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].torrent = .Some(torrent.clone()) }
+        .Status { try_number, torrent } => a.take_status(try_number, torrent)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
-        .Casting(now) => a.take_casting(now)
+        .Casting { begins, now } => a.take_casting(begins, now)
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on this Mac. You can choose another player in Settings.") }
         .Engine { up } => a.take_engine(up)
         .Trouble(why) => a.tell(why)
@@ -738,46 +711,6 @@ pub fn App.next_up(a: App, d: bloodstream.core.Detail) -> Option<u64> {
     if first.is_empty() { .None } else { .Some(first[0]) }
 }
 
-priv fn App.take_casting(mut a: App, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble>) {
-    if !a.watch.any({ w => w.stage is .Casting }) { return }
-    match now {
-        .Ok(c) => {
-            if c.error is .Some(why) && !c.active { a.tell("The television said: $why"); a.stop_cast(); return }
-            if c.current_time > 0.0 { a.watch[0].time = c.current_time }
-            if c.duration > 0.0 { a.watch[0].length = c.duration }
-            // It takes some seconds until the television says anything of its own.
-            if c.active { a.watch[0].casting = .Some(c.clone()) }
-        }
-        .Err(_) => { a.tell("The television did not take it."); a.stop_cast() }
-    }
-}
-
-/// Every picture that the page shows now.
-pub fn App.pictures_shown(a: App) -> Vec<str> {
-    let out = a.own_pictures()
-    if a.up_next() is .Some((i, _)) && a.watch[0].detail is .Some(d) { out.push(d.episodes[i].still.clone()) }
-    if a.shows_film() { out.push(a.watch[0].title.poster.clone()); out.push(a.watch[0].backdrop()); return out }
-    let step = a.across()
-    match a.page {
-        .Section(.Home) => {
-            if a.hero() is .Some(t) { out.push(backdrop_of(t)) }
-            for g in a.library.going() { out.push(g.title.poster.clone()) }
-            if a.hero() is .Some(t) { out.push(t.poster.clone()) }
-            for r in a.rows { for i in r.from..std.num.min(r.from + step, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
-        }
-        .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
-        .Section(.Search) => for t in a.results().shown(step) { out.push(t.poster.clone()) }
-        .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.library.history() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
-        .Section(.Settings) => {}
-        .Title(_) => if !a.desk.is_empty() {
-            out.push(a.desk[0].title.poster.clone())
-            if a.desk[0].detail is .Some(d) { out.push(d.backdrop.clone()); for i in d.season(a.desk[0].season) { out.push(d.episodes[i].still.clone()) } }
-            for t in a.similar() { out.push(t.poster.clone()) }
-        }
-    }
-    out
-}
-
 /// What somebody was in the middle of last. It is what they most likely want.
 pub fn App.going_first(a: App) -> Option<bloodstream.core.Going> { let all = a.library.going(); if all.is_empty() { .None } else { .Some(all[0].clone()) } }
 
@@ -786,26 +719,6 @@ pub fn App.hero(a: App) -> Option<bloodstream.core.Title> {
     if a.going_first() is .Some(g) { return .Some(g.title.clone()) }
     for r in a.rows { if !r.titles.is_empty() { return .Some(r.titles[a.wall.to_u64() / 86_400 % std.num.min(r.titles.len(), 7)].clone()) } }
     .None
-}
-
-priv fn is_still(d: Option<bloodstream.core.Detail>, url: str) -> bool { match d { .Some(x) => x.episodes.any({ e => e.still == url }), .None => false } }
-
-/// How many pixels of it show on a sharp display, from left to right. It is made just as wide, since the graphics card makes a grainy
-/// picture of one that is much larger.
-pub fn App.picture_width(a: App, url: str) -> u32 {
-    if a.desk.any({ d => is_still(d.detail, url) }) || a.watch.any({ w => is_still(w.detail, url) }) { return 340 }
-    let wide = a.desk.any({ d => d.detail is .Some(x) && x.backdrop == url }) || a.is_watching() && a.watch[0].backdrop() == url || a.hero() is .Some(t) && backdrop_of(t) == url
-    if wide { return 1920 }
-    (std.num.max(a.poster_width(), poster_side(a)) * 2.0 / 20.0 + 1.0).to_u32() * 20
-}
-
-/// Cinemeta has a wide picture for every title that it has a poster for, at an address like the poster's.
-pub fn backdrop_of(t: bloodstream.core.Title) -> str { if t.poster.contains("/poster/small/") { t.poster.replace("/poster/small/", "/background/medium/") } else { "" } }
-
-/// The wide picture of what plays, to show while there is no film yet.
-pub fn Watching.backdrop(w: Watching) -> str {
-    if w.detail is .Some(d) && !d.backdrop.is_empty() { return d.backdrop.clone() }
-    backdrop_of(w.title)
 }
 
 /// Titles of the same kind with most genres in common, out of all that was seen in lists.

@@ -58,7 +58,7 @@ Bloodstream plays with macOS’s own player, so it plays what macOS can. A film 
 | Subtitles | SRT and WebVTT files, and text subtitles inside an MKV (also ASS and SSA, as plain text) | Subtitles that are pictures, such as those from a DVD or a Blu-ray |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
-When there are several sources, Bloodstream picks one that it can play, in the quality you chose, that many people have.
+When there are several sources, Bloodstream picks one that it can play in the quality you chose: the one with the best picture that your connection carries easily. How fast that is, it learns from the films you watch.
 
 AV1 needs a Mac that decodes it: one with an M3 chip or later.
 

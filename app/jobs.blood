@@ -50,7 +50,8 @@ pub enum Done {
     Opened { try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble> }
     Status { try_number: u64, torrent: bloodstream.engine.Torrent }
     Devices(Vec<bloodstream.engine.Device>)
-    Casting(Result<bloodstream.engine.Casting, bloodstream.engine.Trouble>)
+    /// `begins` when it is the answer to `Cast`, and not to a question how that goes.
+    Casting { begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> }
     Outside { app: str, worked: bool }
     Engine { up: bool }
     Trouble(str)
