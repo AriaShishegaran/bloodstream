@@ -24,7 +24,7 @@ pub fn draw_side(a: App, mut v: ui.View<Msg>) {
         v.spacer("above search", .Fill, .Fixed { pt: 6.0 })
         search_field(mut v, a, marked == .Some(.Search))
         v.spacer("below search", .Fill, .Fixed { pt: 14.0 })
-        for (s, symbol, label) in [(Section.Home, Mark.Home, "Home"), (.Films, .Films, "Films"), (.Shows, .Shows, "Shows"), (.Library, .Library, "Library"), (.Tube, .Tube, "YouTube")] {
+        for (s, symbol, label) in [(Section.Home, Mark.Home, "Home"), (.Films, .Films, "Films"), (.Shows, .Shows, "Shows"), (.Library, .Library, "Library")] {
             item(mut v, a, s, symbol, label, marked == .Some(s))
         }
         // Only for somebody who added an add-on that has any.

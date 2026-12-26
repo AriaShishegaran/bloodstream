@@ -4,7 +4,6 @@ Package {
     deps: [
         Dep { name: "bloodstream.core" }
         Dep { name: "bloodstream.media" }
-        Dep { name: "bloodstream.tube" }
         Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
         Dep { name: "bloodstream.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }

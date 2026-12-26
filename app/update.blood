@@ -30,12 +30,6 @@ pub enum Msg {
     Search(str)
     Season(u32)
     Play { title: bloodstream.core.Title, video: str }
-    /// Follows a channel on YouTube by what was typed for it, or lets go of one. Then which one shows, and a look for new videos.
-    Follow(str)
-    Unfollow(str)
-    OnlyChannel(str)
-    LookAgain
-    PlayClip { id: str, title: str }
     /// Goes on with a show: with the episode after the last one that was seen.
     PlayOn(bloodstream.core.Title)
     Sources { video: str }
@@ -151,11 +145,6 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .SeenPicked => if a.seen_meant() is .Some(m) { a.hear(m) }
         .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
         .Play { title, video } => { a.float.on = false; a.watch_video(title, video) }
-        .Follow(typed) => a.follow_channel(typed)
-        .Unfollow(id) => a.unfollow(id)
-        .OnlyChannel(id) => a.tube.only = id.clone()
-        .LookAgain => a.tend_tube()
-        .PlayClip { id, .. } => a.play_clip(id)
         .PlayOn(t) => { a.open_title(t); if !a.desk.is_empty() { a.desk[0].plays = true; a.play_on() } }
         .Sources { video } => a.list_sources(video)
         .CloseSources => a.close_sources()
@@ -214,7 +203,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
 
 // ---- finding titles
 
-pub fn App.go(mut a: App, to: Page) {
+priv fn App.go(mut a: App, to: Page) {
     if a.page == to { return }
     a.back.push(Been { page: a.page.clone(), pick: a.pick })
     if a.back.len() > 40 { a.back = a.back.slice(1, a.back.len()) }
@@ -246,7 +235,6 @@ priv fn App.enter(mut a: App, to: Page) {
         .Title(t) => a.set_desk(t)
         .Section(.Films) => if a.films is .None { a.films = a.first_grid(.Movie); a.more() }
         .Section(.Shows) => if a.shows is .None { a.shows = a.first_grid(.Series); a.more() }
-        .Section(.Tube) => a.tend_tube()
         .Section(.Live) => if a.live is .None { let all = a.live_lists(); if !all.is_empty() { a.live = .Some(Row { name: all[0].name.clone(), list: all[0].clone() }) }; a.more() }
         _ => {}
     }
@@ -259,8 +247,7 @@ priv fn App.type_on(mut a: App, words: str) {
     a.among = false
     if words.is_empty() { if a.page == .Section(.Search) { a.step_back() }; return }
     if a.page != .Section(.Search) { a.go(.Section(.Search)) }
-    // A name with an @ or a link means YouTube, and no add-on is asked for it.
-    if words.len() >= 2 && !words.starts_with("@") && bloodstream.tube.link_of(words) is .None { a.search(words) } else { a.searched = words.clone(); a.found = [] }
+    if words.len() >= 2 { a.search(words) } else { a.searched = words.clone(); a.found = [] }
 }
 
 /// Puts the list of sources away, and the pick back on what opened it.
@@ -575,8 +562,6 @@ pub fn App.land(mut a: App, done: Done) {
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting(now) => a.take_casting(now)
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on this Mac. You can choose another player in Settings.") }
-        .Channel { name, found } => a.take_channel(name, found)
-        .Clips { channel, clips } => a.take_clips(channel, clips)
         .Engine { up } => a.take_engine(up)
         .Trouble(why) => a.tell(why)
     }
@@ -768,8 +753,7 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
             for r in a.rows { for i in r.from..std.num.min(r.from + step, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
         }
         .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
-        .Section(.Search) => { for t in a.results().shown(step) { out.push(t.poster.clone()) }; for c in a.clips_named(a.searched) { out.push(bloodstream.tube.picture_url(c.id)) }; if a.tube.found.clone() is .Some((_, c)) { out.push(c.picture.clone()) } }
-        .Section(.Tube) => for c in a.clips() { out.push(bloodstream.tube.picture_url(c.id)) }
+        .Section(.Search) => for t in a.results().shown(step) { out.push(t.poster.clone()) }
         .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.library.history() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
         .Section(.Settings) => {}
         .Title(_) => if !a.desk.is_empty() {

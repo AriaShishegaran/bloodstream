@@ -90,12 +90,6 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Empty => { hands.ask_empty(); .None }
         .SaveLibrary(_) => write_unsaved(tools, hands, .Library)
         .SaveSettings(_) => write_unsaved(tools, hands, .Settings)
-        .Channel { name } => .Some(.Channel { name: name.clone(), found: try fetch_channel(shelf, name) })
-        .Clips { channel } => .Some(.Clips { channel: channel.clone(), clips: try fetch_clips(shelf, channel) })
-        .Browse { url } => {
-            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: [url.clone()], ..std.sys.command("/usr/bin/open") })
-            if ran is .Some(_) { .None } else { .Some(.Trouble("Your browser did not open.")) }
-        }
     }
 }
 
@@ -264,18 +258,4 @@ priv fn rest_is_here(e: bloodstream.engine.Engine, playing: Played, keep: () -> 
     let share = if playing.share >= AHEAD_BEHIND { std.f64.min(playing.share, 1.0) - AHEAD_BEHIND } else { 0.0 }
     let from = (size.to_f64() * share).to_u64()
     e.fetch_while((playing.hash.clone(), playing.file), (std.num.min(from, size), size), keep)
-}
-
-// ---- YouTube, without a key or an account
-
-/// Its page is some megabytes, and is asked for once. So it is not kept.
-priv fn fetch_channel(s: bloodstream.sources.Shelf, name: str) -> bloodstream.core.Channel needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    let url = bloodstream.tube.page_url(name)
-    let page = s.fetch(url, 0)?
-    let _ = s.forget(url)
-    match bloodstream.tube.read_page(page) { .Some(c) => c, .None => fail .Strange }
-}
-
-priv fn fetch_clips(s: bloodstream.sources.Shelf, channel: str) -> Vec<bloodstream.tube.Clip> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    match bloodstream.tube.read_feed(s.fetch(bloodstream.tube.feed_url(channel), bloodstream.sources.MINUTES)?, channel) { .Some(all) => all, .None => fail .Strange }
 }

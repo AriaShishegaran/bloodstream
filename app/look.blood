@@ -42,12 +42,6 @@ pub fn sample(name: str) -> Option<App> {
             a.found = [Row { name: "Films", list: list.clone(), titles: titles(.Movie, 3), load: .Here }, Row { name: "Shows", list, titles: titles(.Series, 1), load: .Here }]
         }
         "library" => a.page = .Section(.Library)
-        // Before anybody followed a channel, with some of them, and with a name typed for another one.
-        "youtube" | "youtube-empty" | "follow" => {
-            a.page = .Section(if name == "follow" { .Search } else { .Tube })
-            if name == "follow" { a.typed = ui.TextField { value: "@nightsky" }; a.searched = "@nightsky" }
-            if name == "youtube" { a.fill_tube() }
-        }
         // With an add-on for live channels, which nobody has until they add one.
         "live" | "watching-live" => {
             let base = "https://live.example"
@@ -55,7 +49,7 @@ pub fn sample(name: str) -> Option<App> {
             let channels = bloodstream.sources.Shown { base: base.clone(), kind: .Tv, id: "all", name: "Channels", genres: ["News", "Sport", "Culture", "Children"], searches: true }
             a.manifests.push(bloodstream.sources.Manifest { addon: a.settings.addons[a.settings.addons.len() - 1].clone(), lists: [channels.clone(), bloodstream.sources.Shown { kind: .Sports, id: "today", name: "Today", ..channels.clone() }] })
             let all: Vec<bloodstream.core.Title> = []
-            for channel in ["Channel One", "City News", "The Arts", "Parliament", "Open Sport", "Children's Hour", "Weather", "World Service", "The Archive", "Night Music"] { all.push(bloodstream.core.Title { id: channel.clone(), kind: .Tv, name: channel.clone(), poster: "sample/$channel/wide", genres: ["News"], from: base.clone() }) }
+            for name in ["Channel One", "City News", "The Arts", "Parliament", "Open Sport", "Children's Hour", "Weather", "World Service", "The Archive", "Night Music"] { all.push(bloodstream.core.Title { id: name.clone(), kind: .Tv, name: name.clone(), poster: "sample/$name/wide", genres: ["News"], from: base.clone() }) }
             a.live = .Some(Row { name: "Channels", list: channels, titles: all.clone(), load: .Here, complete: true })
             a.page = .Section(.Live)
             if name == "watching-live" {
@@ -160,23 +154,6 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     if name == "cast" { w.menu = .Cast }
     if name == "casting" { w.casting = .Some(bloodstream.engine.Casting { active: true, device: "Living Room TV", state: "PLAYING", current_time: 2400.0, duration: 5760.0 }) }
     a.watch = [w]
-}
-
-/// Three channels that nobody has, and what they put out.
-priv fn App.fill_tube(mut a: App) {
-    let all: [(str, [str; 5]); 3] = [
-        ("Night Sky", ["What to see in January, with nothing but your eyes", "The oldest light there is", "A year of the moon in four minutes", "How far is far?", "Saturn through a window"])
-        ("Slow Trains", ["Over the pass in the snow, the whole way", "The last steam engine of the valley", "Nine hours along the coast", "A night in the sleeping car", "Why the bridge sings"])
-        ("Old Machines", ["This clock has run since 1790", "Mending a radio from before the war", "The weaving loom that counts", "A lighthouse lamp comes apart", "How to oil a typewriter"])
-    ]
-    for i in 0..3u64 {
-        let id = "UCsampleSampleSample00$i-"
-        a.library.channels.push(bloodstream.core.Channel { id: id.clone(), name: all[i].0.clone() })
-        let f = Feed { id, load: .Here, asked_at: a.now }
-        for k in 0..5u64 { f.clips.push(bloodstream.tube.Clip { id: "sampleclip$i$k".replace("sampleclip", "samplecl-"), title: all[i].1[k].clone(), channel: f.id.clone(), by: all[i].0.clone(), out: "2026-12-${26 - k * 3 - i}T1$i:00:00" }) }
-        a.tube.feeds.push(f)
-    }
-    a.library.clips = ["samplecl-01"]
 }
 
 /// The parts of a film, and of an episode as such files have them.
