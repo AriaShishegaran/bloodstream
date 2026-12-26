@@ -18,19 +18,35 @@ priv const PART_SECONDS: u64 = 4
 
 /// The film in parts. None when it does not say where one can begin.
 pub fn Header.parts(h: Header) -> Vec<Part> {
-    let least = PART_SECONDS * 1_000_000_000 / h.tick_ns
-    let end = std.num.max(h.length, 0.0).to_u64()
+    let least = PART_SECONDS * 1_000_000_000 / std.num.max(h.tick_ns, 1)
     let starts: Vec<Cue> = []
     for c in h.cues {
-        if starts.is_empty() || (c.time >= starts[starts.len() - 1].time + least && c.cluster > starts[starts.len() - 1].cluster) { starts.push(c) }
+        if starts.is_empty() || (c.time >= starts[starts.len() - 1].time.saturating_add(least) && c.cluster > starts[starts.len() - 1].cluster) { starts.push(c) }
     }
+    if starts.is_empty() { return [] }
+    let end = ending(h, starts[0].time, starts[starts.len() - 1].time, least)
     let out: Vec<Part> = []
     for i in 0..starts.len() {
         let last = i + 1 == starts.len()
-        let until = if last { std.num.max(end, starts[i].time + 1) } else { starts[i + 1].time }
+        let until = if last { end } else { starts[i + 1].time }
         out.push(Part { start: starts[i].time, length: until - starts[i].time, from: starts[i].cluster, to: if last { .None } else { .Some(starts[i + 1].cluster) } })
     }
     out
+}
+
+/// When the film ends, in ticks, for a film whose first part begins at `first` and last at `last`. Some files say how long the
+/// film is and others when it ends, which is the same only for a film that begins at 0: a length that ends before the last
+/// part begins can only be the first kind. A file that says neither gets a last part of the shortest length.
+priv fn ending(h: Header, first: u64, last: u64, least: u64) -> u64 {
+    let length = std.num.max(h.length, 0.0).to_u64()
+    if length > last { length } else if first.saturating_add(length) > last { first + length } else { last.saturating_add(least) }
+}
+
+/// The length of the film in seconds, as the parts add up.
+pub fn seconds_of(parts: [Part], tick_ns: u64) -> f64 {
+    if parts.is_empty() { return 0.0 }
+    let last = parts[parts.len() - 1]
+    (last.start.saturating_add(last.length) - parts[0].start).to_f64() * tick_ns.to_f64() / 1_000_000_000.0
 }
 
 /// The list of parts, as the player asks for it.
@@ -38,7 +54,7 @@ pub fn playlist(parts: [Part], tick_ns: u64) -> str {
     let longest: u64 = 1
     let out: str = ""
     for i in 0..parts.len() {
-        let us = parts[i].length * tick_ns / 1000
+        let us = parts[i].length.saturating_mul(tick_ns) / 1000
         longest = std.num.max(longest, (us + 999_999) / 1_000_000)
         out.push("#EXTINF:${us / 1_000_000}.${six(us % 1_000_000)},\n$i.m4s\n")
     }
@@ -136,17 +152,21 @@ priv fn Boxes.track(mut b: Boxes, o: Outlet, id: u32) {
 @derive(Copy)
 priv struct Turn { decode: i64, length: u32, later: i32 }
 
-/// Part `number` of the film. `bytes` is what `frames` lie in, and `end` is when the next part begins, in ticks.
-pub fn write_part(number: u32, bytes: [u8], frames: [Frame], outlets: [Outlet], clock: (u64, u64)) -> Vec<u8> {
-    let (tick_ns, end) = clock
+/// The clock of a part: how many nanoseconds a tick is, the tick that the player counts as the beginning of the film, and the
+/// tick at which the next part begins. A film can begin at another time than 0, and the player is told it begins at 0.
+@derive(Copy, Eq, Show)
+pub struct Timing { pub tick_ns: u64, pub zero: u64 = 0, pub end: u64 }
+
+/// Part `number` of the film. `bytes` is what `frames` lie in.
+pub fn write_part(number: u32, bytes: [u8], frames: [Frame], outlets: [Outlet], clock: Timing) -> Vec<u8> {
     let b = Boxes {}
-    let mine: Vec<Vec<Frame>> = [[f for f in frames if f.track == o.source] for o in outlets]
+    let mine: Vec<Vec<Frame>> = [[f for f in frames if f.track == o.source && f.to <= bytes.len() && f.from <= f.to] for o in outlets]
     let offsets: Vec<u64> = []
     b.box("moof") { mut b =>
         b.full("mfhd", 0) { mut b => b.u32(number + 1) }
         for i in 0..outlets.len() {
             if mine[i].is_empty() { offsets.push(0); continue }
-            let turns = turns_of(outlets[i], mine[i], tick_ns, end)
+            let turns = turns_of(outlets[i], mine[i], bytes, clock)
             b.box("traf") { mut b =>
                 // What lies where is counted from the beginning of this box.
                 b.full("tfhd", 0x02_0000) { mut b => b.u32(i.to_u32() + 1) }
@@ -176,23 +196,33 @@ pub fn write_part(number: u32, bytes: [u8], frames: [Frame], outlets: [Outlet], 
     b.into_vec()
 }
 
-priv fn turns_of(o: Outlet, frames: [Frame], tick_ns: u64, end: u64) -> Vec<Turn> {
+/// The times of the frames of one track in a part. A damaged file can say any time at all; the sums saturate rather than end
+/// the program, and what comes out is as wrong as what went in.
+priv fn turns_of(o: Outlet, frames: [Frame], bytes: [u8], clock: Timing) -> Vec<Turn> {
+    let zero = clock.zero.to_i64()
     if o.samples > 0 {
         // The file rounds to a thousandth of a second. Sound is counted in samples instead, or it would crackle.
-        let first = o.scaled(frames[0].time, tick_ns)
-        return [Turn { decode: first + i.to_i64() * o.samples.to_i64(), length: o.samples, later: 0 } for i in 0..frames.len()]
+        let at = o.scaled(frames[0].time.saturating_sub(zero), clock.tick_ns)
+        let out: Vec<Turn> = Vec.with_capacity(frames.len())
+        for f in frames {
+            let length = o.samples_in(bytes[f.from..f.to])
+            out.push(Turn { decode: at, length, later: 0 })
+            at = at.saturating_add(length.to_i64())
+        }
+        return out
     }
     // Matroska only says when a picture is shown. They come in the order they are decoded, so the times in order are that.
-    let shown: Vec<i64> = [o.scaled(f.time, tick_ns) for f in frames]
+    let shown: Vec<i64> = [o.scaled(f.time.saturating_sub(zero), clock.tick_ns) for f in frames]
     let decoded = shown.clone()
     decoded.sort()
+    let end = o.scaled(clock.end.to_i64().saturating_sub(zero), clock.tick_ns)
     let out: Vec<Turn> = Vec.with_capacity(frames.len())
     for i in 0..frames.len() {
-        let next: i64 = if i + 1 < frames.len() { decoded[i + 1] } else { std.num.max(o.scaled(end.to_i64(), tick_ns), decoded[i] + 1) }
-        out.push(Turn { decode: decoded[i], length: std.num.max(next - decoded[i], 1).to_u32(), later: (shown[i] - decoded[i]).to_i32() })
+        let next: i64 = if i + 1 < frames.len() { decoded[i + 1] } else { std.num.max(end, decoded[i].saturating_add(1)) }
+        out.push(Turn { decode: decoded[i], length: std.num.max(next.saturating_sub(decoded[i]), 1).to_u32(), later: shown[i].saturating_sub(decoded[i]).to_i32() })
     }
     out
 }
 
-/// A time of the file on the clock of the track.
-priv fn Outlet.scaled(o: Outlet, ticks: i64, tick_ns: u64) -> i64 { ticks * tick_ns.to_i64() / 1000 * o.scale.to_i64() / 1_000_000 }
+/// A time of the file on the clock of the track: exact for a time of a film, and saturated for a time of a damaged file.
+priv fn Outlet.scaled(o: Outlet, ticks: i64, tick_ns: u64) -> i64 { (ticks.saturating_mul(tick_ns.to_i64()) / 1000).saturating_mul(o.scale.to_i64()) / 1_000_000 }

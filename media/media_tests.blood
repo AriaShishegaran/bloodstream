@@ -84,7 +84,7 @@ test "pictures are decoded in order and shown when the file says" {
     let o = Outlet.from_track(h.tracks[0], [])?
     let (frames, _) = read_frames(m.bytes.view_of()[h.parts()[0].from..], h.parts()[0].from)?
     let mine = [f for f in frames if f.track == 1 && f.time < 5000]
-    let turns = turns_of(o, mine, 1_000_000, 5000)
+    let turns = turns_of(o, mine, m.bytes, Timing { tick_ns: 1_000_000, end: 5000 })
     assert [t.decode for t in turns] == [0, 3600, 7200]
     assert [t.later for t in turns] == [0, 3600, -3600]
 }
@@ -92,16 +92,21 @@ test "pictures are decoded in order and shown when the file says" {
 test "damaged files are refused and never stop the program" {
     let m = made()
     let r = std.rand.seeded(7)
+    let (refused, read): (u64, u64) = (0, 0)
     for _ in 0..3000u64 {
         let bad = m.bytes.clone()
         for _ in 0..3u64 { bad[r.below(bad.len())] = r.below(256).to_u8() }
         let h: Option<Header> = try { .Some(Header.read(bad)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+        if h is .None { refused += 1 }
         if h is .Some(good) {
+            read += 1
             let _ = good.parts()
             for t in good.tracks { let _ = try Outlet.from_track(t, [11, 119, 1, 2, 3, 4, 5, 6]) }
         }
         let _ = try read_frames(bad.view_of()[std.num.min(m.second, bad.len())..], m.second)
     }
+    // Three damaged bytes in a small file break it most of the time, and leave it readable some of the time.
+    assert refused > 0 && read > 0 && refused + read == 3000
 }
 
 test "several frames in one block" {

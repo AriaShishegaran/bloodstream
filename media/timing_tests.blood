@@ -1,0 +1,73 @@
+/// When frames are shown and heard: a film that begins late, the last part, an hour of sound beside its picture, and sounds
+/// whose frames are not all as long.
+namespace bloodstream.media
+
+priv fn frame(track: u64, time: i64, key: bool) -> Frame { Frame { track, time, length: 0, key, at: 0, from: 0, to: 0 } }
+
+priv fn picture_track() -> Track { Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC", setup: [1, 2, 3], width: 64, height: 36, shown_width: 64, shown_height: 36 } }
+
+priv fn aac_track(rate: f64) -> Track { Track { number: 2, kind: .Audio, codec: "A_AAC", setup: [0x11, 0x90], rate, channels: 2 } }
+
+test "a film that begins at ten seconds is told to the player as one that begins at 0" {
+    let h = Header { length: 10_000.0, tracks: [picture_track()], cues: [Cue { time: 10_000, cluster: 100 }, Cue { time: 15_000, cluster: 200 }] }
+    let parts = h.parts()
+    assert parts == [Part { start: 10_000, length: 5000, from: 100, to: .Some(200) }, Part { start: 15_000, length: 5000, from: 200, to: .None }]
+    assert seconds_of(parts, 1_000_000) == 10.0
+    let o = Outlet.from_track(picture_track(), [])?
+    let turns = turns_of(o, [frame(1, 10_000, true), frame(1, 10_040, false)], [], Timing { tick_ns: 1_000_000, zero: 10_000, end: 15_000 })
+    assert turns[0].decode == 0 && turns[1].decode == 3600 && turns[1].length == 5000 * 90 - 3600
+}
+
+test "the last part lasts until the film ends, whether the file says how long it is or when it ends" {
+    let cues: Vec<Cue> = [Cue { time: 10_000, cluster: 100 }, Cue { time: 15_000, cluster: 200 }]
+    let says_how_long = Header { length: 10_000.0, tracks: [picture_track()], cues: cues.clone() }
+    let says_when = Header { length: 20_000.0, tracks: [picture_track()], cues: cues.clone() }
+    let says_nothing = Header { tracks: [picture_track()], cues: cues.clone() }
+    assert says_how_long.parts()[1].length == 5000 && says_when.parts()[1].length == 5000
+    // Then the last part is as long as the shortest, and not a thousandth of a second, which the player would not play.
+    assert says_nothing.parts()[1].length == 4000
+}
+
+test "sound and picture stay together over an hour of film" {
+    let (picture, sound) = (Outlet.from_track(picture_track(), [])?, Outlet.from_track(aac_track(48_000.0), [])?)
+    // Frames of AAC have 1024 samples, which the file can only say to a thousandth of a second.
+    let heard: u64 = 0
+    let end_of_last: Option<i64> = .None
+    let worst: i64 = 0
+    for k in 0..900u64 {
+        let (start, end) = (k * 4000, (k + 1) * 4000)
+        let sounds: Vec<Frame> = []
+        while (heard * 1024 * 1000 + 24_000) / 48_000 < end {
+            sounds.push(frame(2, ((heard * 1024 * 1000 + 24_000) / 48_000).to_i64(), true))
+            heard += 1
+        }
+        let clock = Timing { tick_ns: 1_000_000, end }
+        let turns = turns_of(sound, sounds, [], clock)
+        let first = (heard - sounds.len()) * 1024
+        worst = std.num.max(worst, (turns[0].decode - first.to_i64()).abs())
+        if end_of_last is .Some(e) { worst = std.num.max(worst, (turns[0].decode - e).abs()) }
+        end_of_last = .Some(turns[turns.len() - 1].decode + turns[turns.len() - 1].length.to_i64())
+        let pictures = [frame(1, (start + j * 40).to_i64(), j == 0) for j in 0..100u64]
+        assert turns_of(picture, pictures, [], clock)[0].decode == (start * 90).to_i64()
+    }
+    // Never more than a thousandth of a second apart, at the end of the hour as at its beginning.
+    let total = (heard * 1024).to_i64()
+    assert worst <= 48 && end_of_last is .Some(e) && (e - total).abs() <= 48
+}
+
+test "frames of Opus are as long as each one says" {
+    let head: Vec<u8> = [0x4F, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 1, 2, 0x38, 1, 0x80, 0xBB, 0, 0, 0, 0, 0]
+    let t = Track { number: 2, kind: .Audio, codec: "A_OPUS", setup: head, rate: 48_000.0, channels: 2 }
+    // The first frame lasts 2.5 ms, the ones after 20 ms.
+    let bytes: Vec<u8> = [0xE0, 0, 0xF8, 0, 0xF8, 0]
+    let o = Outlet.from_track(t, [0xE0])?
+    let frames = [Frame { from: 0, to: 2, ..frame(2, 0, true) }, Frame { from: 2, to: 4, ..frame(2, 3, true) }, Frame { from: 4, to: 6, ..frame(2, 23, true) }]
+    let turns = turns_of(o, frames, bytes, Timing { tick_ns: 1_000_000, end: 100 })
+    assert [x.length for x in turns] == [120, 960, 960] && [x.decode for x in turns] == [0, 120, 1080]
+}
+
+test "frames of AAC with the high band added back count twice the samples, when the file counts at its rate" {
+    // The core runs at 24 kHz. A file that says 48 kHz counts the samples of the whole band.
+    let core: Vec<u8> = [0x13, 0x10]
+    assert aac_samples(core, 48_000.0) == 2048 && aac_samples(core, 24_000.0) == 1024 && aac_samples([0x11, 0x90], 48_000.0) == 1024
+}

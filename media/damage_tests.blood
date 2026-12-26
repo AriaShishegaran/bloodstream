@@ -1,0 +1,104 @@
+/// Files made to hurt: lengths near 2^63, a million tracks or cues, blocks of no length, and sizes that overflow when they are
+/// added or multiplied. Each is refused or read as far as it makes sense, and none ends the program or fills the memory.
+namespace bloodstream.media
+
+priv fn video_track() -> Vec<u8> { el(0xAE, all([n(0xD7, 1), n(0x83, 1), el(0x86, "V_MPEG4/ISO/AVC"), el(0x63A2, [1, 2, 3]), el(0xE0, all([n(0xB0, 64), n(0xBA, 36)]))])) }
+
+/// A file of a segment that holds `inside`, and a cluster after it.
+priv fn film_of(inside: [u8]) -> Vec<u8> {
+    let info = el(0x1549A966, n(0x2AD7B1, 1_000_000))
+    all([el(0x1A45DFA3, []), el(0x18538067, all([info, inside.to_vec(), el(CLUSTER, n(0xE7, 0))]))])
+}
+
+/// What reading a file came to: a header, more bytes needed, or damage.
+priv fn outcome(bytes: [u8]) -> str {
+    try { let _ = Header.read(bytes)?; "read" } catch { Short { } => "short", std.Malformed { .. } => "damaged" }
+}
+
+test "an element that says it is nearly 2^63 bytes long is damage" {
+    let bytes: Vec<u8> = [0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE]
+    assert outcome(bytes) == "damaged"
+    let e: Option<Element> = try Element.read(bytes, 0)
+    assert e is .None
+}
+
+test "a million tracks are read as a few hundred" {
+    let many = std.bytes.Bytes.with_capacity(2_000_000)
+    many.push_bytes(video_track())
+    for _ in 0..1_000_000u64 { many.push_byte(0xAE); many.push_byte(0x80) }
+    let h = Header.read(film_of(el(0x1654AE6B, many.view_of())))?
+    assert h.tracks.len() == 256 && h.tracks[0].codec == "V_MPEG4/ISO/AVC"
+}
+
+test "a million cues are read as half as many, and make one part when they all point at one cluster" {
+    let list = std.bytes.Bytes.with_capacity(15_000_000)
+    for t in 0..1_000_000u64 {
+        // A cue of 15 bytes: at tick `t`, track 1 begins in the cluster at 0.
+        for b in [0xBBu8, 0x8D, 0xB3, 0x83, (t >> 16).to_u8(), (t >> 8).to_u8(), t.to_u8(), 0xB7, 0x86, 0xF7, 0x81, 0x01, 0xF1, 0x81, 0x00] { list.push_byte(b) }
+    }
+    let h = Header.read(film_of(all([el(0x1654AE6B, video_track()), el(0x1C53BB6B, list.view_of())])))?
+    assert h.cues.len() == 500_000 && h.parts().len() == 1
+}
+
+test "times and places near the end of all numbers are dropped, not added" {
+    let far: Vec<u8> = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0]
+    let cue_far = el(0xBB, all([el(0xB3, far), el(0xB7, all([n(0xF7, 1), el(0xF1, far)]))]))
+    let seek = el(0x114D9B74, el(0x4DBB, all([el(0x53AB, [0x1C, 0x53, 0xBB, 0x6B]), el(0x53AC, far)])))
+    let info = el(0x1549A966, all([el(0x2AD7B1, far), el(0x4489, [0x7F, 0xC0, 0x00, 0x00])]))
+    let h = Header.read(film_of(all([seek, info, el(0x1654AE6B, video_track()), el(0x1C53BB6B, cue_far)])))?
+    // The tick is clamped to a second, a length that is not a number is none, and the cue and the seek past the end are gone.
+    assert h.tick_ns == 1_000_000_000 && h.length == 0.0 && h.cues.is_empty() && h.cues_at is .None
+    assert h.parts().is_empty() && playlist([Part { start: std.u64.MAX - 1, length: std.u64.MAX, from: 0, to: .None }], std.u64.MAX).contains("#EXTINF:")
+}
+
+test "blocks of no length are refused" {
+    let bodies: Vec<Vec<u8>> = [[], [0x81], [0x81, 0, 0]]
+    for body in bodies {
+        let r: Result<(Vec<Frame>, u64), std.Malformed> = try read_frames(el(CLUSTER, el(0xA3, body)), 0)
+        assert r is .Err(_)
+    }
+}
+
+test "laced frames whose sizes add up past the block are refused" {
+    // Two frames by EBML lacing, the first of 2^56 - 2 bytes.
+    let huge: Vec<u8> = [0x81, 0, 0, 0x86, 1, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 7, 7]
+    let r: Result<(Vec<Frame>, u64), std.Malformed> = try read_frames(el(0xA3, huge), 0)
+    assert r is .Err(_)
+    // Two by Xiph lacing, the first longer than the block.
+    let long: Vec<u8> = [0x81, 0, 0, 0x82, 1, 255, 255, 3, 7]
+    let r2: Result<(Vec<Frame>, u64), std.Malformed> = try read_frames(el(0xA3, long), 0)
+    assert r2 is .Err(_)
+}
+
+test "a cluster at the end of time gives frames whose times saturate, and a part of them is still written" {
+    let late = el(CLUSTER, all([el(0xE7, [0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]), block(1, 0x7F, true, [1]), block(1, 0x40, false, [2])]))
+    let (frames, _) = read_frames(late, 0)?
+    assert frames.len() == 2 && frames[0].time == std.i64.MAX
+    let h = Header.read(made().bytes)?
+    let o = Outlet.from_track(h.tracks[0], [])?
+    let part = write_part(0, late, frames, [o], Timing { tick_ns: 1_000_000_000, zero: std.u64.MAX, end: std.u64.MAX })
+    assert part.len() > 100
+}
+
+test "tiny blocks without end stop at a bound" {
+    let many = std.bytes.Bytes.with_capacity(2_000_000)
+    for _ in 0..250_000u64 { for b in [0xA3u8, 0x84, 0x81, 0, 0, 0x80] { many.push_byte(b) } }
+    let (frames, _) = read_frames(el(CLUSTER, many.view_of()), 0)?
+    assert frames.len() == 200_000
+}
+
+test "boxes of an MP4 that lie about their size are refused" {
+    // After a box of 8 bytes, one that says it goes on past 2^64, and one shorter than its own head.
+    let huge: Vec<u8> = [0, 0, 0, 8, 'f', 'r', 'e', 'e', 0, 0, 0, 1, 'm', 'o', 'o', 'v', 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC]
+    let small: Vec<u8> = [0, 0, 0, 4, 'm', 'o', 'o', 'v']
+    let (a, b): (Option<Atom>, Option<Atom>) = (try Atom.read(huge, 8), try Atom.read(small, 0))
+    assert a is .None && b is .None
+    let r = std.rand.seeded(11)
+    let tried: u64 = 0
+    for _ in 0..2000u64 {
+        let noise: Vec<u8> = [r.below(256).to_u8() for _ in 0..r.below(200)]
+        let _ = sounds_in(noise)
+        tried += 1
+    }
+    assert tried == 2000
+}

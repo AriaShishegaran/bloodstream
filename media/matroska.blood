@@ -47,7 +47,7 @@ pub struct Header {
     pub length: f64 = 0.0
     pub tracks: Vec<Track> = []
     pub cues: Vec<Cue> = []
-    /// Where the list of cues is, when it was not among the bytes read so far.
+    /// Where the list of cues is, when it was not read yet.
     pub cues_at: Option<u64> = .None
     pub first_cluster: Option<u64> = .None
 }
@@ -59,35 +59,92 @@ priv const TRACKS: u32 = 0x1654AE6B
 priv const CUES: u32 = 0x1C53BB6B
 const CLUSTER: u32 = 0x1F43B675
 
+/// No film is longer than a hundred days, so a time past that is damage. It keeps every sum of times far from overflowing.
+priv const LONGEST_NS: u64 = 100 * 24 * 3600 * 1_000_000_000
+/// More tracks or cues than any film has. They bound the memory that a hostile file can ask for.
+priv const MOST_TRACKS: u64 = 256
+priv const MOST_CUES: u64 = 500_000
+/// The lists before the film are small; one that says it is larger than this is damaged.
+priv const LONGEST_LIST: u64 = 16 * 1024 * 1024
+priv const LONGEST_CUES: u64 = 64 * 1024 * 1024
+/// What is asked for when only the name and the length of an element are needed. One piece of a torrent holds it.
+priv const GLANCE: u64 = 64 * 1024
+
 /// Whether these are the first bytes of a Matroska or WebM file.
 pub fn is_matroska(bytes: [u8]) -> bool { bytes.len() >= 4 && bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3 }
 
-/// Reads the beginning of a file. `Short` means that more of it is needed: ask again with twice as much.
+/// Reads what the film says before it begins, from `bytes`, which are the file or its beginning. `Short` means that more of
+/// it is needed: ask again with twice as much.
 pub fn Header.read(bytes: [u8]) -> Header fails { Short, std.Malformed } {
-    if bytes.len() < 4 { fail Short {} }
-    if !is_matroska(bytes) { fail std.Malformed { at: 0 } }
-    let top = Element.read(bytes, 0)?
-    let segment = Element.read(bytes, top.to)?
+    Header.fetch<Short>({ from, to => if from >= bytes.len() { [] } else { bytes[from..std.num.min(to, bytes.len())].to_vec() } })?
+}
+
+/// The same, from a file that is not all here: `ask` hands over its bytes from one place to another, fewer only at its end. Only
+/// what is needed is asked for. What a file keeps before its film that the film does not need, such as fonts and covers, is
+/// stepped over. `Short` means that the file ended too early.
+pub fn Header.fetch<E>(ask: (u64, u64) -> Vec<u8> fails E) -> Header fails { E, Short, std.Malformed } {
+    let w = Window { at: 0, bytes: ask(0, GLANCE)? }
+    if w.bytes.len() < 4 { fail Short {} }
+    if !is_matroska(w.bytes) { fail std.Malformed { at: 0 } }
+    let top = w.element<E>(0, ask)?
+    if top.open { fail std.Malformed { at: 0 } }
+    let segment = w.element<E>(top.to, ask)?
     if segment.id != SEGMENT { fail std.Malformed { at: segment.at } }
     let h = Header { base: segment.from }
-    let parts = Elements.within(segment)
-    while parts.next(bytes)? is .Some(e) {
+    let at = segment.from
+    while at < segment.to {
+        let e = w.element<E>(at, ask)?
         if e.id == CLUSTER { h.first_cluster = .Some(e.at); break }
-        match e.id {
-            SEEK_HEAD => { h.need(e, bytes)?; h.read_seeks(e, bytes)? }
-            INFO => { h.need(e, bytes)?; h.read_info(e, bytes)? }
-            TRACKS => { h.need(e, bytes)?; h.read_tracks(e, bytes)? }
-            CUES => { h.need(e, bytes)?; h.read_cues(bytes[e.at..e.to])? }
-            // Fonts and covers can be large, and the film does not need them.
-            _ => {}
+        if e.open { fail std.Malformed { at: e.at } }
+        if e.id == SEEK_HEAD || e.id == INFO || e.id == TRACKS || e.id == CUES {
+            let longest = if e.id == CUES { LONGEST_CUES } else { LONGEST_LIST }
+            if e.to - e.at > longest { fail std.Malformed { at: e.at } }
+            let whole = w.span<E>(e.at, e.to, ask)?
+            let inner = Element.read(whole, 0)?
+            match e.id {
+                SEEK_HEAD => h.read_seeks(inner, whole)?
+                INFO => h.read_info(inner, whole)?
+                TRACKS => h.read_tracks(inner, whole)?
+                _ => h.read_cues(whole)?
+            }
         }
+        // Fonts, covers, chapters and tags: the film does not need them, so they are stepped over and never fetched.
+        at = e.to
     }
     if h.tracks.is_empty() { fail std.Malformed { at: segment.from } }
-    if !h.cues.is_empty() { h.cues_at = .None }
+    if h.cues.is_empty() && h.cues_at is .Some(place) {
+        let list = w.element<E>(place, ask)?
+        if list.id != CUES || list.open || list.to - list.at > LONGEST_CUES { fail std.Malformed { at: place } }
+        let cues = w.span<E>(list.at, list.to, ask)?
+        h.read_cues(cues)?
+    }
     h
 }
 
-priv fn Header.need(_h: Header, e: Element, bytes: [u8]) fails { Short } { if e.to > bytes.len() { fail Short {} } }
+/// The bytes fetched last, and where in the file they begin.
+priv struct Window { at: u64, bytes: Vec<u8> }
+
+/// The bytes from `from` to `to`, from what is at hand when they are in it.
+priv fn Window.span<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64) -> Vec<u8> fails E) -> Vec<u8> fails { E, Short } {
+    if from < w.at || to > w.at + w.bytes.len() {
+        w.bytes = ask(from, to)?
+        w.at = from
+    }
+    if to > w.at + w.bytes.len() { fail Short {} }
+    w.bytes.view_of()[from - w.at..to - w.at].to_vec()
+}
+
+/// The name and the length of the element at `at` in the file, with its places counted in the file.
+priv fn Window.element<E>(mut w: Window, at: u64, ask: (u64, u64) -> Vec<u8> fails E) -> Element fails { E, Short, std.Malformed } {
+    // A name and a length take twelve bytes at most.
+    if at < w.at || at.saturating_add(12) > w.at + w.bytes.len() {
+        w.bytes = ask(at, at.saturating_add(GLANCE))?
+        w.at = at
+    }
+    let e = Element.read(w.bytes, at - w.at)?
+    let to = if e.open { std.u64.MAX } else { w.at.checked_add(e.to) ?? fail std.Malformed { at } }
+    Element { id: e.id, at, from: w.at + e.from, to, open: e.open }
+}
 
 priv fn Header.read_seeks(mut h: Header, list: Element, bytes: [u8]) fails { Short, std.Malformed } {
     let seeks = Elements.within(list)
@@ -99,21 +156,25 @@ priv fn Header.read_seeks(mut h: Header, list: Element, bytes: [u8]) fails { Sho
             if p.id == 0x53AB { what = p.whole(bytes)? }
             if p.id == 0x53AC { place = p.whole(bytes)? }
         }
-        if what == CUES.to_u64() { h.cues_at = .Some(h.base + place) }
+        if what == CUES.to_u64() { h.cues_at = (try h.base.checked_add(place)).ok() }
     }
 }
 
 priv fn Header.read_info(mut h: Header, info: Element, bytes: [u8]) fails { Short, std.Malformed } {
     let parts = Elements.within(info)
     while parts.next(bytes)? is .Some(p) {
-        if p.id == 0x2AD7B1 { h.tick_ns = std.num.max(p.whole(bytes)?, 1) }
+        // A tick is a nanosecond at least and a second at most, or the file is damaged.
+        if p.id == 0x2AD7B1 { h.tick_ns = std.num.clamp(p.whole(bytes)?, 1, 1_000_000_000) }
         if p.id == 0x4489 { h.length = p.real(bytes)? }
     }
+    // Not a number, below nothing, or longer than any film.
+    let most = (LONGEST_NS / h.tick_ns).to_f64()
+    if !(h.length >= 0.0) || h.length > most { h.length = 0.0 }
 }
 
 priv fn Header.read_tracks(mut h: Header, list: Element, bytes: [u8]) fails { Short, std.Malformed } {
     let all = Elements.within(list)
-    while all.next(bytes)? is .Some(one) { if one.id == 0xAE { h.tracks.push(Track.read(one, bytes)?) } }
+    while all.next(bytes)? is .Some(one) { if one.id == 0xAE && h.tracks.len() < MOST_TRACKS { h.tracks.push(Track.read(one, bytes)?) } }
 }
 
 /// Reads the list of cues, from bytes that begin with it. `Short` when it goes on.
@@ -122,6 +183,7 @@ pub fn Header.read_cues(mut h: Header, bytes: [u8]) fails { Short, std.Malformed
     if list.id != CUES { fail std.Malformed { at: 0 } }
     if list.to > bytes.len() { fail Short {} }
     let video = h.video()
+    let latest = LONGEST_NS / h.tick_ns
     let out: Vec<Cue> = []
     let points = Elements.within(list)
     while points.next(bytes)? is .Some(point) {
@@ -139,9 +201,9 @@ pub fn Header.read_cues(mut h: Header, bytes: [u8]) fails { Short, std.Malformed
                 if q.id == 0xF1 { cluster = q.whole(bytes)? }
             }
             // A cue of the sound or of a subtitle is no place where a picture can begin.
-            if video is .None || (video is .Some(v) && h.tracks[v].number == track) { place = .Some(h.base + cluster) }
+            if video is .None || (video is .Some(v) && h.tracks[v].number == track) { place = (try h.base.checked_add(cluster)).ok() }
         }
-        if place is .Some(cluster) {
+        if place is .Some(cluster) && time <= latest && out.len() < MOST_CUES {
             // Two in the same tick, or one before the other, would make an empty part.
             if out.is_empty() || (out[out.len() - 1].time < time && out[out.len() - 1].cluster <= cluster) { out.push(Cue { time, cluster }) }
         }
@@ -223,6 +285,9 @@ priv fn Track.read_sound(mut t: Track, e: Element, bytes: [u8]) fails { Short, s
             _ => {}
         }
     }
+    // Sound that is not a number, or faster than any, or with more channels than any, is damaged.
+    if !(t.rate >= 1.0) || t.rate > 768_000.0 { t.rate = 0.0 }
+    if t.channels > 64 { t.channels = 0 }
 }
 
 priv fn Track.read_packing(mut t: Track, e: Element, bytes: [u8]) fails { Short, std.Malformed } {

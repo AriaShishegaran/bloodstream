@@ -78,7 +78,7 @@ priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks
             io(try std.sys.Fs.make_dir_all(place))?
             io(try std.sys.Fs.write(std.path.join(place, name), bytes))?
             let torrent = std.path.join(folder, "film.torrent")
-            io(try std.sys.Fs.write(torrent, made.bytes.clone()))?
+            io(try std.sys.Fs.write(torrent, made.bytes))?
             let port = io(try free_port())?
             let child = io(try bloodstream.engine.host.start_trial(program, home, films, bloodstream.engine.host.Trial { port }))?
             let seeder = bloodstream.engine.Engine.at(home)
@@ -223,18 +223,16 @@ priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) nee
             if state is .Failed(why) { fail Stop { why: "the player failed: $why" } }
             was = state
         }
-        let now = p.time()
-        // Pictures from before a jump do not count.
-        if now < at - 2.0 || now > at + 30.0 { continue }
-        if p.picture() is .Some(pic) {
-            pictures += 1
-            if first is .None {
-                first = .Some(now)
-                log.say("$what: ${pic.width}x${pic.height} at ${tenths(now)} s of the film")
-            }
+        let .Some(pic) = p.picture() else { continue }
+        // A picture of before the jump does not count: just after one, the clock is at the new place before the pictures are.
+        if pic.time < at - 2.0 || pic.time > at + 30.0 { continue }
+        pictures += 1
+        if first is .None {
+            first = .Some(pic.time)
+            log.say("$what: ${pic.width}x${pic.height} at ${tenths(pic.time)} s of the film")
         }
-        if first is .Some(f) && now >= f + 1.0 && pictures >= 10 {
-            log.say("$what: the clock moved on to ${tenths(now)} s, $pictures pictures")
+        if first is .Some(f) && pic.time >= f + 1.0 && pictures >= 10 && p.time() >= f + 1.0 {
+            log.say("$what: the clock moved on to ${tenths(p.time())} s, $pictures pictures")
             return
         }
     }

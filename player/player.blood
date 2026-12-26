@@ -61,7 +61,13 @@ pub enum State {
 
 /// One picture of the film, which stays good until the next one is taken.
 @derive(Copy, Eq)
-pub struct Picture { pub buffer: u64, pub width: u64, pub height: u64 }
+pub struct Picture {
+    pub buffer: u64
+    pub width: u64
+    pub height: u64
+    /// The time of the film that it shows, in seconds. Just after a jump, the clock is at the new place before a picture of it is.
+    pub time: f64 = 0.0
+}
 
 pub struct Player {
     priv player: mackit.base.Ref
@@ -175,10 +181,16 @@ pub fn Player.set_muted(p: Player, on: bool) needs { Av } { Av.set_muted(p.playe
 pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.Cf } {
     let now = Av.now(p.player)
     if Av.has_new(p.output, now) == 0 { return .None }
-    let b = Av.copy(p.output, now, .None)?
+    // macOS writes the time of the picture into a `CMTime` of 24 bytes.
+    let slot = mackit.base.Cf.calloc(1, 24)
+    defer mackit.base.Cf.free(slot)
+    let b = Av.copy(p.output, now, .Some(slot))?
     if p.shown is .Some(old) { mackit.base.Cf.release(old) }
     p.shown = .Some(b)
-    .Some(Picture { buffer: b.address(), width: Av.width(b), height: Av.height(b) })
+    let raw: Vec<u8> = Vec.filled(24, 0)
+    let _ = mackit.base.Cf.get(mut raw, slot, 24)
+    let shown = Moment { value: le(raw, 0, 8).to_i64(), scale: le(raw, 8, 4).to_u32().to_i32(), flags: le(raw, 12, 4).to_u32(), epoch: 0 }
+    .Some(Picture { buffer: b.address(), width: Av.width(b), height: Av.height(b), time: shown.seconds() })
 }
 
 /// Lets go of the film and of all that belongs to it.
@@ -198,4 +210,11 @@ pub fn idle(seconds: f64) needs { Av, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let _ = Av.run_loop(mackit.base.pooled("kCFRunLoopDefaultMode"), seconds, 0)
+}
+
+/// A number of `n` bytes at `at`, the smallest first, as this Mac keeps them.
+priv fn le(bytes: [u8], at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out = out | (bytes[at + i].to_u64() << (8 * i)) }
+    out
 }

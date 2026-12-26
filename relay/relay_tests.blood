@@ -21,3 +21,18 @@ test "languages under all their names" {
 }
 
 test "a secret is all or nothing" { assert same_secret("abcd", "abcd") && !same_secret("abcd", "abce") && !same_secret("abc", "abcd") }
+
+test "a film whose sounds macOS cannot play is refused, and a film without sound plays" {
+    let picture = bloodstream.media.Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC" }
+    let o = Order { hash: "a", file: 0, size: 1 }
+    let dts = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_DTS", "eng", true), sound(3, "A_TRUEHD", "eng", false)] }
+    let silent = bloodstream.media.Header { tracks: [picture.clone()] }
+    let both = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_DTS", "eng", true), sound(3, "A_AC3", "eng", false)] }
+    let refused: Result<Option<u64>, Trouble> = try sound_for(dts, o)
+    assert refused == .Err(.Format)
+    assert sound_for(silent, o)? is .None && sound_for(both, o)? == .Some(3)
+}
+
+test "an MP4 whose sounds macOS cannot play is refused, and one without sound plays" {
+    assert !plays_sound(["dtsc"]) && !plays_sound(["dtsh", "mlpa"]) && plays_sound(["dtsc", "ac-3"]) && plays_sound([])
+}

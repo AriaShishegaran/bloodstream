@@ -1,0 +1,81 @@
+/// Reads the boxes of an MP4 file, as far as is needed to know whether macOS plays its sound. AVPlayer plays the picture of a
+/// film whose sound it cannot play, without a word, so that has to be known before.
+namespace bloodstream.media
+
+/// One box of an MP4 file: its kind, and where its content lies. `to` can be past the bytes at hand.
+@derive(Copy, Eq, Show)
+pub struct Atom { pub kind: u32, pub at: u64, pub from: u64, pub to: u64 }
+
+/// The box that begins at `at`. `Short` when its head is not all there.
+pub fn Atom.read(bytes: [u8], at: u64) -> Atom fails { Short, std.Malformed } {
+    if at > bytes.len() || bytes.len() - at < 8 { fail Short {} }
+    let size = be(bytes, at, 4)
+    let kind = be(bytes, at + 4, 4).to_u32()
+    let (from, length) = if size == 1 {
+        if bytes.len() - at < 16 { fail Short {} }
+        (at + 16, be(bytes, at + 8, 8))
+    } else { (at + 8, size) }
+    // 0 is "up to the end of the file". A box shorter than its own head is no box.
+    if size == 0 { return Atom { kind, at, from, to: std.u64.MAX } }
+    if length < from - at { fail std.Malformed { at } }
+    Atom { kind, at, from, to: at.checked_add(length) ?? fail std.Malformed { at } }
+}
+
+priv fn be(bytes: [u8], at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out = (out << 8) | bytes[at + i].to_u64() }
+    out
+}
+
+priv fn kind_of(name: str) -> u32 { be(name, 0, 4).to_u32() }
+
+/// The boxes inside `b`, as far as they are at hand.
+priv fn inside(bytes: [u8], b: Atom) -> Vec<Atom> {
+    let out: Vec<Atom> = []
+    let at = b.from
+    let end = std.num.min(b.to, bytes.len())
+    // A box of many boxes in a damaged file holds no more than it has bytes for.
+    while at < end && out.len() < 4096 {
+        let read: Option<Atom> = try { .Some(Atom.read(bytes[..end], at)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+        let .Some(a) = read else { break }
+        out.push(a)
+        if a.to <= at { break }
+        at = a.to
+    }
+    out
+}
+
+priv fn first(bytes: [u8], b: Atom, name: str) -> Option<Atom> {
+    let want = kind_of(name)
+    for a in inside(bytes, b) { if a.kind == want { return .Some(a) } }
+    .None
+}
+
+/// The kinds of sound in a `moov` box, `bytes` beginning with it: "mp4a", "ac-3", "dtsc".
+pub fn sounds_in(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let moov: Option<Atom> = try { .Some(Atom.read(bytes, 0)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+    let .Some(m) = moov else { return out }
+    for trak in inside(bytes, m) {
+        if trak.kind != kind_of("trak") { continue }
+        let .Some(mdia) = first(bytes, trak, "mdia") else { continue }
+        // The handler says what a track is: it is "soun" in the twelve bytes after the head of its box.
+        let .Some(hdlr) = first(bytes, mdia, "hdlr") else { continue }
+        if hdlr.from + 12 > bytes.len() || be(bytes, hdlr.from + 8, 4).to_u32() != kind_of("soun") { continue }
+        let .Some(minf) = first(bytes, mdia, "minf") else { continue }
+        let .Some(stbl) = first(bytes, minf, "stbl") else { continue }
+        let .Some(stsd) = first(bytes, stbl, "stsd") else { continue }
+        // Its version, its flags, how many entries, and then the first entry, which is a box of the sound's kind.
+        let entry: Option<Atom> = try { .Some(Atom.read(bytes[..std.num.min(stsd.to, bytes.len())], stsd.from + 8)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+        if entry is .Some(e) { out.push(std.text.from_utf8_lossy(bytes[e.at + 4..e.at + 8])) }
+    }
+    out
+}
+
+/// Whether macOS plays a sound of this kind of an MP4.
+pub fn plays_sound(kind: str) -> bool {
+    match kind {
+        "mp4a" | "ac-3" | "ec-3" | "alac" | "fLaC" | "Opus" | ".mp3" | "lpcm" | "sowt" | "twos" | "in24" | "in32" | "fl32" | "fl64" | "ulaw" | "alaw" | "ima4" => true
+        _ => false
+    }
+}

@@ -36,23 +36,26 @@ pub fn Relay.release(move r: Relay) {
     Shared.release_atomic(move stopping)
 }
 
-/// Looks at a file, and says how to play it. It waits for its beginning, and for its end where a file says there where one can
-/// jump to. `Format` means that another source, or another player, has to do.
+/// Looks at a file, and says how to play it. It waits for what says what is in the file, and for nothing else: the beginning,
+/// and where a file says there where one can jump to, which can be at the end. `Format` means that another source, or another
+/// player, has to do.
 pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let first = piece(r.engine, o, 0, FIRST_LOOK)?
     if first.len() < 12 { fail .Damaged }
     let kind = first.view_of()[4..8]
     if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide" {
+        // AVPlayer reads the same box before its first picture, so this costs it no time.
+        if read_moov(r.engine, o, first)? is .Some(moov) { if !plays_sound(bloodstream.media.sounds_in(moov)) { fail .Format } }
         return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4") }
     }
     if !bloodstream.media.is_matroska(first) { fail .Format }
-    let film = open_film(r.engine, o, read_header(r.engine, o, move first)?)?
+    let film = open_film(r.engine, o, read_header(r.engine, o)?)?
     let (sounds, captions): (Vec<Choice>, Vec<Choice>) = ([], [])
     for t in film.header.tracks {
         let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced }
         if t.kind == .Audio && t.is_known() { sounds.push(c) } else if t.kind == .Subtitles && !t.packed && t.codec.starts_with("S_TEXT/") { captions.push(c) }
     }
-    let p = Playable { key: film.key.clone(), url: r.url(film.key, "film.m3u8"), length: film.header.seconds(), sounds, sound: choose_sound(film.header, o) ?? 0, captions }
+    let p = Playable { key: film.key.clone(), url: r.url(film.key, "film.m3u8"), length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions }
     r.films.with_mutex { mut all =>
         all.retain({ f => f.key != film.key })
         if all.len() >= KEPT { let _ = all.remove(0) ?? return }

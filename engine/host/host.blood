@@ -23,19 +23,20 @@ pub fn Trial.config_text(t: Trial, films: str) -> str {
 
 /// Starts it. `program` is the app's own, and `home` a folder that only the engine uses.
 pub fn start(program: str, home: str, films: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    start_told(program, home, films, config_text(films))?
+    start_told(program, home, films, .None)?
 }
 
 /// Starts one for a trial: see `Trial`.
 pub fn start_trial(program: str, home: str, films: str, trial: Trial) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    start_told(program, home, films, trial.config_text(films))?
+    start_told(program, home, films, .Some(trial))?
 }
 
-priv fn start_told(program: str, home: str, films: str, config_text: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+priv fn start_told(program: str, home: str, films: str, trial: Option<Trial>) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let told = match trial { .Some(t) => t.config_text(films), .None => config_text(films) }
     std.sys.Fs.make_dir_all(home)?
     std.sys.Fs.make_dir_all(films)?
     let config = std.path.join(home, "config.toml")
-    std.sys.Fs.write_atomic(config, std.bytes.of_str(config_text))?
+    std.sys.Fs.write_atomic(config, std.bytes.of_str(told))?
     let log: std.sys.Stream = .File { path: std.path.join(home, "engine.log"), append: false }
     let cmd = std.sys.Command {
         program: program.clone(), args: ["engine", config], cwd: home.clone(), stdout: log.clone(), stderr: .MergeStdout, timeout_ns: 0
