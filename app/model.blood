@@ -21,6 +21,8 @@ pub struct Row {
     pub from: u64 = 0
     /// The add-on had nothing more to say.
     pub complete: bool = false
+    /// How far down its grid is scrolled, in points.
+    pub top: f32 = 0.0
 }
 
 /// The page of one title.
@@ -106,6 +108,8 @@ pub struct App {
     /// The grids of Films and Shows.
     pub films: Option<Row> = .None
     pub shows: Option<Row> = .None
+    /// Every genre of the grid shows, and not only one line of them.
+    pub genres_open: bool = false
     pub typed: ui.TextField = ui.TextField {}
     /// One list for each add-on that searches.
     pub found: Vec<Row> = []

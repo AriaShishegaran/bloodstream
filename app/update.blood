@@ -19,6 +19,9 @@ pub enum Msg {
     Genre(str)
     List(u64)
     More
+    /// The grid was scrolled to `top`. `end` says that its last titles are in sight.
+    Scrolled { top: f32, end: bool }
+    AllGenres
     Typed(ui.FieldChange)
     Search(str)
     Season(u32)
@@ -69,6 +72,8 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Genre(g) => a.change_grid { mut r => r.asked = bloodstream.sources.Asked { genre: if r.asked.genre == g { "" } else { g.clone() } } }
         .List(i) => a.pick_list(i)
         .More => a.more()
+        .Scrolled { top, end } => a.scroll_grid(top, end)
+        .AllGenres => a.genres_open = !a.genres_open
         .Typed(c) => { let _ = a.typed.apply_change(c); if a.typed.value.trim().len() >= 3 { a.search(a.typed.value.trim()) } }
         .Search(words) => { a.typed = ui.TextField { value: words.clone() }; a.search(words) }
         .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n }
@@ -153,6 +158,7 @@ priv fn App.change_grid(mut a: App, change: (mut Row) -> ()) {
     r.titles = []
     r.load = .Waiting
     r.complete = false
+    r.top = 0.0
     a.set_grid(r)
     a.more()
 }
@@ -170,6 +176,19 @@ priv fn App.more(mut a: App) {
     r.asked.skip = r.titles.len().to_u32()
     a.jobs.push(.List { spot: if a.page == .Section(.Films) { .Films } else { .Shows }, list: r.list.clone(), asked: r.asked.clone() })
     a.set_grid(r)
+}
+
+/// Near the end of the grid, the next titles are asked for: once, and only when the last ones came.
+priv fn App.scroll_grid(mut a: App, top: f32, end: bool) {
+    let films = a.page == .Section(.Films)
+    if !films && a.page != .Section(.Shows) { return }
+    // Taken out and put back, so that hundreds of titles are not copied for each turn of the wheel.
+    let held = if films { std.mem.replace(mut a.films, .None) } else { std.mem.replace(mut a.shows, .None) }
+    let .Some(r) = held else { return }
+    r.top = std.num.max(top, 0.0)
+    let wants = end && r.load == .Here && !r.complete
+    if films { a.films = .Some(r) } else { a.shows = .Some(r) }
+    if wants { a.more() }
 }
 
 priv fn App.turn(mut a: App, row: u64, on: bool) {
@@ -359,6 +378,8 @@ priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources
                 a.tell("${m.addon.name} is added.")
             }
             a.fill_home()
+            // Somebody who went to Films before any add-on answered sees its grid now.
+            if (a.page == .Section(.Films) && a.films is .None) || (a.page == .Section(.Shows) && a.shows is .None) { a.enter(a.page.clone()) }
         }
         .Err(why) => if known is .None { a.tell(match why { .Strange => "There is no add-on at that address.", .Refused(n) => "That server said no ($n).", _ => "That server does not answer." }) } else if a.rows.is_empty() { a.tell("Your add-ons do not answer. Is this Mac online?") }
     }
