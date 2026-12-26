@@ -1,0 +1,198 @@
+/// The menus over a film: subtitles and sound, the televisions to send it to, and the other sources.
+namespace bloodstream
+
+priv const MENU_W: f32 = 250.0
+priv const ROW_H: f32 = 34.0
+/// The menus stand on the bar's line, above the buttons.
+priv const MENU_ABOVE: f32 = 84.0
+
+/// The menu that is open: at the bottom right, over the buttons, or in the middle before the film plays.
+priv fn draw_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let over = w.stage is .Playing | .Casting
+    let place = ui.Insets { left: SIDE, top: 64.0, right: if over { SIDE - 6.0 } else { SIDE }, bottom: if over { MENU_ABOVE } else { 40.0 } }
+    v.col("menus", ui.Box { h: .Fill, align: if over { .End } else { .Center }, justify: if over { .End } else { .Center }, pad: place }) { mut v =>
+        let panel = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.9)), radius: 14.0, border_w: 1.0, border: .Some(CINEMA.line), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true, clip_children: true })
+        v.row("panel", ui.Box { w: .Hug, gap: 6.0, pad: ui.Insets.all(6.0), style: panel }) { mut v =>
+            // A press on the panel between its rows only keeps the controls there, and does not reach the film below.
+            v.on_click(.Moved)
+            match w.menu {
+                .Captions => captions_menu(a, w, mut v)
+                .Cast => cast_menu(w, mut v)
+                .Sources => sources_menu(a, w, mut v)
+                .Closed => {}
+            }
+        }
+    }
+}
+
+/// So high that the menu stays inside the window.
+priv fn list_height(a: App) -> f32 { std.num.max(a.height - 300.0, 140.0) }
+
+// ---- subtitles and sound
+
+priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let empty: Vec<bloodstream.relay.Choice> = []
+    let (inside, sounds, sound) = match w.playable { .Some(p) => (p.captions.clone(), p.sounds.clone(), p.sound), .None => (empty.clone(), empty, 0u64) }
+    v.col("subtitles", ui.Box { w: .Fixed { pt: MENU_W }, gap: 1.0 }) { mut v =>
+        menu_heading(mut v, "heading", "Subtitles")
+        v.scroll("list", ui.Box { max_h: list_height(a), gap: 1.0 }) { mut v =>
+            choice(mut v, 0, ("Off", ""), w.captions == .Off, .PickCaptions(.Off))
+            for i in 0..inside.len() { choice(mut v, 1 + i, choice_words(inside[i]), w.captions == .Inside(inside[i].number), .PickCaptions(.Inside(inside[i].number))) }
+            if !w.offered.is_empty() {
+                menu_heading(mut v, "outside", "From add-ons")
+                for i in 0..w.offered.len() { choice(mut v, 1000 + i, (language_name(w.offered[i].language), w.offered[i].name.clone()), w.captions == .Outside(i), .PickCaptions(.Outside(i))) }
+            }
+            if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.") }
+        }
+    }
+    if sounds.len() > 1 {
+        v.col("sounds", ui.Box { w: .Fixed { pt: MENU_W - 30.0 }, gap: 1.0 }) { mut v =>
+            menu_heading(mut v, "heading", "Sound")
+            for i in 0..sounds.len() { choice(mut v, i, choice_words(sounds[i]), sounds[i].number == sound, .PickSound(sounds[i].number)) }
+        }
+    }
+}
+
+/// "German", and what else the file says of it: "Full", "Forced".
+priv fn choice_words(c: bloodstream.relay.Choice) -> (str, str) {
+    let detail = if c.forced { if c.name.is_empty() { "Forced" } else { "${c.name} · Forced" } } else { c.name.clone() }
+    (language_name(c.language), detail)
+}
+
+// ---- televisions
+
+priv fn cast_menu(w: Watching, mut v: ui.View<Msg>) {
+    let now = match w.casting { .Some(c) => c.device.clone(), .None => "" }
+    v.col("televisions", ui.Box { w: .Fixed { pt: MENU_W + 20.0 }, gap: 1.0 }) { mut v =>
+        menu_heading(mut v, "heading", "Play on a television")
+        for i in 0..w.devices.len() { device_row(mut v, i, w.devices[i], now == w.devices[i].name) }
+        if w.looking {
+            v.row("looking", ui.Box { h: .Fixed { pt: ROW_H }, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                ui.kit.spinner(mut v, "turning", 13.0, CINEMA.soft)
+                v.text("words", if w.devices.is_empty() { "Looking for televisions…" } else { "Looking for more…" }, v.style(ui.Style { color: .Some(CINEMA.soft), font: NAME }))
+            }
+        } else if w.devices.is_empty() {
+            menu_note(mut v, "none", "No television was found.")
+            menu_note(mut v, "check", "Check that it is on, and on the same Wi-Fi as this Mac. Then open this again.")
+        }
+    }
+}
+
+/// A television: its name, what it is, and whether somebody else uses it now.
+priv fn device_row(mut v: ui.View<Msg>, ix: u64, d: bloodstream.engine.Device, on: bool) {
+    let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(CINEMA.card), pressed_bg: .Some(CINEMA.lifted) })
+    v.row_ix(ix, ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+        v.on_click(.CastTo(d.clone()))
+        v.system_symbol("tv", "tv", 20.0, 16.0, 1, .Color { color: if d.busy { CINEMA.faint } else { CINEMA.text } })
+        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+            line(mut v, "name", d.name, (NAME, if d.busy { CINEMA.soft } else { CINEMA.text }), MENU_W - 70.0)
+            let about = if d.busy { if d.model.is_empty() { "In use" } else { "In use · ${d.model}" } } else { d.model.clone() }
+            if !about.is_empty() { line(mut v, "about", about, (SMALL, CINEMA.faint), MENU_W - 70.0) }
+        }
+        if on { v.system_symbol("on", "checkmark", 16.0, 12.0, 2, .Color { color: CINEMA.text }) }
+    }
+}
+
+// ---- other sources
+
+priv fn sources_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let width: f32 = std.num.min(400.0, a.width - 2.0 * SIDE - 20.0)
+    v.col("sources", ui.Box { w: .Fixed { pt: width }, gap: 1.0 }) { mut v =>
+        menu_heading(mut v, "heading", "Sources")
+        v.scroll("list", ui.Box { max_h: list_height(a), gap: 1.0 }) { mut v => source_rows(w, width, w.sources.len(), mut v) }
+    }
+}
+
+/// The first `most` sources, best first. Pressing one plays it from there.
+priv fn source_rows(w: Watching, width: f32, most: u64, mut v: ui.View<Msg>) {
+    let now = match w.source { .Some(s) => s.key(), .None => "" }
+    // Only while one plays or opens is there one to tick.
+    let marks = w.stage is .Opening | .Playing | .Casting
+    for i in 0..std.num.min(most, w.sources.len()) {
+        let key = w.sources[i].key()
+        source_row(mut v, i, w.sources[i], (marks && key == now, w.failed.contains(key), marks), width)
+    }
+}
+
+/// What a source is, how big, and how many people have it. One that did not play says so.
+priv fn source_row(mut v: ui.View<Msg>, ix: u64, s: bloodstream.core.Source, state: (bool, bool, bool), width: f32) {
+    let (on, failed, marks) = state
+    let look = v.style(ui.Style { radius: 9.0, hover_bg: .Some(CINEMA.card), pressed_bg: .Some(CINEMA.lifted) })
+    v.row_ix(ix, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 7.0), style: look }) { mut v =>
+        v.on_click(.PlaySource(s.clone()))
+        if on { v.system_symbol("on", "checkmark", 16.0, 12.0, 2, .Color { color: CINEMA.text }) } else if marks { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            let what = s.summary()
+            line(mut v, "what", if what.is_empty() { s.name.clone() } else { what }, (NAME, if failed { CINEMA.soft } else { CINEMA.text }), width - 56.0)
+            line(mut v, "about", source_about(s, failed), (SMALL, CINEMA.faint), width - 56.0)
+        }
+    }
+}
+
+/// "Did not play · 2.1 GB · 412 people have it · Public Domain Movies".
+priv fn source_about(s: bloodstream.core.Source, failed: bool) -> str {
+    let parts: Vec<str> = []
+    if failed { parts.push("Did not play") }
+    let size = bloodstream.core.size_words(s.bytes)
+    if !size.is_empty() { parts.push(size) }
+    if s.seeders is .Some(n) { parts.push(if n == 1 { "One person has it" } else { "$n people have it" }) }
+    if !s.from.is_empty() { parts.push(s.from.clone()) }
+    std.text.join(parts, " · ")
+}
+
+// ---- the parts of a menu
+
+priv fn menu_heading(mut v: ui.View<Msg>, key: str, text: str) {
+    v.row(key, ui.Box { h: .Fixed { pt: 30.0 }, align: .End, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 6.0 } }) { mut v =>
+        v.text("text", text, v.style(ui.Style { color: .Some(CINEMA.faint), font: font(12.0, ui.FACE_SEMIBOLD) }))
+    }
+}
+
+priv fn menu_note(mut v: ui.View<Msg>, key: str, text: str) {
+    v.col(key, ui.Box { pad: ui.Insets.xy(12.0, 4.0) }) { mut v => paragraph(mut v, "text", text, (NAME, CINEMA.soft), (MENU_W - 4.0, 3)) }
+}
+
+/// One thing to choose, with a check when it is chosen.
+priv fn choice(mut v: ui.View<Msg>, ix: u64, words: (str, str), on: bool, move msg: Msg) {
+    let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(CINEMA.card), pressed_bg: .Some(CINEMA.lifted) })
+    v.row_ix(ix, ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+        v.on_click(move msg)
+        if on { v.system_symbol("on", "checkmark", 16.0, 12.0, 2, .Color { color: CINEMA.text }) } else { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
+        let used = std.num.min(v.measure_text(words.0, NAME), 160.0)
+        line(mut v, "label", words.0, (NAME, CINEMA.text), used + 1.0)
+        if !words.1.is_empty() { line(mut v, "detail", words.1, (SMALL, CINEMA.faint), MENU_W - 64.0 - used) }
+    }
+}
+
+/// "English" for "eng", "en" or "en-US": languages by their names, since nobody should have to know the codes.
+pub fn language_name(code: str) -> str {
+    let low = std.text.lower(code.trim())
+    match low {
+        "pt-br" | "pob" | "pb" => return "Portuguese (Brazil)"
+        "es-419" | "es-mx" | "es-la" | "spl" | "ea" => return "Spanish (Latin America)"
+        "zh-tw" | "zh-hant" | "zht" => return "Chinese (Traditional)"
+        "zh-cn" | "zh-hans" | "zhs" | "chs" => return "Chinese (Simplified)"
+        "fr-ca" => return "French (Canada)"
+        _ => {}
+    }
+    let base = low.split("-")[0].clone()
+    let name = match base {
+        "en" | "eng" => "English", "fr" | "fre" | "fra" => "French", "de" | "ger" | "deu" => "German", "es" | "spa" => "Spanish"
+        "it" | "ita" => "Italian", "pt" | "por" => "Portuguese", "nl" | "dut" | "nld" => "Dutch", "sv" | "swe" => "Swedish"
+        "no" | "nor" | "nb" | "nob" | "nn" | "nno" => "Norwegian", "da" | "dan" => "Danish", "fi" | "fin" => "Finnish", "is" | "ice" | "isl" => "Icelandic"
+        "pl" | "pol" => "Polish", "ru" | "rus" => "Russian", "uk" | "ukr" => "Ukrainian", "cs" | "cze" | "ces" => "Czech"
+        "sk" | "slo" | "slk" => "Slovak", "hu" | "hun" => "Hungarian", "ro" | "rum" | "ron" => "Romanian", "el" | "gre" | "ell" => "Greek"
+        "tr" | "tur" => "Turkish", "ar" | "ara" => "Arabic", "he" | "heb" => "Hebrew", "hi" | "hin" => "Hindi"
+        "ja" | "jpn" => "Japanese", "ko" | "kor" => "Korean", "zh" | "chi" | "zho" => "Chinese", "th" | "tha" => "Thai"
+        "vi" | "vie" => "Vietnamese", "id" | "ind" => "Indonesian", "ms" | "may" | "msa" => "Malay", "fa" | "per" | "fas" => "Persian"
+        "bg" | "bul" => "Bulgarian", "hr" | "hrv" => "Croatian", "sr" | "srp" => "Serbian", "sl" | "slv" => "Slovenian"
+        "et" | "est" => "Estonian", "lv" | "lav" => "Latvian", "lt" | "lit" => "Lithuanian", "ca" | "cat" => "Catalan"
+        "eu" | "baq" | "eus" => "Basque", "gl" | "glg" => "Galician", "bn" | "ben" => "Bengali", "ta" | "tam" => "Tamil"
+        "te" | "tel" => "Telugu", "ur" | "urd" => "Urdu", "tl" | "tgl" | "fil" => "Filipino", "sq" | "alb" | "sqi" => "Albanian"
+        "mk" | "mac" | "mkd" => "Macedonian", "bs" | "bos" => "Bosnian", "ka" | "geo" | "kat" => "Georgian", "hy" | "arm" | "hye" => "Armenian"
+        "la" | "lat" => "Latin", "ga" | "gle" => "Irish", "cy" | "wel" | "cym" => "Welsh", "af" | "afr" => "Afrikaans"
+        _ => ""
+    }
+    if !name.is_empty() { return name }
+    if base.is_empty() || base == "und" || base == "unk" { "Unknown language" } else { "Language “${code.trim()}”" }
+}

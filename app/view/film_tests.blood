@@ -1,0 +1,187 @@
+/// The film page as somebody uses it, in a window that is not on any screen: the keys, the bar, the controls that go away and
+/// come back, and the names of languages.
+namespace bloodstream
+
+priv fn film_at(name: str) -> App { sample(name) ?? App {} }
+
+priv fn film_scene(a: App) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(4096, a.width, a.height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    w
+}
+
+priv fn film_on(mut a: App, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    a.hear(m)
+    move c
+}
+
+/// Somebody does `ev`, and the window shows what came of it.
+priv fn act(mut w: ui.Scene<Msg>, mut a: App, ev: ui.Input) {
+    w.input_with(mut a, ev, draw, film_on)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+}
+
+/// Time goes by, and the window is drawn again.
+priv fn later(mut w: ui.Scene<Msg>, mut a: App, by: u64) {
+    a.now += by
+    w.invalidate()
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+}
+
+priv fn press(mut w: ui.Scene<Msg>, mut a: App, key: ui.KeyIn) { act(mut w, mut a, .Key { key }) }
+
+priv fn film_node(path: [str]) -> ui.Id {
+    let id = ui.key("root").child("film")
+    for p in path { id = id.child(p) }
+    id
+}
+
+/// Where the film was told to jump to.
+priv fn jumps(a: App) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for o in a.orders { if o is .Seek(t) { out.push(t) } }
+    out
+}
+
+priv fn last_order(a: App) -> Option<Order> { a.orders.get_cloned(std.num.max(a.orders.len(), 1) - 1) }
+
+test "keys play and pause, jump, turn it down, go quiet and go full screen" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    press(mut w, mut a, .Space)
+    assert a.watch[0].paused && last_order(a) == .Some(.Pause)
+    press(mut w, mut a, .Space)
+    assert !a.watch[0].paused && last_order(a) == .Some(.Play)
+    press(mut w, mut a, .Right)
+    assert a.watch[0].time == 2410.0 && last_order(a) == .Some(.Seek(2410.0))
+    act(mut w, mut a, .Key { key: .Left, mods: ui.Mods { shift: true } })
+    assert a.watch[0].time == 2350.0
+    press(mut w, mut a, .Down)
+    assert a.volume > 0.89 && a.volume < 0.91 && !a.muted
+    press(mut w, mut a, .Char { ch: 'm' })
+    assert a.muted
+    press(mut w, mut a, .Char { ch: 'f' })
+    assert a.full && last_order(a) == .Some(.Fullscreen)
+}
+
+test "C turns subtitles off, and on again in the person's language" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    press(mut w, mut a, .Char { ch: 'c' })
+    assert a.watch[0].captions == .Off
+    press(mut w, mut a, .Char { ch: 'c' })
+    assert a.watch[0].captions == .Inside(3)
+}
+
+test "Escape closes the menu, then full screen, then the film" {
+    let a = film_at("captions")
+    a.full = true
+    let w = film_scene(a)
+    press(mut w, mut a, .Escape)
+    assert a.watch[0].menu == .Closed && a.full
+    press(mut w, mut a, .Escape)
+    assert !a.full && a.is_watching()
+    press(mut w, mut a, .Escape)
+    assert !a.is_watching()
+}
+
+test "dragging the bar shows where it goes, and jumps once when let go" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let bar = film_node(["controls", "bottom", "seek", "scrub", "bar"])
+    assert w.rect_of(bar) is .Some(_)
+    let .Some(r) = w.rect_of(bar) else { return }
+    let y = r.y + r.h / 2.0
+    act(mut w, mut a, .Down { x: r.x + r.w * 0.25, y })
+    act(mut w, mut a, .Move { x: r.x + r.w * 0.5, y })
+    act(mut w, mut a, .Move { x: r.x + r.w * 0.75, y })
+    assert a.watch[0].held && jumps(a).is_empty() && a.watch[0].time == 2400.0
+    act(mut w, mut a, .Up { x: r.x + r.w * 0.75, y })
+    let all = jumps(a)
+    assert all.len() == 1 && all[0] > 4300.0 && all[0] < 4340.0 && !a.watch[0].held
+}
+
+test "a press on the bar jumps there" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let .Some(r) = w.rect_of(film_node(["controls", "bottom", "seek", "scrub", "bar"])) else { assert false; return }
+    act(mut w, mut a, .Down { x: r.x + r.w * 0.1, y: r.y + r.h / 2.0 })
+    act(mut w, mut a, .Up { x: r.x + r.w * 0.1, y: r.y + r.h / 2.0 })
+    let all = jumps(a)
+    assert all.len() == 1 && all[0] > 556.0 && all[0] < 596.0
+}
+
+test "the controls go away while it plays, and the pointer brings them back" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let controls = film_node(["controls"])
+    assert w.rect_of(controls) is .Some(_)
+    later(mut w, mut a, 3_000_000_000)
+    assert w.rect_of(controls) is .None
+    act(mut w, mut a, .Move { x: 500.0, y: 300.0 })
+    assert w.rect_of(controls) is .Some(_)
+    let first = a.watch[0].moved
+    // More steps right after say nothing more.
+    later(mut w, mut a, 100_000_000)
+    act(mut w, mut a, .Move { x: 520.0, y: 310.0 })
+    act(mut w, mut a, .Move { x: 540.0, y: 320.0 })
+    assert a.watch[0].moved == first
+    later(mut w, mut a, 600_000_000)
+    act(mut w, mut a, .Move { x: 560.0, y: 330.0 })
+    assert a.watch[0].moved > first
+}
+
+test "a key brings the controls back" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    later(mut w, mut a, 3_000_000_000)
+    assert w.rect_of(film_node(["controls"])) is .None
+    press(mut w, mut a, .Up)
+    assert w.rect_of(film_node(["controls"])) is .Some(_)
+}
+
+test "pressing the film pauses it, and pressing it twice is full screen" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    act(mut w, mut a, .Down { x: 590.0, y: 380.0 })
+    act(mut w, mut a, .Up { x: 590.0, y: 380.0 })
+    assert a.watch[0].paused && !a.full
+    let b = film_at("playing")
+    let v = film_scene(b)
+    act(mut v, mut b, .Down { x: 590.0, y: 380.0 })
+    act(mut v, mut b, .Up { x: 590.0, y: 380.0 })
+    act(mut v, mut b, .Down { x: 590.0, y: 380.0 })
+    act(mut v, mut b, .Up { x: 590.0, y: 380.0 })
+    assert b.full && !b.watch[0].paused
+}
+
+test "the stalled sign waits half a second, so that a jump does not blink" {
+    let a = film_at("playing")
+    a.watch[0].stalled = true
+    a.watch[0].stalled_at = a.now
+    let w = film_scene(a)
+    assert w.rect_of(film_node(["stalled"])) is .None
+    later(mut w, mut a, 600_000_000)
+    assert w.rect_of(film_node(["stalled"])) is .Some(_)
+}
+
+test "a film fills the window in its own shape" {
+    assert fit((1920, 1080), (1180.0, 760.0)) == ui.Size { w: 1180.0, h: 663.0 }
+    assert fit((1440, 1080), (1180.0, 760.0)) == ui.Size { w: 1013.0, h: 760.0 }
+    assert fit((2390, 1000), (900.0, 600.0)) == ui.Size { w: 900.0, h: 376.0 }
+    assert fit((0, 0), (900.0, 600.0)) == ui.Size { w: 900.0, h: 600.0 }
+}
+
+test "languages go by their names" {
+    assert language_name("eng") == "English" && language_name("ger") == "German" && language_name("fr") == "French"
+    assert language_name("pt-BR") == "Portuguese (Brazil)" && language_name(" en-US ") == "English"
+    assert language_name("") == "Unknown language" && language_name("und") == "Unknown language"
+    assert language_name("xx") == "Language “xx”"
+}
+
+test "the times read as a clock" {
+    assert clock(0.0) == "0:00" && clock(65.4) == "1:05" && clock(3725.0) == "1:02:05" && clock(-3.0) == "0:00"
+}
