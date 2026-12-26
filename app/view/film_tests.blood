@@ -415,8 +415,8 @@ test "the next episode begins when one ends, unless the person says no to it or 
         assert a.up_next() is .None && a.coming.is_empty()
         a.watch[0].time = a.watch[0].length - 500.0
         a.tend_coming()
-        assert a.coming.len() == 1 && a.coming[0].asking > 0 && a.up_next() is .None
-        a.take_sources(a.coming[0].video.clone(), a.watch[0].sources.clone())
+        assert a.coming.len() == 1 && !a.coming[0].asking.is_empty() && a.up_next() is .None
+        a.take_sources(a.coming[0].asking[0].clone(), a.coming[0].video.clone(), a.watch[0].sources.clone())
         a.watch[0].time = a.watch[0].length - 24.0
         assert a.up_next() is .Some((i, left)) && i == 2 && left == 24.0
         if how.starts_with("no,") || how == "no" { a.hear(.RefuseNext); assert a.up_next() is .None }
@@ -431,7 +431,7 @@ test "the next episode may be fetched once the one that plays needs nothing more
     let a = film_at("ending")
     a.tend_coming()
     assert a.may_fetch_next() is .None
-    a.coming[0].asking = 0
+    a.coming[0].asking = []
     a.coming[0].sources = a.watch[0].sources.clone()
     a.watch[0].ahead = 10.0
     assert a.may_fetch_next() is .None

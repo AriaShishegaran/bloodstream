@@ -43,9 +43,11 @@ pub struct Desk {
     /// The film or the episode that sources are listed for, or nothing while no list is open.
     pub video: str = ""
     pub sources: Vec<bloodstream.core.Source> = []
-    /// How many add-ons have not answered yet.
-    pub asking: u64 = 0
+    /// The add-ons that have not answered yet, by their address.
+    pub asking: Vec<str> = []
     pub listing: bool = false
+    /// It goes on by itself once its episodes are known.
+    pub plays: bool = false
     /// The list of sources shows only this quality, or every one.
     pub only: Option<bloodstream.core.Quality> = .None
     /// The list of sources shows only those in this language, as three letters, or every one.
@@ -104,7 +106,7 @@ pub struct Watching {
     pub try_number: u64
     pub source: Option<bloodstream.core.Source> = .None
     pub sources: Vec<bloodstream.core.Source> = []
-    pub asking: u64 = 0
+    pub asking: Vec<str> = []
     pub failed: Vec<str> = []
     pub since: u64
     pub start: f64 = 0.0
@@ -114,6 +116,8 @@ pub struct Watching {
     pub time: f64 = 0.0
     pub length: f64 = 0.0
     pub paused: bool = false
+    /// When the person last said so. The player takes a moment to follow, and until then its word does not count.
+    pub paused_at: u64 = 0
     /// It wants to play and has nothing to show, since `stalled_at`.
     pub stalled: bool = false
     pub stalled_at: u64 = 0
@@ -170,7 +174,7 @@ pub struct Coming {
     pub video: str
     /// What the add-ons have of it, and how many of them are still asked.
     pub sources: Vec<bloodstream.core.Source> = []
-    pub asking: u64 = 0
+    pub asking: Vec<str> = []
     /// Tells its try from that of the film that plays.
     pub try_number: u64
     /// Its first minutes were asked for: see `Job.Ahead`.
@@ -194,6 +198,9 @@ pub struct App {
     pub means: Option<Msg> = .None
     /// The pointer was used last, and not the keys. What is lit is lit softly then: see `Lit`.
     pub pointed: bool = false
+    /// Something did not come, and when all of that was asked for again.
+    pub missed: bool = false
+    pub asked_again: u64 = 0
     /// Where the pick goes once that is there, and whether it goes to what is likeliest on the page.
     pub want: ui.Id = ui.Id.none()
     pub settle: bool = true
@@ -201,6 +208,8 @@ pub struct App {
     /// turn, since each can move the page under the next.
     pub steps: Vec<Way> = []
     pub pressing: bool = false
+    /// The part of the window it was pressed in. Elsewhere it means nothing any more.
+    pub pressed_in: ui.Id = ui.Id.none()
     /// The pick was taken somewhere by an arrow since somebody typed last.
     pub among: bool = false
     /// Where the pointer was, and whether it is on one of the controls of the film.

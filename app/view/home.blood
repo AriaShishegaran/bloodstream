@@ -131,7 +131,7 @@ priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     let ink = a.ink()
     let saved = a.library.is_saved(t.id)
     let play: Option<(str, Msg)> = match a.going_first() {
-        .Some(g) => if g.watch.finished { .None } else { .Some(("Go on", .Play { title: t.clone(), video: g.watch.video.clone() })) }
+        .Some(g) => if g.watch.finished { .Some(("Next episode", .PlayOn(t.clone()))) } else { .Some(("Go on", .Play { title: t.clone(), video: g.watch.video.clone() })) }
         .None => if t.kind is .Movie { .Some(("Play", .Play { title: t.clone(), video: t.id.clone() })) } else { .None }
     }
     v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
@@ -211,8 +211,7 @@ priv fn draw_going(mut v: ui.View<Msg>, a: App) {
 priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: bloodstream.core.Going) {
     let (ink, w) = (a.ink(), a.poster_width())
     let w8 = g.watch.clone()
-    // A finished episode means the next one, and its page knows which that is.
-    let press: Msg = if w8.finished { .Open(g.title.clone()) } else { .Play { title: g.title.clone(), video: w8.video.clone() } }
+    let press: Msg = if w8.finished { .PlayOn(g.title.clone()) } else { .Play { title: g.title.clone(), video: w8.video.clone() } }
     let done = if w8.finished || w8.length <= 0.0 { 1.0 } else { std.num.clamp(w8.position / w8.length, 0.0, 1.0) }
     let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>

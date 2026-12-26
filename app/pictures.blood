@@ -55,6 +55,9 @@ pub fn Pictures.land(mut p: Pictures, url: str, move pixels: Option<Pixels>) {
     }
 }
 
+/// What did not come may come the next time it is seen.
+pub fn Pictures.forget_missing(mut p: Pictures) { for (url, h) in move p.held.entries() { if h.fetched == .Missing { let _ = p.held.remove(url) } } }
+
 /// It is on the graphics card now.
 pub fn Pictures.keep(mut p: Pictures, url: str, id: ui.ImageId, bytes: u64) {
     let seen = match p.held.lookup(url) { .Some(h) => h.seen, .None => p.turn }

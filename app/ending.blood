@@ -6,7 +6,7 @@ namespace bloodstream
 /// The part of an episode that can be its end, in seconds before the file is over: a tenth of it, and no more than eight minutes.
 priv fn end_part(length: f64) -> f64 { std.f64.clamp(length * 0.1, 60.0, 480.0) }
 
-/// Where the card comes in the episode that plays.
+/// Where what plays is over. Then the card of the next episode comes, and whoever leaves has seen it.
 pub fn App.over_at(a: App) -> f64 {
     let w: view Watching = a.watch[0]
     if w.credits_at() is .Some(at) { return at }
@@ -19,7 +19,8 @@ pub fn App.over_at(a: App) -> f64 {
     if w.last_chapter() is .Some(at) { return std.f64.max(at, after) }
     // The last words are followed by a last look at things more often than not.
     if known { return std.f64.min(said + 15.0, w.length - 8.0) }
-    w.length - std.f64.clamp(w.length * 0.025, 15.0, 90.0)
+    // A film shows no card, and it is worse to lose one's place in it than to be offered its credits.
+    w.length - if w.title.kind is .Movie { w.length * 0.05 } else { std.f64.clamp(w.length * 0.025, 15.0, 90.0) }
 }
 
 /// The last chapter, when it is as short as credits are. Many files have chapters and no names for them.
@@ -51,6 +52,9 @@ priv fn is_spoken(text: str) -> bool {
     }
     false
 }
+
+/// Whether whoever leaves now has seen it.
+pub fn App.is_over(a: App) -> bool { a.is_watching() && a.watch[0].length > 0.0 && (a.watch[0].time >= a.over_at() || a.is_after_next() && a.watch[0].title.kind is .Series) }
 
 // ---- what the person does about it
 

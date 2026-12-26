@@ -30,6 +30,8 @@ pub enum Msg {
     Search(str)
     Season(u32)
     Play { title: bloodstream.core.Title, video: str }
+    /// Goes on with a show: with the episode after the last one that was seen.
+    PlayOn(bloodstream.core.Title)
     Sources { video: str }
     CloseSources
     PlaySource(bloodstream.core.Source)
@@ -137,18 +139,19 @@ pub fn App.hear(mut a: App, msg: Msg) {
         }
         .Search(words) => { a.typed = ui.TextField { value: words.clone() }; a.search(words) }
         .Step(way) => { if a.steps.len() < 40 { a.steps.push(way) }; a.among = true; a.pressing = false }
-        .Press => a.pressing = true
+        .Press => { a.pressing = true; a.pressed_in = a.pick_room() }
         .PressOther => if a.other() is .Some((_, m)) { a.hear(m) }
         .SavePicked => if a.meant() is .Some((t, _)) { a.hear(.Save(t)) }
         .SeenPicked => if a.seen_meant() is .Some(m) { a.hear(m) }
         .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
         .Play { title, video } => { a.float.on = false; a.watch_video(title, video) }
+        .PlayOn(t) => { a.open_title(t); if !a.desk.is_empty() { a.desk[0].plays = true; a.play_on() } }
         .Sources { video } => a.list_sources(video)
         .CloseSources => a.close_sources()
         .PlaySource(s) => { if !a.shows_film() { a.float.on = false }; a.play_source(s) }
         .Save(t) => { let on = a.library.toggle_saved(t, a.wall); a.save_library(); a.tell(if on { "Saved to your library." } else { "Removed from your library." }) }
         .Seen { title, video, label, seen } => {
-            if seen { a.library.mark_seen(title, bloodstream.core.Watch { video: video.clone(), label: label.clone(), at: a.wall }) } else { a.library.mark_unseen(title.id, video) }
+            if seen { a.library.tick_seen(title, bloodstream.core.Watch { video: video.clone(), label: label.clone(), at: a.wall }) } else { a.library.mark_unseen(title.id, video) }
             a.save_library()
         }
         .Moved => if a.is_watching() { a.watch[0].moved = a.now }
@@ -165,7 +168,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         // From the small window it is the way back, and to all of the screen at once.
         .Full => if a.floats() { a.take_float(false); a.fill_screen(true) } else { a.fill_screen(!a.full) }
         .OpenMenu(m) => a.open_menu(m)
-        .PickCaptions(c) => { a.pick_captions(c); if c == .Off && a.is_watching() { a.watch[0].menu = .Closed } }
+        .PickCaptions(c) => { a.keep_captions(c); a.pick_captions(c); if c == .Off && a.is_watching() { a.watch[0].menu = .Closed } }
         .PickSound(n) => a.pick_sound(n)
         .CastTo(d) => a.cast_to(d)
         .StopCast => a.stop_cast()
@@ -335,7 +338,8 @@ priv fn App.search(mut a: App, words: str) {
 priv fn App.open_title(mut a: App, t: bloodstream.core.Title) { a.go(.Title(t.clone())) }
 
 priv fn App.set_desk(mut a: App, t: bloodstream.core.Title) {
-    if a.desk.any({ d => d.title.id == t.id }) { a.desk[0].listing = false; return }
+    // What did not come the last time is asked for again.
+    if a.desk.any({ d => d.title.id == t.id && d.load != .Failed }) { a.desk[0].listing = false; return }
     a.desk.clear()
     a.desk.push(Desk { title: t.clone() })
     a.jobs.push(.Detail { base: a.home_of(t), kind: t.kind, id: t.id.clone() })
@@ -357,7 +361,7 @@ priv fn App.list_sources(mut a: App, video: str) {
     if a.desk.is_empty() { return }
     a.before_sheet = a.pick
     a.settle = true
-    if a.desk[0].video != video || (a.desk[0].sources.is_empty() && a.desk[0].asking == 0) { a.ask_desk(video) }
+    if a.desk[0].video != video || (a.desk[0].sources.is_empty() && a.desk[0].asking.is_empty()) { a.ask_desk(video) }
     a.desk[0].listing = true
 }
 
@@ -386,6 +390,7 @@ priv fn App.play_pause(mut a: App) {
     if !(a.watch[0].stage is .Playing) { return }
     let paused = a.watch[0].paused
     a.watch[0].paused = !paused
+    a.watch[0].paused_at = a.now
     a.orders.push(if paused { .Play } else { .Pause })
     if !paused { a.note_place() }
 }
@@ -427,6 +432,9 @@ priv fn App.open_menu(mut a: App, m: Menu) {
 priv fn App.pick_sound(mut a: App, n: u64) {
     if !a.is_watching() { return }
     let .Some(source) = a.watch[0].source.clone() else { return }
+    // The next episode begins with the same language.
+    let (title, language) = (a.watch[0].title.clone(), match a.watch[0].playable { .Some(p) => language_of(p.sounds, n), .None => "" })
+    if !language.is_empty() { a.library.keep_sound(title, language); a.save_library() }
     a.open_with(source, .Some(n))
 }
 
@@ -527,12 +535,17 @@ priv fn App.addons_changed(mut a: App) {
 
 pub fn App.land(mut a: App, done: Done) {
     match done {
+        .List { titles: .Err(_), .. } | .Detail { detail: .Err(_), .. } | .Manifest { all: .Err(_), .. } | .Picture { pixels: .None, .. } => a.missed = true
+        .List { .. } | .Detail { .. } | .Manifest { .. } => if a.missed { a.ask_again() }
+        _ => {}
+    }
+    match done {
         .Manifest { base, all } => a.take_manifest(base, all)
         .List { spot, list, asked, titles } => a.take_list(spot, (list.clone(), asked.clone()), titles)
         .Detail { id, detail } => a.take_detail(id, detail)
-        .Streams { video, sources } => a.take_sources(video, sources)
+        .Streams { base, video, sources } => a.take_sources(base, video, sources)
         .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(a.few_captions(all)); a.choose_captions() }
-        .CaptionFile { try_number, lines } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].lines = lines.clone(); if lines.is_empty() && a.watch[0].captions is .Outside(_) { a.tell("Those subtitles did not come.") } }
+        .CaptionFile { url, try_number, lines } => a.take_lines(url, try_number, lines)
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
         .Status { try_number, torrent } => if a.watch.any({ w => w.try_number == try_number }) { a.watch[0].torrent = .Some(torrent.clone()) }
@@ -542,6 +555,29 @@ pub fn App.land(mut a: App, done: Done) {
         .Engine { up } => a.engine_up = up
         .Trouble(why) => a.tell(why)
     }
+}
+
+/// How long nothing is asked for again after it was.
+priv const REST: u64 = 20_000_000_000
+
+/// Something came, after something else had not: the network is back. So all that is missing is asked for once more.
+priv fn App.ask_again(mut a: App) {
+    if a.asked_again > 0 && a.now < a.asked_again + REST { return }
+    a.asked_again = a.now
+    a.missed = false
+    for x in a.addons({ x => x.catalogs }) { if !a.manifests.any({ m => m.addon.base == x.base }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
+    for i in 0..a.rows.len() { if a.rows[i].load == .Failed { a.rows[i].load = .Waiting; a.jobs.push(.List { spot: .Home, list: a.rows[i].list.clone(), asked: a.rows[i].asked.clone() }) } }
+    a.pictures.forget_missing()
+}
+
+/// Lines came for the subtitles at `url`. They are only of use while those are the ones that were picked, or while nobody reads any.
+priv fn App.take_lines(mut a: App, url: str, try_number: u64, lines: Vec<bloodstream.media.Line>) {
+    if !a.watch.any({ w => w.try_number == try_number }) { return }
+    if a.watch[0].captions is .Outside(i) {
+        if i >= a.watch[0].offered.len() || a.watch[0].offered[i].url != url { return }
+        if lines.is_empty() { a.tell("Those subtitles did not come.") }
+    }
+    a.watch[0].lines = lines.clone()
 }
 
 priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble>) {
@@ -625,8 +661,22 @@ priv fn App.take_detail(mut a: App, id: str, detail: Result<bloodstream.core.Det
             a.desk[0].detail = .Some(d.clone())
             a.desk[0].load = .Here
             a.desk[0].season = a.first_season(d)
+            a.play_on()
         }
-        .Err(_) => a.desk[0].load = .Failed
+        .Err(_) => { a.desk[0].load = .Failed; a.desk[0].plays = false }
+    }
+}
+
+/// Goes on with the show whose page is open, if somebody asked for that and its episodes are known by now.
+priv fn App.play_on(mut a: App) {
+    if a.desk.is_empty() || !a.desk[0].plays { return }
+    let .Some(d) = a.desk[0].detail.clone() else { return }
+    a.desk[0].plays = false
+    // They went elsewhere in the meantime.
+    if a.page != .Title(a.desk[0].title.clone()) && !(a.page is .Title(t) && t.id == d.title.id) || a.is_watching() { return }
+    match a.after_seen(d) {
+        .Some(i) => a.hear(.Play { title: d.title.clone(), video: d.episodes[i].id.clone() })
+        .None => a.tell("There is no new episode yet.")
     }
 }
 
@@ -638,11 +688,25 @@ priv fn App.first_season(a: App, d: bloodstream.core.Detail) -> u32 {
     if next is .Some(i) { d.episodes[i].season } else { first }
 }
 
+/// The episode that somebody is in, or the first after it that they have not seen, if there is one and it is out.
+pub fn App.after_seen(a: App, d: bloodstream.core.Detail) -> Option<u64> {
+    let .Some(e) = a.library.entry(d.title.id) else { return .None }
+    let w = a.library.entries[e].latest()?
+    if !w.finished { return d.episode(w.video) }
+    let from = w.video.clone()
+    for _ in 0..d.episodes.len() {
+        let i = d.after(from, a.today)?
+        if !a.has_seen(d.title.id, d.episodes[i].id) { return .Some(i) }
+        from = d.episodes[i].id.clone()
+    }
+    .None
+}
+
 /// The episode to go on with: the one somebody is in, or the one after the last they finished, or the first.
 pub fn App.next_up(a: App, d: bloodstream.core.Detail) -> Option<u64> {
     if a.library.entry(d.title.id) is .Some(i) && a.library.entries[i].latest() is .Some(w) {
+        if a.after_seen(d) is .Some(next) { return .Some(next) }
         if !w.finished { return d.episode(w.video) }
-        if d.after(w.video, a.today) is .Some(next) { return .Some(next) }
     }
     let seasons = d.seasons()
     if seasons.is_empty() { return .None }
