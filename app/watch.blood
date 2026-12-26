@@ -10,6 +10,8 @@ priv const GIVE_UP: u64 = 40_000_000_000
 priv const NOBODY: u64 = 15_000_000_000
 /// So many are tried before somebody has to choose.
 priv const MOST_TRIES: u64 = 5
+/// So long the player has to do what it was told.
+priv const FOLLOWS: u64 = 1_000_000_000
 /// How often the place is noted, in seconds of film.
 priv const NOTE_EVERY: f64 = 5.0
 /// How long the controls stay once the pointer rests, and how long when it rests on one of them: somebody may be about to press
@@ -59,10 +61,10 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
     if a.desk.any({ d => d.title.id == title.id }) {
         w.detail = a.desk[0].detail.clone()
         // The page of the title has often asked already.
-        if a.desk[0].video == video { w.sources = a.desk[0].sources.clone(); w.asking = a.desk[0].asking }
+        if a.desk[0].video == video { w.sources = a.desk[0].sources.clone(); w.asking = a.desk[0].asking.clone() }
     }
     // And those of the next episode were asked for while the one before it played.
-    if a.coming.any({ c => c.video == video }) { w.sources = a.coming[0].sources.clone(); w.asking = a.coming[0].asking }
+    if a.coming.any({ c => c.video == video }) { w.sources = a.coming[0].sources.clone(); w.asking = a.coming[0].asking.clone() }
     a.coming = []
     if w.detail is .Some(d) && d.episode(video) is .Some(i) { w.label = d.episodes[i].short() }
     // From the library nobody knows yet which episode this is, or which one follows it.
@@ -70,7 +72,7 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
         if a.library.watch(title.id, video) is .Some(before) { w.label = before.label.clone() }
         a.jobs.push(.Detail { base: a.home_of(title), kind: title.kind, id: title.id.clone() })
     }
-    if w.sources.is_empty() && w.asking == 0 { w.asking = a.ask_streams(title.kind, video) }
+    if w.sources.is_empty() && w.asking.is_empty() { w.asking = a.ask_streams(title.kind, video) }
     a.watch.push(w)
     for x in a.addons({ x => x.subtitles }) { a.jobs.push(.Captions { base: x.base.clone(), kind: title.kind, video: video.clone() }) }
     a.choose()
@@ -86,15 +88,15 @@ pub fn App.learn_episodes(mut a: App, d: bloodstream.core.Detail) {
 /// The add-ons that are on and that `can`.
 pub fn App.addons(a: App, can: bloodstream.core.Addon -> bool) -> Vec<bloodstream.core.Addon> { [x.clone() for x in a.settings.addons if x.on && can(x)] }
 
-/// Asks every add-on that has sources. Says how many that are.
-pub fn App.ask_streams(mut a: App, kind: bloodstream.core.Kind, video: str) -> u64 {
+/// Asks every add-on that has sources. Says which ones.
+pub fn App.ask_streams(mut a: App, kind: bloodstream.core.Kind, video: str) -> Vec<str> {
     let all = a.addons({ x => x.streams })
     for x in all { a.jobs.push(.Streams { base: x.base.clone(), name: x.name.clone(), kind, video: video.clone() }) }
-    all.len()
+    [x.base.clone() for x in all]
 }
 
-/// Sources came for `video`: from one add-on, or none.
-pub fn App.take_sources(mut a: App, video: str, came: Vec<bloodstream.core.Source>) {
+/// Sources came for `video` from the add-on at `base`, or none. It may have been asked twice, and is waited for once.
+pub fn App.take_sources(mut a: App, base: str, video: str, came: Vec<bloodstream.core.Source>) {
     let wants = a.wants()
     if a.desk.any({ d => d.video == video }) {
         let all = std.mem.take(mut a.desk[0].sources)
@@ -102,26 +104,26 @@ pub fn App.take_sources(mut a: App, video: str, came: Vec<bloodstream.core.Sourc
         all = bloodstream.core.Source.distinct(move all)
         wants.rank(mut all)
         a.desk[0].sources = all
-        a.desk[0].asking = std.num.max(a.desk[0].asking, 1) - 1
+        a.desk[0].asking.retain({ x => x != base })
     }
     if a.watch.any({ w => w.video == video }) {
         let all = std.mem.take(mut a.watch[0].sources)
         all.append_cloned(came)
         a.watch[0].sources = bloodstream.core.Source.distinct(move all)
-        a.watch[0].asking = std.num.max(a.watch[0].asking, 1) - 1
+        a.watch[0].asking.retain({ x => x != base })
         a.choose()
     }
     if a.coming.any({ c => c.video == video }) {
         let all = std.mem.take(mut a.coming[0].sources)
         all.append_cloned(came)
         a.coming[0].sources = bloodstream.core.Source.distinct(move all)
-        a.coming[0].asking = std.num.max(a.coming[0].asking, 1) - 1
+        a.coming[0].asking.retain({ x => x != base })
     }
 }
 
 priv fn App.wants(a: App) -> bloodstream.core.Wants {
     let failed: Vec<str> = if a.is_watching() { a.watch[0].failed.clone() } else { [] }
-    bloodstream.core.Wants { quality: a.settings.quality, speech: a.settings.speech.clone(), order: [x.name.clone() for x in a.settings.addons], failed }
+    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed }
 }
 
 /// Takes the best source, once enough add-ons have answered.
@@ -135,7 +137,7 @@ pub fn App.choose(mut a: App) {
     let source: Option<bloodstream.core.Source> = if best is .Some(i) { .Some(all[i].clone()) } else { .None }
     a.watch[0].sources = all
     let waited = a.now - a.watch[0].since > PATIENCE
-    if a.watch[0].asking > 0 && !(waited && source is .Some(_)) { return }
+    if !a.watch[0].asking.is_empty() && !(waited && source is .Some(_)) { return }
     match source {
         .Some(s) => a.open_source(s)
         .None => a.watch[0].stage = .Failed(a.why_none())
@@ -170,7 +172,9 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.watch[0].picture = .None
     a.watch[0].stalled = false
     a.watch[0].menu = .Closed
-    a.jobs.push(.Open { source: source.clone(), language: a.settings.speech.clone(), sound, try_number: n })
+    // Another file numbers its tracks in its own way, so they are chosen anew.
+    if a.watch[0].captions is .Inside(_) { a.watch[0].captions = .Off; a.watch[0].said = "" }
+    a.jobs.push(.Open { source: source.clone(), language: a.wants_sound(), sound, try_number: n })
 }
 
 /// Closes the player, and remembers where it was for the next one.
@@ -187,7 +191,7 @@ pub fn App.give_up(mut a: App, why: str) {
     let key: Option<str> = match a.watch[0].source { .Some(s) => .Some(s.key()), .None => .None }
     if key is .Some(k) { a.watch[0].failed.push(k.clone()) }
     // The add-ons had their time.
-    a.watch[0].asking = 0
+    a.watch[0].asking = []
     let tried = a.watch[0].failed.len()
     if tried >= MOST_TRIES { a.watch[0].stage = .Failed("Bloodstream tried $tried sources, and none would play. Pick another one, or try again later."); return }
     a.watch[0].stage = .Finding
@@ -212,6 +216,8 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             a.watch[0].since = a.now
             a.watch[0].moved = a.now
             a.orders.push(.Open { url: p.url.clone(), start })
+            // Whoever paused and then took another sound still has it paused.
+            if a.watch[0].paused { a.watch[0].paused_at = a.now; a.orders.push(.Pause) }
             a.choose_captions()
         }
         .Err(why) => a.give_up(match why { .Away => "Nobody had that one.", .Format => "macOS can’t play that one.", .NoCues => "One can’t jump around in that one.", .Damaged => "That one is damaged." })
@@ -235,10 +241,42 @@ pub fn App.few_captions(a: App, all: Vec<bloodstream.sources.Caption>) -> Vec<bl
     mine
 }
 
+/// The language that somebody hears what plays in, or the page they are on, and that they read it in: as they chose it for this title,
+/// or else as Settings say. No subtitles are "".
+pub fn App.wants_sound(a: App) -> str {
+    let id = if a.is_watching() { a.watch[0].title.id.clone() } else if !a.desk.is_empty() { a.desk[0].title.id.clone() } else { "" }
+    let chosen = a.library.sound(id)
+    if chosen.is_empty() { a.settings.speech.clone() } else { chosen }
+}
+pub fn App.wants_captions(a: App) -> str {
+    let chosen = if a.is_watching() { a.library.captions(a.watch[0].title.id) } else { "" }
+    if chosen.is_empty() { a.settings.subtitles.clone() } else if chosen == NO_CAPTIONS { "" } else { chosen }
+}
+priv const NO_CAPTIONS: str = "off"
+
+/// Somebody chose the subtitles, or none. The episodes after this one begin the same way, and nothing that comes late changes it.
+pub fn App.keep_captions(mut a: App, which: Captions) {
+    if !a.is_watching() { return }
+    let language = match which {
+        .Off => NO_CAPTIONS.clone()
+        .Outside(i) => if i < a.watch[0].offered.len() { a.watch[0].offered[i].language.clone() } else { "" }
+        .Inside(n) => match a.watch[0].playable { .Some(p) => language_of(p.captions, n), .None => "" }
+    }
+    let title = a.watch[0].title.clone()
+    a.library.keep_captions(title, language)
+    a.save_library()
+}
+
+/// The language of the track with that number.
+fn language_of(all: [bloodstream.relay.Choice], number: u64) -> str {
+    for c in all { if c.number == number { return c.language.clone() } }
+    ""
+}
+
 /// Subtitles in the person's language: from inside the film, or else from an add-on.
 pub fn App.choose_captions(mut a: App) {
-    if !a.is_watching() || a.settings.subtitles.is_empty() || a.watch[0].captions != .Off { return }
-    let want = a.settings.subtitles.clone()
+    let want = a.wants_captions()
+    if !a.is_watching() || want.is_empty() || a.watch[0].captions != .Off { return }
     let inside: Option<u64> = .None
     match a.watch[0].playable {
         // Until then nobody knows what is inside.
@@ -270,7 +308,8 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     let stalled = state is .Loading | .Waiting && !held
     if stalled && !a.watch[0].stalled { a.watch[0].stalled_at = a.now }
     a.watch[0].stalled = stalled
-    a.watch[0].paused = state is .Paused
+    // What the person wants counts. macOS pauses a film by itself too, as when headphones are taken off.
+    if a.now >= a.watch[0].paused_at + FOLLOWS { match state { .Paused => a.watch[0].paused = true, .Playing | .Waiting => a.watch[0].paused = false, _ => {} } }
     let noted = a.watch[0].noted
     if (time - noted > NOTE_EVERY || time < noted) && !a.watch[0].stalled && a.watch[0].length > 0.0 { a.watch[0].noted = time; a.note_place() }
     if state is .Ended { a.finish() } else { a.tend_coming() }
@@ -280,7 +319,7 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
 pub fn App.note_place(mut a: App) {
     if !a.is_watching() || a.watch[0].length <= 0.0 { return }
     let source = match a.watch[0].source { .Some(s) => s.key(), .None => "" }
-    let place = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), position: a.watch[0].time, length: a.watch[0].length, at: a.wall, source }
+    let place = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), position: a.watch[0].time, length: a.watch[0].length, finished: a.is_over(), at: a.wall, source }
     let title = a.watch[0].title.clone()
     a.library.note(title, place)
     a.save_library()
@@ -331,7 +370,7 @@ pub fn App.tend_coming(mut a: App) {
 /// The source that the next episode will play from, and its try, once it may be fetched: every add-on has answered, and all of what
 /// plays now is here to its end.
 pub fn App.may_fetch_next(a: App) -> Option<(bloodstream.core.Source, u64)> {
-    if a.coming.is_empty() || a.coming[0].asking > 0 || !a.goes_on() || !a.is_watching() { return .None }
+    if a.coming.is_empty() || !a.coming[0].asking.is_empty() || !a.goes_on() || !a.is_watching() { return .None }
     let w = a.watch[0]
     if !(w.stage is .Playing) || !(w.torrent is .Some(t) && t.finished) && w.ahead < w.length - w.time { return .None }
     let all = a.coming[0].sources.clone()

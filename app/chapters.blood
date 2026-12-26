@@ -86,6 +86,6 @@ pub fn App.offers_skip(a: App) -> bool {
 /// Where the credits begin at the end of an episode, if a chapter says so.
 pub fn Watching.credits_at(w: Watching) -> Option<f64> {
     let .Some(p) = w.playable else { return .None }
-    for c in p.chapters { if stretch_of(c.name) == .Some(.Credits) && c.start > w.length * 0.7 && w.length - c.start < 600.0 { return .Some(c.start) } }
+    for c in p.chapters { if stretch_of(c.name) == .Some(.Credits) && c.start > w.length * 0.7 && w.length - c.start < 900.0 { return .Some(c.start) } }
     .None
 }
