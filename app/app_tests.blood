@@ -13,8 +13,14 @@ priv fn source(name: str, letter: str) -> bloodstream.core.Source {
     bloodstream.core.Source { name: name.clone(), hash, seeders: .Some(50), bytes: 2_000_000_000, facts: bloodstream.core.Facts.from_name(name) }
 }
 
+/// Has one add-on for each thing, whichever ones the app starts with.
 priv fn started() -> App {
     let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26" }
+    a.settings.addons = [
+        bloodstream.core.Addon { base: "https://titles", name: "Titles", catalogs: true }
+        bloodstream.core.Addon { base: "https://sources", name: "Sources", streams: true }
+        bloodstream.core.Addon { base: "https://words", name: "Words", subtitles: true }
+    ]
     a.begin()
     a
 }

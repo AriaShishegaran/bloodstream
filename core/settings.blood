@@ -41,11 +41,12 @@ pub struct Settings {
     pub addons: Vec<Addon> = Addon.defaults()
 }
 
-/// What Bloodstream starts with: who is in what, subtitles, and films that belong to everybody. Any other source is the
-/// person's to add.
+/// What Bloodstream starts with, so that Play works before anybody opened the settings: who is in what, sources, films that
+/// belong to everybody, and subtitles. Torrentio comes before the public domain, because it says how many people have a source.
 pub fn Addon.defaults() -> Vec<Addon> {
     [
         Addon { base: "https://v3-cinemeta.strem.io", name: "Cinemeta", catalogs: true }
+        Addon { base: "https://torrentio.strem.fun", name: "Torrentio", streams: true }
         Addon { base: "https://caching.stremio.net/publicdomainmovies.now.sh", name: "Public Domain Movies", catalogs: true, streams: true }
         Addon { base: "https://opensubtitles-v3.strem.io", name: "OpenSubtitles", subtitles: true }
     ]
