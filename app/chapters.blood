@@ -28,9 +28,16 @@ pub fn Watching.chapter_at(w: Watching, time: f64) -> Option<u64> {
     at
 }
 
-/// The name of the chapter at `time`, or nothing.
+/// The name of the chapter at `time`, or nothing when it has none that says something.
 pub fn Watching.chapter_name(w: Watching, time: f64) -> str {
-    match (w.playable, w.chapter_at(time)) { (.Some(p), .Some(i)) => p.chapters[i].name.trim().clone(), _ => "" }
+    match (w.playable, w.chapter_at(time)) { (.Some(p), .Some(i)) if says_something(p.chapters[i].name) => p.chapters[i].name.trim().clone(), _ => "" }
+}
+
+/// Whether a name says more than which chapter in a row it is, or when: "The Farmhouse", and not "Chapter 07" or "01:07:30.838", as discs have them.
+priv fn says_something(name: str) -> bool {
+    let low = name.lower()
+    for word in ["chapter", "kapitel", "chapitre", "capítulo", "part", "scene"] { if low.starts_with(word) { low = low[word.len()..].clone(); break } }
+    std.bytes.of_str(low).any({ b => b >= 'a' && b <= 'z' || b >= 128 })
 }
 
 /// Where chapter `i` ends.
@@ -39,7 +46,7 @@ priv fn Watching.chapter_end(w: Watching, i: u64) -> f64 { match w.playable { .S
 /// Where the key for the next chapter leads, or the one for the chapter before: to the beginning of this one first, unless it has only
 /// just begun.
 pub fn Watching.chapter_beside(w: Watching, on: bool) -> Option<f64> {
-    let p = w.playable.clone()?
+    let .Some(p) = w.playable else { return .None }
     let here = w.chapter_at(w.time)
     if on { let i = match here { .Some(i) => i + 1, .None => 0 }; return if i < p.chapters.len() { .Some(p.chapters[i].start) } else { .None } }
     let i = here?
@@ -58,7 +65,8 @@ pub fn App.skippable(a: App) -> Option<(Stretch, f64)> {
     if !(w.stage is .Playing | .Casting) || w.length <= 0.0 || w.menu != .Closed || w.held { return .None }
     let i = w.chapter_at(w.time)?
     let kind = stretch_of(w.chapter_name(w.time))?
-    let (from, to) = (w.playable.clone()?.chapters[i].start, w.chapter_end(i))
+    let .Some(p) = w.playable else { return .None }
+    let (from, to) = (p.chapters[i].start, w.chapter_end(i))
     // With a second left there is nothing to win.
     if to - w.time < 1.5 { return .None }
     let good = match kind {
@@ -77,7 +85,7 @@ pub fn App.offers_skip(a: App) -> bool {
 
 /// Where the credits begin at the end of an episode, if a chapter says so.
 pub fn Watching.credits_at(w: Watching) -> Option<f64> {
-    let p = w.playable.clone()?
+    let .Some(p) = w.playable else { return .None }
     for c in p.chapters { if stretch_of(c.name) == .Some(.Credits) && c.start > w.length * 0.7 && w.length - c.start < 600.0 { return .Some(c.start) } }
     .None
 }

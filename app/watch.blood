@@ -290,6 +290,7 @@ pub fn App.save_library(mut a: App) { a.jobs.push(.SaveLibrary(std.json.encode(a
 
 /// It is over: on to the next episode, or back to the title.
 priv fn App.finish(mut a: App) {
+    if a.watch[0].rushed is .Some(_) { a.learn_ending() }
     let (title, next) = (a.watch[0].title.clone(), a.next_episode())
     let seen = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), at: a.wall }
     // Closing would note the last second again, and it is seen.
@@ -323,6 +324,8 @@ pub fn App.tend_coming(mut a: App) {
     let c = Coming { video: video.clone(), try_number: a.tries }
     c.asking = a.ask_streams(kind, video)
     a.coming.push(c)
+    // When the last words are said tells when it is over, also for somebody who reads no subtitles.
+    if a.watch[0].lines.is_empty() && !a.watch[0].offered.is_empty() { a.jobs.push(.CaptionFile { url: a.watch[0].offered[0].url.clone(), try_number: a.watch[0].try_number }) }
 }
 
 /// The source that the next episode will play from, and its try, once it may be fetched: every add-on has answered, and all of what
@@ -343,8 +346,7 @@ pub fn App.up_next(a: App) -> Option<(u64, f64)> {
     let w = a.watch[0]
     if !(w.stage is .Playing) || w.length <= 0.0 || w.menu != .Closed || w.held { return .None }
     let left = w.length - w.time
-    // When its credits begin, if the file says so, or else for about as long as they are: longer after a long one.
-    if left > (match w.credits_at() { .Some(at) => w.length - at, .None => std.f64.clamp(w.length * 0.02, 15.0, 45.0) }) { return .None }
+    if w.time < a.over_at() && w.rushed is .None { return .None }
     let video = a.next_episode()?
     let d = w.detail.clone()?
     .Some((d.episode(video)?, std.f64.max(left, 0.0)))
