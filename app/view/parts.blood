@@ -50,14 +50,13 @@ pub fn button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, weight: We
     }
 }
 
-/// A button with only a symbol on it. `name` is what a screen reader says for it: "Close", "Move Cinemeta up". A quiet one
-/// is round and shows its ground only under the pointer; a plain one is as high as `button` and stands beside it.
+/// A button with only a symbol on it, as big as `button` with no words. `name` is what a screen reader says for it, since
+/// nobody can read a symbol aloud: "Close", "Move Cinemeta up". A quiet one shows its ground only under the pointer.
 pub fn icon_button(mut v: ui.View<Msg>, key: str, symbol: str, name: str, weight: Weight, ink: Ink, move msg: Msg) {
     let plain = weight != .Quiet
-    let side: f32 = if plain { 36.0 } else { 32.0 }
     let (fill, over, words) = if plain { (ink.lifted, ui.Color.over_srgb(ink.lifted, ink.text, 0.10), ink.text) } else { (ink.back.with_alpha(0.0), ink.lifted, ink.soft) }
-    v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(over), pressed_bg: .Some(ui.Color.over_srgb(over, ink.back, 0.2)), radius: if plain { ROUND } else { 16.0 }, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action") })
+    v.stack(key, ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(over), pressed_bg: .Some(ui.Color.over_srgb(over, ink.back, 0.2)), radius: ROUND, font: ui.Font.sized(0.0, 0), focus_for: v.scope_id().child("action") })
         v.button_box("action", name, .Fill, .Fill, st, move msg)
         v.row("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
@@ -79,7 +78,7 @@ pub fn chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, ink: Ink, move 
 /// A picture with round corners, or an empty card until it is there.
 pub fn picture(mut v: ui.View<Msg>, key: str, a: App, url: str, size: ui.Size) {
     let ink = a.ink()
-    let st = v.style(ui.Style { bg: .Some(ink.card), radius: ROUND, clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(ink.lifted), radius: ROUND, clip_children: true })
     v.stack(key, ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: st }) { mut v =>
         if a.pictures.image(url) is .Some(id) { v.image_styled("image", size, id, v.style(ui.Style { fade_enter: true })) }
     }

@@ -1,9 +1,9 @@
 /// The settings, all on one page: how films play, how the app looks, the room films take, and the add-ons.
 namespace bloodstream
 
-/// Languages as add-ons write them, and as people say them: every one that a release can say it is in. The settings offer
-/// the first `OFFERED`.
-pub const LANGUAGES: [(str, str); 25] = [("eng", "English"), ("spa", "Spanish"), ("fre", "French"), ("ger", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("dut", "Dutch"), ("swe", "Swedish"), ("pol", "Polish"), ("tur", "Turkish"), ("rus", "Russian"), ("ara", "Arabic"), ("hin", "Hindi"), ("jpn", "Japanese"), ("kor", "Korean"), ("chi", "Chinese"), ("ukr", "Ukrainian"), ("nor", "Norwegian"), ("dan", "Danish"), ("fin", "Finnish"), ("cze", "Czech"), ("hun", "Hungarian"), ("rum", "Romanian"), ("gre", "Greek"), ("heb", "Hebrew")]
+/// Languages as add-ons write them: every one that a release can say it is in, the most asked for first. The settings offer
+/// the first `OFFERED`, and `language_name` says what each is called.
+pub const LANGUAGES: [str; 25] = ["eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "pol", "tur", "rus", "ara", "hin", "jpn", "kor", "chi", "ukr", "nor", "dan", "fin", "cze", "hun", "rum", "gre", "heb"]
 priv const OFFERED: u64 = 16
 
 priv const ROOMS: [u32; 5] = [5, 10, 20, 50, 100]
@@ -88,8 +88,8 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
 priv fn languages(which: Setting, now: str, none: bool) -> Vec<Choice> {
     let out: Vec<Choice> = []
     if none { out.push(Choice { label: "Off", on: now.is_empty(), msg: .Choose { which, word: "" } }) }
-    for (code, name) in LANGUAGES[..OFFERED] { out.push(Choice { label: name.clone(), on: code == now, msg: .Choose { which, word: code.clone() } }) }
-    if !now.is_empty() && !LANGUAGES[..OFFERED].any({ l => l.0 == now }) { out.push(Choice { label: language_name(now), on: true, msg: .Choose { which, word: now.clone() } }) }
+    for code in LANGUAGES[..OFFERED] { out.push(Choice { label: language_name(code), on: code == now, msg: .Choose { which, word: code.clone() } }) }
+    if !now.is_empty() && !LANGUAGES[..OFFERED].any({ l => l == now }) { out.push(Choice { label: language_name(now), on: true, msg: .Choose { which, word: now.clone() } }) }
     out
 }
 

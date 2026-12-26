@@ -1,0 +1,60 @@
+/// What was found for the words in the search field, the films apart from the shows.
+namespace bloodstream
+
+/// Lines of posters for each kind. Who wants more types another word.
+priv const LINES: u64 = 2
+
+pub fn draw_search(a: App, mut v: ui.View<Msg>) {
+    v.scroll("search", ui.Box { h: .Fill }) { mut v =>
+        v.col("found", ui.Box { gap: 30.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP, right: MARGIN, bottom: 44.0 } }) { mut v =>
+            v.row("title", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center }) { mut v => page_title(mut v, a, if a.searched.is_empty() { "Search" } else { "“${a.searched}”" }) }
+            search_body(mut v, a)
+        }
+    }
+}
+
+priv fn search_body(mut v: ui.View<Msg>, a: App) {
+    if a.searched.is_empty() { return say(mut v, a, "Find a film or a show", "Type its name in the search field at the top left. Three letters are enough to begin.") }
+    if a.found.is_empty() { return say(mut v, a, "None of your add-ons can search", "Add one in Settings that can, and look again.") }
+    let (films, shows) = (found(a, .Movie), found(a, .Series))
+    if films.titles.is_empty() && shows.titles.is_empty() && !a.found.any({ r => r.load == .Waiting }) {
+        if a.found.all({ r => r.load == .Failed }) { return say(mut v, a, "Search did not answer", "Check that this Mac is online, then search again.") }
+        return say(mut v, a, "Nothing found", "Check the spelling, or try fewer words.")
+    }
+    kind_found(mut v, a, "films", films)
+    kind_found(mut v, a, "shows", shows)
+}
+
+/// All that the add-ons found of one kind, each title once, and whether some are still looking.
+priv struct Found { titles: Vec<bloodstream.core.Title>, waiting: bool }
+
+priv fn found(a: App, kind: bloodstream.core.Kind) -> Found {
+    let out = Found { titles: [], waiting: false }
+    for r in a.found {
+        if r.load == .Waiting && r.list.kind == kind { out.waiting = true }
+        // By the kind of each title, and not of the list, since an add-on can mix them.
+        for t in r.titles { if t.kind == kind && !out.titles.any({ x => x.id == t.id }) { out.titles.push(t.clone()) } }
+    }
+    out
+}
+
+/// "Films", and under it the posters, the room for them, or that there are none.
+priv fn kind_found(mut v: ui.View<Msg>, a: App, key: str, f: Found) {
+    let ink = a.ink()
+    let step = a.across()
+    let shown = std.num.min(f.titles.len(), step * LINES)
+    let name = if key == "films" { "Films" } else { "Shows" }
+    v.col(key, ui.Box { gap: 12.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: 30.0 }, gap: 10.0, align: .Center }) { mut v =>
+            heading(mut v, "name", name, ink)
+            v.describe_heading()
+            if !f.titles.is_empty() { v.text("count", "${f.titles.len()}", v.style(ui.Style { color: .Some(ink.faint), font: BODY })) }
+        }
+        if f.titles.is_empty() && f.waiting { posters_waiting(mut v, a, "posters") }
+        if f.titles.is_empty() && !f.waiting { v.text("none", "No $key match these words.", v.style(ui.Style { color: .Some(ink.soft), font: BODY })) }
+        for n in 0..(shown + step - 1) / step {
+            v.row_ix(n, ui.Box { h: .Fixed { pt: a.poster_height() }, gap: GAP }) { mut v => for k in n * step..std.num.min((n + 1) * step, shown) { poster(mut v, k, a, f.titles[k]) } }
+        }
+        if f.titles.len() > shown { v.text("more", "$shown of ${f.titles.len()} shown. Another word narrows it down.", v.style(ui.Style { color: .Some(ink.faint), font: SMALL })) }
+    }
+}

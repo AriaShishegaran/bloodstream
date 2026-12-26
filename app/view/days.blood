@@ -12,7 +12,7 @@ pub fn clock_words(seconds: f64) -> str {
 }
 
 /// What is left of a film: "25 min left", or nothing when that is not known.
-pub fn left_words(position: f64, length: f64) -> str {
+pub fn remaining_words(position: f64, length: f64) -> str {
     if length <= 0.0 || position >= length { return "" }
     let minutes = ((length - position) / 60.0).to_u64() + 1
     if minutes >= 60 { "${minutes / 60} h ${minutes % 60} min left" } else { "$minutes min left" }

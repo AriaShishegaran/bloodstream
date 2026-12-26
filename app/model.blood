@@ -21,6 +21,8 @@ pub struct Row {
     pub from: u64 = 0
     /// The add-on had nothing more to say.
     pub complete: bool = false
+    /// How far down its grid is scrolled, in points.
+    pub top: f32 = 0.0
 }
 
 /// The page of one title.
@@ -134,6 +136,8 @@ pub struct App {
     /// The grids of Films and Shows.
     pub films: Option<Row> = .None
     pub shows: Option<Row> = .None
+    /// Every genre of the grid shows, and not only one line of them.
+    pub genres_open: bool = false
     pub typed: ui.TextField = ui.TextField {}
     /// One list for each add-on that searches.
     pub found: Vec<Row> = []
@@ -184,13 +188,17 @@ pub fn App.tell(mut a: App, text: str) {
     a.notice_until = a.now + 5_000_000_000
 }
 
-pub fn App.poster_width(a: App) -> f32 { if a.settings.density is .Compact { 118.0 } else { 150.0 } }
+/// How wide a poster would like to be.
+priv fn App.usual_poster(a: App) -> f32 { if a.settings.density is .Compact { 118.0 } else { 150.0 } }
+
+/// How wide a poster is: they share the whole width, so that nothing is left over at the right.
+pub fn App.poster_width(a: App) -> f32 { std.f32.floor((a.content_width() + GAP) / a.across().to_f32() - GAP) }
 
 /// How wide the part beside the navigation is.
 pub fn App.content_width(a: App) -> f32 { std.num.max(a.width - SIDEBAR - 2.0 * MARGIN, 300.0) }
 
-/// How many posters fit next to each other.
-pub fn App.across(a: App) -> u64 { std.num.max(((a.content_width() + GAP) / (a.poster_width() + GAP)).to_u64(), 1) }
+/// How many posters go next to each other, so that each is as near as it can be to its usual width.
+pub fn App.across(a: App) -> u64 { std.num.max(((a.content_width() + GAP) / (a.usual_poster() + GAP) + 0.5).to_u64(), 1) }
 
 pub const SIDEBAR: f32 = 204.0
 pub const MARGIN: f32 = 30.0

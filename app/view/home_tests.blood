@@ -1,0 +1,156 @@
+/// The pages to look around in, used as somebody uses them: through the window's own drawing, with no window.
+namespace bloodstream
+
+priv fn hearing(mut a: App, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    a.hear(m)
+    c
+}
+
+/// A window on `a` that has been drawn once.
+priv fn window_on(a: App) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(4096, a.width, a.height)
+    drawn_again(mut w, a)
+    w
+}
+
+priv fn drawn_again(mut w: ui.Scene<Msg>, a: App) {
+    let shell = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+}
+
+priv fn page_node() -> ui.Id { ui.key("root").child("window").child("page") }
+
+priv fn in_sight(w: ui.Scene<Msg>, id: ui.Id) -> bool { w.rect_of(id) is .Some(_) }
+
+priv fn sample_of(name: str) -> App { sample(name).unwrap_or(App {}) }
+
+/// The first page in a window tall enough for its rows: what is out of sight cannot be pressed.
+priv fn tall_home() -> App {
+    let a = sample_of("home")
+    a.height = 1700.0
+    a
+}
+
+test "pressing a poster opens its title" {
+    let a = tall_home()
+    let w = window_on(a)
+    let wanted = a.rows[0].titles[2].clone()
+    w.input_with(mut a, .Activate { id: page_node().child("home").child("rows").index(0).child("posters").index(2) }, draw, hearing)
+    assert a.page == .Title(wanted)
+}
+
+test "the arrows turn a row, and each is there only while there is more on its side" {
+    let a = tall_home()
+    let w = window_on(a)
+    let head = page_node().child("home").child("rows").index(0).child("head")
+    assert in_sight(w, head.child("next")) && !in_sight(w, head.child("back"))
+    w.input_with(mut a, .Activate { id: head.child("next").child("action") }, draw, hearing)
+    drawn_again(mut w, a)
+    assert a.rows[0].from == a.across() && in_sight(w, head.child("back"))
+    for _ in 0..5u64 {
+        if in_sight(w, head.child("next")) { w.input_with(mut a, .Activate { id: head.child("next").child("action") }, draw, hearing); drawn_again(mut w, a) }
+    }
+    assert a.rows[0].from + a.across() == a.rows[0].titles.len() && !in_sight(w, head.child("next"))
+    w.input_with(mut a, .Activate { id: head.child("back").child("action") }, draw, hearing)
+    drawn_again(mut w, a)
+    assert in_sight(w, head.child("next"))
+}
+
+test "a genre chip asks for that genre, pressing it again asks for all, and a long list opens" {
+    let a = sample_of("films")
+    let w = window_on(a)
+    let chips = page_node().child("grid").child("head").child("genres").index(0)
+    w.input_with(mut a, .Activate { id: chips.child("genre 4") }, draw, hearing)
+    assert a.films is .Some(r) && r.asked.genre == "Horror" && r.titles.is_empty()
+    assert a.jobs.any({ j => j is .List { asked, .. } && asked.genre == "Horror" })
+    drawn_again(mut w, a)
+    // The chosen genre comes right after All.
+    w.input_with(mut a, .Activate { id: chips.child("genre 1") }, draw, hearing)
+    assert a.films is .Some(r) && r.asked.genre.is_empty()
+    let years = sample_of("films-years")
+    let y = window_on(years)
+    assert !in_sight(y, chips.child("genre 30"))
+    y.input_with(mut years, .Activate { id: chips.child("more") }, draw, hearing)
+    drawn_again(mut y, years)
+    assert years.genres_open && in_sight(y, page_node().child("grid").child("head").child("genres").index(5))
+}
+
+/// A grid of three hundred films, sixty lines of them.
+priv fn long_grid() -> App {
+    let a = sample_of("films")
+    let titles: Vec<bloodstream.core.Title> = []
+    for i in 0..300u64 { titles.push(bloodstream.core.Title { id: "t$i", name: "Film $i", year: "1950", poster: "p/$i" }) }
+    a.films = .Some(Row { name: "Popular", list: a.lists(.Movie)[0].clone(), titles, load: .Here })
+    a
+}
+
+test "a long grid draws only the lines near sight, follows the wheel, and asks for more at its end" {
+    let a = long_grid()
+    let w = window_on(a)
+    let grid = page_node().child("grid")
+    assert in_sight(w, grid.index(0)) && !in_sight(w, grid.index(30))
+    w.input_with(mut a, .Wheel { x: 600.0, y: 400.0, dy: 6000.0 }, draw, hearing)
+    drawn_again(mut w, a)
+    assert a.films is .Some(r) && r.top == 6000.0
+    assert !in_sight(w, grid.index(0)) && in_sight(w, grid.index(20))
+    assert !a.jobs.any({ j => j is .List { .. } })
+    w.input_with(mut a, .Wheel { x: 600.0, y: 400.0, dy: 100000.0 }, draw, hearing)
+    assert a.films is .Some(r) && r.load == .Waiting
+    assert a.jobs.any({ j => j is .List { spot, asked, .. } && spot == .Films && asked.skip == 300 })
+}
+
+test "a poster that gets the focus from the keyboard brings its line into sight" {
+    let a = long_grid()
+    let w = window_on(a)
+    // The second line is cut by the bottom of the window.
+    w.input_with(mut a, .Focus { id: page_node().child("grid").index(1).index(a.across()) }, draw, hearing)
+    assert a.films is .Some(r) && r.top > 0.0
+}
+
+test "Tab goes on through a long grid, which scrolls along" {
+    let a = long_grid()
+    let w = window_on(a)
+    for _ in 0..60u64 { w.input_with(mut a, .Key { key: .Tab }, draw, hearing); drawn_again(mut w, a) }
+    assert a.films is .Some(r) && r.top > 600.0
+}
+
+test "when every row failed, the page says why and leads to Settings" {
+    let a = sample_of("home-failed")
+    let w = window_on(a)
+    let trouble = page_node().child("home").child("trouble")
+    assert in_sight(w, trouble)
+    w.input_with(mut a, .Activate { id: trouble.child("settings") }, draw, hearing)
+    assert a.page == .Section(.Settings)
+}
+
+test "the keyboard reaches Play at the top of the first page, and Return presses it" {
+    let a = sample_of("home")
+    let w = window_on(a)
+    let play = page_node().child("home").child("hero").child("words").child("buttons").child("play")
+    for _ in 0..24u64 { if w.focused() != play { w.input_with(mut a, .Key { key: .Tab }, draw, hearing) } }
+    assert w.focused() == play
+    w.input_with(mut a, .Key { key: .Enter }, draw, hearing)
+    assert a.is_watching()
+}
+
+test "Return in the search field looks for what is typed there" {
+    let a = sample_of("home")
+    a.typed = ui.TextField { value: "nosferatu" }
+    let w = window_on(a)
+    w.input_with(mut a, .Focus { id: ui.key("root").child("window").child("side").child("search").child("field") }, draw, hearing)
+    w.input_with(mut a, .Key { key: .Enter }, draw, hearing)
+    assert a.page == .Section(.Search) && a.searched == "nosferatu"
+}
+
+test "Films opened before any add-on answered fills as soon as one does" {
+    let a = App { now: 1, wall: 1, today: "2026-12-26" }
+    a.begin()
+    a.hear(.Go(.Films))
+    assert a.films is .None
+    let base = a.settings.addons[0].base.clone()
+    let list = bloodstream.sources.Shown { base: base.clone(), kind: .Movie, id: "top", name: "Popular" }
+    a.land(.Manifest { base, all: .Ok(bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list] }) })
+    assert a.films is .Some(r) && r.load == .Waiting
+    assert a.jobs.any({ j => j is .List { spot, .. } && spot == .Films })
+}

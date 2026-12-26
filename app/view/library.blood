@@ -119,7 +119,7 @@ priv fn watched_words(a: App, w: bloodstream.core.Watch) -> str {
     if !w.label.is_empty() { parts.push(w.label.clone()) }
     let day = day_words(w.at, a.wall)
     if !day.is_empty() { parts.push(day) }
-    if w.finished { parts.push("Seen") } else { let left = left_words(w.position, w.length); if !left.is_empty() { parts.push(left) } }
+    if w.finished { parts.push("Seen") } else { let left = remaining_words(w.position, w.length); if !left.is_empty() { parts.push(left) } }
     std.text.join(parts, "  ·  ")
 }
 

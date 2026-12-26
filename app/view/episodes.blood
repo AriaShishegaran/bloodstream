@@ -88,7 +88,7 @@ priv fn episode_about(a: App, e: bloodstream.core.Episode, next: bool) -> str {
     if !day.is_empty() { parts.push(day) }
     let t = a.desk[0].title.clone()
     match a.library.watch(t.id, e.id) {
-        .Some(w) => if w.finished { parts.push("Seen") } else if a.library.resume_at(t.id, e.id) > 0.0 { parts.push(left_words(w.position, w.length)) }
+        .Some(w) => if w.finished { parts.push("Seen") } else if a.library.resume_at(t.id, e.id) > 0.0 { parts.push(remaining_words(w.position, w.length)) }
         .None => {}
     }
     if next { parts.push("Up next") }

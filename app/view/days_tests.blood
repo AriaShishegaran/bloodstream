@@ -6,7 +6,7 @@ priv const ONE_DAY: i64 = 86_400
 
 test "a place in a film reads like a clock" {
     assert clock_words(0.0) == "0:00" && clock_words(2412.0) == "40:12" && clock_words(3723.5) == "1:02:03" && clock_words(-5.0) == "0:00"
-    assert left_words(700.0, 1500.0) == "14 min left" && left_words(0.0, 5760.0) == "1 h 37 min left" && left_words(10.0, 0.0) == ""
+    assert remaining_words(700.0, 1500.0) == "14 min left" && remaining_words(0.0, 5760.0) == "1 h 37 min left" && remaining_words(10.0, 0.0) == ""
 }
 
 test "days are said the way people say them" {

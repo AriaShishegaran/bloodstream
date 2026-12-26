@@ -64,7 +64,7 @@ priv fn heard_fits(s: bloodstream.core.Source, heard: str, speech: str) -> bool 
 
 /// The languages a release says it is in, as three letters. Nothing when it says nothing.
 pub fn said_tongues(t: bloodstream.core.Tongues) -> Vec<str> {
-    let out = [l.0.clone() for l in LANGUAGES if t.may_have(l.0)]
+    let out = [l.clone() for l in LANGUAGES if t.may_have(l)]
     if out.len() == LANGUAGES.len() { [] } else { out }
 }
 

@@ -9,7 +9,7 @@ pub struct Choice {
     pub msg: Msg
 }
 
-priv const CHIP_GAP: f32 = 8.0
+priv const CHOICE_GAP: f32 = 8.0
 
 /// Where each line of a wrapped row starts and ends, for things `widths` wide in a line `room` wide.
 pub fn lines_of(widths: [f32], room: f32, gap: f32) -> Vec<(u64, u64)> {
@@ -32,10 +32,10 @@ pub fn lines_of(widths: [f32], room: f32, gap: f32) -> Vec<(u64, u64)> {
 /// Chips in as many lines as `room` needs.
 pub fn chips(mut v: ui.View<Msg>, key: str, all: [Choice], room: f32, ink: Ink) {
     let widths = [v.measure_text(c.label, NAME) + 28.0 for c in all]
-    let lines = lines_of(widths, room, CHIP_GAP)
-    v.col(key, ui.Box { gap: CHIP_GAP }) { mut v =>
+    let lines = lines_of(widths, room, CHOICE_GAP)
+    v.col(key, ui.Box { gap: CHOICE_GAP }) { mut v =>
         for n in 0..lines.len() {
-            v.row_ix(n, ui.Box { gap: CHIP_GAP }) { mut v =>
+            v.row_ix(n, ui.Box { gap: CHOICE_GAP }) { mut v =>
                 for i in lines[n].0..lines[n].1 { chip(mut v, "$i", all[i].label, all[i].on, ink, all[i].msg.clone()) }
             }
         }
