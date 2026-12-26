@@ -31,11 +31,6 @@ pub enum Job {
     Outside { url: str, app: str }
     SaveLibrary(str)
     SaveSettings(str)
-    /// Whose page on YouTube that is, and the newest videos of a channel.
-    Channel { name: str }
-    Clips { channel: str }
-    /// Opens an address in the person's browser.
-    Browse { url: str }
 }
 
 /// The file that plays, and how much of it has played, as a share of it.
@@ -58,8 +53,6 @@ pub enum Done {
     Outside { app: str, worked: bool }
     Engine { up: bool }
     Trouble(str)
-    Channel { name: str, found: Result<bloodstream.core.Channel, bloodstream.sources.Trouble> }
-    Clips { channel: str, clips: Result<Vec<bloodstream.tube.Clip>, bloodstream.sources.Trouble> }
 }
 
 /// Which workers a job is for. A slow swarm holds up no poster, and a poster no press of Play.
@@ -70,7 +63,7 @@ pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } => .Pictures
         .Open { .. } | .Ahead { .. } | .Cast { .. } | .Devices => .Engine
-        .Status { .. } | .CastStatus | .CastOrder { .. } | .Outside { .. } | .Browse { .. } => .Status
+        .Status { .. } | .CastStatus | .CastOrder { .. } | .Outside { .. } => .Status
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk
         _ => .Web
     }

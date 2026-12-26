@@ -285,7 +285,7 @@ priv fn said_size(width: f32, height: f32) -> f32 { std.num.clamp(std.num.min(he
 // ---- keys
 
 /// With Command: `,` and 1 to 4, as on every page.
-priv const FILM_PAGES: [(u32, Section); 6] = [(44, .Settings), (49, .Home), (50, .Films), (51, .Shows), (52, .Library), (53, .Tube)]
+priv const FILM_PAGES: [(u32, Section); 5] = [(44, .Settings), (49, .Home), (50, .Films), (51, .Shows), (52, .Library)]
 
 /// The key that opens a menu closes it too.
 priv const MENU_KEYS: [(u32, Menu); 3] = [(99, .Captions), (116, .Cast), (115, .Sources)]

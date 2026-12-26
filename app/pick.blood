@@ -55,7 +55,7 @@ priv fn page_id() -> ui.Id { ui.key("root").child("window").child("page") }
 priv fn side_id() -> ui.Id { ui.key("root").child("window").child("side") }
 priv fn sheet_id() -> ui.Id { page_id().child("title").child("sources").child("place").child("sheet") }
 priv fn menu_id() -> ui.Id { ui.key("root").child("film").child("menus").child("panel") }
-priv fn section_id(s: Section) -> ui.Id { side_id().child(match s { .Home => "Home", .Films => "Films", .Shows => "Shows", .Library => "Library", .Tube => "YouTube", .Live => "Live", .Settings => "Settings", .Search => "search" }) }
+priv fn section_id(s: Section) -> ui.Id { side_id().child(match s { .Home => "Home", .Films => "Films", .Shows => "Shows", .Library => "Library", .Live => "Live", .Settings => "Settings", .Search => "search" }) }
 
 /// The posters of row `i` of the first page.
 priv fn row_posters(i: u64) -> ui.Id { page_id().child("home").child("rows").index(i).child("posters") }
@@ -80,7 +80,6 @@ pub fn App.likely(a: App) -> Vec<ui.Id> {
     match a.page {
         .Section(.Home) => { let b = p.child("home").child("hero").child("words").child("buttons"); [b.child("play"), b.child("details"), row_posters(0).index(0)] }
         .Section(.Films) | .Section(.Shows) | .Section(.Live) => [p.child("grid").index(0).index(0)]
-        .Section(.Tube) => [p.child("tube").child("page").child("grid").index(0).index(0), p.child("tube").child("page").child("again")]
         .Section(.Search) => [p.child("search").child("found").child("top"), p.child("search").child("found").child("films").index(0).index(0), p.child("search").child("found").child("shows").index(0).index(0)]
         .Section(.Library) => { let l = p.child("library").child("page"); [l.child("saved").index(0).index(0), l.child("history").child("list").index(0)] }
         .Section(.Settings) => [p.child("settings").child("page").child("watching").child("rows").child("quality").child("choices").child("0")]
@@ -158,9 +157,7 @@ pub fn App.main_word(a: App) -> str {
         .Some(.PlayOn(_)) => "Next episode"
         .Some(.Play { title, video }) => if a.library.resume_at(title.id, video) > 0.0 { "Go on" } else { "Play" }
         .Some(.PlaySource(_)) => "Play this one"
-        .Some(.PlayClip { .. }) => "Play"
-        .Some(.Follow(_)) => "Follow"
-        .Some(.Choose { .. }) | .Some(.Genre(_)) | .Some(.List(_)) | .Some(.OnlyQuality(_)) | .Some(.OnlyHeard(_)) | .Some(.Shelve(_)) | .Some(.Season(_)) | .Some(.Part(_)) | .Some(.OnlyChannel(_)) => "Choose"
+        .Some(.Choose { .. }) | .Some(.Genre(_)) | .Some(.List(_)) | .Some(.OnlyQuality(_)) | .Some(.OnlyHeard(_)) | .Some(.Shelve(_)) | .Some(.Season(_)) | .Some(.Part(_)) => "Choose"
         .Some(.Go(_)) => "Open"
         .Some(_) => "Press"
         .None => ""

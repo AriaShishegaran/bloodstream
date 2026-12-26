@@ -1,7 +1,0 @@
-/// What YouTube says to anybody without a key or an account: the feed of a channel, and the page that leads to it. It only reads. How
-/// that is fetched is the business of `sources`.
-Package {
-    name: "bloodstream.tube"
-    caps: []
-    deps: [Dep { name: "bloodstream.core" }]
-}
