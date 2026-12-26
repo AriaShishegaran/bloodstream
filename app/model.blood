@@ -37,6 +37,10 @@ pub struct Desk {
     pub listing: bool = false
     /// The list of sources shows only this quality, or every one.
     pub only: Option<bloodstream.core.Quality> = .None
+    /// The list of sources shows only those in this language, as three letters, or every one.
+    pub heard: str = ""
+    /// The whole list of sources shows, not only the few best.
+    pub everything: bool = false
     /// Which part of a long season shows: 0 is its first 30 episodes. Nothing for the part with the next episode.
     pub part: Option<u64> = .None
 }

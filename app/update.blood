@@ -58,6 +58,8 @@ pub enum Msg {
     Shelve(Shelf)
     // The page of a title
     OnlyQuality(Option<bloodstream.core.Quality>)
+    OnlyHeard(str)
+    AllSources
     Part(u64)
 }
 
@@ -121,6 +123,8 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Sure(s) => a.sure = s
         .Shelve(s) => a.shelf = s
         .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }
+        .OnlyHeard(code) => if !a.desk.is_empty() { a.desk[0].heard = code.clone() }
+        .AllSources => if !a.desk.is_empty() { a.desk[0].everything = true }
         .Part(n) => if !a.desk.is_empty() { a.desk[0].part = .Some(n) }
     }
 }
