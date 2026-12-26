@@ -1,0 +1,57 @@
+/// The shapes the icon is made of, as distances: below zero is inside, and the number says how far from the edge. That is
+/// what lets every edge be soft by exactly one pixel, at any size.
+namespace bloodstream.icon
+
+/// A point, with `y` up.
+@derive(Copy)
+pub struct Point { pub x: f64, pub y: f64 }
+
+priv fn dot(a: Point, b: Point) -> f64 { a.x * b.x + a.y * b.y }
+priv fn minus(a: Point, b: Point) -> Point { Point { x: a.x - b.x, y: a.y - b.y } }
+priv fn cross(a: Point, b: Point) -> f64 { a.x * b.y - a.y * b.x }
+
+/// How far `p` is from the triangle `a`, `b`, `c`.
+pub fn triangle(p: Point, a: Point, b: Point, c: Point) -> f64 {
+    let (e0, e1, e2) = (minus(b, a), minus(c, b), minus(a, c))
+    let (v0, v1, v2) = (minus(p, a), minus(p, b), minus(p, c))
+    let s = std.f64.signum(cross(e0, e2))
+    let (d0, s0) = side(v0, e0, s)
+    let (d1, s1) = side(v1, e1, s)
+    let (d2, s2) = side(v2, e2, s)
+    let near = std.f64.min(d0, std.f64.min(d1, d2))
+    let inside = std.f64.min(s0, std.f64.min(s1, s2))
+    -std.f64.sqrt(near) * std.f64.signum(inside)
+}
+
+/// The squared way from `v` to the edge `e`, and on which side of it `v` lies.
+priv fn side(v: Point, e: Point, s: f64) -> (f64, f64) {
+    let t = std.f64.clamp(dot(v, e) / dot(e, e), 0.0, 1.0)
+    let q = Point { x: v.x - e.x * t, y: v.y - e.y * t }
+    (dot(q, q), s * cross(v, e))
+}
+
+/// How far `p` is from the rounded square of macOS's icons, which is 2 wide. Its corners are a superellipse, which bends into
+/// its sides without a kink, as Apple's do.
+pub fn rounded_square(p: Point) -> f64 {
+    let n = 5.0
+    let (x, y) = (std.f64.max(p.x.abs(), 1e-9), std.f64.max(p.y.abs(), 1e-9))
+    let norm = std.f64.pow(std.f64.pow(x, n) + std.f64.pow(y, n), 1.0 / n)
+    // Divided by how steep it is, so that it counts in the same units as the other shapes.
+    let (gx, gy) = (std.f64.pow(x / norm, n - 1.0), std.f64.pow(y / norm, n - 1.0))
+    (norm - 1.0) / std.f64.hypot(gx, gy)
+}
+
+/// How far `p` is from a drop that is round at `low`, `r` wide, and comes to a point `tall` above it.
+pub fn drop(p: Point, low: Point, r: f64, tall: f64) -> f64 {
+    let tip = 0.02
+    let q = Point { x: (p.x - low.x).abs(), y: p.y - low.y }
+    let b = (r - tip) / tall
+    let a = std.f64.sqrt(1.0 - b * b)
+    let k = dot(q, Point { x: -b, y: a })
+    if k < 0.0 { return std.f64.hypot(q.x, q.y) - r }
+    if k > a * tall { return std.f64.hypot(q.x, q.y - tall) - tip }
+    dot(q, Point { x: a, y: b }) - r
+}
+
+/// How much of a pixel `pixel` wide a shape covers when its edge is `d` away: all of it inside, none outside, and half on the edge.
+pub fn covered(d: f64, pixel: f64) -> f64 { std.f64.clamp(0.5 - d / pixel, 0.0, 1.0) }

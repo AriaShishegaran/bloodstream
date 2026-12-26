@@ -1,0 +1,7 @@
+/// Bloodstream's icon, drawn anew for every size that macOS asks for. `scripts/bundle` runs its program to make the pictures.
+Package {
+    name: "bloodstream.icon"
+    entry: "bloodstream.icon.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "image", source: .Blood }]
+}

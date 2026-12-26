@@ -1,0 +1,15 @@
+/// The program that writes the icon's pictures: `icon FOLDER` fills an iconset for `iconutil`.
+namespace bloodstream.icon
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 { std.sys.Stdio.eprintln("Say which folder the pictures go into: icon FOLDER"); return 2 }
+    if (try std.sys.Fs.make_dir_all(args[0])) is .Err(why) { std.sys.Stdio.eprintln("Could not make the folder ${args[0]}: $why"); return 1 }
+    for (name, px) in iconset() {
+        let path = std.path.join(args[0], name)
+        let png: Result<Vec<u8>, image.Error> = try image.png_encode(image.Image { w: px, h: px, pixels: draw(px) })
+        let .Ok(bytes) = png else { std.sys.Stdio.eprintln("Could not draw $name."); return 1 }
+        if (try std.sys.Fs.write(path, bytes)) is .Err(why) { std.sys.Stdio.eprintln("Could not write $path: $why"); return 1 }
+    }
+    0
+}

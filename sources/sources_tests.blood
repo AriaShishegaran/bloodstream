@@ -50,3 +50,10 @@ test "an answer that is no answer" {
     }
     assert read_list("{\"metas\":[1,null,{\"id\":\"a\"}]}")?.is_empty()
 }
+
+test "an episode out of a whole season is named after its own file" {
+    let hash = "7be4b9d30842f80be036c8a5c259a67aab84f7be"
+    let all = read_streams("Torrentio", "{\"streams\":[{\"name\":\"Torrentio\\n1080p\",\"title\":\"Show Season 1-5 (1080p BluRay x265 AAC)\\nSeason 1/Show - S01E01.mkv\\n👤 314 💾 933.93 MB ⚙️ 1337x\\n🇬🇧 / 🇮🇹\",\"infoHash\":\"$hash\",\"fileIdx\":10,\"behaviorHints\":{\"filename\":\"Show - S01E01.mkv\"}}]}")?
+    assert all.len() == 1 && all[0].name == "Show - S01E01.mkv" && all[0].file == .Some(10) && all[0].bytes == 933_930_000 && all[0].seeders == .Some(314)
+    assert all[0].facts.picture == .H265 && all[0].facts.container == .Mkv && all[0].facts.tongues.may_have("ita") && !all[0].facts.tongues.may_have("ger")
+}
