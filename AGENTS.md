@@ -11,7 +11,9 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays |
-| `player` | AVFoundation. Hands out pictures, which the app draws as a texture |
+| `player` | AVFoundation, and how a film is sent to another place: see `course.blood`. Hands out pictures, which say when it is there |
+| `window` | What macOS knows of the windows: full screen, the lights, and the layer that the film plays on |
+| `wishes` | Media keys, headsets, Control Center, and the app's menu |
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
 | `tools` | Programs for whoever works on this |
@@ -23,8 +25,8 @@ How it is used is in `docs/ux.md`: one pick, which arrows and the pointer move a
 ## Commands
 
 ```sh
-export BLOOD_CACHE_DIR=/tmp/claude-501/cache-NAME BLOOD_PKG_CACHE=/tmp/claude-501/blood-pkgs   # in a sandbox that hides /tmp
-blood pkg fetch                                         # once in a new checkout. Needs /tmp/blood-locks-501
+export BLOOD_CACHE_DIR="$TMPDIR/cache-NAME" BLOOD_PKG_CACHE="$TMPDIR/blood-pkgs"   # only in a sandbox that hides /tmp
+blood pkg fetch                                         # once in a new checkout
 blood test app                                          # one package, while you work
 blood build bloodstream.main --dev -o build/bloodstream
 build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small. Needs the graphics card
@@ -38,7 +40,7 @@ A bare `blood check` also checks the program inside the engine's package, which 
 ## Rules
 
 - Blood only. No C, Objective-C, Swift or Python in the repository, and shell only in `scripts/`.
-- The Blood skill comes first: `~/.claude/skills/blood/SKILL.md`, then `references/language.md` and `references/traps.md`. Bloodshot is the model for style: `/tmp/claude-501/ref/anomalyco_bloodshot/docs/style.md`.
+- The Blood skill comes first: `~/.claude/skills/blood/SKILL.md`, then `references/language.md` and `references/traps.md`. Bloodshot is the model for style: [its guide](https://github.com/anomalyco/bloodshot/blob/dev/docs/style.md).
 - `blood-lint.json` allows nothing. No file over 750 lines, no `util`, no public function with six parameters, no public item in a test.
 - Every file begins with a `///` that says what it is for. Comments say why, in short, plain, friendly words.
 - What the app says to a person is a sentence they can act on. No jargon: not “torrent”, “seeders” or “HLS” where “source”, “people have it” or nothing does.

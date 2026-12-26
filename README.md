@@ -10,8 +10,7 @@ A Mac app for films and shows that looks like the services you know. It is made 
 
 [Install](#install) · [The first minutes](#the-first-minutes) · [What it plays](#what-it-plays) · [Your privacy](#what-leaves-your-mac)
 
-<!-- check: docs/images/home.png and docs/images/film.png are there -->
-<img src="docs/images/home.png" width="728" alt="Bloodstream's home page: rows of film and show posters, with a sidebar on the left">
+<img src="docs/images/home.png" width="728" alt="Bloodstream's home page: the film you were watching in large, with a button to go on, and a sidebar on the left">
 
 </div>
 
@@ -28,23 +27,19 @@ open /Applications/Bloodstream.app
 
 `scripts/bundle` alone leaves the app in `build/Bloodstream.app`, so that you can try it before you install it. `scripts/bundle --help` tells what else it can do, such as make a disk image for another Mac.
 
-<!-- check: the Local Network question appears, and only when televisions are looked for -->
-The first time Bloodstream looks for televisions, macOS asks whether it may find devices on your network. Say yes to send films to a television, or no if you watch only on the Mac. You can change your mind in **System Settings › Privacy & Security › Local Network**.
+The first time Bloodstream looks for televisions, macOS may ask whether it may find devices on your network. Say yes to send films to a television, or no if you watch only on the Mac. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
 ## The first minutes
 
-<!-- check: each step below, once the pages and the window are done -->
-
 1. Open Bloodstream. The home page shows what is popular, in films and in shows.
-2. Type in **Search** to find something by its name.
+2. Start typing, on any page, to find something by its name.
 3. Pick a poster to see what it is about, who is in it, and for a show its seasons and episodes.
-4. Press **Play**. Bloodstream finds a source, fetches the start of the film, and plays as soon as it has enough. The rest comes in while you watch.
+4. Press **Play**. Bloodstream finds a source, fetches the start of the film, and plays as soon as it has enough. The rest comes in while you watch, and you can skip to a part that is not here yet.
 5. Close it whenever you like. Your **Library** keeps where you stopped, so that you can go on later.
 
-<!-- check: docs/images/film.png -->
-<img src="docs/images/film.png" width="728" alt="The page of a film: a wide picture, the title, a short story, the cast, and a red Play button">
+<img src="docs/images/film.png" width="728" alt="Night of the Living Dead from 1968, a film that belongs to everybody, playing in Bloodstream with its controls at the bottom">
 
-Subtitles come from the film itself, or from OpenSubtitles, in the language you choose in **Settings**. You can also send a film to a Chromecast or a television with Google TV on your network, or open it in IINA, VLC or mpv instead. <!-- check: casting and other players work end to end -->
+Subtitles come from the film itself, or from OpenSubtitles, in the language you choose in **Settings**. You can also send a film to a Chromecast or a television with Google TV on your network, or open it in IINA, VLC or mpv instead.
 
 ## What it plays
 
@@ -59,7 +54,11 @@ Bloodstream plays with macOS’s own player, so it plays what macOS can. A film 
 
 When there are several sources, Bloodstream picks one that it can play, in the quality you chose, that many people have.
 
-AV1 needs a Mac that decodes it: one with an M3 chip or later. <!-- check: AV1 on an M1 or M2 is refused, or fails kindly -->
+AV1 needs a Mac that decodes it: one with an M3 chip or later.
+
+### Not tried yet
+
+Bloodstream is new, and some of it has only been tried in parts: films on a television, films in IINA, VLC or mpv, and AV1 on a Mac with an M1 or M2 chip. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
 
 ## Where films come from
 
@@ -106,7 +105,7 @@ scripts/bundle                               # the app
 
 ## Built on
 
-- [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license.
+- [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) is in it, Bloodstream uses [a copy that has it](https://github.com/erik-kroon/bloodtorrent/tree/seek-late-blocks).
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, and `image` for the posters and the icon. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
 - The add-ons above, which are services of their own, with their own terms.
