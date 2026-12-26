@@ -10,6 +10,10 @@ priv fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 1000.0).to_i
 /// In seconds. 0 for a time that is none, or that nobody knows.
 priv fn Moment.seconds(m: Moment) -> f64 { if (m.flags & 1) == 0 || (m.flags & 0x1C) != 0 || m.scale <= 0 { 0.0 } else { m.value.to_f64() / m.scale.to_f64() } }
 
+/// `CMTimeRange`: from when, and for how long.
+@repr(C) @derive(Copy)
+priv struct Stretch { from: Moment, length: Moment }
+
 @target(os: "macos")
 pub extern service Av {
     @objc_class("AVPlayer") priv fn c_player() -> mackit.base.Ref
@@ -23,6 +27,7 @@ pub extern service Av {
     @objc("setPreferredForwardBufferDuration:") priv fn read_ahead(item: mackit.base.Ref, seconds: f64)
     @objc("replaceCurrentItemWithPlayerItem:") priv fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
     @objc("play") priv fn play(p: mackit.base.Ref)
+    @objc("playImmediatelyAtRate:") priv fn play_now(p: mackit.base.Ref, rate: f32)
     @objc("pause") priv fn pause(p: mackit.base.Ref)
     @objc("setRate:") priv fn set_rate(p: mackit.base.Ref, rate: f32)
     @objc("setVolume:") priv fn set_volume(p: mackit.base.Ref, volume: f32)
@@ -31,6 +36,7 @@ pub extern service Av {
     @objc("currentTime") priv fn now(p: mackit.base.Ref) -> Moment
     @objc("duration") priv fn length(item: mackit.base.Ref) -> Moment
     @objc("status") priv fn status(item: mackit.base.Ref) -> i64
+    @objc("isPlaybackLikelyToKeepUp") priv fn has_enough(item: mackit.base.Ref) -> u8
     @objc("error") priv fn error(item: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("seekToTime:toleranceBefore:toleranceAfter:") priv fn seek(p: mackit.base.Ref, move to: Moment, move before: Moment, move after: Moment)
     @objc("hasNewPixelBufferForItemTime:") priv fn has_new(o: mackit.base.Ref, move at: Moment) -> u8
@@ -41,6 +47,14 @@ pub extern service Av {
     @objc("processInfo") priv fn process(c: mackit.base.Ref) -> mackit.base.Ref
     @objc("beginActivityWithOptions:reason:") priv fn begin(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
     @objc("endActivity:") priv fn end(p: mackit.base.Ref, activity: mackit.base.Ref)
+    priv fn run_loop(mode: mackit.base.Ref, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode"
+    @objc("loadedTimeRanges") priv fn loaded(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("CMTimeRangeValue") priv fn stretch(value: mackit.base.Ref) -> Stretch
+    @objc("tracks") priv fn tracks(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("assetTrack") priv fn asset_track(track: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("mediaType") priv fn media_type(track: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("isEnabled") priv fn is_enabled(track: mackit.base.Ref) -> u8
+    @objc("isPlayable") priv fn is_playable(track: mackit.base.Ref) -> u8
 }
 
 /// Everything this package asks of macOS.
@@ -60,7 +74,13 @@ pub enum State {
 
 /// One picture of the film, which stays good until the next one is taken.
 @derive(Copy, Eq)
-pub struct Picture { pub buffer: u64, pub width: u64, pub height: u64 }
+pub struct Picture {
+    pub buffer: u64
+    pub width: u64
+    pub height: u64
+    /// The time of the film that it shows, in seconds. Just after a jump, the clock is at the new place before a picture of it is.
+    pub time: f64 = 0.0
+}
 
 pub struct Player {
     priv player: mackit.base.Ref
@@ -73,6 +93,16 @@ pub struct Player {
     priv shown: Option<mackit.base.Ref> = .None
     /// Keeps the display awake.
     priv awake: Option<mackit.base.Ref> = .None
+    /// Where it was sent, until it is there.
+    priv course: Course = Course {}
+    /// How much of it has to be here before it plays, and whether it played when it was last looked at.
+    priv store: Store = Store {}
+    priv ran: bool = false
+    /// When the last picture came, or the last jump was, and the time of the film then.
+    priv quiet_since: u64 = 0
+    priv quiet_at: f64 = 0.0
+    /// How often the pictures had stopped while the film went on, and a new output picked them up again.
+    priv renewals: u64 = 0
 }
 
 /// A film is read this far ahead. More would have the swarm fetch what may never be watched.
@@ -90,7 +120,7 @@ pub fn Player.open(url: str, start: f64) -> Option<Player> needs { Av, mackit.ba
     Av.add_output(item, output)
     Av.read_ahead(item, AHEAD_SECONDS)
     let player = mackit.base.Cf.retain(Av.player(Av.c_player(), item))
-    .Some(Player { player, item, output, start })
+    .Some(Player { player, item, output, start, quiet_since: std.perf.now_ns(), quiet_at: start })
 }
 
 /// Pictures that Metal can draw as they are. High dynamic range is brought down to what every display shows.
@@ -112,7 +142,8 @@ pub fn Player.state(p: Player) -> State needs { Av, mackit.base.Cf } {
         2 => .Failed(match Av.error(p.item) { .Some(why) => mackit.base.text_of(mackit.base.Cf.says(why)) ?? "", .None => "" })
         1 => {
             let length = p.length()
-            if length > 0.0 && p.time() >= length - 0.3 { return .Ended }
+            if length > 0.0 && !p.course.is_going() && p.clock() >= length - 0.3 { return .Ended }
+            if p.course.is_going() { return if p.wants_play { .Waiting } else { .Paused } }
             match Av.control(p.player) { 2 => .Playing, 1 => .Waiting, _ => if p.wants_play { .Waiting } else { .Paused } }
         }
         _ => .Loading
@@ -121,15 +152,49 @@ pub fn Player.state(p: Player) -> State needs { Av, mackit.base.Cf } {
 
 /// Goes on with what could not be done before it was known what the film is. Call it now and then.
 pub fn Player.tend(mut p: Player) needs { Av, mackit.base.Cf } {
-    if p.started || Av.status(p.item) != 1 { return }
+    if p.started {
+        p.follow_course()
+        p.hurry()
+        return
+    }
+    if Av.status(p.item) != 1 { return }
     p.started = true
+    p.quiet_since = std.perf.now_ns()
     if p.start > 0.0 { p.seek(p.start) }
     if p.wants_play { p.play() }
 }
 
+/// Plays what is here when macOS would still wait for more.
+priv fn Player.hurry(mut p: Player) needs { Av, mackit.base.Cf } {
+    if p.course.is_going() || !p.wants_play { p.ran = false; return }
+    let runs = Av.control(p.player) == 2
+    if p.ran && !runs { p.store.ran_out() }
+    p.ran = runs
+    if !runs && p.store.is_enough(p.ahead()) { Av.play_now(p.player, 1.0) }
+}
+
+/// Sends macOS where the person wants to be, if that is due.
+priv fn Player.follow_course(mut p: Player) needs { Av, mackit.base.Cf } {
+    let now = std.perf.now_ns()
+    if p.course.step(now) is .Some(to) {
+        p.store = Store {}
+        // Without a sound until a picture of the new place is there.
+        Av.pause(p.player)
+        // To the very picture: macOS finds it as fast as one nearby.
+        Av.seek(p.player, moment(to), moment(0.0), moment(0.0))
+        p.quiet_since = now
+        p.quiet_at = to
+        return
+    }
+    if !p.course.is_going() || now - p.quiet_since < LOST_NS || Av.has_enough(p.item) == 0 { return }
+    if p.course.may_go_on(now) { p.go_on(); return }
+    // The film of that place is here, and yet no picture of it came. A new output picks them up again.
+    p.renew_output()
+}
+
 pub fn Player.play(mut p: Player) needs { Av, mackit.base.Cf } {
     p.wants_play = true
-    if p.started { Av.play(p.player) }
+    if p.started && !p.course.is_going() { Av.play(p.player) }
     if p.awake is .None {
         let pool = mackit.base.Cf.push()
         defer mackit.base.Cf.pop(pool)
@@ -153,15 +218,31 @@ priv fn Player.let_sleep(mut p: Player) needs { Av, mackit.base.Cf } {
 
 pub fn Player.is_wanted(p: Player) -> bool { p.wants_play }
 
-/// Jumps to `to` seconds, or to the nearest place from which it can go on at once.
-pub fn Player.seek(mut p: Player, to: f64) needs { Av } {
-    if !p.started { p.start = to; return }
-    let near = moment(1.0)
-    Av.seek(p.player, moment(std.num.max(to, 0.0)), near, near)
+/// Jumps to `to` seconds. The sound stops now, and begins again together
+/// with the first picture of the new place.
+pub fn Player.seek(mut p: Player, to: f64) needs { Av, mackit.base.Cf } { p.head_for(to, false) }
+
+/// Shows what is at `to` seconds while somebody holds the bar there, and does not play until `seek` says where they let go.
+pub fn Player.look(mut p: Player, to: f64) needs { Av, mackit.base.Cf } { p.head_for(to, true) }
+
+priv fn Player.head_for(mut p: Player, to: f64, held: bool) needs { Av, mackit.base.Cf } {
+    let place = std.num.max(to, 0.0)
+    if !p.started { p.start = place; return }
+    if p.course.ask(place, held, std.perf.now_ns()) { p.go_on() }
+    p.follow_course()
 }
 
-/// Where it is, in seconds.
-pub fn Player.time(p: Player) -> f64 needs { Av } { if p.started { Av.now(p.player).seconds() } else { p.start } }
+/// The film is where it was sent.
+priv fn Player.go_on(p: Player) needs { Av } { if p.wants_play { Av.play(p.player) } }
+
+/// Whether it is on its way to another place, and no picture of that is there yet.
+pub fn Player.is_going(p: Player) -> bool { p.course.is_going() }
+
+/// Where it is, in seconds. While it is on its way, that is where it is going, so that the next jump counts from there.
+pub fn Player.time(p: Player) -> f64 needs { Av } { p.course.goal ?? p.clock() }
+
+/// The time that the sound and the pictures follow, wherever the film is going.
+pub fn Player.clock(p: Player) -> f64 needs { Av } { if p.started { Av.now(p.player).seconds() } else { p.start } }
 
 /// How long the film is, in seconds, or 0 while nobody knows.
 pub fn Player.length(p: Player) -> f64 needs { Av } { Av.length(p.item).seconds() }
@@ -173,11 +254,41 @@ pub fn Player.set_muted(p: Player, on: bool) needs { Av } { Av.set_muted(p.playe
 /// The picture to show now, if there is a new one.
 pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.Cf } {
     let now = Av.now(p.player)
-    if Av.has_new(p.output, now) == 0 { return .None }
-    let b = Av.copy(p.output, now, .None)?
+    if Av.has_new(p.output, now) == 0 {
+        // After a jump, macOS can go on playing, clock and sound, while its output hands over no picture any more: the film would
+        // stand still on screen. A new output picks the pictures up again.
+        let still = std.perf.now_ns() - p.quiet_since > STILL_NS && now.seconds() - p.quiet_at > 1.0
+        if p.started && still && Av.control(p.player) == 2 { p.renew_output() }
+        return .None
+    }
+    // macOS writes the time of the picture into a `CMTime` of 24 bytes.
+    let slot = mackit.base.Cf.calloc(1, 24)
+    defer mackit.base.Cf.free(slot)
+    let b = Av.copy(p.output, now, .Some(slot))?
     if p.shown is .Some(old) { mackit.base.Cf.release(old) }
     p.shown = .Some(b)
-    .Some(Picture { buffer: b.address(), width: Av.width(b), height: Av.height(b) })
+    let raw: Vec<u8> = Vec.filled(24, 0)
+    let _ = mackit.base.Cf.get(mut raw, slot, 24)
+    let shown = Moment { value: le(raw, 0, 8).to_i64(), scale: le(raw, 8, 4).to_u32().to_i32(), flags: le(raw, 12, 4).to_u32(), epoch: 0 }
+    p.quiet_since = std.perf.now_ns()
+    p.quiet_at = now.seconds()
+    if p.course.saw(shown.seconds()) { p.go_on() }
+    .Some(Picture { buffer: b.address(), width: Av.width(b), height: Av.height(b), time: shown.seconds() })
+}
+
+/// How many seconds of the film the player has from where it is on, without a gap.
+pub fn Player.ahead(p: Player) -> f64 needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let at = p.clock()
+    let all = Av.loaded(p.item)
+    for i in 0..all.count() {
+        let s = Av.stretch(all.at(i))
+        let (from, to) = (s.from.seconds(), s.from.seconds() + s.length.seconds())
+        // A picture is not shown for quite as long as it is said to be, so a stretch may begin a hair after it.
+        if at >= from - 0.1 && at < to { return to - at }
+    }
+    0.0
 }
 
 /// Lets go of the film and of all that belongs to it.
@@ -190,3 +301,53 @@ pub fn Player.close(mut p: Player) needs { Av, mackit.base.Cf } {
     p.shown = .None
     for o in [p.output, p.item, p.player] { mackit.base.Cf.release(o) }
 }
+
+/// Lets macOS do for `seconds` what it does on the main thread, which a player needs to get on. The app's window does this
+/// all along; a program without one, such as `tools/stream`, calls this instead.
+pub fn idle(seconds: f64) needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let _ = Av.run_loop(mackit.base.pooled("kCFRunLoopDefaultMode"), seconds, 0)
+}
+
+/// A number of `n` bytes at `at`, the smallest first, as this Mac keeps them.
+priv fn le(bytes: [u8], at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out = out | (bytes[at + i].to_u64() << (8 * i)) }
+    out
+}
+
+/// Whether the film has a sound that macOS plays now. AVPlayer plays the picture of a film whose sound it cannot decode, without
+/// a word; this tells. False too while it is still loading.
+pub fn Player.hears(p: Player) -> bool needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let all = Av.tracks(p.item)
+    for i in 0..all.count() {
+        let track = all.at(i)
+        let .Some(asset) = Av.asset_track(track) else { continue }
+        let kind = mackit.base.text_of(Av.media_type(asset)) ?? ""
+        if kind == "soun" && Av.is_enabled(track) != 0 && Av.is_playable(asset) != 0 { return true }
+    }
+    false
+}
+
+/// How long a film that is on its way may have what it needs, and show no picture of it.
+priv const LOST_NS: u64 = 350_000_000
+/// How long a playing film may go on without a new picture before its output is renewed.
+priv const STILL_NS: u64 = 2_000_000_000
+
+priv fn Player.renew_output(mut p: Player) needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    Av.remove_output(p.item, p.output)
+    mackit.base.Cf.release(p.output)
+    p.output = Av.init_output(mackit.base.Cf.alloc(Av.c_output()), .Some(picture_settings()))
+    Av.add_output(p.item, p.output)
+    p.quiet_since = std.perf.now_ns()
+    p.quiet_at = Av.now(p.player).seconds()
+    p.renewals += 1
+}
+
+/// How often the pictures had stopped while the film went on, and were picked up again.
+pub fn Player.renewals(p: Player) -> u64 { p.renewals }

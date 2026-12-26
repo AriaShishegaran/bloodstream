@@ -1,0 +1,11 @@
+/// `tools/skips`: skips around in a film the way a person does, without a window and without sound, and says how long each skip
+/// took and whether picture and sound began together.
+Package {
+    name: "bloodstream.tools.skips"
+    entry: "bloodstream.tools.skips.main"
+    deps: [
+        Dep { name: "bloodstream.player", allow_ffi: true }
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

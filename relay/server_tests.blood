@@ -1,0 +1,108 @@
+/// The relay as a server, in front of an engine that takes every question and answers none, as one that waits for a piece that
+/// nobody has. A caller who hangs up, says nothing, or does not know the secret holds no worker, and `stop` stops at once.
+namespace bloodstream.relay
+
+/// An engine at `home` that is there and never says a word.
+priv fn silent_engine(home: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(home, ".local/state/torr"))?
+    std.sys.Unix.listen(bloodstream.engine.Engine.at(home).socket, 128)?
+}
+
+priv fn knock(port: u16) -> Result<std.os.Fd, std.sys.IoError> needs { std.sys.Net } { try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None) }
+
+/// Asks the relay at `port`, and reads its whole answer: what came within `patience_ns`.
+priv fn ask_relay(port: u16, request: str, patience_ns: u64) -> str needs { std.sys.Net, std.sys.Poll } {
+    let came = knock(port)
+    let .Ok(fd) = came else { return "" }
+    let until = std.perf.now_ns() + patience_ns
+    let answer = std.bytes.Bytes.new()
+    let said = (try std.sys.Net.send(fd, std.bytes.of_str(request))).is_ok()
+    while said && bloodstream.engine.ready(fd, { => std.perf.now_ns() < until }) && (try std.sys.Net.recv_upto(fd, mut answer, 64 * 1024)) is .Ok(n) && n > 0 {}
+    std.sys.Net.close_quiet(move fd)
+    answer.to_str() ?? ""
+}
+
+/// Asks once with a request that `say`s nothing, and closes.
+priv fn hang_up(port: u16, say: str) needs { std.sys.Net } {
+    let came = knock(port)
+    let .Ok(fd) = came else { return }
+    let _sent = (try std.sys.Net.send(fd, std.bytes.of_str(say))).is_ok()
+    std.sys.Net.close_quiet(move fd)
+}
+
+test "callers that hang up while the engine waits hold no worker" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets } {
+        // The path of a socket has room for 103 bytes, and the usual temporary folder of a Mac takes most of them.
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let engine = silent_engine(dir.path())?
+        defer std.sys.Net.close_quiet(move engine)
+        let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+        defer r.release()
+        defer std.sys.Net.close_quiet(move listener)
+        let (port, secret) = (r.port, r.secret.clone())
+        let answered = r.serve_while(listener) { =>
+            // Three times as many as there are workers ask for a film, which the engine never sends, and go.
+            for _ in 0..48u64 { hang_up(port, "GET /$secret/abc-0/film.mp4 HTTP/1.1\r\nRange: bytes=0-\r\n\r\n") }
+            let began = std.perf.now_ns()
+            let answer = ask_relay(port, "GET /$secret/abc-0/nothing HTTP/1.1\r\n\r\n", 2_000_000_000)
+            answer.starts_with("HTTP/1.1 404") && std.perf.now_ns() - began < 1_500_000_000
+        }
+        assert answered
+    }
+}
+
+test "a caller who says nothing is let go, and a stranger learns nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets } {
+        // The path of a socket has room for 103 bytes, and the usual temporary folder of a Mac takes most of them.
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let engine = silent_engine(dir.path())?
+        defer std.sys.Net.close_quiet(move engine)
+        let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+        defer r.release()
+        defer std.sys.Net.close_quiet(move listener)
+        let port = r.port
+        // As many as there are workers, and one more, connect and say nothing.
+        let quiet: Vec<std.os.Fd> = Vec.new_linear()
+        for _ in 0..17u64 { if move knock(port) is .Ok(fd) { quiet.push_linear(move fd) } }
+        let (stranger, waited) = r.serve_while(listener) { =>
+            let began = std.perf.now_ns()
+            let answer = ask_relay(port, "GET /0123456789abcdef0123456789abcdef/abc-0/film.mp4 HTTP/1.1\r\n\r\n", 8_000_000_000)
+            (answer, std.perf.now_ns() - began)
+        }
+        quiet.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+        // The quiet ones are let go after five seconds, and the stranger hears that there is nothing, and nothing more.
+        assert stranger.starts_with("HTTP/1.1 404") && stranger.ends_with("\r\n\r\n") && stranger.contains("Content-Length: 0\r\n")
+        assert waited < 9_000_000_000
+    }
+}
+
+test "the relay stops at once, while callers wait for the engine" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets } {
+        // The path of a socket has room for 103 bytes, and the usual temporary folder of a Mac takes most of them.
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let engine = silent_engine(dir.path())?
+        defer std.sys.Net.close_quiet(move engine)
+        let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+        defer r.release()
+        defer std.sys.Net.close_quiet(move listener)
+        let (port, secret) = (r.port, r.secret.clone())
+        let waiting: Vec<std.os.Fd> = Vec.new_linear()
+        for _ in 0..3u64 { if move knock(port) is .Ok(fd) { waiting.push_linear(move fd) } }
+        let asked = "GET /$secret/abc-0/film.mp4 HTTP/1.1\r\n\r\n"
+        let held: Vec<std.os.Fd> = Vec.new_linear()
+        let stopped_at = r.serve_while(listener) { =>
+            for fd in waiting { let _sent = (try std.sys.Net.send(fd, std.bytes.of_str(asked))).is_ok() }
+            // When the engine has taken all three questions, three workers wait for its answers.
+            for _ in 0..3u64 { if move (try std.sys.Unix.accept(engine)) is .Ok(fd) { held.push_linear(move fd) } }
+            std.perf.now_ns()
+        }
+        let took = std.perf.now_ns() - stopped_at
+        waiting.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+        let questions = held.len()
+        held.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+        assert questions == 3 && took < 1_000_000_000
+    }
+}

@@ -22,7 +22,7 @@ priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<
 }
 
 /// The workers of the engine's lane, who also have the relay to look at the beginning of a film.
-priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Poll, std.tasks.Tasks } {
     std.tasks.parallel_for(Lane.Engine.workers()) { _ =>
         let rx = jobs.share()
         let tx = out.share()
@@ -151,14 +151,14 @@ priv const RESOLVE_MOST_NS: u64 = 120_000_000_000
 
 /// Begins with a source: has the engine fetch it, finds the film in it, and has the relay look at its beginning.
 /// `voice` is the language and the sound that were asked for.
-priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock } {
+priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll } {
     match (try opening_job(tools, relay, hands, source, voice, try_number)) {
         .Ok((file, p)) => .Opened { try_number, file, film: .Ok(p) }
         .Err(why) => .Opened { try_number, file: 0, film: .Err(why) }
     }
 }
 
-priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock } fails { bloodstream.relay.Trouble } {
+priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { bloodstream.relay.Trouble } {
     // An address plays as it is.
     if source.hash.is_empty() {
         if !source.url.starts_with("https://") { fail .Away }

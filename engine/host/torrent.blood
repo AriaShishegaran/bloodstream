@@ -1,0 +1,67 @@
+/// Makes a torrent of one file, so that a film on this Mac can be fetched as if from a swarm, by a trial engine: `tools/stream
+/// --seed` does that.
+namespace bloodstream.engine.host
+
+/// A torrent file, and what it is known by.
+pub struct Made {
+    pub bytes: Vec<u8>
+    /// The info hash in hexadecimal, as a magnet link says it.
+    pub hash: str
+}
+
+/// The torrent of a file called `name` whose content is `bytes`, in pieces of `piece` bytes.
+pub fn torrent_of(name: str, bytes: [u8], piece: u64) -> Made {
+    let step = std.num.max(piece, 16 * 1024)
+    let hashes = std.bytes.Bytes.with_capacity((bytes.len() / step + 1) * 20)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + step, bytes.len())
+        hashes.push_bytes(std.crypto.sha1(bytes[at..end]))
+        at = end
+    }
+    made(name, bytes.len(), step, hashes)
+}
+
+/// The same for the file at `path`, which is read a piece at a time, so that a film of gigabytes needs no more memory than one.
+/// The pieces are as large as they need to be for about a thousand of them.
+pub fn torrent_of_file(path: str) -> Made needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let read = try {
+        let size = std.sys.Fs.size(fd)?
+        let step: u64 = 256 * 1024
+        while size / step > 1000 && step < 16 * 1024 * 1024 { step *= 2 }
+        let hashes = std.bytes.Bytes.with_capacity((size / step + 1) * 20)
+        let chunk = std.bytes.Bytes.with_capacity(step)
+        let at: u64 = 0
+        while at < size {
+            chunk.clear()
+            let got = std.sys.Fs.read_at(fd, at, std.num.min(step, size - at), mut chunk)?
+            if got == 0 { fail std.sys.IoError { path: path.clone(), kind: .UnexpectedEof } }
+            hashes.push_bytes(std.crypto.sha1(chunk))
+            at += got
+        }
+        (size, step, hashes)
+    }
+    std.sys.Fs.close_quiet(move fd)
+    let (size, step, hashes) = read?
+    made(std.path.file_name(path) ?? "film", size, step, hashes)
+}
+
+/// The torrent itself. It is private, so an engine asks no tracker and no stranger for it, and tells nobody that it has it.
+priv fn made(name: str, length: u64, piece: u64, hashes: std.bytes.Bytes) -> Made {
+    // The keys of a dictionary come in the order of their bytes.
+    let info = std.bytes.Bytes.new()
+    info.push_str("d6:lengthi${length}e4:name${name.len()}:${name}12:piece lengthi${piece}e6:pieces${hashes.len()}:")
+    info.push_bytes(hashes)
+    info.push_str("7:privatei1ee")
+    let hash = std.bytes.Bytes.new()
+    for b in std.crypto.sha1(info) { hash.push_hex(b.to_u64(), 2, .Lower) }
+    let out = std.bytes.Bytes.new()
+    out.push_str("d4:info")
+    out.push_bytes(info)
+    out.push_str("e")
+    Made { bytes: std.bytes.Bytes.into_vec(move out), hash: hash.to_str() ?? "" }
+}
+
+/// A magnet link that names `peer` ("127.0.0.1:6881") as one who has it.
+pub fn Made.link(m: Made, peer: str) -> str { "magnet:?xt=urn:btih:${m.hash}&x.pe=$peer" }

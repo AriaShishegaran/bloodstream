@@ -18,7 +18,7 @@ pub enum Trouble {
 @derive(Eq, std.Json)
 pub struct File { pub index: u32 = 0, pub name: str = "", pub rel_path: str = "", pub size: u64 = 0, pub is_video: bool = false }
 
-@derive(Eq, std.Json)
+@derive(Copy, Eq, std.Json)
 pub struct Peers { pub live: u32 = 0, pub seeders: u32 = 0, pub seen: u32 = 0 }
 
 /// A torrent as the engine knows it. `state` is "resolving" until it knows what is in it.
@@ -67,7 +67,35 @@ pub fn Engine.is_up(e: Engine) -> bool needs { Sockets, std.sys.Net } { (try e.a
 pub fn Engine.add(e: Engine, source: bloodstream.core.Source, wait_ms: u64) -> Torrent needs { Sockets, std.sys.Net } fails { Trouble } {
     let magnet = "magnet:?xt=urn:btih:${source.hash}"
     for t in source.trackers { magnet.push("&tr=${query(t)}") }
-    decoded(e.ask("POST", "/api/v1/torrents", std.json.encode(NewTorrent { source: magnet, stream_mode: true, wait_ms }))?)?
+    e.add_link(magnet, wait_ms)?
+}
+
+/// The same for a magnet link, or for the whole path of a torrent file on this Mac.
+pub fn Engine.add_link(e: Engine, link: str, wait_ms: u64) -> Torrent needs { Sockets, std.sys.Net } fails { Trouble } {
+    decoded(e.ask("POST", "/api/v1/torrents", std.json.encode(NewTorrent { source: link.clone(), stream_mode: true, wait_ms }))?)?
+}
+
+/// The kinds of film that the relay knows how to hand on.
+priv const PLAYABLE: [str; 5] = [".mkv", ".mp4", ".m4v", ".webm", ".mov"]
+
+/// The file to watch: the largest that the relay can play, or else the largest video. A torrent can hold a disc image, extras or
+/// a sample that is larger or smaller than the film, and the engine's own choice goes by what most of the files are.
+pub fn Torrent.film(t: Torrent) -> Option<File> {
+    let best: Option<u64> = .None
+    let best_rank: (bool, u64) = (false, 0)
+    for i in 0..t.files.len() {
+        let f = t.files[i]
+        if !f.is_video { continue }
+        let name = std.text.lower(f.name)
+        let known = false
+        for end in PLAYABLE { if name.ends_with(end) { known = true } }
+        let rank = (known, f.size)
+        if best is .None || rank.0 && !best_rank.0 || (rank.0 == best_rank.0 && rank.1 > best_rank.1) {
+            best = .Some(i)
+            best_rank = rank
+        }
+    }
+    match best { .Some(i) => t.files.get_cloned(i), .None => .None }
 }
 
 pub fn Engine.torrent(e: Engine, hash: str) -> Torrent needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("GET", "/api/v1/torrents/$hash", "")?)? }
@@ -102,38 +130,107 @@ pub fn Engine.order(e: Engine, action: str, value: f64) -> Casting needs { Socke
     decoded(e.ask("POST", "/api/v1/cast/control", std.json.encode(CastOrder { action: action.clone(), value }))?)?
 }
 
-pub fn Engine.stop(e: Engine) needs { Sockets, std.sys.Net } { let _ = try e.ask("POST", "/api/v1/shutdown", "{}") }
+/// Asks it to end. Whether it was there to hear it.
+pub fn Engine.stop(e: Engine) -> bool needs { Sockets, std.sys.Net } { (try e.ask("POST", "/api/v1/shutdown", "{}")) is .Ok(_) }
 
 /// Bytes `from` to `to` of a file, which waits until they are here. Fewer come back at the end of the file.
-pub fn Engine.read(e: Engine, hash: str, file: u32, from: u64, to: u64) -> Vec<u8> needs { Sockets, std.sys.Net } fails { Trouble } {
+pub fn Engine.read(e: Engine, hash: str, file: u32, from: u64, to: u64) -> Vec<u8> needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    e.read_while((hash.clone(), file), (from, to), { => true })?
+}
+
+/// The same, and it gives up when `keep` says they are not wanted any more: the engine can take a minute to find a piece.
+/// `span` is where they begin and where they end.
+pub fn Engine.read_while(e: Engine, path: (str, u32), span: (u64, u64), keep: () -> bool) -> Vec<u8> needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let (from, to) = span
+    if to <= from { return [] }
     let rest = std.bytes.Bytes.new()
     let fd = e.connect()?
     defer std.sys.Net.close_quiet(move fd)
-    say(fd, "GET /api/v1/torrents/$hash/stream/$file HTTP/1.1\r\nHost: engine\r\nConnection: close\r\nRange: bytes=$from-${to - 1}\r\n\r\n")?
-    let .Some(head) = Head.read(fd, mut rest) else { fail .Away }
+    say(fd, "GET /api/v1/torrents/${path.0}/stream/${path.1} HTTP/1.1\r\nHost: engine\r\nConnection: close\r\nRange: bytes=$from-${to - 1}\r\n\r\n")?
+    let .Some(head) = Head.read_while(fd, mut rest, keep) else { fail .Away }
     if head.status() == 416 { return [] }
     if head.status() != 206 && head.status() != 200 { fail .Refused(head.status()) }
     let want = std.num.min(head.length() ?? 0, to - from)
     while rest.len() < want {
+        if !ready(fd, keep) { fail .Away }
         let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut rest, std.num.min(want - rest.len(), 1024 * 1024))
         if got is .Err(_) | .Ok(0) { fail .Away }
     }
+    // An engine that sent more than was asked for says too much.
+    rest.truncate(want)
     std.bytes.Bytes.into_vec(move rest)
 }
 
-/// Hands a file on to `to` as it comes, answer and all. `range` is what the player asked for. It ends when either hangs up.
-pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd) needs { Sockets, std.sys.Net } fails { Trouble } {
+/// How an answer of the engine went on its way to the player.
+@derive(Copy, Eq, Show)
+pub enum Ending {
+    /// All of it went.
+    Whole
+    /// The engine ended before it had sent what it said it would: it gave up on a piece.
+    EngineEnded
+    /// The player hung up first, as it does after a jump.
+    PlayerGone
+    /// Whoever asked stopped waiting.
+    Unwanted
+}
+
+/// What happened to one answer of the engine on its way to the player.
+@derive(Copy, Eq, Show)
+pub struct Passed {
+    /// The number the engine answered with, or 0 when it said nothing.
+    pub status: u32 = 0
+    /// How many bytes it said would come, and how many went to the player.
+    pub promised: u64 = 0
+    pub sent: u64 = 0
+    /// How long after the question the first byte of the answer came, and the last, in thousandths of a second.
+    pub first_ms: u64 = 0
+    pub last_ms: u64 = 0
+    pub ending: Ending = .Whole
+}
+
+/// Hands a file on to `to` as it comes, answer and all. `range` is what the player asked for. It ends when either hangs up, or
+/// when `keep` says so, and says how it went. `keep` is told how many bytes came so far, and is asked before each read: while it
+/// waits, nothing is read, and the engine stops sending this answer and moving on to its next pieces.
+pub fn Engine.pass_on(e: Engine, path: (str, u32), range: Option<str>, to: std.os.Fd, keep: u64 -> bool) -> Passed needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let began = std.perf.now_ns()
     let fd = e.connect()?
     defer std.sys.Net.close_quiet(move fd)
     let part = match range { .Some(r) => "Range: $r\r\n", .None => "" }
     say(fd, "GET /api/v1/torrents/${path.0}/stream/${path.1} HTTP/1.1\r\nHost: engine\r\nConnection: close\r\n$part\r\n")?
     let chunk = std.bytes.Bytes.with_capacity(256 * 1024)
+    let out = Passed {}
+    // The head of the answer, until all of it has come, to know what the engine promised.
+    let head = std.bytes.Bytes.new()
+    let body_from: Option<u64> = .None
+    let received: u64 = 0
+    // While the engine waits for a piece, the player may have jumped elsewhere and hung up, and then nobody waits for this.
     loop {
+        if !ready(fd, { => keep(received) && !hung_up(to) }) {
+            out.ending = if hung_up(to) { .PlayerGone } else { .Unwanted }
+            break
+        }
         chunk.clear()
         let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut chunk, 256 * 1024)
-        if got is .Err(_) | .Ok(0) { return }
-        if (try std.sys.Net.send(to, chunk)) is .Err(_) { return }
+        if got is .Err(_) | .Ok(0) { break }
+        if received == 0 { out.first_ms = (std.perf.now_ns() - began) / 1_000_000 }
+        received += chunk.len()
+        if body_from is .None && head.len() < 32 * 1024 {
+            head.push_bytes(chunk)
+            if take_head(mut head) is .Some(h) {
+                out.status = h.status()
+                out.promised = h.length() ?? 0
+                body_from = .Some(received - head.len())
+            }
+        }
+        if (try std.sys.Net.send(to, chunk)) is .Err(_) {
+            out.ending = .PlayerGone
+            break
+        }
+        out.sent = received - (body_from ?? received)
+        out.last_ms = (std.perf.now_ns() - began) / 1_000_000
     }
+    if out.ending == .Whole && out.sent < out.promised { out.ending = .EngineEnded }
+    out
 }
 
 priv fn Engine.connect(e: Engine) -> std.os.Fd needs { Sockets, std.sys.Net } fails { Trouble } {

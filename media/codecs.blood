@@ -16,6 +16,8 @@ pub struct Outlet {
     priv height: u32 = 0
     priv frame_ns: u64 = 0
     priv prefix: Vec<u8> = []
+    /// Each frame of Opus says how long it is, and they need not all be as long as the first.
+    priv opus: bool = false
 }
 
 /// Why a track cannot be played here.
@@ -32,13 +34,16 @@ pub fn Outlet.from_track(t: Track, first: [u8]) -> Outlet fails { Refusal } {
         "V_AV1" => out.entry = picture(t, "av01", "av1C")?
         "A_AC3" => { let d = Dolby.read(first)?; out.sound(t, d.rate, d.samples, "ac-3", d.ac3()) }
         "A_EAC3" => { let d = Dolby.read(first)?; out.sound(t, d.rate, d.samples, "ec-3", d.ec3()) }
-        "A_OPUS" => out.sound(t, 48_000, opus_samples(first)?, "Opus", opus(t)?)
+        "A_OPUS" => {
+            out.sound(t, 48_000, opus_samples(first)?, "Opus", opus(t)?)
+            out.opus = true
+        }
         "A_FLAC" => out.sound(t, t.rate.to_u32(), flac_samples(t)?, "fLaC", flac(t)?)
         "A_MPEG/L3" => out.sound(t, t.rate.to_u32(), if t.rate < 32_000.0 { 576 } else { 1152 }, "mp4a", descriptor(0x6B, []))
         _ => {
             if !t.codec.starts_with("A_AAC") { fail .Codec }
             let setup = if t.setup.is_empty() { aac_setup(t) } else { t.setup.clone() }
-            out.sound(t, t.rate.to_u32(), 1024, "mp4a", descriptor(0x40, setup))
+            out.sound(t, t.rate.to_u32(), aac_samples(setup, t.rate), "mp4a", descriptor(0x40, setup))
         }
     }
     out
@@ -131,9 +136,8 @@ priv fn descriptor(object: u32, setup: [u8]) -> Vec<u8> {
 
 /// Plain AAC, for a file that does not say more.
 priv fn aac_setup(t: Track) -> Vec<u8> {
-    let rates: [u32; 13] = [96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350]
     let which: u32 = 4
-    for i in 0..13u64 { if rates[i] == t.rate.to_u32() { which = i.to_u32() } }
+    for i in 0..13u64 { if AAC_RATES[i] == t.rate.to_u32() { which = i.to_u32() } }
     let bits = (2u32 << 11) | (which << 7) | (t.channels << 3)
     [(bits >> 8).to_u8(), bits.to_u8()]
 }
@@ -189,6 +193,7 @@ priv fn flac_samples(t: Track) -> u32 fails { Refusal } {
 struct Dolby { rate_code: u32, rate: u32, version: u32, mode: u32, layout: u32, low: u32, size_code: u32, samples: u32, kbps: u32 }
 
 /// Reads bits from the left.
+@derive(Copy)
 priv struct Bits { at: u64 = 0 }
 priv fn Bits.take(mut b: Bits, bytes: [u8], n: u64) -> u32 fails { Refusal } {
     let out: u32 = 0
@@ -251,4 +256,18 @@ fn Dolby.ec3(d: Dolby) -> Vec<u8> {
     let b = Boxes {}
     b.box("dec3") { mut b => b.u16((d.kbps & 0x1FFF) << 3); b.u8(bits >> 16); b.u16(bits & 0xFFFF) }
     b.into_vec()
+}
+
+/// How many samples a frame of this sound has, on the clock of its track.
+fn Outlet.samples_in(o: Outlet, frame: [u8]) -> u32 { if o.opus { (try opus_samples(frame)).ok() ?? o.samples } else { o.samples } }
+
+priv const AAC_RATES: [u32; 13] = [96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350]
+
+/// A frame of AAC has 1024 samples, or twice as many when the file counts the samples of the high band that is added back
+/// (HE-AAC), whose rate is twice that of the core. Counted the wrong way, the sound would run at twice its speed.
+priv fn aac_samples(setup: [u8], rate: f64) -> u32 {
+    if setup.len() < 2 { return 1024 }
+    let index = (((setup[0] & 7) << 1) | (setup[1] >> 7)).to_u64()
+    if index >= 13 { return 1024 }
+    if rate == (AAC_RATES[index] * 2).to_f64() { 2048 } else { 1024 }
 }

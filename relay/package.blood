@@ -3,7 +3,7 @@
 Package {
     name: "bloodstream.relay"
     caps: [.Clock, .Net, .Random, .Scheduler]
-    test_caps: [.Clock, .Net, .Random, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler]
     deps: [
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
         Dep { name: "bloodstream.media" }

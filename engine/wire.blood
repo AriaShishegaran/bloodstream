@@ -14,16 +14,65 @@ priv const LONGEST_HEAD: u64 = 32 * 1024
 /// Reads up to the empty line. What was read after it stays in `rest`. Nothing when the other side hung up or talks nonsense.
 pub fn Head.read(from: std.os.Fd, mut rest: std.bytes.Bytes) -> Option<Head> needs { std.sys.Net } {
     loop {
-        if end_of_head(rest) is .Some(end) {
-            let text = std.text.from_utf8_lossy(rest.view_of()[..end])
-            let after = rest.view_of()[end + 4..].to_vec()
-            rest = std.bytes.Bytes.from_vec(move after)
-            return .Some(Head.parse(text))
-        }
+        if take_head(mut rest) is .Some(h) { return .Some(h) }
         if rest.len() > LONGEST_HEAD { return .None }
         let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(from, mut rest, 16 * 1024)
         if got is .Err(_) | .Ok(0) { return .None }
     }
+}
+
+/// The same, and it gives up as soon as `keep` says so: a caller who says nothing holds nobody up for long.
+pub fn Head.read_while(from: std.os.Fd, mut rest: std.bytes.Bytes, keep: () -> bool) -> Option<Head> needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        if take_head(mut rest) is .Some(h) { return .Some(h) }
+        if rest.len() > LONGEST_HEAD || !ready(from, keep) { return .None }
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(from, mut rest, 16 * 1024)
+        if got is .Err(_) | .Ok(0) { return .None }
+    }
+}
+
+/// The head at the front of `rest`, once all of it is there. What follows it stays.
+fn take_head(mut rest: std.bytes.Bytes) -> Option<Head> {
+    let .Some(end) = end_of_head(rest) else { return .None }
+    let text = std.text.from_utf8_lossy(rest.view_of()[..end])
+    let after = rest.view_of()[end + 4..].to_vec()
+    rest = std.bytes.Bytes.from_vec(move after)
+    .Some(Head.parse(text))
+}
+
+/// How long a wait is before `keep` is asked again.
+priv const GLANCE_NS: u64 = 100_000_000
+
+/// Waits until `fd` has something to read, or has hung up. False as soon as `keep` says it is not wanted any more.
+pub fn ready(fd: std.os.Fd, keep: () -> bool) -> bool needs { std.sys.Poll } {
+    let opened: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    let .Ok(p) = opened else { return keep() }
+    let raw = fd.borrow().raw_fd()
+    let watched = (try std.sys.Poll.register(mut p, raw, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok()
+    let seen: Vec<std.sys.PollEvent> = []
+    let out = loop {
+        if !watched { break true }
+        if !keep() { break false }
+        seen.clear()
+        let woke: Result<u64, std.sys.IoError> = try std.sys.Poll.wait(mut p, mut seen, .Some(GLANCE_NS))
+        if woke is .Err(_) || !seen.is_empty() { break true }
+    }
+    let closed: Result<(), std.sys.IoError> = try std.sys.Poll.close(mut p)
+    out && closed.is_ok()
+}
+
+/// Whether the other side of `fd` has gone, which a person who jumps elsewhere in the film does to the player's last question.
+/// It reads nothing.
+pub fn hung_up(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let opened: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    let .Ok(p) = opened else { return false }
+    let seen: Vec<std.sys.PollEvent> = []
+    let raw = fd.borrow().raw_fd()
+    let watched = (try std.sys.Poll.register(mut p, raw, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok()
+    let readable = watched && (try std.sys.Poll.wait(mut p, mut seen, .Some(0))) is .Ok(n) && n > 0
+    let closed: Result<(), std.sys.IoError> = try std.sys.Poll.close(mut p)
+    // Something to read with nothing in it is the end. A player asks nothing more before it has its answer.
+    readable && closed.is_ok() && (try std.sys.Net.readable(fd)) is .Ok(0)
 }
 
 priv fn end_of_head(b: std.bytes.Bytes) -> Option<u64> {

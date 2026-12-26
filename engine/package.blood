@@ -3,5 +3,5 @@ Package {
     name: "bloodstream.engine"
     caps: [.Net]
     deps: [Dep { name: "bloodstream.core" }]
-    ffi: Ffi { symbols: ["connect", "socket"] }
+    ffi: Ffi { symbols: ["connect", "setsockopt", "socket"] }
 }

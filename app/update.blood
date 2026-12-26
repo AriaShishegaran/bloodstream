@@ -359,16 +359,22 @@ priv fn App.seek(mut a: App, to: f64) {
     let place = std.num.max(std.num.min(to, end), 0.0)
     a.watch[0].time = place
     a.watch[0].moved = a.now
-    if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.orders.push(.Seek(place)) }
+    if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.watch[0].going = true; a.orders.push(.Seek(place)) }
 }
 
-/// The pointer is over the bar, or holds it. Letting go jumps once, and not on every step of the way.
+/// The pointer is over the bar, or holds it. A film on this Mac shows the place under the pointer while the bar is held, and
+/// goes there when it is let go, or back when the pointer was taken away. A television jumps once, at the end.
 priv fn App.aim(mut a: App, at: Option<f32>, held: bool) {
     if !a.is_watching() { return }
     let was = a.watch[0].held
     a.watch[0].aim = at
     a.watch[0].held = held
-    if was && !held && a.watch[0].length > 0.0 && at is .Some(r) { a.seek(r.to_f64() * a.watch[0].length) }
+    if a.watch[0].length <= 0.0 { return }
+    match at {
+        .Some(r) if held => if a.watch[0].stage is .Playing { a.watch[0].going = true; a.orders.push(.Look(r.to_f64() * a.watch[0].length)) }
+        .Some(r) => if was { a.seek(r.to_f64() * a.watch[0].length) }
+        .None => if was && !held { a.seek(a.watch[0].time) }
+    }
 }
 
 priv fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }

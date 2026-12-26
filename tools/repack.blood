@@ -37,6 +37,6 @@ priv fn repack(film: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } fails
     for i in 0..parts.len() {
         let next: Option<u64> = if i + 1 < parts.len() { .Some(parts[i + 1].start) } else { .None }
         let mine = bloodstream.media.frames_between(frames, outlets[0].source, parts[i].start, next) ?? []
-        std.sys.Fs.write("$folder/$i.m4s", bloodstream.media.write_part(i.to_u32(), bytes.view_of()[first..], mine, outlets, (h.tick_ns, parts[i].start + parts[i].length)))?
+        std.sys.Fs.write("$folder/$i.m4s", bloodstream.media.write_part(i.to_u32(), bytes.view_of()[first..], mine, outlets, bloodstream.media.Timing { tick_ns: h.tick_ns, zero: parts[0].start, end: parts[i].start + parts[i].length }))?
     }
 }
