@@ -6,8 +6,8 @@ test "wishes come in their order, wake the app, and are taken once" {
         // No socket: ringing it does nothing.
         let e = Ear.open(-1)
         assert e.take().is_empty()
-        for (which, seconds) in [(0u64, 0.0f64), (1, 0.0), (2, 0.0), (3, 10.0), (4, 15.0), (5, 0.0), (6, 0.0), (7, 754.5), (8, 0.0)] { leave(e.ear, which, seconds) }
-        assert e.take() == [Wish.Play, .Pause, .Toggle, .Skip(10.0), .Skip(-15.0), .Next, .Before, .Seek(754.5), .Settings]
+        for (which, seconds) in [(0u64, 0.0f64), (1, 0.0), (2, 0.0), (3, 10.0), (4, 15.0), (5, 0.0), (6, 0.0), (7, 754.5), (8, 0.0), (9, 0.0), (10, 0.0)] { leave(e.ear, which, seconds) }
+        assert e.take() == [Wish.Play, .Pause, .Toggle, .Skip(10.0), .Skip(-15.0), .Next, .Before, .Seek(754.5), .Settings, .Pages, .Quit]
         assert e.take().is_empty()
         // More than anybody presses: the first ones count, and later there is room again.
         for _ in 0..40u64 { leave(e.ear, 2, 0.0) }
@@ -56,8 +56,31 @@ test "what macOS is told has the names that it knows" {
 priv extern service Menus {
     @objc_class("NSMenu") priv fn c_menu() -> mackit.base.Ref
     @objc("title") priv fn title(item: mackit.base.Ref) -> mackit.base.Ref
-    @objc("keyEquivalent") priv fn key(item: mackit.base.Ref) -> mackit.base.Ref
     @objc("performActionForItemAtIndex:") priv fn press(menu: mackit.base.Ref, i: i64)
+}
+
+/// What macOS sends to an app, here to this process alone.
+@target(os: "macos")
+priv extern service Events {
+    @objc_class("NSAppleEventDescriptor") priv fn c_event() -> mackit.base.Ref
+    @objc("currentProcessDescriptor") priv fn here(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:") priv fn event(c: mackit.base.Ref, class: u32, id: u32, to: mackit.base.Ref, answer: i16, group: i32) -> mackit.base.Ref
+    @objc("sendEventWithOptions:timeout:error:") priv fn send(event: mackit.base.Ref, how: u64, wait: f64, error: Option<mackit.base.Ref>) -> Option<mackit.base.Ref>
+}
+
+test "a click in the Dock is a wish for the window, and Quit one for the end" {
+    provide { Native, Events } {
+        let pool = mackit.base.Cf.push()
+        let _ = Desk.app(Desk.c_app())
+        let e = Ear.open(-1)
+        e.hear_app()
+        // `NSAppleEventSendNoReply`, and any number for the answer and the group.
+        for id in [REOPEN, LEAVE] { let _ = Events.send(Events.event(Events.c_event(), CORE, id, Events.here(Events.c_event()), -1, 0), 1, 1.0, .None) }
+        assert e.take() == [Wish.Pages, .Quit]
+        for id in [REOPEN, LEAVE] { Desk.unanswer(Desk.events(Desk.c_events()), CORE, id) }
+        mackit.base.Cf.release(e.ear)
+        mackit.base.Cf.pop(pool)
+    }
 }
 
 test "About and Settings are at the top of the app's menu, and pressing Settings is a wish" {
@@ -65,12 +88,15 @@ test "About and Settings are at the top of the app's menu, and pressing Settings
         let pool = mackit.base.Cf.push()
         let _ = Desk.app(Desk.c_app())
         let (menu, e) = (mackit.base.Cf.new(Menus.c_menu()), Ear.open(-1))
+        // The ui puts Quit there, and answers it by closing every window.
+        let _ = Desk.insert(menu, mackit.base.pooled("Quit Bloodstream"), mackit.base.Runtime.selector(c"cmdQuit:"), mackit.base.pooled("q"), 0)
         fill(menu, e.ear, "Bloodstream")
-        assert Desk.items(menu) == 4
+        assert Desk.items(menu) == 5
         assert Desk.item(menu, 0) is .Some(i) && Menus.title(i).text() == .Some("About Bloodstream")
-        assert Desk.item(menu, 2) is .Some(i) && Menus.title(i).text() == .Some("Settings…") && Menus.key(i).text() == .Some(",")
+        assert Desk.item(menu, 2) is .Some(i) && Menus.title(i).text() == .Some("Settings…") && Desk.key(i).text() == .Some(",")
         Menus.press(menu, 2)
-        assert e.take() == [Wish.Settings]
+        Menus.press(menu, 4)
+        assert e.take() == [Wish.Settings, .Quit]
         mackit.base.Cf.release(menu)
         mackit.base.Cf.release(e.ear)
         mackit.base.Cf.pop(pool)

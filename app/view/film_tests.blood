@@ -405,6 +405,90 @@ test "a film that is played from a page fills the window, and what follows in th
     assert a.shows_film()
 }
 
+test "the large window can be closed while the film floats, and the film plays on" {
+    // Without a film that floats, closing the window is the end.
+    for name in ["home", "playing"] { let a = film_at(name); a.hear(.CloseAll); assert !a.hides_pages() && last_order(a) == .Some(.Quit) }
+    let a = film_at("playing")
+    a.hear(.FloatTo(.Library))
+    a.orders = []
+    a.hear(.CloseAll)
+    assert a.hides_pages() && a.floats() && a.watch[0].stage is .Playing && a.orders.is_empty()
+    // A click in the Dock brings it back with the page it had, and the film stays where it is.
+    a.grant_wish(.Pages)
+    assert !a.hides_pages() && a.floats() && a.page == .Section(.Library) && last_order(a) == .Some(.Forward)
+    // So does a page that is asked for, and the way back brings the film along.
+    a.hear(.CloseAll)
+    a.grant_wish(.Settings)
+    assert !a.hides_pages() && a.floats() && a.page == .Section(.Settings) && last_order(a) == .Some(.Forward)
+    a.hear(.CloseAll)
+    a.hear(.Float)
+    assert !a.hides_pages() && a.shows_film() && last_order(a) == .Some(.Forward)
+    // The next time it floats, the pages are there.
+    a.hear(.Float)
+    assert a.floats() && !a.hides_pages()
+}
+
+test "the app ends with its last window, and the place in the film is kept" {
+    for how in ["closed", "over", "quit"] {
+        let a = film_at("playing")
+        let (id, time) = (a.watch[0].title.id.clone(), a.watch[0].time)
+        a.hear(.Float)
+        a.hear(.CloseAll)
+        a.orders = []
+        match how { "closed" => a.hear(.CloseFilm), "over" => a.follow(.Ended, a.watch[0].length, a.watch[0].length), _ => a.grant_wish(.Quit) }
+        assert "$how ${a.orders.contains(.Quit)}" == "$how true"
+        if how == "closed" { assert a.library.entry(id) is .Some(e) && a.library.entries[e].watches.any({ x => x.position == time }) }
+    }
+    // With the pages there, only the film goes.
+    let a = film_at("playing")
+    a.hear(.Float)
+    a.hear(.CloseFilm)
+    assert !a.is_watching() && !a.orders.contains(.Quit)
+    // An episode with another one after it goes on.
+    let b = film_at("ending")
+    b.hear(.Float)
+    b.hear(.CloseAll)
+    b.follow(.Ended, b.watch[0].length, b.watch[0].length)
+    assert b.hides_pages() && b.watch[0].video.ends_with(":1:3") && !b.orders.contains(.Quit)
+}
+
+test "a window that fills the screen goes back before it closes" {
+    let a = film_at("playing")
+    a.hear(.Float)
+    a.fill_screen(true)
+    a.whole = true
+    a.hear(.CloseAll)
+    assert a.is_shut() && !a.full && !a.hides_pages()
+    a.whole = false
+    assert a.hides_pages()
+}
+
+test "what goes wrong is said in the small window when there is no other, and nothing comes to the front" {
+    let a = film_at("playing")
+    a.hear(.Float)
+    a.hear(.CloseAll)
+    a.orders = []
+    a.watch[0].stage = .Failed("Nobody had that one.")
+    a.watch[0].said = "The last words of the film."
+    a.tick_watch()
+    assert a.floats() && a.hides_pages() && a.orders.is_empty()
+    // It has the words, Close and the way back, and none of the buttons for a film that plays.
+    a.float.at = .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: 420.0, h: 236.0 })
+    a.float.over = true
+    let w = ui.Scene.open<Msg>(4096, 420.0, 236.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw_float)
+    let small = ui.key("float")
+    assert w.rect_of(small) is .Some(_)
+    assert w.rect_of(small.child("failed")) is .Some(_)
+    assert w.rect_of(small.child("failed").child("words").child("why")) is .Some(_)
+    assert w.rect_of(small.child("failed").child("top").child("back").child("action")) is .Some(_)
+    assert w.rect_of(small.child("buttons")) is .None && w.rect_of(small.child("said")) is .None
+    // The way back is to the large window, where one can pick another source.
+    press(mut w, mut a, .Escape)
+    assert a.shows_film() && !a.hides_pages() && a.watch[0].stage is .Failed(_) && last_order(a) == .Some(.Forward)
+}
+
 test "the next episode begins when one ends, unless the person says no to it or to all of them" {
     for (how, goes) in [("nothing", true), ("no", false), ("never", false), ("no, and now", true)] {
         let a = film_at("ending")

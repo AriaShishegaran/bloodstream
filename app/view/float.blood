@@ -20,9 +20,11 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
             if !clear && w.stage is .Playing && w.picture is .Some(shape) && ui.ExternalSlot.new(FILM_SLOT) is .Some(s) { v.image("frame", fit(shape, (wide, high)), ui.ImageId.external(s)) }
         }
         v.on_input { move e => if e.kind is .Down { clicks: 2, .. } { .Send(.Float) } else { .Pass } }
-        if !(w.stage is .Playing) || is_stalled(a, w) { draw_float_waits(w, mut v) }
-        if a.float.over || w.paused { draw_float_buttons(w, (wide, high), ink, mut v) }
-        if !w.said.is_empty() { draw_float_said(w, (wide, high), a.float.over || w.paused, mut v) }
+        if w.stage is .Failed(why) { draw_float_failed(why, wide, ink, mut v) } else {
+            if !(w.stage is .Playing) || is_stalled(a, w) { draw_float_waits(w, mut v) }
+            if a.float.over || w.paused { draw_float_buttons(w, (wide, high), ink, mut v) }
+            if !w.said.is_empty() { draw_float_said(w, (wide, high), a.float.over || w.paused, mut v) }
+        }
         for (key, right, top) in [("a", false, true), ("b", true, true), ("c", false, false), ("d", true, false)] { corner(mut v, key, (right, top), (wide, high)) }
     }
     v.on_input { move e => match e.kind { .Move => .Send(.FloatOver(true)), .Leave => .Send(.FloatOver(false)), _ => .Pass } }
@@ -47,6 +49,22 @@ priv fn draw_float_waits(w: Watching, mut v: ui.View<Msg>) {
     }
 }
 
+/// What went wrong, when the large window is closed and cannot say it. There one can pick another source.
+priv fn draw_float_failed(why: str, wide: f32, ink: Ink, mut v: ui.View<Msg>) {
+    v.stack("failed", ui.Box { h: .Fill }) { mut v =>
+        v.col("words", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(28.0, 0.0) }) { mut v => paragraph(mut v, "why", why, (SMALL, CINEMA.text), (wide - 56.0, 4)) }
+        draw_float_ways(ink, mut v)
+    }
+}
+
+/// Close, and back to the large window.
+priv fn draw_float_ways(ink: Ink, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { h: .Fixed { pt: BUTTON + 2.0 * NEAR_EDGE }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(NEAR_EDGE, 0.0) }) { mut v =>
+        icon_button(mut v, "close", .Close, "Close the film", .Quiet, ink, .CloseFilm)
+        icon_button(mut v, "back", .Float, "Back to the large window", .Quiet, ink, .Float)
+    }
+}
+
 /// As in the large window, and in letters that can still be read here.
 priv fn draw_float_said(w: Watching, size: (f32, f32), over: bool, mut v: ui.View<Msg>) {
     let letters = std.num.clamp(size.1 * 0.062, 11.0, 26.0)
@@ -61,10 +79,7 @@ priv fn draw_float_said(w: Watching, size: (f32, f32), over: bool, mut v: ui.Vie
 /// Close and back at the top, Play in the middle with a step to each side, and at the bottom how far the film is.
 priv fn draw_float_buttons(w: Watching, size: (f32, f32), ink: Ink, mut v: ui.View<Msg>) {
     v.stack("buttons", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.42)), fade_enter: true, fade_exit: true }) }) { mut v =>
-        v.row("top", ui.Box { h: .Fixed { pt: BUTTON + 2.0 * NEAR_EDGE }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(NEAR_EDGE, 0.0) }) { mut v =>
-            icon_button(mut v, "close", .Close, "Close the film", .Quiet, ink, .CloseFilm)
-            icon_button(mut v, "back", .Float, "Back to the large window", .Quiet, ink, .Float)
-        }
+        draw_float_ways(ink, mut v)
         v.row("middle", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
             if !w.is_live() { icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, ink, .Skip(-10.0)) }
             icon_button(mut v, "play", if w.paused { .Play } else { .Pause }, if w.paused { "Play" } else { "Pause" }, .Quiet, ink, .PlayPause)
@@ -79,9 +94,11 @@ priv fn draw_float_buttons(w: Watching, size: (f32, f32), ink: Ink, mut v: ui.Vi
     }
 }
 
-/// While the small window has the keys: those of a film that mean something there. Escape and P go back.
+/// While the small window has the keys: those of a film that mean something there. Escape and P go back, and Command with the key of a
+/// page brings the large window with that page, while the film stays here.
 priv fn float_keys(a: App, w: Watching, mut v: ui.View<Msg>) {
     let plain = ui.Mods {}
+    for (letter, to) in FILM_PAGES { v.key(.Char { ch: letter }, ui.Mods { cmd: true }, .FloatTo(to)) }
     v.key(.Escape, plain, .Float)
     v.key(.Char { ch: 'p' }, plain, .Float)
     v.key(.Char { ch: 'f' }, plain, .Full)
