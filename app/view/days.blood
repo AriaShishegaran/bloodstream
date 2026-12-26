@@ -1,0 +1,46 @@
+/// Times and days as a person says them: "40:12", "25 min left", "Yesterday", "2 Oct 1959".
+namespace bloodstream
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+priv const DAY: i64 = 86_400
+
+/// A place in a film: "40:12", or "1:02:03" past the first hour.
+pub fn clock_words(seconds: f64) -> str {
+    let s = std.num.max(seconds, 0.0).to_u64()
+    let (h, m, rest) = (s / 3600, s / 60 % 60, s % 60)
+    if h > 0 { "$h:${two(m)}:${two(rest)}" } else { "$m:${two(rest)}" }
+}
+
+/// What is left of a film: "25 min left", or nothing when that is not known.
+pub fn left_words(position: f64, length: f64) -> str {
+    if length <= 0.0 || position >= length { return "" }
+    let minutes = ((length - position) / 60.0).to_u64() + 1
+    if minutes >= 60 { "${minutes / 60} h ${minutes % 60} min left" } else { "$minutes min left" }
+}
+
+/// When something was watched, by the day: "Today", "Yesterday", "Monday", "12 Dec", or "12 Dec 2025" in another year.
+pub fn day_words(at: i64, now: i64) -> str {
+    if at <= 0 || now <= 0 { return "" }
+    let (day, today) = (at / DAY, now / DAY)
+    if day > today { return date_words(std.time.civil_from_days(day), true) }
+    if day == today { return "Today" }
+    if day + 1 == today { return "Yesterday" }
+    let date = std.time.civil_from_days(day)
+    if day + 6 >= today { return std.time.weekday_long(std.time.weekday(date)).clone() }
+    date_words(date, date.year != std.time.civil_from_days(today).year)
+}
+
+/// The day an add-on gives, "1959-10-02", as "2 Oct 1959". A time after the day is left out, and what is no day says nothing.
+pub fn release_words(day: str) -> str {
+    let just: str = if day.len() > 10 && day.is_char_boundary(10) { day[..10].clone() } else { day.clone() }
+    let .Ok(date) = try std.time.parse_date(just) else { return "" }
+    date_words(date, true)
+}
+
+/// "07", for a clock.
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn date_words(d: std.time.Date, year: bool) -> str {
+    let month = MONTHS[(d.month - 1).to_u64()]
+    if year { "${d.day.to_u64()} $month ${d.year}" } else { "${d.day.to_u64()} $month" }
+}

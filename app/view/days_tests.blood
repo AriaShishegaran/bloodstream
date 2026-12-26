@@ -1,0 +1,22 @@
+/// How times and days read on the pages.
+namespace bloodstream
+
+priv const NOW: i64 = 1_798_000_000
+priv const ONE_DAY: i64 = 86_400
+
+test "a place in a film reads like a clock" {
+    assert clock_words(0.0) == "0:00" && clock_words(2412.0) == "40:12" && clock_words(3723.5) == "1:02:03" && clock_words(-5.0) == "0:00"
+    assert left_words(700.0, 1500.0) == "14 min left" && left_words(0.0, 5760.0) == "1 h 37 min left" && left_words(10.0, 0.0) == ""
+}
+
+test "days are said the way people say them" {
+    assert day_words(NOW - 600, NOW) == "Today" && day_words(NOW - ONE_DAY, NOW) == "Yesterday"
+    assert day_words(NOW - 3 * ONE_DAY, NOW) == "Sunday"
+    assert day_words(NOW - 30 * ONE_DAY, NOW) == "23 Nov" && day_words(NOW - 400 * ONE_DAY, NOW) == "18 Nov 2025"
+    assert day_words(0, NOW) == ""
+}
+
+test "a day an add-on gives is read, and a damaged one says nothing" {
+    assert release_words("1959-10-02") == "2 Oct 1959" && release_words("1959-10-02T00:00:00.000Z") == "2 Oct 1959"
+    assert release_words("2027-02-30") == "" && release_words("10/02/1959") == "" && release_words("") == "" && release_words("1959-1é-02xx") == ""
+}
