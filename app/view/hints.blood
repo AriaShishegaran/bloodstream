@@ -52,7 +52,7 @@ pub fn App.picked_words(a: App) -> str {
             if a.page is .Title(_) && !a.desk.is_empty() && a.desk[0].detail is .Some(d) && d.episode(video) is .Some(i) { return "${d.episodes[i].short()}  ·  ${d.episodes[i].name}" }
             (title.name.clone(), title.clone())
         }
-        _ => return if a.typed.value.is_empty() { "Type to search" } else { "" }
+        _ => return if a.typed.value.is_empty() && !a.desk.any({ d => d.listing }) { "Type to search" } else { "" }
     }
     let more = about(named.1)
     if more.is_empty() { named.0 } else { "${named.0}  ·  $more" }
