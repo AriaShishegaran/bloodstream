@@ -4,7 +4,7 @@ namespace bloodstream
 
 /// Everything that Bloodstream asks of the Mac. The program provides it.
 pub bundle Mac = {
-    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, bloodstream.window.Layers, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.tasks.Tasks
 }
@@ -49,6 +49,13 @@ pub struct Screen {
     priv journey: bloodstream.window.Journey = bloodstream.window.Journey.from(bloodstream.window.News {})
     /// The pointer was put away, and has not been wanted since.
     priv pointer_away: bool = false
+    /// The film on a layer of its own, in the window that shows it, and the last picture that went through the ui instead, and where.
+    priv plane: Option<bloodstream.window.Plane> = .None
+    priv last: Option<bloodstream.player.Picture> = .None
+    priv drawn_in: Option<Win> = .None
+    /// The small window is dressed, and where it was and where the pointer was when that took hold of it.
+    priv dressed: u64 = 0
+    priv grabbed: Option<(bloodstream.window.Rect, bloodstream.window.Spot)> = .None
 }
 
 /// Opens Bloodstream with its things in `places`, and runs it until it is closed: with a window, or without one when it is a
@@ -112,7 +119,7 @@ pub fn stamp(mut a: App) needs { std.sys.Clock } {
 /// Turn after turn, until the window is closed or the rehearsal is over.
 priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut script: Vec<Script>) -> u8 needs { Mac } {
     let headless = !script.is_empty()
-    let r = if headless { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
+    let r = if headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
     let screen = Screen {}
     let bell = lanes.bell()
@@ -120,7 +127,7 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     loop {
         stamp(mut a)
         let look_at: Option<u64> = if headless { .Some(script[0].wake_at(a.now)) } else { .None }
-        let going = r.next(mut a, { a, mut sh => declare(a, mut sh, bell, look_at) }, { _id, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
+        let going = r.next(mut a, { a, mut sh => declare(a, mut sh, bell, look_at) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
         if !going { break }
         if headless { turn_main_loop() }
         let changed = after_turn(mut a, mut r, lanes, hands, relay, mut screen)
@@ -146,22 +153,22 @@ priv fn hear_now(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.C
     // Whatever is typed on a page is looked for, so the search field has the focus after everything that is done there.
     let typing = m is .Ready || m.is_press()
     a.hear(m)
-    if typing && !a.is_watching() { c.focus(SEARCH_FIELD) }
+    if typing && !a.shows_film() { c.focus(SEARCH_FIELD) }
 }
 
 /// Takes the pick where the keys and the pointer want it. What it says goes back to the app as if it had been pressed.
-priv fn follow_pick(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { ui.WindowHost, std.sys.Clock } {
-    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return false }
+priv fn follow_pick(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost, std.sys.Clock } {
+    let .Some(ix) = r.find_slot(Win.Main) else { return false }
     let .Some(slot) = move r.take_slot(ix) else { return false }
     let errand = a.tend_pick(mut slot.session.scene)
     let typing = slot.session.scene.eph.focus
     r.restore_slot(ix, move slot)
-    let lost = !a.is_watching() && typing != SEARCH_FIELD && typing != ADDRESS_FIELD
-    if lost { let _ = r.send(mut a, ui.app.MAIN, .Ready, { mut a, move m, mut c => hear_now(mut a, move m, mut c) }) }
+    let lost = !a.shows_film() && typing != SEARCH_FIELD && typing != ADDRESS_FIELD
+    if lost { let _ = r.send(mut a, Win.Main, .Ready, { mut a, move m, mut c => hear_now(mut a, move m, mut c) }) }
     match move errand {
         .Nothing => lost
         .Lit => true
-        .Say(m) => { let _ = r.send(mut a, ui.app.MAIN, move m, { mut a, move m, mut c => hear_now(mut a, move m, mut c) }); true }
+        .Say(m) => { let _ = r.send(mut a, Win.Main, move m, { mut a, move m, mut c => hear_now(mut a, move m, mut c) }); true }
     }
 }
 
@@ -172,10 +179,16 @@ pub const ADDRESS_FIELD: ui.Id = ui.key("root").child("window").child("page").ch
 
 /// The window, and what wakes it: the bell of the workers always, a clock only while a film plays or opens, and a rehearsal
 /// when it wants to look at its steps.
-priv fn declare(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>, bell: i32, look_at: Option<u64>) needs { ui.WindowHost } {
+priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, look_at: Option<u64>) needs { ui.WindowHost } {
     let kind = ui.app.WindowKind.Standard { initial_size: WINDOW, min: .Some(SMALLEST), toolbar: .Unified { sidebar_w: SIDEBAR } }
-    sh.window_with(ui.app.MAIN, "Bloodstream", ui.app.WindowSpec { kind, theme: a.ink().theme })
+    sh.window_with(Win.Main, "Bloodstream", ui.app.WindowSpec { kind, theme: a.ink().theme })
     sh.on_change { info => .Resized { width: info.w, height: info.h } }
+    sh.on_close(.CloseAll)
+    if a.floats() && a.float.at is .Some(at) {
+        let (size, origin) = (ui.app.Size { w: at.w.to_f32(), h: at.h.to_f32() }, ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() })
+        sh.window_with(Win.Float, a.watch[0].title.name, ui.app.WindowSpec { kind: .FloatingPanel { size, origin: .Some(origin), close: .Close }, theme: .Dark })
+        sh.on_close(.CloseFilm)
+    }
     sh.fd(bell, .Woke)
     if a.is_watching() {
         let playing = a.watch[0].stage is .Playing
@@ -196,13 +209,15 @@ priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
 }
 
 /// Everything after a turn. Says whether anything changed that the window has to show.
-priv fn after_turn(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
+priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
     let changed = false
     if follow_pick(mut a, mut r) { changed = true }
     if tend_window(mut a, mut r, mut screen) { changed = true }
+    if tend_float(mut a, r, mut screen) { changed = true }
     for d in move lanes.collect() { a.land(d); changed = true }
     for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }
+    if tend_plane(mut a, r, mut screen) { changed = true }
     if show_pictures(mut a, mut r) { changed = true }
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
@@ -212,8 +227,8 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lanes: La
 
 /// What macOS says of the window: whether it fills the screen, by the app's own button, by the green one or by the menu, and where its
 /// lights are. Has it go where the person wants it, and puts the pointer away while a film plays with nothing over it.
-priv fn tend_window(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen) -> bool needs { Mac } {
-    let handle = r.window_handle(ui.app.MAIN)
+priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Mac } {
+    let handle = r.window_handle(Win.Main)
     if handle == 0 { return false }
     if screen.window is .None {
         let w = bloodstream.window.Watch.open(handle)
@@ -234,7 +249,7 @@ priv fn tend_window(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut scre
 }
 
 /// Does what only the main thread can.
-priv fn obey(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen, o: Order) needs { Mac } {
+priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: Order) needs { Mac } {
     match o {
         .Open { url, start } => {
             while !screen.player.is_empty() { close_player(mut screen, mut r) }
@@ -256,28 +271,84 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Scr
         .Look(at) => if !screen.player.is_empty() { screen.player[0].look(at) }
         .Volume => if !screen.player.is_empty() { screen.player[0].set_volume(a.volume); screen.player[0].set_muted(a.muted) }
         .Close => while !screen.player.is_empty() { close_player(mut screen, mut r) }
+        .Forward => if screen.window is .Some(w) { w.come_forward() }
         .Quit => r.request_quit()
     }
 }
 
-priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { Mac } {
+priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<Win, Msg>) needs { Mac } {
     let .Some(p) = (try screen.player.pop()).ok() else { return }
+    if std.mem.take(mut screen.plane) is .Some(plane) { plane.close() }
     p.close()
-    let _ = r.with_window(ui.app.MAIN) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { w.clear_external(slot) } }
+    screen.last = .None
+    for id in [Win.Main, .Float] { let _ = r.with_window(id) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { w.clear_external(slot) } } }
+}
+
+/// Has the ui draw a picture of the film in one of the windows. It stays good until the player hands out the next one.
+priv fn draw_picture(mut r: ui.app.Runner<Win, Msg>, id: Win, buffer: u64) needs { Mac } {
+    let _ = r.with_window(id) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let _ = w.bind_external(slot, .PixelBuffer, buffer, true) } }
+}
+
+/// Puts the film on a layer of its own in the window that shows it, and takes it along when that is another one. Until macOS has a
+/// picture of it there, the ui draws it, and also without a window, as in a rehearsal.
+priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Mac } {
+    let was = a.on_plane
+    let wanted = if screen.player.is_empty() || !a.is_watching() || !(a.watch[0].stage is .Playing) { 0 } else { r.window_handle(if a.floats() { Win.Float } else { .Main }) }
+    if screen.plane is .Some(p) && p.host != wanted {
+        p.close()
+        screen.plane = .None
+    }
+    if screen.plane is .None && wanted != 0 { screen.plane = bloodstream.window.Plane.open(wanted, screen.player[0].raw()) }
+    a.on_plane = screen.plane is .Some(p) && p.is_ready()
+    a.on_plane != was
+}
+
+/// The small window: where it is, and how large. It is held by the pointer itself, wherever on the displays that is, since a window that
+/// moves under the pointer cannot say how far that went.
+priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Mac } {
+    if !a.floats() { screen.grabbed = .None; return false }
+    let host = r.window_handle(Win.Float)
+    if host != 0 && host != screen.dressed { bloodstream.window.dress_floating(host); screen.dressed = host }
+    let (was, at) = (a.float.at, bloodstream.window.pointer())
+    let shape = a.float_shape()
+    let now = was ?? bloodstream.window.at_rest(bloodstream.window.room_around(at), FLOAT_W, (FLOAT_W / shape).round())
+    let room = bloodstream.window.room_around(bloodstream.window.Spot { x: now.x + now.w / 2.0, y: now.y + now.h / 2.0 })
+    match a.float.grip {
+        .Some(grip) => {
+            let (start, from) = screen.grabbed ?? (now, at)
+            screen.grabbed = .Some((start, from))
+            now = bloodstream.window.held(start, grip, from, at, room)
+        }
+        .None => {
+            if screen.grabbed is .Some(_) { screen.grabbed = .None; now = bloodstream.window.settled(now, bloodstream.window.room_around(at)) }
+            if (now.w / now.h - shape).abs() > 0.02 { now = bloodstream.window.reshaped(now, shape, room) }
+        }
+    }
+    a.float.at = .Some(now)
+    was != .Some(now)
 }
 
 /// Puts each new picture of the film where the window draws it, and tells the app where the film is, four times a second.
-priv fn follow_film(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Mac } {
+priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Mac } {
     if screen.player.is_empty() { return false }
     screen.player[0].tend()
     let changed = false
     if screen.player[0].picture() is .Some(pic) {
         screen.pictures += 1
-        let _ = r.with_window(ui.app.MAIN) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let _ = w.bind_external(slot, .PixelBuffer, pic.buffer, true) } }
         if a.is_watching() {
             if a.watch[0].picture is .None && screen.first_picture_at == 0 { screen.first_picture_at = a.now }
+            if a.watch[0].picture != .Some((pic.width, pic.height)) { changed = true }
             a.watch[0].picture = .Some((pic.width, pic.height))
         }
+        screen.last = .Some(pic)
+        screen.drawn_in = .None
+    }
+    // On a layer of its own macOS shows it, and nothing has to be drawn for it. Else each picture is drawn once in the window that shows
+    // the film, and again when that is another one, where a film that stands still has no new one.
+    let here: Win = if a.floats() { .Float } else { .Main }
+    if a.on_plane { screen.drawn_in = .None } else if screen.last is .Some(pic) && screen.drawn_in != .Some(here) && r.is_open(here) {
+        draw_picture(mut r, here, pic.buffer)
+        screen.drawn_in = .Some(here)
         changed = true
     }
     let going = screen.player[0].is_going()
@@ -303,11 +374,11 @@ priv fn said_now(a: App, relay: bloodstream.relay.Relay) -> str {
 }
 
 /// Asks for the pictures the page shows, puts those that came on the graphics card, and lets go of those not seen for longest.
-priv fn show_pictures(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { ui.WindowHost } {
+priv fn show_pictures(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
     for url in move a.pictures.want(a.pictures_shown()) { a.jobs.push(.Picture { url }) }
     if a.pictures.arrived.is_empty() { return false }
     let came = std.mem.take(mut a.pictures.arrived)
-    let _ = r.with_window(ui.app.MAIN) { mut w =>
+    let _ = r.with_window(Win.Main) { mut w =>
         for (url, px) in came { a.pictures.keep(url, w.upload_image(px.bytes, px.width.to_u64(), px.height.to_u64()), px.bytes.len()) }
         for id in move a.pictures.trim() { w.release_image(id) }
     }

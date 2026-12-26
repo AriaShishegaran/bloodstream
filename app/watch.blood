@@ -21,7 +21,33 @@ pub const CONTROLS_STAY_UNDER: u64 = 8_000_000_000
 @derive(Copy, Eq)
 pub enum Controls { Gone, Until(u64), Stay }
 
+/// There is a film, wherever it shows.
 pub fn App.is_watching(a: App) -> bool { !a.watch.is_empty() }
+
+/// It floats in its small window, and the pages are there beside it.
+pub fn App.floats(a: App) -> bool { a.float.on && a.is_watching() && a.watch[0].stage is .Finding | .Opening | .Playing }
+
+/// It fills the window that otherwise has the pages.
+pub fn App.shows_film(a: App) -> bool { a.is_watching() && !a.floats() }
+
+/// Has the film float, or brings it back. Not while it plays on a television, or could not be played.
+pub fn App.take_float(mut a: App, on: bool) {
+    if !a.is_watching() || on == a.floats() || !(a.watch[0].stage is .Finding | .Opening | .Playing) { return }
+    a.float.on = on
+    a.float.grip = .None
+    a.float.over = false
+    a.watch[0].moved = a.now
+    if on {
+        a.watch[0].menu = .Closed
+        if a.full_for_film { a.fill_screen(false) }
+        a.settle = true
+    } else { a.orders.push(.Forward) }
+}
+
+/// How large the small window is: as wide as it was, or as it is at first, in the shape of the film.
+pub fn App.float_shape(a: App) -> f64 {
+    if a.is_watching() && a.watch[0].picture is .Some((w, h)) && h > 0 { std.f64.clamp(w.to_f64() / h.to_f64(), 0.5, 3.0) } else { 16.0 / 9.0 }
+}
 
 /// Plays a film, or the episode called `video`.
 pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
@@ -35,6 +61,9 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
         // The page of the title has often asked already.
         if a.desk[0].video == video { w.sources = a.desk[0].sources.clone(); w.asking = a.desk[0].asking }
     }
+    // And those of the next episode were asked for while the one before it played.
+    if a.coming.any({ c => c.video == video }) { w.sources = a.coming[0].sources.clone(); w.asking = a.coming[0].asking }
+    a.coming = []
     if w.detail is .Some(d) && d.episode(video) is .Some(i) { w.label = d.episodes[i].short() }
     // From the library nobody knows yet which episode this is, or which one follows it.
     if title.kind is .Series && w.detail is .None {
@@ -81,6 +110,12 @@ pub fn App.take_sources(mut a: App, video: str, came: Vec<bloodstream.core.Sourc
         a.watch[0].sources = bloodstream.core.Source.distinct(move all)
         a.watch[0].asking = std.num.max(a.watch[0].asking, 1) - 1
         a.choose()
+    }
+    if a.coming.any({ c => c.video == video }) {
+        let all = std.mem.take(mut a.coming[0].sources)
+        all.append_cloned(came)
+        a.coming[0].sources = bloodstream.core.Source.distinct(move all)
+        a.coming[0].asking = std.num.max(a.coming[0].asking, 1) - 1
     }
 }
 
@@ -235,7 +270,7 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     a.watch[0].paused = state is .Paused
     let noted = a.watch[0].noted
     if (time - noted > NOTE_EVERY || time < noted) && !a.watch[0].stalled && a.watch[0].length > 0.0 { a.watch[0].noted = time; a.note_place() }
-    if state is .Ended { a.finish() }
+    if state is .Ended { a.finish() } else { a.tend_coming() }
 }
 
 /// Keeps the place in the library, and the library on the disk.
@@ -258,7 +293,66 @@ priv fn App.finish(mut a: App) {
     a.watch[0].length = 0.0
     a.library.mark_seen(title, seen)
     a.save_library()
-    if next is .Some(video) { a.watch_video(title, video) } else { a.close_film() }
+    if next is .Some(video) && a.goes_on() { a.watch_video(title, video) } else { a.close_film() }
+}
+
+// ---- the episode after it
+
+/// So long before the end the add-ons are asked for the next episode, in seconds.
+priv const ASK_BEFORE: f64 = 600.0
+
+/// The next episode plays by itself: the person wants that, and has not said no to this one.
+pub fn App.goes_on(a: App) -> bool { a.settings.goes_on && !a.coming.any({ c => c.refused }) }
+
+/// Keeps `coming` what comes next. Its sources are asked for in time, so that they are here when the episode that plays ends.
+pub fn App.tend_coming(mut a: App) {
+    let next = a.next_episode()
+    if a.coming.any({ c => next != .Some(c.video.clone()) }) { a.coming = [] }
+    let .Some(video) = next else { return }
+    if a.coming.any({ c => !c.begun }) && a.may_fetch_next() is .Some((source, try_number)) {
+        a.coming[0].begun = true
+        a.jobs.push(.Ahead { source, video: video.clone(), try_number })
+    }
+    let w = a.watch[0]
+    if !a.coming.is_empty() || !(w.stage is .Playing) || w.length <= 0.0 || w.length - w.time > ASK_BEFORE { return }
+    let kind = w.title.kind
+    a.tries += 1
+    let c = Coming { video: video.clone(), try_number: a.tries }
+    c.asking = a.ask_streams(kind, video)
+    a.coming.push(c)
+}
+
+/// The source that the next episode will play from, and its try, once it may be fetched: every add-on has answered, and all of what
+/// plays now is here to its end.
+pub fn App.may_fetch_next(a: App) -> Option<(bloodstream.core.Source, u64)> {
+    if a.coming.is_empty() || a.coming[0].asking > 0 || !a.goes_on() || !a.is_watching() { return .None }
+    let w = a.watch[0]
+    if !(w.stage is .Playing) || !(w.torrent is .Some(t) && t.finished) && w.ahead < w.length - w.time { return .None }
+    let all = a.coming[0].sources.clone()
+    a.wants().rank(mut all)
+    let i = all.find_index({ s => a.settings.screen != .Here || s.facts.plays_here() })?
+    .Some((all[i].clone(), a.coming[0].try_number))
+}
+
+/// What the card at the end of an episode says: which episode comes, and in how many seconds the one that plays is over.
+pub fn App.up_next(a: App) -> Option<(u64, f64)> {
+    if !a.is_watching() || a.coming.any({ c => c.refused }) { return .None }
+    let w = a.watch[0]
+    if !(w.stage is .Playing) || w.length <= 0.0 || w.menu != .Closed || w.held { return .None }
+    let left = w.length - w.time
+    // About as long as its credits: longer after a long one.
+    if left > std.f64.clamp(w.length * 0.02, 15.0, 45.0) { return .None }
+    let video = a.next_episode()?
+    let d = w.detail.clone()?
+    .Some((d.episode(video)?, std.f64.max(left, 0.0)))
+}
+
+/// The episode before the one that plays.
+pub fn App.episode_before(a: App) -> Option<str> {
+    if !a.is_watching() { return .None }
+    let .Some(d) = a.watch[0].detail else { return .None }
+    let i = d.before(a.watch[0].video)?
+    .Some(d.episodes[i].id.clone())
 }
 
 /// The episode after the one that plays, if it is out.
@@ -270,16 +364,18 @@ pub fn App.next_episode(a: App) -> Option<str> {
 }
 
 /// The person wants the window to fill the screen, or not any more.
-pub fn App.fill_screen(mut a: App, on: bool) { a.full = on; a.full_for_film = on && a.is_watching() }
+pub fn App.fill_screen(mut a: App, on: bool) { a.full = on; a.full_for_film = on && a.shows_film() }
 
 /// Closes the film for good, with no other after it. A window that filled the screen for it goes back.
 pub fn App.close_film(mut a: App) {
     a.stop_watching()
+    a.coming = []
+    a.float.on = false
     if a.full_for_film { a.fill_screen(false) }
 }
 
 /// Whether the pointer is in the way: a film plays, and nothing lies over it.
-pub fn App.hides_pointer(a: App) -> bool { a.is_watching() && a.watch[0].stage is .Playing && a.controls() is .Gone && !a.watch[0].held }
+pub fn App.hides_pointer(a: App) -> bool { a.shows_film() && a.watch[0].stage is .Playing && a.controls() is .Gone && !a.watch[0].held }
 
 /// Closes the film, and keeps the place.
 pub fn App.stop_watching(mut a: App) {
@@ -295,6 +391,8 @@ pub fn App.stop_watching(mut a: App) {
 /// What has to happen because time went by.
 pub fn App.tick_watch(mut a: App) {
     if !a.is_watching() { return }
+    // What went wrong is said in the large window, and what is tried after it stays there.
+    if a.watch[0].stage is .Failed(_) { a.float.on = false }
     match a.watch[0].stage {
         .Finding => a.choose()
         .Opening => if a.now - a.watch[0].since > (if a.has_nobody() { NOBODY } else { GIVE_UP }) { a.give_up("Nobody had that one.") } else { a.ask_status() }
@@ -314,7 +412,7 @@ priv fn App.ask_status(mut a: App) {
 
 /// The controls stay while nothing plays and while a menu is open, and otherwise for some time after the pointer moved.
 pub fn App.controls(a: App) -> Controls {
-    if !a.is_watching() { return .Gone }
+    if !a.shows_film() { return .Gone }
     let w = a.watch[0]
     if !(w.stage is .Playing) || w.paused || w.menu != .Closed { return .Stay }
     let until = w.moved + if a.on_controls { CONTROLS_STAY_UNDER } else { CONTROLS_STAY }

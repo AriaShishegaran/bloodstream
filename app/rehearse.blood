@@ -53,7 +53,7 @@ pub fn Script.wake_at(s: Script, now: u64) -> u64 {
 priv fn rehearse_seconds(word: str) -> u64 { (((try std.num.parse_f64(word)).ok() ?? 0.0) * 1e9).to_u64() }
 
 /// Looks at the step that is next, does it, or waits for it.
-pub fn Script.turn(mut s: Script, mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, screen: Screen) -> Next needs { ui.WindowHost, std.sys.Stdio } {
+pub fn Script.turn(mut s: Script, mut a: App, mut r: ui.app.Runner<Win, Msg>, screen: Screen) -> Next needs { ui.WindowHost, std.sys.Stdio } {
     if s.started == 0 {
         s.started = a.now
         s.began = a.now
@@ -92,7 +92,7 @@ pub fn Script.turn(mut s: Script, mut a: App, mut r: ui.app.Runner<ui.app.Main, 
 priv enum Outcome { Waiting, Happened(str), Failed(str) }
 
 /// `fresh` says whether the step is new, and how many pictures of the film came since it began.
-priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, s: Script, step: (str, str), fresh: (bool, u64)) -> Outcome needs { ui.WindowHost } {
+priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step: (str, str), fresh: (bool, u64)) -> Outcome needs { ui.WindowHost } {
     let (word, rest) = step
     let (first, pictures) = fresh
     let waited = a.now - s.began
@@ -129,16 +129,17 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, s: Scri
             let w = a.watch[0]
             if w.time > to + 1.0 && w.time < to + 60.0 && !w.stalled && pictures >= 24 { .Happened("it plays at ${w.time.to_u64()} s, ${pictures} new pictures.") } else { .Waiting }
         }
-        "shot" => {
+        // Of the window with the pages, or of the small one.
+        "shot" | "shot-float" => {
             let path = if rest.starts_with("/") { rest.clone() } else { std.path.join(s.folder, rest) }
             let saved = false
-            let _ = r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
+            let _ = r.with_window(if word == "shot" { Win.Main } else { .Float }) { mut w => saved = w.screenshot(path) }
             if saved { .Happened(path) } else { .Failed("the picture could not be taken. The graphics card may be out of reach.") }
         }
         "keys" | "type" => {
             // As if somebody pressed them, all the way through the window.
             if first {
-                let _ = r.with_window(ui.app.MAIN) { mut w =>
+                let _ = r.with_window(Win.Main) { mut w =>
                     if word == "type" { for b in std.bytes.of_str(rest) { let _ = w.post_event(ui.engine.EV_TEXT, 0, 0, b.to_i32()) } } else { for k in rest.split("+") { let (code, mods) = key_named(k); let _ = w.post_event(ui.engine.EV_KEY, mods, code, 0) } }
                 }
             }
@@ -152,17 +153,17 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, s: Scri
             let far = std.f32.sqrt(dx * dx + dy * dy)
             if far < 0.5 { return .Happened(if a.pick.is_none() { "nothing is lit there." } else { "${a.main_word()}: ${a.picked_words()}" }) }
             let part = std.num.min(POINTER_STEP / far, 1.0)
-            let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, ((a.pointer_x + dx * part) * 16.0).to_i32(), ((a.pointer_y + dy * part) * 16.0).to_i32()) }
+            let _ = r.with_window(Win.Main) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, ((a.pointer_x + dx * part) * 16.0).to_i32(), ((a.pointer_y + dy * part) * 16.0).to_i32()) }
             .Waiting
         }
         "down" | "up" => {
             // The button of the mouse, where the pointer is.
             let kind = if word == "down" { ui.engine.EV_DOWN } else { ui.engine.EV_UP }
-            if first { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(kind, 0, (a.pointer_x * 16.0).to_i32(), (a.pointer_y * 16.0).to_i32()) } }
+            if first { let _ = r.with_window(Win.Main) { mut w => let _ = w.post_event(kind, 0, (a.pointer_x * 16.0).to_i32(), (a.pointer_y * 16.0).to_i32()) } }
             if waited < 200_000_000 { .Waiting } else { .Happened(describe_watch(a)) }
         }
         "close" => { a.hear(.CloseFilm); .Happened("") }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N play until:home|playing|there|failed seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE close.")
     }
 }
 

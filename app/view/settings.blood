@@ -94,6 +94,8 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
         divider(mut v, "2", ink)
         long_row(mut v, "speech", ("Language to hear", "What Play looks for, and what it takes when a film comes with several."), (.Speech, languages(.Speech, s.speech, false)), (wide, a.unfolded == .Some(.Speech)), ink)
         divider(mut v, "3", ink)
+        choice_row(mut v, "next", ("Next episode", "It begins when one ends. There is a card before that, where you can say no."), worded(.Next, ["By itself", "When I say so"], if s.goes_on { "By itself" } else { "When I say so" }), wide, ink)
+        divider(mut v, "4", ink)
         choice_row(mut v, "screen", ("Where to play", "Another player opens the film on its own, and Bloodstream cannot keep your place in it then."), worded(.Screen, ["Here", "IINA", "VLC", "mpv"], screen), wide, ink)
     }
 }

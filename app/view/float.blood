@@ -1,0 +1,98 @@
+/// The small window in which a film floats over all apps: the film, what they say, and under the pointer what one needs there. It is
+/// dragged anywhere by the film itself, and made larger or smaller by its corners.
+namespace bloodstream
+
+/// How far the corners reach that change its size.
+priv const CORNER: f32 = 18.0
+priv const NEAR_EDGE: f32 = 6.0
+
+pub fn draw_float(a: App, mut v: ui.View<Msg>) {
+    if !a.floats() || !(a.float.at is .Some(_)) { return }
+    let w = a.watch[0]
+    let at = a.float.at ?? bloodstream.window.Rect { x: 0.0, y: 0.0, w: 420.0, h: 236.0 }
+    let (wide, high) = (at.w.to_f32(), at.h.to_f32())
+    // What lights up here is what is under the pointer, and the pick stays with the pages.
+    let ink = Ink { pick: v.hovered(), ..CINEMA }
+    let clear = a.on_plane && w.stage is .Playing && w.picture is .Some(_)
+    v.stack("float", ui.Box { h: .Fill, style: v.style(ui.Style { bg: if clear { .None } else { .Some(CINEMA.back) }, color: .Some(CINEMA.text), clip_children: true }) }) { mut v =>
+        v.col("screen", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.on_drag { ev => hold(ev, .Whole) }
+            if !clear && w.stage is .Playing && w.picture is .Some(shape) && ui.ExternalSlot.new(FILM_SLOT) is .Some(s) { v.image("frame", fit(shape, (wide, high)), ui.ImageId.external(s)) }
+        }
+        v.on_input { move e => if e.kind is .Down { clicks: 2, .. } { .Send(.Float) } else { .Pass } }
+        if !(w.stage is .Playing) || is_stalled(a, w) { draw_float_waits(w, mut v) }
+        if a.float.over || w.paused { draw_float_buttons(w, (wide, high), ink, mut v) }
+        if !w.said.is_empty() { draw_float_said(w, (wide, high), a.float.over || w.paused, mut v) }
+        for (key, right, top) in [("a", false, true), ("b", true, true), ("c", false, false), ("d", true, false)] { corner(mut v, key, (right, top), (wide, high)) }
+    }
+    v.on_input { move e => match e.kind { .Move => .Send(.FloatOver(true)), .Leave => .Send(.FloatOver(false)), _ => .Pass } }
+    float_keys(a, w, mut v)
+}
+
+/// Dragging takes hold of the window. Where it goes, the loop sees by itself: see `tend_float`.
+priv fn hold(ev: ui.DragEvent, grip: bloodstream.window.Grip) -> Option<Msg> { match ev.kind { .Start => .Some(.FloatHeld(.Some(grip))), .End | .Cancel => .Some(.FloatHeld(.None)), .Move => .None } }
+
+priv fn corner(mut v: ui.View<Msg>, key: str, which: (bool, bool), size: (f32, f32)) {
+    let (right, top) = which
+    let pad = ui.Insets { left: if right { size.0 - CORNER } else { 0.0 }, top: if top { 0.0 } else { size.1 - CORNER }, right: 0.0, bottom: 0.0 }
+    v.row(key, ui.Box { h: .Fill, pad }) { mut v =>
+        v.stack("hold", ui.Box { w: .Fixed { pt: CORNER }, h: .Fixed { pt: CORNER } }) { mut v => v.on_drag { ev => hold(ev, .Corner { right, top }) } }
+    }
+}
+
+priv fn draw_float_waits(w: Watching, mut v: ui.View<Msg>) {
+    v.col("waits", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+        ui.kit.spinner(mut v, "turning", 22.0, CINEMA.text)
+        if !(w.stage is .Playing) && !w.label.is_empty() { v.text("label", w.label, v.style(ui.Style { color: .Some(CINEMA.soft), font: SMALL })) }
+    }
+}
+
+/// As in the large window, and in letters that can still be read here.
+priv fn draw_float_said(w: Watching, size: (f32, f32), over: bool, mut v: ui.View<Msg>) {
+    let letters = std.num.clamp(size.1 * 0.062, 11.0, 26.0)
+    let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: letters * 0.2 })
+    let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(letters, ui.FACE_SEMIBOLD) })
+    v.col("said", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 1.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: if over { 26.0 } else { 9.0 } } }) { mut v =>
+        let lines = w.said.split("\n")
+        for i in 0..lines.len() { if !lines[i].trim_view().is_empty() { v.row_ix(i, ui.Box { w: .Hug, pad: ui.Insets.xy(letters * 0.34, 1.0), style: shade }) { mut v => v.text("words", lines[i], words) } } }
+    }
+}
+
+/// Close and back at the top, Play in the middle with a step to each side, and at the bottom how far the film is.
+priv fn draw_float_buttons(w: Watching, size: (f32, f32), ink: Ink, mut v: ui.View<Msg>) {
+    v.stack("buttons", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.42)), fade_enter: true, fade_exit: true }) }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed { pt: BUTTON + 2.0 * NEAR_EDGE }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(NEAR_EDGE, 0.0) }) { mut v =>
+            icon_button(mut v, "close", .Close, "Close the film", .Quiet, ink, .CloseFilm)
+            icon_button(mut v, "back", .Float, "Back to the large window", .Quiet, ink, .Float)
+        }
+        v.row("middle", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, ink, .Skip(-10.0))
+            icon_button(mut v, "play", if w.paused { .Play } else { .Pause }, if w.paused { "Play" } else { "Pause" }, .Quiet, ink, .PlayPause)
+            icon_button(mut v, "later", .On10, "Forward 10 seconds", .Quiet, ink, .Skip(10.0))
+        }
+        if w.length > 0.0 {
+            let track = size.0 - 2.0 * 14.0
+            v.col("foot", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 11.0 } }) { mut v =>
+                line_of_dots(mut v, "line", (track, 4.0), (here_part(w), std.num.clamp((w.time / w.length).to_f32(), 0.0, 1.0)), (CINEMA.bright, CINEMA.text.with_alpha(0.3)))
+            }
+        }
+    }
+}
+
+/// While the small window has the keys: those of a film that mean something there. Escape and P go back.
+priv fn float_keys(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    let level = a.volume.to_f32()
+    v.key(.Escape, plain, .Float)
+    v.key(.Char { ch: 'p' }, plain, .Float)
+    v.key(.Char { ch: 'f' }, plain, .Full)
+    v.key(.Space, plain, .PlayPause)
+    v.key(.Char { ch: 'k' }, plain, .PlayPause)
+    v.key(.Left, plain, .Skip(-10.0))
+    v.key(.Right, plain, .Skip(10.0))
+    v.key(.Up, plain, .Volume(std.num.min(level + 0.1, 1.0)))
+    v.key(.Down, plain, .Volume(std.num.max(level - 0.1, 0.0)))
+    v.key(.Char { ch: 'm' }, plain, .Mute)
+    v.key(.Char { ch: 'c' }, plain, captions_switch(a, w))
+    if a.next_episode() is .Some(_) { v.key(.Char { ch: 'n' }, plain, .NextEpisode) }
+}

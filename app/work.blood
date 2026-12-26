@@ -74,6 +74,8 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // Only the engine's lane has the relay, and it opens films itself.
         .Open { try_number, .. } => .Some(.Opened { try_number, file: 0, film: .Err(.Away) })
         .Status { hash, try_number } => match (try e.torrent(hash)) { .Ok(t) => .Some(.Status { try_number, torrent: t }), .Err(_) => .None }
+        // Not yet: the engine has one place for each torrent that it fetches first, and the film that plays has it.
+        .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
         .Cast { hash, file, to, start } => .Some(.Casting(try e.cast(hash, file, to, start)))
         .CastStatus => .Some(.Casting(try e.casting()))

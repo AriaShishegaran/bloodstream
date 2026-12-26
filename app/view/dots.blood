@@ -43,8 +43,11 @@ priv fn dots(mut v: ui.View<Msg>, size: (f32, f32), ink: ui.Color, tone: (f32, f
 }
 
 /// One of the app's icons: 16 points a side, and as sharp as it was drawn.
-pub fn symbol(mut v: ui.View<Msg>, key: str, m: Mark, ink: ui.Color) {
-    v.stack(key, ui.Box { w: .Fixed { pt: GRID.to_f32() }, h: .Fixed { pt: GRID.to_f32() } }) { mut v =>
+pub fn symbol(mut v: ui.View<Msg>, key: str, m: Mark, ink: ui.Color) { symbol_at(mut v, key, m, ink, 1.0) }
+
+/// The same, with each of its pixels `dot` points large.
+pub fn symbol_at(mut v: ui.View<Msg>, key: str, m: Mark, ink: ui.Color, dot: f32) {
+    v.stack(key, ui.Box { w: .Fixed { pt: GRID.to_f32() * dot }, h: .Fixed { pt: GRID.to_f32() * dot } }) { mut v =>
         v.decorative()
         let drawing = m.drawing()
         let out: Vec<ui.engine.TriInst> = []
@@ -54,7 +57,7 @@ pub fn symbol(mut v: ui.View<Msg>, key: str, m: Mark, ink: ui.Color) {
                 let inked = x < GRID && drawing.byte(y * (GRID + 1) + x) == '#'
                 if inked && from is .None { from = .Some(x) }
                 if inked { continue }
-                if from is .Some(first) { square(mut out, (first.to_f32(), y.to_f32()), ((x - first).to_f32(), 1.0), ink) }
+                if from is .Some(first) { square(mut out, (first.to_f32() * dot, y.to_f32() * dot), ((x - first).to_f32() * dot, dot), ink) }
                 from = .None
             }
         }

@@ -139,6 +139,40 @@ pub struct Watching {
     pub noted: f64 = 0.0
 }
 
+/// The windows of the app: the one with the pages, and the small one in which a film floats over everything.
+@derive(Copy, Eq)
+pub enum Win { Main, Float }
+
+/// The film in its small window. Where that is, macOS counts from the lower left of the first display.
+@derive(Copy)
+pub struct Floating {
+    /// The person wants it there.
+    pub on: bool = false
+    /// Where it is, once it was there. It comes back to that place.
+    pub at: Option<bloodstream.window.Rect> = .None
+    /// The pointer holds it, or one of its corners.
+    pub grip: Option<bloodstream.window.Grip> = .None
+    /// The pointer is over it, so its buttons show.
+    pub over: bool = false
+}
+
+/// How wide the small window is the first time.
+pub const FLOAT_W: f64 = 420.0
+
+/// The episode that comes next, while the one before it ends.
+pub struct Coming {
+    pub video: str
+    /// What the add-ons have of it, and how many of them are still asked.
+    pub sources: Vec<bloodstream.core.Source> = []
+    pub asking: u64 = 0
+    /// Tells its try from that of the film that plays.
+    pub try_number: u64
+    /// Its first minutes were asked for: see `Job.Ahead`.
+    pub begun: bool = false
+    /// The person said no to it. Then nothing plays by itself.
+    pub refused: bool = false
+}
+
 /// A page somebody was on, and what was picked there.
 @derive(Eq)
 pub struct Been { pub page: Page, pub pick: ui.Id }
@@ -186,11 +220,16 @@ pub struct App {
     /// an `Option` cannot be changed where it is.
     pub desk: Vec<Desk> = []
     pub watch: Vec<Watching> = []
+    /// What plays after it: one at most, as with the two before.
+    pub coming: Vec<Coming> = []
     pub volume: f64 = 1.0
     pub muted: bool = false
     /// The person wants the window to fill the screen, and wanted that for the film that plays: then it goes back with the film. macOS
     /// follows as fast as it can: see `Journey` in `window`.
     pub full: bool = false
+    /// The film in its small window, and whether macOS shows the film on a layer of its own under what is drawn here.
+    pub float: Floating = Floating {}
+    pub on_plane: bool = false
     pub full_for_film: bool = false
     /// The window's three lights. They are not there when it fills the screen.
     pub lights: Option<bloodstream.window.Lights> = .Some(bloodstream.window.Lights { end: 79.0, middle: 26.0 })
@@ -225,6 +264,8 @@ pub enum Order {
     Look(f64)
     Volume
     Close
+    /// Bring the window with the pages to the front.
+    Forward
     Quit
 }
 

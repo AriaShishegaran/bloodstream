@@ -29,6 +29,7 @@ pub fn draw_side(a: App, mut v: ui.View<Msg>) {
         }
         v.spacer("push", .Fill, .Fill)
         if !a.engine_up { engine_away(mut v, a) }
+        if a.floats() { floating(mut v, a) }
         item(mut v, a, .Settings, .Gear, "Settings", marked == .Some(.Settings))
     }
 }
@@ -95,5 +96,21 @@ priv fn engine_away(mut v: ui.View<Msg>, a: App) {
             line(mut v, "title", "Not ready to play", (NAME, ink.soft), width)
             paragraph(mut v, "about", "Looking around works in the meantime.", (SMALL, ink.faint), (width, 2))
         }
+    }
+}
+
+/// The film that floats beside the pages: pressing it brings it back here.
+priv fn floating(mut v: ui.View<Msg>, a: App) {
+    let ink = a.ink()
+    let width = SIDEBAR - 2.0 * INSET
+    let lit = ink.lights(v, "floating")
+    v.stack("floating", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: ITEM }, style: v.style(ui.Style { bg: .Some(if lit { ink.card } else { ink.side.with_alpha(0.0) }), radius: 8.0, clip_children: true }) }) { mut v =>
+        v.on_click(.Float)
+        v.describe(0, "Bring the film back")
+        v.row("words", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            tile(mut v, "tile", .Float, ink)
+            line(mut v, "name", a.watch[0].title.name, (NAME, if lit { ink.text } else { ink.soft }), width - TILE - 28.0)
+        }
+        if lit { edge(mut v, ui.Size { w: width, h: ITEM }, ink.bright, 8.0) }
     }
 }

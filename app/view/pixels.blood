@@ -8,17 +8,17 @@ pub const GRID: u64 = 16
 @derive(Copy, Eq, Show, std.Draw)
 pub enum Mark {
     LogoLight, LogoRed, Home, Films, Shows, Library, Search, Gear
-    Play, Pause, Next, Back10, On10, Plus, Check, Info, Close, Trash, Again, Warn, List
+    Play, Pause, Next, Before, Back10, On10, Plus, Check, Info, Close, Trash, Again, Warn, List
     Left, Right, Down, Up
-    Mute, Low, Loud, Words, WordsOn, Screen, Stack, Larger, Smaller, Laptop
+    Mute, Low, Loud, Words, WordsOn, Screen, Stack, Larger, Smaller, Float, Laptop
     Eye, EyeOn, Seen, SeenOn
 }
 
-pub const EVERY_MARK: [Mark; 39] = [
+pub const EVERY_MARK: [Mark; 41] = [
     .LogoLight, .LogoRed, .Home, .Films, .Shows, .Library, .Search, .Gear
-    .Play, .Pause, .Next, .Back10, .On10, .Plus, .Check, .Info, .Close, .Trash, .Again, .Warn, .List
+    .Play, .Pause, .Next, .Before, .Back10, .On10, .Plus, .Check, .Info, .Close, .Trash, .Again, .Warn, .List
     .Left, .Right, .Down, .Up
-    .Mute, .Low, .Loud, .Words, .WordsOn, .Screen, .Stack, .Larger, .Smaller, .Laptop
+    .Mute, .Low, .Loud, .Words, .WordsOn, .Screen, .Stack, .Larger, .Smaller, .Float, .Laptop
     .Eye, .EyeOn, .Seen, .SeenOn
 ]
 
@@ -201,6 +201,42 @@ pub fn Mark.drawing(m: Mark) -> str {
 ...####..####...
 ...####..####...
 ...####..####...
+................
+................
+................
+"""
+        .Before => """
+................
+................
+................
+..##........##..
+..##......####..
+..##....######..
+..##..########..
+..############..
+..############..
+..##..########..
+..##....######..
+..##......####..
+..##........##..
+................
+................
+................
+"""
+        .Float => """
+................
+................
+.##############.
+.#............#.
+.#............#.
+.#............#.
+.#....#######.#.
+.#....#######.#.
+.#....#######.#.
+.#....#######.#.
+.#............#.
+.#............#.
+.##############.
 ................
 ................
 ................

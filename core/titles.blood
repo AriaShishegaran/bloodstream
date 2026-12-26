@@ -104,6 +104,21 @@ pub fn Detail.after(d: Detail, id: str, today: str) -> Option<u64> {
     best
 }
 
+/// The one before `id`, out of the season before if need be.
+pub fn Detail.before(d: Detail, id: str) -> Option<u64> {
+    let .Some(at) = d.episode(id) else { return .None }
+    let (season, number) = (d.episodes[at].season, d.episodes[at].number)
+    let best: Option<u64> = .None
+    for i in 0..d.episodes.len() {
+        let e = d.episodes[i]
+        // The specials are before nothing but other specials.
+        if (e.season == 0) != (season == 0) || (e.season, e.number) >= (season, number) { continue }
+        if best is .Some(b) && (d.episodes[b].season, d.episodes[b].number) >= (e.season, e.number) { continue }
+        best = .Some(i)
+    }
+    best
+}
+
 /// Whether it has been shown by `today`. An episode without a date is taken to be out.
 pub fn Episode.is_out(e: Episode, today: str) -> bool { e.released.is_empty() || e.released <= today }
 

@@ -351,3 +351,6 @@ priv fn Player.renew_output(mut p: Player) needs { Av, mackit.base.Cf } {
 
 /// How often the pictures had stopped while the film went on, and were picked up again.
 pub fn Player.renewals(p: Player) -> u64 { p.renewals }
+
+/// The `AVPlayer`, for whoever shows it on a layer.
+pub fn Player.raw(p: Player) -> mackit.base.Ref { p.player }
