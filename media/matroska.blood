@@ -50,6 +50,10 @@ pub struct Header {
     /// Where the list of cues is, when it was not read yet.
     pub cues_at: Option<u64> = .None
     pub first_cluster: Option<u64> = .None
+    /// The chapters, and where their list is when it was not read: it can lie at the end, and is fetched only when it comes with
+    /// what is fetched anyway. See `Header.read_chapters`.
+    pub chapters: Vec<Marker> = []
+    pub chapters_at: Option<u64> = .None
 }
 
 priv const SEGMENT: u32 = 0x18538067
@@ -116,17 +120,49 @@ pub fn Header.fetch<E>(ask: (u64, u64) -> Vec<u8> fails E) -> Header fails { E, 
                 _ => h.read_cues(whole)?
             }
         }
-        // Fonts, covers, chapters and tags: the film does not need them, so they are stepped over and never fetched.
+        // Chapters before the film come with its beginning. Damaged ones are left out, and the film plays without them.
+        if e.id == CHAPTERS && e.to - e.at <= LONGEST_CHAPTERS {
+            let whole = w.span<E>(e.at, e.to, ask)?
+            let read: Option<()> = try h.read_chapters(whole)
+            if read is .None { h.chapters_at = .None }
+        }
+        // Fonts, covers and tags: the film does not need them, so they are stepped over and never fetched.
         at = e.to
     }
     if h.tracks.is_empty() { fail std.Malformed { at: segment.from } }
     if h.cues.is_empty() && h.cues_at is .Some(place) {
         let list = w.element<E>(place, ask)?
         if list.id != CUES || list.open || list.to - list.at > LONGEST_CUES { fail std.Malformed { at: place } }
-        let cues = w.span<E>(list.at, list.to, ask)?
-        h.read_cues(cues)?
+        // Chapters near the cues come with them: one question brings both, and the film does not wait longer for it.
+        let (from, to) = h.with_chapters(list)
+        w.reach<E>(from, to, ask)?
+        h.read_cues(w.span<E>(list.at, list.to, ask)?)?
     }
+    // Chapters that lie elsewhere are not fetched here: see `chapters_at`.
+    if h.chapters_at is .Some(place) { h.chapters_at_hand(w, place) }
     h
+}
+
+/// About how long a list of chapters is, to fetch it together with the cues.
+priv const CHAPTERS_GLANCE: u64 = 256 * 1024
+/// Chapters this near the cues are fetched with them.
+priv const NEAR: u64 = 1024 * 1024
+
+/// What to fetch for the cues at `list`: the cues, and the chapters too when they lie near them.
+priv fn Header.with_chapters(h: Header, list: Element) -> (u64, u64) {
+    let .Some(c) = h.chapters_at else { return (list.at, list.to) }
+    if c.saturating_add(CHAPTERS_GLANCE) + NEAR < list.at || c > list.to.saturating_add(NEAR) { return (list.at, list.to) }
+    (std.num.min(c, list.at), std.num.max(list.to, c.saturating_add(CHAPTERS_GLANCE)))
+}
+
+/// Reads the chapters at `place` when all of them are in what was fetched last, and asks for nothing.
+priv fn Header.chapters_at_hand(mut h: Header, w: Window, place: u64) {
+    if place < w.at || place - w.at >= w.bytes.len() { return }
+    let rest = w.bytes.view_of()[place - w.at..]
+    let read: Option<()> = try h.read_chapters(rest)
+    // Damaged ones are left out. Those that go on past what is here stay where they are, for later.
+    let head: Option<Element> = try Element.read(rest, 0)
+    if read is .None && head is .Some(e) && e.to <= rest.len() { h.chapters_at = .None }
 }
 
 /// The bytes fetched last, and where in the file they begin.
@@ -140,6 +176,14 @@ priv fn Window.span<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64) -> Vec
     }
     if to > w.at + w.bytes.len() { fail Short {} }
     w.bytes.view_of()[from - w.at..to - w.at].to_vec()
+}
+
+/// Fetches from `from` to `to` unless it is at hand. The file may end before `to`.
+priv fn Window.reach<E>(mut w: Window, from: u64, to: u64, ask: (u64, u64) -> Vec<u8> fails E) fails E {
+    if from < w.at || to > w.at + w.bytes.len() {
+        w.bytes = ask(from, to)?
+        w.at = from
+    }
 }
 
 /// The name and the length of the element at `at` in the file, with its places counted in the file.
@@ -165,6 +209,7 @@ priv fn Header.read_seeks(mut h: Header, list: Element, bytes: [u8]) fails { Sho
             if p.id == 0x53AC { place = p.whole(bytes)? }
         }
         if what == CUES.to_u64() { h.cues_at = (try h.base.checked_add(place)).ok() }
+        if what == CHAPTERS.to_u64() { h.chapters_at = (try h.base.checked_add(place)).ok() }
     }
 }
 

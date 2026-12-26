@@ -222,6 +222,9 @@ priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log
     let good = try {
         let _first = sees(mut player, 0.0, "first picture", log)?
         let first = (std.perf.now_ns() - log.began) / 1_000_000
+        // Chapters that lie away from the beginning come once the film plays, as the app asks for them.
+        let chapters = relay.chapters(p.key)
+        log.say(said_chapters(chapters))
         // The player is mute, so whether there is sound is asked of it. A repacked film with a sound has to have one it plays.
         let hears = player.hears()
         log.say(if hears { "the sound is one that macOS plays" } else { "there is no sound that macOS plays" })
@@ -309,6 +312,13 @@ priv fn sees(mut p: bloodstream.player.Player, at: f64, what: str, log: Log) -> 
         }
     }
     fail Stop { why: "no pictures came near ${tenths(at)} s (${pictures} so far, the player is ${was})" }
+}
+
+/// How many chapters there are, and the first and the last.
+priv fn said_chapters(c: [bloodstream.relay.Chapter]) -> str {
+    if c.is_empty() { return "no chapters" }
+    let last = c[c.len() - 1]
+    "${c.len()} chapters, the first \"${c[0].name}\" at ${tenths(c[0].start)} s, the last \"${last.name}\" at ${tenths(last.start)} s"
 }
 
 priv fn tenths(seconds: f64) -> str {
