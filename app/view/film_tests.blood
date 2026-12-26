@@ -588,3 +588,23 @@ test "after three episodes that nobody touched, the next one waits for somebody"
     a.hear(.NextEpisode)
     assert a.watch[0].video.ends_with(":1:6") && a.alone == 0
 }
+
+test "subtitles stand still: no line slides or fades, and they stay where they are when the controls come and go" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let said = film_node(["said"])
+    let here = place_of(w, said.index(1))
+    later(mut w, mut a, 3_000_000_000)
+    assert !a.shows_controls() && place_of(w, said.index(1)) == here
+    a.hear(.Moved)
+    later(mut w, mut a, 1)
+    assert a.shows_controls() && place_of(w, said.index(1)) == here
+    // Above the bar and the time that shows over it, and another line is in the same place at once.
+    assert here.y + here.h <= place_of(w, film_node(["controls", "bottom", "scrub", "tip"])).y
+    a.watch[0].said = "Another one.\nMuch longer than the first of them was."
+    later(mut w, mut a, 1)
+    assert place_of(w, said.index(1)).y == here.y
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = d.find(said) else { assert false; return }
+    for i in at.to_u64()..d.end[at.to_u64()].to_u64() { let s = d.styles[d.style[i].to_u64()]; assert !s.animate && !s.fade_enter && !s.fade_exit }
+}

@@ -10,9 +10,9 @@ priv const ROW: f32 = 44.0
 priv const TIP_H: f32 = 28.0
 /// From the bottom to the lower end of the buttons.
 priv const BELOW: f32 = 10.0
-/// How high the shade at the bottom is, and what the subtitles leave free there while the controls are there.
+/// How high the shade at the bottom is, and what the subtitles always leave free there: for the buttons, the bar, and the time over it.
 priv const CONTROLS_HIGH: f32 = 150.0
-priv const CONTROLS_TOP: f32 = BELOW + ROW + 2.0 + BAR_H + TIP_H + 14.0
+priv const CONTROLS_TOP: f32 = BELOW + ROW + 2.0 + BAR_H + TIP_H + 2.0
 priv const KNOB: f32 = 12.0
 priv const VOLUME_W: f32 = 72.0
 
@@ -47,11 +47,18 @@ priv fn draw_top(a: App, w: Watching, mut v: ui.View<Msg>) {
     }
 }
 
+/// The dark under the bar and the buttons. It is a thing of its own, since the subtitles stand on it and are no darker for it.
+priv fn draw_shade(mut v: ui.View<Msg>) {
+    v.col("shade", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { fade_enter: true, fade_exit: true }) }) { mut v =>
+        v.decorative()
+        v.rect("dark", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.0), to: CINEMA.back.with_alpha(0.84), vertical: true }) }) })
+    }
+}
+
 priv fn draw_bottom(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
-    let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: CINEMA.back.with_alpha(0.0), to: CINEMA.back.with_alpha(0.84), vertical: true }) })
     let track = std.num.max(a.width - 2.0 * SIDE, 80.0)
     let gone = if w.length > 0.0 { std.num.clamp((time_shown(w) / w.length).to_f32(), 0.0, 1.0) } else { 0.0 }
-    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, pad: ui.Insets { left: SIDE - AROUND, top: 0.0, right: SIDE - AROUND, bottom: BELOW }, style: shade }) { mut v =>
+    v.col("bottom", ui.Box { h: .Fixed { pt: CONTROLS_HIGH }, justify: .End, pad: ui.Insets { left: SIDE - AROUND, top: 0.0, right: SIDE - AROUND, bottom: BELOW } }) { mut v =>
         v.col("scrub", ui.Box { pad: ui.Insets.xy(AROUND, 0.0) }) { mut v =>
             draw_tip(a, w, next, track, mut v)
             // What is live has no beginning and no end to put a bar between.

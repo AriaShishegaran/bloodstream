@@ -28,7 +28,8 @@ priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
             .Playing | .Casting => {
                 if w.stage is .Casting { draw_casting(a, w, mut v) }
                 if is_stalled(a, w) { draw_stalled(mut v) }
-                if w.stage is .Playing { draw_said(a, w, shown, mut v) }
+                if shown { draw_shade(mut v) }
+                if w.stage is .Playing { draw_said(a, w, mut v) }
                 if shown { draw_controls(a, w, next, mut v) }
                 if a.up_next() is .Some(what) { draw_up_next(a, w, what, shown, mut v) } else if a.offers_skip() && a.skippable() is .Some((kind, _)) { draw_skip(a, kind, shown, mut v) }
             }
@@ -218,13 +219,13 @@ priv fn draw_stalled(mut v: ui.View<Msg>) {
     }
 }
 
-/// What they say, in light letters on a shade that reads over snow and over night. It grows with the window, and moves up when
-/// the controls are there.
-priv fn draw_said(a: App, w: Watching, shown: bool, mut v: ui.View<Msg>) {
+/// What they say, in light letters on a shade that reads over snow and over night. It grows with the window. Nothing about it moves: each
+/// line is there at once and gone at once, and all of them stand where the controls do not reach, so that they stay when those come.
+priv fn draw_said(a: App, w: Watching, mut v: ui.View<Msg>) {
     if w.said.is_empty() { return }
     let size = said_size(a.width, a.height)
-    let lift = if shown { CONTROLS_TOP } else { std.num.max(a.height * 0.07, 24.0) }
-    let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: size * 0.16, animate: true })
+    let lift = std.num.max(a.height * 0.07, CONTROLS_TOP)
+    let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: size * 0.16 })
     let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(size, ui.FACE_SEMIBOLD) })
     let room = ui.Insets.xy(size * 0.34, size * 0.04)
     // Beside an open menu when there is room for them there, or else at the top, where nothing covers them. The card at the end of an
