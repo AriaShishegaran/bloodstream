@@ -85,6 +85,11 @@ pub struct Player {
     priv shown: Option<mackit.base.Ref> = .None
     /// Keeps the display awake.
     priv awake: Option<mackit.base.Ref> = .None
+    /// When the last picture came, or the last jump was, and the time of the film then.
+    priv quiet_since: u64 = 0
+    priv quiet_at: f64 = 0.0
+    /// How often the pictures had stopped while the film went on, and a new output picked them up again.
+    priv renewals: u64 = 0
 }
 
 /// A film is read this far ahead. More would have the swarm fetch what may never be watched.
@@ -102,7 +107,7 @@ pub fn Player.open(url: str, start: f64) -> Option<Player> needs { Av, mackit.ba
     Av.add_output(item, output)
     Av.read_ahead(item, AHEAD_SECONDS)
     let player = mackit.base.Cf.retain(Av.player(Av.c_player(), item))
-    .Some(Player { player, item, output, start })
+    .Some(Player { player, item, output, start, quiet_since: std.perf.now_ns(), quiet_at: start })
 }
 
 /// Pictures that Metal can draw as they are. High dynamic range is brought down to what every display shows.
@@ -167,6 +172,8 @@ pub fn Player.is_wanted(p: Player) -> bool { p.wants_play }
 
 /// Jumps to `to` seconds, or to the nearest place from which it can go on at once.
 pub fn Player.seek(mut p: Player, to: f64) needs { Av } {
+    p.quiet_since = std.perf.now_ns()
+    p.quiet_at = std.num.max(to, 0.0)
     if !p.started { p.start = to; return }
     let near = moment(1.0)
     Av.seek(p.player, moment(std.num.max(to, 0.0)), near, near)
@@ -185,7 +192,13 @@ pub fn Player.set_muted(p: Player, on: bool) needs { Av } { Av.set_muted(p.playe
 /// The picture to show now, if there is a new one.
 pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.Cf } {
     let now = Av.now(p.player)
-    if Av.has_new(p.output, now) == 0 { return .None }
+    if Av.has_new(p.output, now) == 0 {
+        // After a jump, macOS can go on playing, clock and sound, while its output hands over no picture any more: the film would
+        // stand still on screen. A new output picks the pictures up again.
+        let still = std.perf.now_ns() - p.quiet_since > STILL_NS && now.seconds() - p.quiet_at > 1.0
+        if p.started && still && Av.control(p.player) == 2 { p.renew_output() }
+        return .None
+    }
     // macOS writes the time of the picture into a `CMTime` of 24 bytes.
     let slot = mackit.base.Cf.calloc(1, 24)
     defer mackit.base.Cf.free(slot)
@@ -195,6 +208,8 @@ pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.
     let raw: Vec<u8> = Vec.filled(24, 0)
     let _ = mackit.base.Cf.get(mut raw, slot, 24)
     let shown = Moment { value: le(raw, 0, 8).to_i64(), scale: le(raw, 8, 4).to_u32().to_i32(), flags: le(raw, 12, 4).to_u32(), epoch: 0 }
+    p.quiet_since = std.perf.now_ns()
+    p.quiet_at = now.seconds()
     .Some(Picture { buffer: b.address(), width: Av.width(b), height: Av.height(b), time: shown.seconds() })
 }
 
@@ -238,3 +253,21 @@ pub fn Player.hears(p: Player) -> bool needs { Av, mackit.base.Cf } {
     }
     false
 }
+
+/// How long a playing film may go on without a new picture before its output is renewed.
+priv const STILL_NS: u64 = 2_000_000_000
+
+priv fn Player.renew_output(mut p: Player) needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    Av.remove_output(p.item, p.output)
+    mackit.base.Cf.release(p.output)
+    p.output = Av.init_output(mackit.base.Cf.alloc(Av.c_output()), .Some(picture_settings()))
+    Av.add_output(p.item, p.output)
+    p.quiet_since = std.perf.now_ns()
+    p.quiet_at = Av.now(p.player).seconds()
+    p.renewals += 1
+}
+
+/// How often the pictures had stopped while the film went on, and were picked up again.
+pub fn Player.renewals(p: Player) -> u64 { p.renewals }

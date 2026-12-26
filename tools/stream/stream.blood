@@ -220,6 +220,7 @@ priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log
             player.seek(at)
             took.push(tenths(sees(mut player, at, what, log)?.to_f64() / 1000.0))
         }
+        log.say("the pictures stopped and were picked up again ${player.renewals()} times")
         log.say("in short: first picture ${tenths(first.to_f64() / 1000.0)} s after the torrent was added; jumps took ${std.text.join(took, " s, ")} s")
         true
     }
