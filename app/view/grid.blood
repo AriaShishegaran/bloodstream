@@ -31,7 +31,7 @@ pub fn draw_grid(a: App, mut v: ui.View<Msg>) {
 }
 
 /// From the top of a line of posters to the top of the next.
-priv fn App.line_height(a: App) -> f32 { a.poster_height() + 26.0 }
+priv fn App.line_height(a: App) -> f32 { a.poster_height() + 12.0 }
 
 /// What lies under the chips: lines of posters, or the room for them, and what is said at the end.
 @derive(Copy)

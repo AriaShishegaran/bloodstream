@@ -4,7 +4,7 @@ namespace bloodstream
 /// How high the line with the name of a row is, with or without its arrows.
 priv const ROW_HEAD: f32 = 30.0
 /// Between one row and the next.
-priv const ROW_GAP: f32 = 30.0
+priv const ROW_GAP: f32 = 16.0
 /// Where the name of a page begins: below the toolbar, which lies over the top of every page.
 priv const PAGE_TOP: f32 = 44.0
 
@@ -219,7 +219,7 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: bloodstream.core.Goi
         v.on_click(move press)
         poster_picture(mut v, a, g.title.poster, (w, lit))
         v.col("bar", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { mut v => progress(mut v, "done", w, done, (ink.bright, ink.faint.with_alpha(0.5))) }
-        line(mut v, "name", g.title.name, (NAME, ink.text), w)
+        paragraph(mut v, "name", g.title.name, (NAME, ink.text), (w, 2))
         line(mut v, "about", going_words(w8), (SMALL, ink.faint), w)
     }
 }
