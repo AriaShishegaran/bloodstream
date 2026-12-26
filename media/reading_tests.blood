@@ -54,6 +54,42 @@ test "an MP4 says how long it is" {
     assert seconds_in(b.into_vec()) == 5796.0 && seconds_in(v1.into_vec()) == 1.5 && seconds_in(moov_of("soun", "mp4a")) == 0.0
 }
 
+/// A moov with one sound called "mp4a", whose `esds` names the decoder `decoder`, as ffmpeg writes it: the descriptor of the
+/// stream, and in it the one of the decoder, each size in four bytes.
+priv fn mp4a_moov(decoder: u32, version: u32) -> Vec<u8> {
+    let b = Boxes {}
+    b.box("moov") { mut b =>
+        b.box("trak") { mut b =>
+            b.box("mdia") { mut b =>
+                b.full("hdlr", 0) { mut b => b.u32(0); b.word("soun"); b.zeros(13) }
+                b.box("minf") { mut b => b.box("stbl") { mut b => b.full("stsd", 0) { mut b => b.u32(1); b.box("mp4a") { mut b =>
+                    b.zeros(8)
+                    b.u16(version)
+                    b.zeros(if version == 1 { 34 } else { 18 })
+                    b.full("esds", 0) { mut b =>
+                        b.raw([0x03u8, 0x80, 0x80, 0x80, 0x22, 0x00, 0x01, 0x00])
+                        b.raw([0x04u8, 0x80, 0x80, 0x80, 0x14])
+                        b.u8(decoder)
+                        b.zeros(19)
+                    }
+                } } } }
+            }
+        }
+    }
+    b.into_vec()
+}
+
+test "a sound called mp4a is what its esds says, and DTS in it is not taken for AAC" {
+    assert sounds_in(mp4a_moov(0x40, 0)) == ["mp4a"] && sounds_in(mp4a_moov(0x40, 1)) == ["mp4a"]
+    assert sounds_in(mp4a_moov(0xA9, 0)) == ["dtsc"] && sounds_in(mp4a_moov(0xAB, 1)) == ["dtsc"]
+    // Cut anywhere, or with its sizes lying, it says only what it can, and goes on being "mp4a" when it cannot.
+    let whole = mp4a_moov(0xA9, 0)
+    for n in 0..whole.len() { let _ = sounds_in(whole[..n]) }
+    let lying = whole.clone()
+    for i in whole.len() - 40..whole.len() { lying[i] = 0xFF }
+    assert sounds_in(lying) == ["mp4a"]
+}
+
 test "an MP4 says what kinds of sound it has, and which of them macOS plays" {
     assert sounds_in(moov_of("soun", "dtsc")) == ["dtsc"] && sounds_in(moov_of("soun", "mp4a")) == ["mp4a"] && sounds_in(moov_of("vide", "avc1")).is_empty()
     assert !plays_sound("dtsc") && !plays_sound("mlpa") && plays_sound("mp4a") && plays_sound("ec-3")

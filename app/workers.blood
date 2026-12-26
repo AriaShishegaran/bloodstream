@@ -10,6 +10,8 @@ pub struct Tools {
     pub films: Films
     /// The end of the bell that workers ring. The window listens at the other.
     pub bell: i32
+    /// What the relay is told to recode DTS and TrueHD with: see `Ignition.recoder`.
+    pub recoder: str
 }
 
 /// What plays now, as the window last said, and the try of the next episode that is wanted, or 0. And the torrent that an `Ahead`

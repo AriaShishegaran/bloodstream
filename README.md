@@ -30,6 +30,7 @@ This page describes the newest code. The download is version 0.1.1, and these ca
 - Posters and pictures are sharper.
 - The small window can be sized by its edges too, and the pointer shows where.
 - Bloodstream brings its own ffmpeg, so that a film can go to a television as an MKV, with 5.1 sound, or while it is still coming in. When an episode is over there, the next one follows, and the Mac stays awake for it. This is new, and has not been tried with a television yet.
+- A film whose sound is DTS or Dolby TrueHD plays, from an MKV: that ffmpeg makes the sound into Dolby Digital Plus while it plays. Version 0.1.1 took another source for such a film. The sound menu also says what sort each sound is.
 
 ### Build it yourself
 
@@ -44,7 +45,7 @@ open /Applications/Bloodstream.app
 
 `scripts/bundle` alone leaves the app in `build/Bloodstream.app`, so that you can try it before you install it. `scripts/bundle --help` tells what else it can do, such as make a disk image for another Mac.
 
-To send more than an MP4 to a television, run `scripts/ffmpeg` once before `scripts/bundle`. It builds ffmpeg from its source, with only what Bloodstream uses, in about a minute.
+To send more than an MP4 to a television, and to hear DTS and Dolby TrueHD, run `scripts/ffmpeg` once before `scripts/bundle`. It builds ffmpeg from its source, with only what Bloodstream uses, in about a minute.
 
 The first time Bloodstream looks for televisions, macOS may ask whether it may find devices on your network. Say yes to send films to a television, or no if you watch only on the Mac. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
@@ -105,7 +106,7 @@ Bloodstream plays with macOS’s own player, so it plays what macOS can. A film 
 | | Plays | Does not play |
 |---|---|---|
 | Picture | H.264, H.265 (HEVC), AV1, HDR10 and HLG | VP9, XviD and DivX, Dolby Vision with no picture for other screens |
-| Sound | AAC, Dolby Digital, Dolby Digital Plus, Opus, FLAC, MP3 | DTS, Dolby TrueHD |
+| Sound | AAC, Dolby Digital, Dolby Digital Plus, Opus, FLAC, MP3, and DTS and Dolby TrueHD in an MKV | DTS and Dolby TrueHD in an MP4 |
 | Subtitles | SRT and WebVTT files, and text subtitles inside an MKV (also ASS and SSA, as plain text) | Subtitles that are pictures, such as those from a DVD or a Blu-ray |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
@@ -113,9 +114,11 @@ When there are several sources, Bloodstream picks one that it can play in the qu
 
 AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
+macOS does not play DTS and Dolby TrueHD. Bloodstream makes them into Dolby Digital Plus as the film plays, with the ffmpeg that it brings along, so a film with them begins a moment later.
+
 ### Not tried yet
 
-Bloodstream is new, and some of it has only been tried in parts: films in IINA, VLC or mpv, and AV1 on a Mac with an M1 or M2 chip. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
+Bloodstream is new, and some of it has only been tried in parts: films in IINA, VLC or mpv, AV1 on a Mac with an M1 or M2 chip, and DTS and Dolby TrueHD, which were tried with 5.1 sound made for the test and not yet with a film from a disc. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
 
 **Films on a television are new.** There is a button for a Chromecast or a television with Google TV. Version 0.1.1 sends only an MP4 whose sound is in stereo, and only once all of it is here. With the ffmpeg that Bloodstream now brings along, an MKV, 5.1 sound and a film that is still coming in can go too, but that has not been tried with a television yet. The subtitles and the sound that you chose go along.
 
@@ -169,7 +172,7 @@ scripts/bundle                               # the app
 - [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) and one for televisions are in it, Bloodstream uses [a copy that has both](https://github.com/erik-kroon/bloodtorrent/tree/cast-launch).
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, and `image` for the posters and the icon. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
-- [FFmpeg](https://ffmpeg.org) 9.1, for films on a television, built from its source with only what Bloodstream uses. LGPL 2.1 or later: [licenses/FFmpeg.txt](licenses/FFmpeg.txt) says how it was built, and where its source is.
+- [FFmpeg](https://ffmpeg.org) 9.1, for films on a television and for DTS and Dolby TrueHD, built from its source with only what Bloodstream uses. LGPL 2.1 or later: [licenses/FFmpeg.txt](licenses/FFmpeg.txt) says how it was built, and where its source is.
 - The add-ons above, which are services of their own, with their own terms.
 
 Bloodstream is not made by, or connected with, Stremio, OpenSubtitles or any film studio.

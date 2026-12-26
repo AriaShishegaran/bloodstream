@@ -147,7 +147,7 @@ pub fn App.take_sources(mut a: App, base: str, video: str, came: Vec<bloodstream
 
 priv fn App.wants(a: App) -> bloodstream.core.Wants {
     let failed: Vec<str> = if a.is_watching() { a.watch[0].failed.clone() } else { [] }
-    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed }
+    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed, recodes: a.recodes }
 }
 
 /// How long the add-ons say that it is, in seconds, for what plays or for the page that is open. An episode is shorter than a film.
@@ -173,7 +173,7 @@ pub fn App.choose(mut a: App) {
     let all = std.mem.take(mut a.watch[0].sources)
     wants.rank(mut all)
     let anywhere = a.settings.screen != .Here
-    let best = all.find_index({ s => !wants.failed.contains(s.key()) && (anywhere || s.facts.plays_here()) })
+    let best = all.find_index({ s => !wants.failed.contains(s.key()) && (anywhere || s.facts.plays_here(a.recodes)) })
     let source: Option<bloodstream.core.Source> = if best is .Some(i) { .Some(all[i].clone()) } else { .None }
     a.watch[0].sources = all
     let waited = a.now - a.watch[0].since > PATIENCE
@@ -485,7 +485,7 @@ pub fn App.may_fetch_next(a: App) -> Option<(bloodstream.core.Source, u64)> {
     if !(w.stage is .Playing) || !whole && (w.length <= 0.0 || w.ahead < left || left > 300.0) { return .None }
     let all = a.coming[0].sources.clone()
     a.wants().rank(mut all)
-    let i = all.find_index({ s => a.settings.screen != .Here || s.facts.plays_here() })?
+    let i = all.find_index({ s => a.settings.screen != .Here || s.facts.plays_here(a.recodes) })?
     .Some((all[i].clone(), a.coming[0].try_number))
 }
 

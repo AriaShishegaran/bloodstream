@@ -74,7 +74,7 @@ pub fn said_tongues(t: bloodstream.core.Tongues) -> Vec<str> {
 /// The source Play would take: the first that can play, since the list is in the order Play goes by.
 pub fn best_source(a: App) -> Option<u64> {
     let anywhere = a.settings.screen != .Here
-    a.desk[0].sources.find_index({ s => anywhere || s.facts.plays_here() })
+    a.desk[0].sources.find_index({ s => anywhere || s.facts.plays_here(a.recodes) })
 }
 
 /// "1 add-on", "3 add-ons".
@@ -106,7 +106,7 @@ priv fn sheet_height(a: App, shown: [u64], cut: bool) -> f32 {
     let rows: f32 = 16.0 + 28.0
     for k in 0..std.num.min(shown.len(), if cut { FEW } else { shown.len() }) {
         let s: view bloodstream.core.Source = desk.sources[shown[k]]
-        rows += if s.facts.plays_here() || a.settings.screen != .Here { SOURCE_H + 2.0 } else { 102.0 }
+        rows += if s.facts.plays_here(a.recodes) || a.settings.screen != .Here { SOURCE_H + 2.0 } else { 102.0 }
     }
     head + rows + if cut { 64.0 } else { 0.0 } + if !desk.asking.is_empty() { 24.0 } else { 0.0 }
 }
@@ -209,7 +209,7 @@ priv fn draw_source(a: App, mut v: ui.View<Msg>, i: u64, best: bool, room: f32) 
                 v.text("size", bloodstream.core.size_words(s.bytes), v.style(ui.Style { color: .Some(ink.soft), font: NAME }))
             }
             line(mut v, "about", source_about_words(s, a.settings.speech), (SMALL, ink.soft), room)
-            if !s.facts.plays_here() && a.settings.screen == .Here {
+            if !s.facts.plays_here(a.recodes) && a.settings.screen == .Here {
                 v.row("warn", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                     symbol(mut v, "symbol", .Warn, ink.soft)
                     line(mut v, "words", "Will not play here. IINA, VLC or mpv can play it: choose one in Settings.", (SMALL, ink.soft), room - 20.0)
