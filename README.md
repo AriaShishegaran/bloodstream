@@ -28,6 +28,7 @@ This page describes the newest code. The download is version 0.1.1, and these ca
 - Of several sources it takes the one with the best picture that your connection carries. Version 0.1.1 takes the one that begins first.
 - A jump to a far part of a film takes a few seconds. In 0.1.1 one could wait for a minute.
 - Posters and pictures are sharper.
+- The small window can be sized by its edges too, and the pointer shows where.
 
 ### Build it yourself
 
@@ -49,7 +50,7 @@ The first time Bloodstream looks for televisions, macOS may ask whether it may f
 - **Search by typing, on any page.** Return opens the first thing it found, and Command-Return plays it right away.
 - **Go on where you stopped.** Every film and episode keeps its place, and the home page begins with the last one.
 - **Watch a show through.** When the credits begin, a card offers the next episode, and it plays by itself when this one is over. An intro can be skipped if the file says where it is. After three episodes that nobody touched, Bloodstream asks whether you are still there.
-- **Let the film float.** Press P, and it plays on in a small window over all your apps, while you look around for the next one or do something else.
+- **Let the film float.** Press P, and it plays on in a small window over all your apps, while you look around for the next one or do something else. Drag it anywhere, and make it larger or smaller by any edge or corner.
 - **Jump without fear.** While you hold the bar, the picture follows it. Command-Z brings you back to where a far jump began.
 - **Subtitles that fit.** They come from the film itself or from OpenSubtitles, in the language you choose in **Settings**. When they are early or late, `[` and `]` move them. What you choose for one show is kept for that show.
 - **Media keys, headphones and Control Center** do what they do with music.

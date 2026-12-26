@@ -5,9 +5,31 @@ namespace bloodstream.window
 @derive(Copy, Eq, Show) @repr(C)
 pub struct Spot { pub x: f64, pub y: f64 }
 
-/// What of the window the pointer holds: all of it, or one of its corners.
+/// Which of two sides that lie across from each other, or neither.
 @derive(Copy, Eq, Show)
-pub enum Grip { Whole, Corner { right: bool, top: bool } }
+pub enum Side { Neither, Low, High }
+
+/// What of the window the pointer holds: all of it, or an edge, or two of them where they meet. `x` is low at the left, and `y` at the
+/// bottom.
+@derive(Copy, Eq, Show)
+pub enum Grip { Whole, Edge { x: Side, y: Side } }
+
+/// How far a corner reaches into the window for the pointer, and how far an edge does.
+pub const CORNER: f64 = 18.0
+pub const RIM: f64 = 6.0
+
+/// What the pointer would take hold of at `at` to make the window `r` larger or smaller, and nothing further inside.
+pub fn grip_at(r: Rect, at: Spot) -> Option<Grip> {
+    let (left, right, low, high) = (at.x - r.x, r.x + r.w - at.x, at.y - r.y, r.y + r.h - at.y)
+    if left < 0.0 || right < 0.0 || low < 0.0 || high < 0.0 { return .None }
+    let (x, y) = (near(left, right, CORNER), near(low, high, CORNER))
+    if x != .Neither && y != .Neither { return .Some(.Edge { x, y }) }
+    let (x, y) = (near(left, right, RIM), near(low, high, RIM))
+    if x == .Neither && y == .Neither { .None } else { .Some(.Edge { x, y }) }
+}
+
+/// The side that is nearer than `reach`, with the ways to both.
+priv fn near(low: f64, high: f64, reach: f64) -> Side { if low < reach { .Low } else if high < reach { .High } else { .Neither } }
 
 /// How far the window stays from the edges of the display, and from how near it jumps there.
 pub const EDGE: f64 = 16.0
@@ -19,22 +41,28 @@ priv const WIDEST: f64 = 0.7
 /// At the lower right of `room`, where it is least in the way.
 pub fn at_rest(room: Rect, w: f64, h: f64) -> Rect { Rect { x: room.x + room.w - w - EDGE, y: room.y + EDGE, w, h } }
 
-/// Where the window is while the pointer has gone from `from` to `to` with it. A corner takes the window's size along, in the film's own
-/// shape, and the corner opposite stays where it is.
+/// Where the window is while the pointer has gone from `from` to `to` with it. An edge takes the window's size along, in the film's own
+/// shape, and what lies across from it stays where it is.
 pub fn held(start: Rect, grip: Grip, from: Spot, to: Spot, room: Rect) -> Rect {
     let (dx, dy) = (to.x - from.x, to.y - from.y)
     match grip {
         .Whole => Rect { x: start.x + dx, y: start.y + dy, ..start }
-        .Corner { right, top } => {
+        .Edge { x, y } => {
             let shape = start.w / std.f64.max(start.h, 1.0)
-            // Whichever way the pointer went further says how large.
-            let (wide, tall) = (if right { dx } else { -dx }, (if top { dy } else { -dy }) * shape)
+            // Whichever way the pointer went further says how large, of those that are held.
+            let (wide, tall) = (grown(x, dx), grown(y, dy) * shape)
             let w = std.f64.clamp(start.w + (if wide.abs() > tall.abs() { wide } else { tall }), NARROWEST, std.f64.max(room.w * WIDEST, NARROWEST)).round()
             let h = (w / shape).round()
-            Rect { x: if right { start.x } else { start.x + start.w - w }, y: if top { start.y } else { start.y + start.h - h }, w, h }
+            Rect { x: kept(x, start.x, start.w - w), y: kept(y, start.y, start.h - h), w, h }
         }
     }
 }
+
+/// How much larger the window gets when the pointer goes `by` with that side of it.
+priv fn grown(side: Side, by: f64) -> f64 { match side { .Neither => 0.0, .Low => -by, .High => by } }
+
+/// Where it begins when it is `less` narrower than before. With neither side held it does so from both.
+priv fn kept(side: Side, at: f64, less: f64) -> f64 { match side { .Neither => (at + less / 2.0).round(), .Low => at + less, .High => at } }
 
 /// Where it stays once it is let go: wholly on the display, and at an edge when it is near one.
 pub fn settled(r: Rect, room: Rect) -> Rect { Rect { x: along(r.x, r.w, room.x, room.w), y: along(r.y, r.h, room.y, room.h), ..r } }

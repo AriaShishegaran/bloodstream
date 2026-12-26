@@ -370,7 +370,11 @@ priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
         }
     }
     a.float.at = .Some(now)
-    was != .Some(now)
+    let before = a.float.near
+    a.float.near = match a.float.grip { .Some(.Whole) => .None, .Some(edge) => .Some(edge), .None => if a.float.over { bloodstream.window.grip_at(now, at) } else { .None } }
+    // Every time, since macOS gives the pointer its own shape again whenever it likes.
+    if a.float.near is .Some(_) || before is .Some(_) { bloodstream.window.shape_pointer(a.float.near) }
+    was != .Some(now) || before != a.float.near
 }
 
 /// Puts each new picture of the film where the window draws it, and tells the app where the film is, four times a second.

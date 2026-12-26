@@ -46,3 +46,20 @@ test "the Mac is kept awake and let go of again" {
         b.end()
     }
 }
+
+test "macOS has a pointer for every edge and corner" {
+    provide { mackit.base.Native, AppKit } {
+        // One that it does not know would end the app here. A test has no window, so nobody's pointer changes.
+        let _ = AppKit.app(AppKit.c_app())
+        for x in [Side.Neither, .Low, .High] {
+            for y in [Side.Neither, .Low, .High] {
+                if x == .Neither && y == .Neither { continue }
+                assert AppKit.resizer(AppKit.c_cursor(), side_number(x, y), BOTH_WAYS) is .Some(_)
+                shape_pointer(.Some(.Edge { x, y }))
+            }
+        }
+        shape_pointer(.Some(.Whole))
+        shape_pointer(.None)
+        assert side_number(.Low, .High) == 3 && side_number(.High, .Low) == 12 && side_number(.Neither, .High) == 1
+    }
+}
