@@ -164,7 +164,7 @@ test "an episode that is over on a television is followed by the next one there"
     let b = a.clone()
     a.watch[0].source = .Some(source("Show S01E03 1080p", "a"))
     a.land(.Opened { try_number: a.watch[0].try_number, file: 2, film: .Ok(playable()) })
-    assert a.watch[0].stage == .Casting && a.watch[0].followed && a.jobs.any({ j => j is .Cast { to, .. } && to.ip == "10.0.0.2" }) && !a.orders.any({ o => o is .Open { .. } })
+    assert a.watch[0].stage == .Casting && a.watch[0].followed && a.jobs.any({ j => j is .Cast(s) && s.to.ip == "10.0.0.2" }) && !a.orders.any({ o => o is .Open { .. } })
     // If it is not taken there this time, nobody sits here to hear it.
     a.land(.Casting { begins: true, now: .Err(.Refused { status: 400, why: "could not connect to Chromecast at 10.0.0.2:8009" }) })
     assert a.watch[0].stage == .Playing && a.watch[0].paused && !a.feeds_television()
@@ -668,4 +668,13 @@ priv fn volumes(a: App) -> Vec<str> {
     let out: Vec<str> = []
     for j in a.jobs { if j is .CastOrder { action, value } { let s = ""; std.text.push_f64_trimmed(mut s, value, 2); out.push("$action ${if action == "mute" { bloodstream.seconds_text((value * 1e9).to_u64()) } else { s }}") } }
     out
+}
+
+test "a television gets the sound that plays here, and not the first in the file" {
+    let a = on_television(1200.0)
+    a.hear(.StopCast)
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { sounds: [bloodstream.relay.Choice { number: 5, language: "fre", place: 1 }, bloodstream.relay.Choice { number: 9, language: "eng", place: 3 }], sound: 9, ..playable() })
+    a.jobs = []
+    a.hear(.CastTo(bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" }))
+    assert a.jobs.any({ j => j is .Cast(s) && s.sound == .Some(3) && s.start == 1200.0 })
 }

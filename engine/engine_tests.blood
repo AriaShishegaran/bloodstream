@@ -157,3 +157,11 @@ test "when the engine says no, its reason comes along, and damage in it does no 
     let cases: Vec<(str, str)> = [("{\"error\":{\"code\":\"cast_error\",\"message\":\" ffmpeg is required \"}}", "ffmpeg is required"), ("{\"error\":\"no\"}", ""), ("<html>", ""), ("", ""), ("{\"error\":{\"message\":\"$long\"}}", long[..300].clone())]
     for (body, why) in cases { assert reason_in(std.bytes.of_str(body)) == why }
 }
+
+test "a film for a television says only what applies" {
+    let s = Sending { hash: "ab", file: 2, to: Device { name: "Den", ip: "10.0.0.2" }, start: 60.5 }
+    let plain = std.json.Value.parse(s.said())?
+    assert plain.get_view("start_secs") is .Some(n) && n.as_f64() == .Some(60.5) && plain.get_view("sound") is .None
+    s.sound = .Some(1)
+    assert std.json.Value.parse(s.said())?.get_view("sound") is .Some(k) && k.as_u64() == .Some(1)
+}

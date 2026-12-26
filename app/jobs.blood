@@ -25,7 +25,7 @@ pub enum Job {
     Rest { room: u64 }
     Empty
     Devices
-    Cast { hash: str, file: u32, to: bloodstream.engine.Device, start: f64 }
+    Cast(bloodstream.engine.Sending)
     CastOrder { action: str, value: f64 }
     CastStatus
     /// Opens an address in another player.
@@ -65,7 +65,7 @@ pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk }
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } => .Pictures
-        .Open { .. } | .Ahead { .. } | .Cast { .. } | .Devices => .Engine
+        .Open { .. } | .Ahead { .. } | .Cast(_) | .Devices => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
         .CastOrder { .. } => .Remote
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk
