@@ -24,14 +24,17 @@ test "the next episode is wanted while its try is the one the window says, and i
     h.release()
 }
 
-test "the television is asked about once while the last question is out, and what somebody tells it is never held back" {
+test "the television is asked about once while the last question is out, and what somebody tells it never waits behind a question" {
     provide { std.sys.Host } {
         let l = Lanes.open()?
         let h = Hands.open()
-        for _ in 0..5u64 { l.hand_out([.CastStatus, .CastOrder { action: "pause", value: 0.0 }], h) }
-        let (questions, orders): (u64, u64) = (0, 0)
-        while l.status.try_recv() is .Ok(j) { if j is .CastStatus { questions += 1 } else { orders += 1 } }
-        assert questions == 1 && orders == 5
+        for i in 0..5u64 { l.hand_out([.CastStatus, .CastOrder { action: "seek", value: i.to_f64() }], h) }
+        let questions: u64 = 0
+        while l.status.try_recv() is .Ok(j) { if j is .CastStatus { questions += 1 } }
+        // The orders have a lane and a worker of their own, and come in the order they were given.
+        let told: Vec<f64> = []
+        while l.remote.try_recv() is .Ok(j) { if j is .CastOrder { value, .. } { told.push(value) } }
+        assert questions == 1 && told == [0.0, 1.0, 2.0, 3.0, 4.0] && Job.CastOrder { action: "pause", value: 0.0 }.lane() == .Remote
         // Once it is answered, the next one goes.
         h.asked()
         l.hand_out([.CastStatus, .CastStatus], h)

@@ -55,15 +55,17 @@ pub enum Done {
     Trouble(str)
 }
 
-/// Which workers a job is for. A slow swarm holds up no poster, and a poster no press of Play.
+/// Which workers a job is for. A slow swarm holds up no poster, and a poster no press of Play. `Remote` is what somebody tells the
+/// television, which never waits behind a question about how it is: a television that does not answer takes seconds for each.
 @derive(Copy, Eq, Show)
-pub enum Lane { Web, Pictures, Engine, Status, Disk }
+pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk }
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } => .Pictures
         .Open { .. } | .Ahead { .. } | .Cast { .. } | .Devices => .Engine
-        .Status { .. } | .CastStatus | .CastOrder { .. } | .Outside { .. } => .Status
+        .Status { .. } | .CastStatus | .Outside { .. } => .Status
+        .CastOrder { .. } => .Remote
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk
         _ => .Web
     }
