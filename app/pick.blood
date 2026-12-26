@@ -64,7 +64,8 @@ priv fn row_posters(i: u64) -> ui.Id { page_id().child("home").child("rows").ind
 pub fn App.pick_room(a: App) -> ui.Id {
     if a.is_watching() {
         if a.watch[0].menu != .Closed { return menu_id() }
-        return ui.key("root").child("film").child(match a.watch[0].stage { .Finding | .Opening => "waiting", .Failed(_) => "failed", .Playing => "controls", .Casting => "casting" })
+        let film = ui.key("root").child("film")
+        return match a.watch[0].stage { .Finding | .Opening => film.child("waiting"), .Failed(_) => film.child("failed"), .Playing | .Casting => film }
     }
     if a.desk.any({ d => d.listing }) && a.page is .Title(_) { sheet_id() } else { ui.key("root").child("window") }
 }
@@ -175,6 +176,12 @@ priv fn spots_in(w: ui.Scene<Msg>, room: ui.Id) -> Vec<Target> {
     out
 }
 
+/// Whether `id` is somewhere in `room`.
+priv fn is_inside(w: ui.Scene<Msg>, id: ui.Id, room: ui.Id) -> bool {
+    let d: view ui.engine.Decl = w.slab.v.decl
+    match (d.find(id), d.find(room)) { (.Some(i), .Some(at)) => i > at && i.to_u64() < d.end[at.to_u64()].to_u64(), _ => false }
+}
+
 /// What pressing `id` says, in the frame that is shown.
 priv fn said_by(w: ui.Scene<Msg>, id: ui.Id) -> Option<Msg> {
     let .Some(b) = w.routing.displayed.block else { return .None }
@@ -233,8 +240,12 @@ pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
     a.pointer_x = w.eph.pointer_x
     a.pointer_y = w.eph.pointer_y
     let spots = spots_in(w, room)
-    if a.is_film_bare() { a.pick = ui.Id.none() }
-    if moved && spots.any({ s => s.id == w.eph.hover }) { a.pick = w.eph.hover; a.wants_nothing() }
+    let under = spots.any({ s => s.id == w.eph.hover })
+    // Over a film nothing is lit but what is under the pointer, for as long as it is there.
+    let bare = a.is_film_bare()
+    a.on_controls = bare && is_inside(w, w.eph.hover, room.child("controls"))
+    if bare && !under { a.pick = ui.Id.none() }
+    if (moved || bare) && under { a.pick = w.eph.hover; a.wants_nothing() }
     if !a.settle && a.want.is_none() && !spots.any({ s => s.id == a.pick }) { a.settle = true }
     a.grant(mut w, spots)
     let more = false

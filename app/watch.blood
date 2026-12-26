@@ -12,7 +12,14 @@ priv const NOBODY: u64 = 15_000_000_000
 priv const MOST_TRIES: u64 = 5
 /// How often the place is noted, in seconds of film.
 priv const NOTE_EVERY: f64 = 5.0
+/// How long the controls stay once the pointer rests, and how long when it rests on one of them: somebody may be about to press
+/// it, or may have leaned back after they did.
 pub const CONTROLS_STAY: u64 = 2_800_000_000
+pub const CONTROLS_STAY_UNDER: u64 = 8_000_000_000
+
+/// Whether the controls of the film are there, and what ends that.
+@derive(Copy, Eq)
+pub enum Controls { Gone, Until(u64), Stay }
 
 pub fn App.is_watching(a: App) -> bool { !a.watch.is_empty() }
 
@@ -218,9 +225,11 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     if !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
     if state is .Failed(_) { a.give_up("macOS can’t play that one."); return }
     if state is .Loading && a.now - a.watch[0].since > GIVE_UP { a.give_up("That one never began."); return }
-    a.watch[0].time = time
+    // While the bar is held the film only looks around, and this is where it goes back to.
+    let held = a.watch[0].held
+    if !held { a.watch[0].time = time }
     if length > 0.0 { a.watch[0].length = length }
-    let stalled = state is .Loading | .Waiting
+    let stalled = state is .Loading | .Waiting && !held
     if stalled && !a.watch[0].stalled { a.watch[0].stalled_at = a.now }
     a.watch[0].stalled = stalled
     a.watch[0].paused = state is .Paused
@@ -292,7 +301,13 @@ priv fn App.ask_status(mut a: App) {
     if !hash.is_empty() { a.jobs.push(.Status { hash, try_number: a.watch[0].try_number }) }
 }
 
-/// Whether the controls are there: while the pointer moves, while nothing plays, and while a menu is open.
-pub fn App.shows_controls(a: App) -> bool {
-    a.is_watching() && (!(a.watch[0].stage is .Playing) || a.watch[0].paused || a.watch[0].menu != .Closed || a.now - a.watch[0].moved < CONTROLS_STAY)
+/// The controls stay while nothing plays and while a menu is open, and otherwise for some time after the pointer moved.
+pub fn App.controls(a: App) -> Controls {
+    if !a.is_watching() { return .Gone }
+    let w = a.watch[0]
+    if !(w.stage is .Playing) || w.paused || w.menu != .Closed { return .Stay }
+    let until = w.moved + if a.on_controls { CONTROLS_STAY_UNDER } else { CONTROLS_STAY }
+    if a.now < until { .Until(until) } else { .Gone }
 }
+
+pub fn App.shows_controls(a: App) -> bool { a.controls() != .Gone }

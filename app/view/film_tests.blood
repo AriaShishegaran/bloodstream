@@ -201,3 +201,93 @@ test "languages go by their names" {
 test "the times read as a clock" {
     assert clock(0.0) == "0:00" && clock(65.4) == "1:05" && clock(3725.0) == "1:02:05" && clock(-3.0) == "0:00"
 }
+
+/// Turns of the loop, as `run.blood` makes them: the window is drawn, and then the pick goes where it wants. Says what was lit
+/// after each of them.
+priv fn turns(mut w: ui.Scene<Msg>, mut a: App, n: u64, every: u64) -> Vec<ui.Id> {
+    let out: Vec<ui.Id> = []
+    for _ in 0..n {
+        later(mut w, mut a, every)
+        if a.tend_pick(mut w) is .Say(m) { a.hear(m) }
+        out.push(a.pick)
+    }
+    out
+}
+
+/// The pointer goes to the middle of `id`.
+priv fn point_at(mut w: ui.Scene<Msg>, mut a: App, id: ui.Id) {
+    let r = w.rect_of(id) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    act(mut w, mut a, .Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+}
+
+test "a button is lit for as long as the pointer is on it, also when it rests, and no longer" {
+    for name in ["playing", "casting"] {
+        let a = film_at(name)
+        let w = film_scene(a)
+        for key in ["play", "later", "full"] {
+            let here = film_node(["controls", "bottom", "buttons"]).child(key).child("action")
+            point_at(mut w, mut a, here)
+            assert "$name $key ${turns(mut w, mut a, 30, 16_000_000).all({ id => id == here })}" == "$name $key true"
+        }
+        act(mut w, mut a, .Move { x: 500.0, y: 200.0 })
+        let screen = film_node(["screen"])
+        assert turns(mut w, mut a, 3, 16_000_000).all({ id => id == screen })
+    }
+}
+
+test "the controls do not go from under a pointer that is on one of them, unless it was left there" {
+    let bottom = film_node(["controls", "bottom"])
+    let places: Vec<(ui.Id, u64)> = [(film_node(["screen"]), CONTROLS_STAY), (bottom.child("buttons").child("full").child("action"), CONTROLS_STAY_UNDER), (bottom.child("seek").child("scrub").child("bar"), CONTROLS_STAY_UNDER)]
+    for (id, stay) in places {
+        let a = film_at("playing")
+        let w = film_scene(a)
+        a.now += 1_000_000_000
+        point_at(mut w, mut a, id)
+        let _ = turns(mut w, mut a, 1, 0)
+        let until = a.watch[0].moved + stay
+        assert a.controls() == .Until(until)
+        let _ = turns(mut w, mut a, 1, until - 1 - a.now)
+        assert a.shows_controls()
+        // Then they are gone for good, and there is no time left to wait for.
+        let _ = turns(mut w, mut a, 1, 1)
+        assert a.controls() is .Gone
+        let _ = turns(mut w, mut a, 20, 1_000_000_000)
+        assert a.controls() is .Gone
+    }
+}
+
+/// The film was told to look at a place, and what the player says of itself then.
+priv fn looks(a: App) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for o in a.orders { if o is .Look(t) { out.push(t) } }
+    out
+}
+
+test "while the bar is held the film shows the place under the pointer, and taking the pointer away goes back" {
+    let a = film_at("playing")
+    let w = film_scene(a)
+    let r = w.rect_of(film_node(["controls", "bottom", "seek", "scrub", "bar"])) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let y = r.y + r.h / 2.0
+    act(mut w, mut a, .Down { x: r.x + r.w * 0.25, y })
+    act(mut w, mut a, .Move { x: r.x + r.w * 0.5, y })
+    assert looks(a).len() == 2 && looks(a)[1] > 2870.0 && looks(a)[1] < 2890.0
+    // The player is there now, and still the film has not been sent anywhere, nor does it look stuck.
+    a.follow(.Waiting, looks(a)[1], a.watch[0].length)
+    assert a.watch[0].time == 2400.0 && jumps(a).is_empty() && !a.watch[0].stalled
+    a.hear(.Aim { at: .None, held: false })
+    assert jumps(a) == [2400.0]
+}
+
+test "quick skips add up from where the last one goes, playing or paused" {
+    for paused in [false, true] {
+        let a = film_at("playing")
+        a.watch[0].paused = paused
+        for i in 1..6u64 {
+            a.hear(.Skip(10.0))
+            // The player says so while no picture of that place is there yet.
+            a.follow(if paused { .Paused } else { .Waiting }, a.watch[0].time, a.watch[0].length)
+            assert a.watch[0].going && a.watch[0].time == 2400.0 + i.to_f64() * 10.0
+        }
+        assert jumps(a) == [2410.0, 2420.0, 2430.0, 2440.0, 2450.0]
+    }
+}

@@ -1,0 +1,94 @@
+/// Where a film is sent, until a picture of that place is there. A person presses faster than a film can follow, and holds the
+/// bar while they look for a place: this says what macOS is told, and when, so that every press counts, pictures come on the way,
+/// and nobody waits for a place that they have already left.
+namespace bloodstream.player
+
+/// Every time that is passed in here is of one clock, in nanoseconds. Places are seconds of the film.
+@derive(Copy)
+struct Course {
+    /// Where the person wants to be. None when the film is there.
+    goal: Option<f64> = .None
+    /// When they said so.
+    asked: u64 = 0
+    /// Where macOS was sent last, and when. None when it has arrived.
+    sent: Option<f64> = .None
+    sent_at: u64 = 0
+    /// A picture of that place came, while the bar was still held.
+    there: bool = false
+    /// The bar is held, so the film looks for a place, and does not play until it is let go.
+    held: bool = false
+}
+
+/// A film that is here shows its new place well within this. After that the next place is not kept waiting for the last.
+priv const HERE_NS: u64 = 150_000_000
+/// While the bar moves over a part that is not here, nothing is fetched until it rests this long.
+priv const REST_NS: u64 = 120_000_000
+/// A picture this near to where the film was sent is one of that place: the one that shows there may have begun before.
+priv const NEAR: f64 = 1.5
+/// A film that has what it needs and has shown nothing new for this long goes on without: its picture may not have changed for a
+/// while, and nobody should wait for it in silence.
+priv const LONG_NS: u64 = 1_200_000_000
+
+/// The person wants to be at `to`: they pressed a key, or let go of the bar, or hold it there. True when the film is there
+/// already, and may play.
+fn Course.ask(mut c: Course, to: f64, held: bool, now: u64) -> bool {
+    if c.goal != .Some(to) { c.asked = now }
+    c.goal = .Some(to)
+    let let_go = c.held && !held
+    c.held = held
+    if !let_go { return false }
+    if c.sent == .Some(to) { return c.there && c.arrive() }
+    // Letting go is a decision. Nothing that was on its way before is waited for.
+    c.sent = .None
+    false
+}
+
+priv fn Course.arrive(mut c: Course) -> bool {
+    c.goal = .None
+    c.sent = .None
+    c.there = false
+    true
+}
+
+/// Whether the film is on its way, so that its own clock and its sound say nothing of where it will be.
+fn Course.is_going(c: Course) -> bool { c.goal is .Some(_) }
+
+/// Where macOS has to be sent now, if anywhere.
+fn Course.step(mut c: Course, now: u64) -> Option<f64> {
+    let to = c.goal?
+    if c.sent is .Some(s) {
+        if s == to { return .None }
+        if !c.there && (now - c.sent_at < HERE_NS || c.held && now - c.asked < REST_NS) { return .None }
+    }
+    c.there = false
+    c.sent = .Some(to)
+    c.sent_at = now
+    .Some(to)
+}
+
+/// A picture of `time` came. True when the film is where the person wants it, and may play.
+fn Course.saw(mut c: Course, time: f64) -> bool {
+    let .Some(to) = c.goal else { return false }
+    let .Some(s) = c.sent else { return false }
+    if (time - s).abs() > NEAR { return false }
+    // It is there, but the person has gone on: the next step sends it after them at once.
+    if s != to { c.sent = .None; return false }
+    if c.held { c.there = true; return false }
+    c.arrive()
+}
+
+/// The film has all it needs to play from where it was sent, and no picture came. True when it may play all the same.
+fn Course.may_go_on(mut c: Course, now: u64) -> bool { !c.held && c.goal is .Some(_) && c.sent == c.goal && now - c.sent_at > LONG_NS && c.arrive() }
+
+/// How many seconds of the film have to be here before it plays. macOS guesses from how fast they came whether they will last, and
+/// waits long when they come in bursts, as they do here. So the film begins with little, and with more each time that was too little.
+@derive(Copy)
+struct Store { enough: f64 = FEW }
+
+priv const FEW: f64 = 2.0
+priv const MANY: f64 = 16.0
+
+fn Store.is_enough(s: Store, ahead: f64) -> bool { ahead >= s.enough }
+
+/// It played, and there was no more.
+fn Store.ran_out(mut s: Store) { s.enough = std.num.min(s.enough * 2.0, MANY) }

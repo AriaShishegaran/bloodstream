@@ -131,6 +131,10 @@ pub struct Watching {
     /// Where the pointer is on the bar, from 0 to 1, and whether it holds it. The film jumps there when it lets go.
     pub aim: Option<f32> = .None
     pub held: bool = false
+    /// It is on its way to another place, and no picture of that is there yet.
+    pub going: bool = false
+    /// How many seconds the player has from here on.
+    pub ahead: f64 = 0.0
     pub picture: Option<(u64, u64)> = .None
     pub noted: f64 = 0.0
 }
@@ -157,9 +161,11 @@ pub struct App {
     pub pressing: bool = false
     /// The pick was taken somewhere by an arrow since somebody typed last.
     pub among: bool = false
-    /// Where the pointer was, and what was picked before the pick went to the column at the side.
+    /// Where the pointer was, and whether it is on one of the controls of the film.
     pub pointer_x: f32 = 0.0
     pub pointer_y: f32 = 0.0
+    pub on_controls: bool = false
+    /// What was picked before the pick went to the column at the side.
     pub before_side: ui.Id = ui.Id.none()
     /// And before the list of sources opened.
     pub before_sheet: ui.Id = ui.Id.none()
@@ -210,6 +216,8 @@ pub enum Order {
     Play
     Pause
     Seek(f64)
+    /// Show what is there, while the bar is held.
+    Look(f64)
     Volume
     Close
     Fullscreen
