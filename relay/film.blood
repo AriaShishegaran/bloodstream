@@ -206,9 +206,14 @@ fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool
     }
     let grown = LEAD
     let mine: Vec<bloodstream.media.Frame> = []
+    let frames_read: Vec<bloodstream.media.Frame> = []
     loop {
         let frames = try { bloodstream.media.read_frames(bytes, from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged }
-        if bloodstream.media.frames_between(frames, p.video, p.part.start, p.next) is .Some(these) { mine = these; break }
+        if bloodstream.media.frames_between(frames, p.video, p.part.start, p.next) is .Some(these) {
+            mine = these
+            frames_read = frames
+            break
+        }
         // The next beginning is not where the cues say. Then the cluster is the border, which is nearly as good.
         if grown > LAST_LOOK || bytes.len() >= MOST_PART || from + bytes.len() >= p.order.size { mine = [f for f in frames if f.at < end]; break }
         let more = piece_while(e, p.order, (from + bytes.len(), from + bytes.len() + grown), keep)?
@@ -229,7 +234,10 @@ fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool
             if bloodstream.media.line_from_frame(codec, bytes.view_of()[f.from..f.to], a, b) is .Some(line) { lines.push((track, line)) }
         }
     }
-    let clock = bloodstream.media.Timing { tick_ns: p.tick_ns, zero: p.zero, end: p.part.start.saturating_add(p.part.length) }
+    let end = p.part.start.saturating_add(p.part.length)
+    let shown_next: Option<i64> = match p.next { .Some(next) => bloodstream.media.next_shown(frames_read, p.video, next), .None => .None }
+    if shown_next is .Some(s) && s > start && s.to_u64() < end { end = s.to_u64() }
+    let clock = bloodstream.media.Timing { tick_ns: p.tick_ns, zero: p.zero, end }
     Cut { bytes: bloodstream.media.write_part(number, bytes, mine, p.outlets, clock), lines }
 }
 
@@ -239,12 +247,52 @@ priv fn Plan.seconds(p: Plan, ticks: i64) -> f64 { ticks.saturating_sub(p.zero.t
 /// Keeps the lines of part `i`, in the order of the film.
 fn Film.keep(mut f: Film, i: u64, lines: Vec<(u64, bloodstream.media.Line)>) {
     if !f.heard.insert(i) { return }
+    f.keep_lines(lines)
+}
+
+/// Keeps lines that may be known already: those read from the end of a part before a jump come again when that part is played.
+fn Film.keep_lines(mut f: Film, lines: Vec<(u64, bloodstream.media.Line)>) {
     for (track, line) in lines {
         let at = f.lines.find_index({ l => l.0 == track }) ?? f.lines.len()
         if at == f.lines.len() { f.lines.push((track, [])) }
-        f.lines[at].1.push(line.clone())
+        if f.lines[at].1.find_index({ l => l.from == line.from && l.text == line.text }) is .None { f.lines[at].1.push(line.clone()) }
     }
     for one in mut f.lines { one.1.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } } }
+}
+
+/// How far before a part a line that is still on screen when it begins can start. Few lines are longer.
+priv const LOOKBACK_NS: u64 = 6_000_000_000
+
+/// What to read for the lines still on screen when part `i` begins, when the part before was jumped over: from the earliest cue in
+/// the seconds before it, to where it begins. Nothing when the part before was played, or the film has no subtitles to read.
+fn Film.lookback(f: Film, i: u64) -> Option<Plan> {
+    if i == 0 || i >= f.parts.len() || f.heard.contains(i - 1) { return .None }
+    let plan = f.plan(i)?
+    if plan.texts.is_empty() { return .None }
+    let (start, ends) = (f.parts[i].start, f.parts[i].from)
+    let reach = LOOKBACK_NS / std.num.max(f.header.tick_ns, 1)
+    let from: Option<u64> = .None
+    for c in f.header.cues { if c.cluster < ends && c.time < start && c.time.saturating_add(reach) >= start { from = .Some(std.num.min(from ?? c.cluster, c.cluster)) } }
+    let .Some(at) = from else { return .None }
+    .Some(Plan { part: bloodstream.media.Part { start, length: 0, from: at, to: .Some(ends) }, next: .None, ..plan })
+}
+
+/// The lines of the subtitles that lie between `part.from` and `part.to` and are still on screen at `part.start`.
+fn Plan.lines_on_screen(p: Plan, e: bloodstream.engine.Engine, keep: () -> bool) -> Vec<(u64, bloodstream.media.Line)> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let .Some(to) = p.part.to else { return [] }
+    if to <= p.part.from || to - p.part.from > MOST_PART { return [] }
+    let bytes = piece_while(e, p.order, (p.part.from, to), keep)?
+    let frames = try { bloodstream.media.read_frames(bytes, p.part.from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged }
+    let lines: Vec<(u64, bloodstream.media.Line)> = []
+    let begins = p.seconds(p.part.start.to_i64())
+    for f in frames {
+        for (track, codec) in p.texts {
+            if f.track != track { continue }
+            let (a, b) = (p.seconds(f.time), p.seconds(f.time.saturating_add(std.num.min(f.length, NEAR_NS).to_i64())))
+            if b > begins && bloodstream.media.line_from_frame(codec, bytes.view_of()[f.from..f.to], a, b) is .Some(line) { lines.push((track, line)) }
+        }
+    }
+    lines
 }
 
 /// Whether macOS plays one of the sounds of an MP4: AVPlayer would play the picture of one it does not, without a sound. A film

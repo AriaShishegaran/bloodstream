@@ -80,6 +80,21 @@ pub fn frames_between(frames: [Frame], video: u64, start: u64, next: Option<u64>
     .Some([f for f in frames if f.at >= from && f.at < to])
 }
 
+/// When the first picture of the part that starts at `next` is shown, as far as it was read. In an open group of pictures, as H.265
+/// and H.264 can have, the pictures right after the one that a part begins with lean on the group before and are shown before it:
+/// the part before has to end there, or the two would overlap.
+pub fn next_shown(frames: [Frame], video: u64, next: u64) -> Option<i64> {
+    let .Some(from) = cut(frames, video, next) else { return .None }
+    let first: Option<i64> = .None
+    for f in frames {
+        if f.at < from || f.track != video { continue }
+        // The next picture that needs none before it begins the group after.
+        if f.key && f.at > from { break }
+        first = .Some(std.num.min(first ?? f.time, f.time))
+    }
+    first
+}
+
 /// Where the block with the picture is that a part begins with.
 priv fn cut(frames: [Frame], video: u64, time: u64) -> Option<u64> {
     for f in frames { if f.track == video && f.key && f.time >= time.to_i64() { return .Some(f.at) } }

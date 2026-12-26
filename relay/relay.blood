@@ -154,8 +154,18 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
     let .Some(p) = plan else { return say(caller, 404, "", []) }
     match (try p.cut(r.engine, i.to_u32(), { => r.wanted(caller) })) {
         .Ok(cut) => {
-            r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].keep(i, cut.lines) } }
+            let back: Option<Plan> = r.films.with_mutex { mut all =>
+                let .Some(k) = all.find_index({ f => f.key == steps[2] }) else { return .None }
+                let before = all[k].lookback(i)
+                all[k].keep(i, cut.lines)
+                before
+            }
             say(caller, 200, "video/mp4", cut.bytes)
+            // After a jump, a line on screen now can come from the part that was jumped over. It is read once the player has its part.
+            let .Some(b) = back else { return }
+            if (try b.lines_on_screen(r.engine, { => !r.is_stopping() })) is .Ok(lines) {
+                r.films.with_mutex { mut all => if all.find_index({ f => f.key == steps[2] }) is .Some(k) { all[k].keep_lines(lines) } }
+            }
         }
         .Err(_) => say(caller, 503, "", [])
     }

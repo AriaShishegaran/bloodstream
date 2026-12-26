@@ -71,3 +71,13 @@ test "frames of AAC with the high band added back count twice the samples, when 
     let core: Vec<u8> = [0x13, 0x10]
     assert aac_samples(core, 48_000.0) == 2048 && aac_samples(core, 24_000.0) == 1024 && aac_samples([0x11, 0x90], 48_000.0) == 1024
 }
+
+test "with an open group of pictures, a part ends where the pictures of the next are first shown" {
+    // The next part begins with a picture at 120 ticks, and the two after it lean on this part and are shown at 100 and 110.
+    let frames = [Frame { at: 0, ..frame(1, 0, true) }, Frame { at: 10, ..frame(1, 80, false) }, Frame { at: 20, ..frame(1, 40, false) },
+        Frame { at: 30, ..frame(1, 120, true) }, Frame { at: 40, ..frame(1, 100, false) }, Frame { at: 50, ..frame(1, 110, false) }, Frame { at: 60, ..frame(1, 160, true) }]
+    assert next_shown(frames, 1, 120) == .Some(100) && next_shown(frames, 1, 160) == .Some(160) && next_shown(frames, 1, 500) is .None
+    let o = Outlet.from_track(picture_track(), [])?
+    let turns = turns_of(o, frames[..3], [], Timing { tick_ns: 1_000_000, end: 100 })
+    assert turns[2].decode + turns[2].length.to_i64() == 100 * 90
+}
