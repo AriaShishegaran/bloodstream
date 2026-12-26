@@ -48,11 +48,26 @@ priv fn words(mut v: ui.View<Msg>, said: (str, str), width: f32, ink: Ink) {
     }
 }
 
-/// A row whose choices are chips under its words.
+/// A row with a few choices: at its right, or under its words when there is no room for both.
 priv fn choice_row(mut v: ui.View<Msg>, key: str, said: (str, str), all: [Choice], wide: f32, ink: Ink) {
+    let beside = segments_width(mut v, all)
+    if wide - 2.0 * INSIDE - beside >= 230.0 { return action_row(mut v, key, said, (wide, beside), ink) { mut v => segments(mut v, "choices", all, ink) } }
     v.col(key, ui.Box { gap: 12.0, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
         words(mut v, said, wide - 2.0 * INSIDE, ink)
         chips(mut v, "choices", all, wide - 2.0 * INSIDE, ink)
+    }
+}
+
+/// A row with more choices than anybody wants to see all the time: the one that is on, and under the row all of them once it is
+/// pressed.
+priv fn long_row(mut v: ui.View<Msg>, key: str, said: (str, str), what: (Setting, Vec<Choice>), room: (f32, bool), ink: Ink) {
+    let (which, wide, open) = (what.0, room.0, room.1)
+    let all = what.1.clone()
+    let now = match all.find_index({ c => c.on }) { .Some(i) => all[i].label.clone(), .None => "" }
+    let beside = std.f32.ceil(v.measure_text(now, NAME)) + 52.0
+    v.col(key, ui.Box {}) { mut v =>
+        action_row(mut v, "row", said, (wide, beside), ink) { mut v => button(mut v, "now", .Some(if open { .Up } else { .Down }), now, .Plain, ink, .Unfold(which)) }
+        if open { v.col("all", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, bottom: 16.0 } }) { mut v => chips(mut v, "choices", all, wide - 2.0 * INSIDE, ink) } }
     }
 }
 
@@ -75,9 +90,9 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
     group(mut v, "watching", "Watching", ink) { mut v =>
         choice_row(mut v, "quality", ("Picture quality", "What Play picks by itself. A lower one starts sooner on a slow connection."), worded(.Quality, ["4K", "1080p", "720p", "480p"], s.quality.words()), wide, ink)
         divider(mut v, "1", ink)
-        choice_row(mut v, "subtitles", ("Subtitles", "Shown when a film has them in this language."), languages(.Subtitles, s.subtitles, true), wide, ink)
+        long_row(mut v, "subtitles", ("Subtitles", "Shown when a film has them in this language."), (.Subtitles, languages(.Subtitles, s.subtitles, true)), (wide, a.unfolded == .Some(.Subtitles)), ink)
         divider(mut v, "2", ink)
-        choice_row(mut v, "speech", ("Language to hear", "What Play looks for, and what it takes when a film comes with several."), languages(.Speech, s.speech, false), wide, ink)
+        long_row(mut v, "speech", ("Language to hear", "What Play looks for, and what it takes when a film comes with several."), (.Speech, languages(.Speech, s.speech, false)), (wide, a.unfolded == .Some(.Speech)), ink)
         divider(mut v, "3", ink)
         choice_row(mut v, "screen", ("Where to play", "Another player opens the film on its own, and Bloodstream cannot keep your place in it then."), worded(.Screen, ["Here", "IINA", "VLC", "mpv"], screen), wide, ink)
     }
@@ -125,7 +140,7 @@ priv fn draw_deleting(a: App, mut v: ui.View<Msg>, key: str, said: (str, str), w
     let asking = a.sure == sure
     v.col(key, ui.Box {}) { mut v =>
         action_row(mut v, "row", said, (wide, if asking { 0.0 } else { v.measure_text(label, NAME) + 32.0 }), ink) { mut v =>
-            if !asking { button(mut v, "ask", "", label, .Plain, ink, .Sure(sure)) }
+            if !asking { button(mut v, "ask", .None, label, .Plain, ink, .Sure(sure)) }
         }
         if asking {
             v.row("sure", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, bottom: 14.0 } }) { mut v =>
@@ -180,8 +195,8 @@ priv fn draw_addon(a: App, mut v: ui.View<Msg>, i: u64, wide: f32) {
             }
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             // The first has no way up. Its place is kept, so that the buttons of all line up.
-            if i > 0 { icon_button(mut v, "up", "arrow.up", "Move $name up", .Quiet, ink, .RaiseAddon(i)) } else { v.spacer("up", .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }) }
-            icon_button(mut v, "remove", "trash", "Remove $name", .Quiet, ink, .Sure(.RemoveAddon(i)))
+            if i > 0 { icon_button(mut v, "up", .Up, "Move $name up", .Quiet, ink, .RaiseAddon(i)) } else { v.spacer("up", .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }) }
+            icon_button(mut v, "remove", .Trash, "Remove $name", .Quiet, ink, .Sure(.RemoveAddon(i)))
             v.spacer("gap", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
             switch(mut v, "on", "Use $name", x.on, ink, .SwitchAddon(i))
         }
@@ -201,7 +216,7 @@ priv fn draw_add(a: App, mut v: ui.View<Msg>, wide: f32) {
         v.row("field", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             v.text_field("address", "Its address, such as https://example.com/manifest.json", a.addon, ui.FieldSpec { w: .Fixed { pt: wide - 2.0 * INSIDE - 10.0 - 80.0 }, h: .Fixed { pt: 36.0 }, style: st }, { move c => .AddonTyped(c) })
             v.on_key(.Enter, ui.Mods {}, .AddAddon)
-            button(mut v, "add", "plus", "Add", .Main, ink, .AddAddon)
+            button(mut v, "add", .Some(.Plus), "Add", .Main, ink, .AddAddon)
         }
     }
 }

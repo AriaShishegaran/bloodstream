@@ -5,6 +5,9 @@ namespace bloodstream
 
 priv const QUALITIES: [bloodstream.core.Quality; 4] = [.P2160, .P1080, .P720, .P480]
 
+/// How high a source is.
+priv const SOURCE_H: f32 = 78.0
+
 /// So many show until somebody asks for all, or picks a quality or a language.
 pub const FEW: u64 = 5
 
@@ -34,7 +37,7 @@ priv fn draw_sources(a: App, mut v: ui.View<Msg>) {
                         let best = best_source(a)
                         for k in 0..std.num.min(shown.len(), if cut { FEW } else { shown.len() }) { draw_source(a, mut v, shown[k], best == .Some(shown[k]), wide - 40.0) }
                         if cut {
-                            v.row("all", ui.Box { justify: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v => button(mut v, "button", "chevron.down", "Show all ${shown.len()} sources", .Plain, ink, .AllSources) }
+                            v.row("all", ui.Box { justify: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v => button(mut v, "button", .Some(.Down), "Show all ${shown.len()} sources", .Plain, ink, .AllSources) }
                         }
                         if !desk.sources.is_empty() && desk.asking > 0 { v.row("asking", ui.Box { pad: ui.Insets.xy(12.0, 6.0) }) { mut v => line(mut v, "words", "Still asking ${count_words(desk.asking, "add-on", "add-ons")}…", (SMALL, ink.faint), wide - 40.0) } }
                     }
@@ -115,7 +118,7 @@ priv fn draw_sheet_head(a: App, mut v: ui.View<Msg>, wide: f32) {
                 v.describe_heading()
                 line(mut v, "for", listed_for(desk), (SMALL, ink.soft), wide - 90.0)
             }
-            icon_button(mut v, "close", "xmark", "Close", .Quiet, ink, .CloseSources)
+            icon_button(mut v, "close", .Close, "Close", .Quiet, ink, .CloseSources)
         }
         v.spacer("gap", .Fill, .Fixed { pt: 2.0 })
         if offers_qualities(desk) { chips_labelled(mut v, "qualities", ("Quality", quality_choices(desk)), wide - 34.0, ink) }
@@ -175,7 +178,7 @@ priv fn draw_no_sources(a: App, mut v: ui.View<Msg>, room: f32) {
         paragraph(mut v, "about", about, (SMALL, ink.soft), (std.num.min(room, 360.0), 3))
         if desk.sources.is_empty() && desk.asking == 0 {
             v.spacer("gap", .Fill, .Fixed { pt: 8.0 })
-            button(mut v, "settings", "", "Open Settings", .Plain, ink, .Go(.Settings))
+            button(mut v, "settings", .None, "Open Settings", .Plain, ink, .Go(.Settings))
         }
     }
 }
@@ -184,30 +187,33 @@ priv fn draw_no_sources(a: App, mut v: ui.View<Msg>, room: f32) {
 priv fn draw_source(a: App, mut v: ui.View<Msg>, i: u64, best: bool, room: f32) {
     let ink = a.ink()
     let s: view bloodstream.core.Source = a.desk[0].sources[i]
-    let st = v.style(ui.Style { radius: ROUND, bg: .Some(ink.side.with_alpha(0.0)), hover_bg: .Some(ink.lifted), pressed_bg: .Some(ink.line) })
-    v.col_ix(i, ui.Box { gap: 4.0, pad: ui.Insets.xy(12.0, 10.0), style: st }) { mut v =>
+    let st = v.style(ui.Style { radius: ROUND, bg: .Some(if best { ink.ash } else { ink.side.with_alpha(0.0) }), hover_bg: .Some(if best { ink.ash } else { ink.card }), pressed_bg: .Some(ink.lifted), clip_children: true })
+    v.stack_ix(i, ui.Box { style: st }) { mut v =>
         v.on_click(.PlaySource(s.to_owned()))
-        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            let summary = s.summary()
-            v.text("summary", if summary.is_empty() { "Quality not said" } else { summary }, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
-            if best { draw_best(mut v, ink) }
-            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-            v.text("size", bloodstream.core.size_words(s.bytes), v.style(ui.Style { color: .Some(ink.soft), font: NAME }))
-        }
-        line(mut v, "about", source_about_words(s, a.settings.speech), (SMALL, ink.soft), room)
-        if !s.facts.plays_here() && a.settings.screen == .Here {
-            v.row("warn", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                v.system_symbol("symbol", "exclamationmark.triangle", 13.0, 11.0, 2, .Color { color: ink.soft })
-                line(mut v, "words", "Will not play here. IINA, VLC or mpv can play it: choose one in Settings.", (SMALL, ink.soft), room - 20.0)
+        if best { burning(mut v, "burning", (room + 24.0, SOURCE_H), 260.0, ink.burn) }
+        v.col("words", ui.Box { gap: 4.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let summary = s.summary()
+                v.text("summary", if summary.is_empty() { "Quality not said" } else { summary }, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
+                if best { draw_best(mut v, ink) }
+                v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                v.text("size", bloodstream.core.size_words(s.bytes), v.style(ui.Style { color: .Some(ink.soft), font: NAME }))
             }
+            line(mut v, "about", source_about_words(s, a.settings.speech), (SMALL, ink.soft), room)
+            if !s.facts.plays_here() && a.settings.screen == .Here {
+                v.row("warn", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    symbol(mut v, "symbol", .Warn, ink.soft)
+                    line(mut v, "words", "Will not play here. IINA, VLC or mpv can play it: choose one in Settings.", (SMALL, ink.soft), room - 20.0)
+                }
+            }
+            line(mut v, "name", s.name, (SMALL, if best { ink.soft } else { ink.faint }), room)
         }
-        line(mut v, "name", s.name, (SMALL, ink.faint), room)
     }
 }
 
 priv fn draw_best(mut v: ui.View<Msg>, ink: Ink) {
-    v.row("best", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(ink.accent), radius: 5.0 }) }) { mut v =>
-        v.text("label", "Best", v.style(ui.Style { color: .Some(ink.on_accent), font: SMALL }))
+    v.row("best", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(ink.chosen), border: .Some(ink.edge), border_w: 1.0, radius: 5.0 }) }) { mut v =>
+        v.text("label", "Best", v.style(ui.Style { color: .Some(ink.text), font: SMALL }))
     }
 }
 

@@ -40,7 +40,7 @@ A bare `blood check` also checks the program inside the engine's package, which 
 - `blood-lint.json` allows nothing. No file over 750 lines, no `util`, no public function with six parameters, no public item in a test.
 - Every file begins with a `///` that says what it is for. Comments say why, in short, plain, friendly words.
 - What the app says to a person is a sentence they can act on. No jargon: not “torrent”, “seeders” or “HLS” where “source”, “people have it” or nothing does.
-- Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`.
+- It looks like Blast. Colors come from `Ink`, type from `theme.blood`, and buttons, chips and posters from `parts.blood`. The bright red is only for tiny things. What is picked or matters most burns (`burning` in `dots.blood`), words never stand on dots, and icons are 16 by 16 pixels drawn by hand in `pixels.blood`, not SF Symbols.
 - Tests say what a user of the code can see.
 - What an add-on, a torrent or a file says is untrusted. A reader of bytes has a test with damaged bytes.
 - It is somebody's Mac. Never open a window on it, take the focus, play a sound, or touch files outside the checkout and your own temporary folder. Test with films that belong to everybody or are Creative Commons, such as Blender's.

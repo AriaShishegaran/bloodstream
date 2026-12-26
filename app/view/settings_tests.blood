@@ -61,14 +61,19 @@ test "an add-on moves up, and the first has no way up" {
     assert a.settings.addons[0].name == second
 }
 
-priv fn chip_of(group: str, row: str, i: u64) -> ui.Id { ui.key("settings").child("page").child(group).child("rows").child(row).child("choices").index(0).child("$i") }
+priv fn chip_of(group: str, row: str, i: u64) -> ui.Id { ui.key("settings").child("page").child(group).child("rows").child(row).child("choices").child("$i") }
 
 test "a choice is a chip, and pressing one chooses it" {
     let a = sampled("settings")
     press_on(mut a, draw_settings, chip_of("watching", "quality", 0))
     assert a.settings.quality == .P2160
-    press_on(mut a, draw_settings, chip_of("watching", "subtitles", 0))
-    assert a.settings.subtitles == ""
+    // There are many languages, so they show once somebody asks, and go away with the choice.
+    let row = ui.key("settings").child("page").child("watching").child("rows").child("subtitles")
+    let off = row.child("all").child("choices").index(0).child("0")
+    assert !shows_on(a, draw_settings, off)
+    press_on(mut a, draw_settings, row.child("row").child("now"))
+    press_on(mut a, draw_settings, off)
+    assert a.settings.subtitles == "" && !shows_on(a, draw_settings, off)
     press_on(mut a, draw_settings, chip_of("room", "room", 3))
     assert a.settings.room == 50
 }

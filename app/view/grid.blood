@@ -132,17 +132,10 @@ priv fn grid_head(mut v: ui.View<Msg>, a: App, r: Row, h: Head) {
     }
 }
 
-/// The lists of the add-ons for this kind, as a choice of one. The chosen one is lifted.
+/// The lists of the add-ons for this kind, as a choice of one.
 priv fn list_buttons(mut v: ui.View<Msg>, a: App, r: Row, lists: Vec<bloodstream.sources.Shown>) {
-    let ink = a.ink()
-    v.row("lists", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-        for i in 0..lists.len() {
-            let on = lists[i] == r.list
-            // Pressing what is chosen already changes nothing.
-            button(mut v, "list $i", "", lists[i].name, if on { .Plain } else { .Quiet }, ink, if on { .Woke } else { .List(i) })
-            if on { v.describe(ui.SELECTED, "") }
-        }
-    }
+    // Pressing what is chosen already changes nothing.
+    segments(mut v, "lists", [Choice { label: lists[i].name.clone(), on: lists[i] == r.list, msg: if lists[i] == r.list { .Woke } else { .List(i) } } for i in 0..lists.len()], a.ink())
 }
 
 priv fn genre_chip(mut v: ui.View<Msg>, a: App, r: Row, k: u64, c: Chip) {
@@ -219,7 +212,7 @@ priv fn grid_foot(mut v: ui.View<Msg>, a: App, r: Row, h: f32) {
         let (kind, genre) = (if r.list.kind is .Series { "shows" } else { "films" }, r.asked.genre.clone())
         return v.col("foot", ui.Box { h: .Fixed { pt: h }, gap: 18.0, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
             match r.load {
-                .Failed => { say(mut v, a, "This list did not come", "Check that this Mac is online, then try again."); button(mut v, "again", "arrow.clockwise", "Try again", .Plain, ink, .More) }
+                .Failed => { say(mut v, a, "This list did not come", "Check that this Mac is online, then try again."); button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .More) }
                 _ => say(mut v, a, "Nothing here", if genre.is_empty() { "${r.name} has no $kind now. Pick another list." } else { "${r.name} has no $kind in $genre. Pick another genre." })
             }
         }
@@ -230,9 +223,9 @@ priv fn grid_foot(mut v: ui.View<Msg>, a: App, r: Row, h: f32) {
             .Failed => {
                 v.text("why", "The next ones did not come.", v.style(ui.Style { color: .Some(ink.soft), font: BODY }))
                 v.spacer("between", .Fill, .Fixed { pt: 10.0 })
-                button(mut v, "again", "arrow.clockwise", "Try again", .Plain, ink, .More)
+                button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .More)
             }
-            _ => if r.complete { v.text("end", "That is all of them.", v.style(ui.Style { color: .Some(ink.faint), font: SMALL })) } else { button(mut v, "more", "", "Show more", .Plain, ink, .More) }
+            _ => if r.complete { v.text("end", "That is all of them.", v.style(ui.Style { color: .Some(ink.faint), font: SMALL })) } else { button(mut v, "more", .None, "Show more", .Plain, ink, .More) }
         }
     }
 }

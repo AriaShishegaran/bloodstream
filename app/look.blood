@@ -134,7 +134,8 @@ pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowH
             r.with_window(ui.app.MAIN) { mut w =>
                 let urls = a.pictures_shown()
                 let _ = a.pictures.want(urls)
-                for url in urls { let p = painted(url); a.pictures.keep(url, w.upload_image(p.bytes, p.width.to_u64(), p.height.to_u64()), p.bytes.len()) }
+                a.pictures.arrived = []
+                for url in urls { let p = paint_own(url) ?? painted(url); a.pictures.keep(url, w.upload_image(p.bytes, p.width.to_u64(), p.height.to_u64()), p.bytes.len()) }
                 if a.is_watching() && ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let p = painted("sample/wide"); let _ = w.upload_external(slot, p.bytes, p.width.to_u64(), p.height.to_u64(), .Rgba8) }
             }
         }
@@ -145,18 +146,41 @@ pub fn look(move a: App, path: str, size: (f32, f32)) -> bool needs { ui.WindowH
     saved
 }
 
-/// A made-up picture: two colors that depend on its name, running into each other.
+/// A made-up picture, for a poster, a still or a backdrop: a sky at night with a moon in it, and hills that get darker toward the
+/// front. Its colors and its hills depend on its name alone.
 priv fn painted(name: str) -> Pixels {
-    let wide = name.ends_with("wide") || name.contains("/background/")
-    let (w, h): (u32, u32) = if wide { (480, 270) } else { (150, 225) }
-    let seed: u32 = 7
-    for b in std.bytes.of_str(name) { seed = (seed * 31 + b.to_u32()) % 100_003 }
-    seed = seed * 7919 % 100_003 * 13
+    let wide = name.ends_with("wide") || name.contains("/background/") || name.len() < 10
+    let (w, h): (u32, u32) = if wide { (960, 540) } else { (300, 450) }
+    let seed: u64 = 7
+    for b in std.bytes.of_str(name) { seed = (seed * 131 + b.to_u64()) % 1_000_003 }
+    let (sky, glow, land) = SKIES[seed % SKIES.len()]
+    let (mx, my, size) = (0.25 + (seed / 7 % 50).to_f64() / 100.0, 0.18 + (seed / 11 % 22).to_f64() / 100.0, h.to_f64() * (0.05 + (seed / 5 % 6).to_f64() / 100.0))
     let bytes: Vec<u8> = Vec.with_capacity((w * h * 4).to_u64())
     for y in 0..h { for x in 0..w {
-        let t = (x * 100 / w + y * 100 / h) / 2
-        for c in 0..3u32 { bytes.push((40 + (seed >> (c * 3)) % 120 * (100 - t) / 100 + (seed >> (c * 2 + 1)) % 90 * t / 100).to_u8()) }
+        let (u, t) = (x.to_f64() / h.to_f64(), y.to_f64() / h.to_f64())
+        let away = std.f64.hypot(x.to_f64() - mx * w.to_f64(), y.to_f64() - my * h.to_f64())
+        // The light of the moon, and more of it toward the horizon.
+        let c = blend(sky, glow, std.f64.clamp(t * 0.9 + 0.55 * std.f64.exp(-away / (size * 3.2)), 0.0, 1.0))
+        c = blend(c, blend(glow, 0xFFF3E4, 0.75), std.f64.clamp(size - away + 0.5, 0.0, 1.0))
+        for k in 0..4u64 {
+            let n = k.to_f64()
+            let wave = std.f64.sin(u * (3.1 + n * 1.7) + (seed % (97 + k * 13)).to_f64()) * 0.055 + std.f64.sin(u * (8.3 + n * 3.0) + (seed % 41).to_f64()) * 0.018
+            if t > 0.56 + n * 0.11 + wave { c = blend(blend(glow, land, 0.45 + n * 0.17), land, std.f64.clamp((t - 0.56 - n * 0.11) * 1.6, 0.0, 0.7)) }
+        }
+        for shift in [16u32, 8, 0] { bytes.push((c >> shift & 255).to_u8()) }
         bytes.push(255)
     } }
     Pixels { width: w, height: h, bytes }
+}
+
+/// The sky, the light in it, and the land, for each of some nights and evenings.
+priv const SKIES: [(u32, u32, u32); 8] = [
+    (0x1B1230, 0xD9694F, 0x120910), (0x0E1D33, 0x5E8FA8, 0x07101A), (0x2A0F1E, 0xE08A5C, 0x16070D), (0x10262B, 0xA9B97C, 0x08130F)
+    (0x221433, 0xB06A9A, 0x100816), (0x33150F, 0xF0B06A, 0x1A0A06), (0x0D1A2E, 0xC97B84, 0x0A0B14), (0x18222E, 0xB8C4C6, 0x0B0E12)
+]
+
+priv fn blend(a: u32, b: u32, t: f64) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] { let (x, y) = ((a >> shift & 255).to_f64(), (b >> shift & 255).to_f64()); out = out | (x + (y - x) * t + 0.5).to_u32() << shift }
+    out
 }

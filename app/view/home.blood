@@ -51,7 +51,7 @@ pub fn draw_home(a: App, mut v: ui.View<Msg>) {
 priv fn posters_width(a: App) -> f32 { a.across().to_f32() * (a.poster_width() + GAP) - GAP }
 
 /// How high the title at the top is: most of a window, never all of it.
-priv fn App.hero_height(a: App) -> f32 { std.num.clamp(a.height * (if a.settings.density is .Compact { 0.48 } else { 0.58 }), 300.0, 540.0) }
+priv fn App.hero_height(a: App) -> f32 { std.f32.floor(std.num.clamp(a.height * (if a.settings.density is .Compact { 0.48 } else { 0.58 }), 300.0, 540.0)) }
 
 /// The title at the top, over its wide picture, with what can be done with it.
 priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
@@ -69,9 +69,9 @@ priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
             let ph = h - 2.0 * PAGE_TOP
             v.row("art", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v => picture(mut v, "poster", a, t.poster, ui.Size { w: ph / 1.5, h: ph }) }
         }
-        shades(mut v, ink, w, h)
+        rise(mut v, a, a.hero_rise())
         v.col("words", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 26.0 } }) { mut v =>
-            let width = std.num.min(w * 0.55, 560.0)
+            let width = a.hero_words()
             if a.rows.find_index({ r => !r.titles.is_empty() }) is .Some(i) { line(mut v, "from", a.rows[i].name, (NAME, ink.soft), width) }
             v.spacer("above", .Fill, .Fixed { pt: 4.0 })
             paragraph(mut v, "name", t.name, (HUGE, ink.text), (width, 2))
@@ -83,17 +83,36 @@ priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     }
 }
 
-/// The picture fades into the page at the bottom, and darkens at the left where the words are. Each shade is a long weak one
-/// under a short strong one: a single one ends in a line that the eye sees.
-priv fn shades(mut v: ui.View<Msg>, ink: Ink, w: f32, h: f32) {
-    for (key, part, from) in [("left", 1.0f32, 0.7f32), ("lefter", 0.5, 0.75)] {
-        let st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ink.back.with_alpha(from), to: ink.back.with_alpha(0.0) }) })
-        v.rect(key, ui.Box { w: .Fixed { pt: w * part }, h: .Fill, style: st })
-    }
-    for (key, part, to) in [("down", 1.0f32, 0.55f32), ("bottom", 0.45, 1.0)] {
-        let st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ink.back.with_alpha(0.0), to: ink.back.with_alpha(to), vertical: true }) })
-        v.col(key, ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("shade", ui.Box { h: .Fixed { pt: h * part }, style: st }) }
-    }
+/// The page, coming up in dots over the lower part of a wide picture.
+priv fn rise(mut v: ui.View<Msg>, a: App, r: Rise) {
+    v.decorative()
+    if a.pictures.image(r.name(a.ink().page)) is .Some(id) { v.image("rise", ui.Size { w: r.size.0, h: r.size.1 }, id) }
+}
+
+/// How wide the words over the wide picture can be.
+priv fn App.hero_words(a: App) -> f32 { std.num.min((a.width - SIDEBAR) * 0.55, 560.0) }
+
+/// Where the page is whole under the words of the title at the top. A long name takes two lines.
+priv fn App.hero_rise(a: App) -> Rise {
+    let h = a.hero_height()
+    let words: f32 = if a.hero() is .Some(t) && t.name.len().to_f32() * 18.0 > a.hero_words() { 220.0 } else { 172.0 }
+    a.rise_over(h, h - words, MARGIN + a.hero_words())
+}
+
+/// The page over a picture `h` high, whole from `top` down as far to the right as `right`. It is as wide as the page and a little
+/// more, so that a window that grows does not need another one for each step.
+pub fn App.rise_over(a: App, h: f32, top: f32, right: f32) -> Rise {
+    let w = std.f32.ceil((a.width - SIDEBAR) / 96.0) * 96.0
+    Rise { size: (w, h), from: std.num.clamp(top / h, 0.2, 0.95), reach: std.num.clamp(right / w, 0.2, 0.92) }
+}
+
+/// The pictures on this page that the app paints itself.
+pub fn App.own_pictures(a: App) -> Vec<str> {
+    let ink = a.ink()
+    let out: Vec<str> = [even_name(ink.waiting)]
+    if a.page == .Section(.Home) { out.push(a.hero_rise().name(ink.page)) }
+    if a.page is .Title(_) && !a.desk.is_empty() { out.push(a.title_rise().name(ink.page)) }
+    out
 }
 
 /// Play for a film, its page, and the library.
@@ -102,9 +121,9 @@ priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     let film = t.kind is .Movie
     let saved = a.library.is_saved(t.id)
     v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
-        if film { button(mut v, "play", "play.fill", "Play", .Main, ink, .Play { title: t.clone(), video: t.id.clone() }) }
-        button(mut v, "details", "info.circle", "Details", if film { .Plain } else { .Main }, ink, .Open(t.clone()))
-        button(mut v, "save", if saved { "checkmark" } else { "plus" }, if saved { "Saved" } else { "Save" }, .Plain, ink, .Save(t.clone()))
+        if film { button(mut v, "play", .Some(.Play), "Play", .Main, ink, .Play { title: t.clone(), video: t.id.clone() }) }
+        button(mut v, "details", .Some(.Info), "Details", if film { .Plain } else { .Main }, ink, .Open(t.clone()))
+        button(mut v, "save", .Some(if saved { .Check } else { .Plus }), if saved { "Saved" } else { "Save" }, .Plain, ink, .Save(t.clone()))
     }
 }
 
@@ -122,13 +141,14 @@ priv fn hero_waiting(mut v: ui.View<Msg>, a: App) {
     let ink = a.ink()
     let (w, h) = (a.width - SIDEBAR, a.hero_height())
     v.stack("hero", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ink.side) }) }) { mut v =>
-        shades(mut v, ink, w, h)
+        v.row("field", ui.Box { h: .Fill }) { mut v => for i in 0..(w / EVEN.0).to_u64() + 1 { v.col_ix(i, ui.Box { w: .Fixed { pt: EVEN.0 } }) { mut v => for k in 0..2u64 { even_dots(mut v, a, k) } } } }
+        rise(mut v, a, a.hero_rise())
         v.col("words", ui.Box { h: .Fill, justify: .End, gap: 12.0, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 26.0 } }) { mut v =>
             bar(mut v, "from", 110.0, ink)
-            v.rect("name", ui.Box { w: .Fixed { pt: std.num.min(w * 0.4, 340.0) }, h: .Fixed { pt: 30.0 }, style: v.style(ui.Style { bg: .Some(waiting(ink)), radius: 8.0 }) })
+            v.rect("name", ui.Box { w: .Fixed { pt: std.num.min(w * 0.4, 340.0) }, h: .Fixed { pt: 30.0 }, style: v.style(ui.Style { bg: .Some(ink.lifted), radius: 8.0 }) })
             bar(mut v, "about", 190.0, ink)
             v.row("buttons", ui.Box { gap: 10.0, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                for (i, bw) in [(0u64, 84.0f32), (1, 104.0), (2, 90.0)] { v.rect("button $i", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(waiting(ink)), radius: ROUND }) }) }
+                for (i, bw) in [(0u64, 84.0f32), (1, 104.0), (2, 90.0)] { v.rect("button $i", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(ink.lifted), radius: ROUND }) }) }
             }
         }
     }
@@ -138,7 +158,7 @@ priv fn hero_waiting(mut v: ui.View<Msg>, a: App) {
 priv fn trouble(mut v: ui.View<Msg>, a: App, title: str, about: str) {
     v.col("trouble", ui.Box { gap: 18.0, pad: ui.Insets { left: MARGIN, top: PAGE_TOP + 16.0, right: MARGIN, bottom: 24.0 } }) { mut v =>
         say(mut v, a, title, about)
-        button(mut v, "settings", "gearshape", "Open Settings", .Plain, a.ink(), .Go(.Settings))
+        button(mut v, "settings", .Some(.Gear), "Open Settings", .Plain, a.ink(), .Go(.Settings))
     }
 }
 
@@ -178,12 +198,10 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: bloodstream.core.Goi
     // A finished episode means the next one, and its page knows which that is.
     let press: Msg = if w8.finished { .Open(g.title.clone()) } else { .Play { title: g.title.clone(), video: w8.video.clone() } }
     let done = if w8.finished || w8.length <= 0.0 { 1.0 } else { std.num.clamp(w8.position / w8.length, 0.0, 1.0) }
-    v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND, hover_opacity: .Some(0.86) }) }) { mut v =>
+    v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(move press)
-        picture(mut v, "poster", a, g.title.poster, ui.Size { w, h: w * 1.5 })
-        v.stack("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(ink.lifted), radius: 2.0 }) }) { mut v =>
-            v.rect("done", ui.Box { w: .Fixed { pt: w * done.to_f32() }, h: .Fill, style: v.style(ui.Style { bg: .Some(ink.accent), radius: 2.0 }) })
-        }
+        poster_picture(mut v, a, g.title.poster, w)
+        v.col("bar", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { mut v => progress(mut v, "done", w, done, (ink.bright, ink.faint.with_alpha(0.5))) }
         line(mut v, "name", g.title.name, (NAME, ink.text), w)
         line(mut v, "about", going_words(w8), (SMALL, ink.faint), w)
     }
@@ -214,8 +232,8 @@ priv fn draw_row(mut v: ui.View<Msg>, a: App, i: u64, r: Row) {
         v.row("head", ui.Box { w: .Fixed { pt: posters_width(a) }, h: .Fixed { pt: ROW_HEAD }, gap: 2.0, align: .Center }) { mut v =>
             line(mut v, "name", r.name, (HEADING, ink.text), posters_width(a) - 70.0)
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-            if r.from > 0 { icon_button(mut v, "back", "chevron.left", "Earlier in ${r.name}", .Quiet, ink, .Turn { row: i, on: false }) }
-            if end < r.titles.len() { icon_button(mut v, "next", "chevron.right", "More in ${r.name}", .Quiet, ink, .Turn { row: i, on: true }) }
+            if r.from > 0 { icon_button(mut v, "back", .Left, "Earlier in ${r.name}", .Quiet, ink, .Turn { row: i, on: false }) }
+            if end < r.titles.len() { icon_button(mut v, "next", .Right, "More in ${r.name}", .Quiet, ink, .Turn { row: i, on: true }) }
         }
         v.row("posters", ui.Box { h: .Fixed { pt: a.poster_height() }, gap: GAP }) { mut v => for k in r.from..end { poster(mut v, k, a, r.titles[k]) } }
     }
@@ -238,7 +256,7 @@ priv fn posters_waiting(mut v: ui.View<Msg>, a: App, key: str) {
     v.row(key, ui.Box { h: .Fixed { pt: a.poster_height() }, gap: GAP }) { mut v =>
         for k in 0..a.across() {
             v.col_ix(k, ui.Box { w: .Fixed { pt: w }, gap: 9.0 }) { mut v =>
-                v.rect("poster", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w * 1.5 }, style: v.style(ui.Style { bg: .Some(waiting(ink)), radius: ROUND }) })
+                picture(mut v, "poster", a, "", ui.Size { w, h: w * 1.5 })
                 bar(mut v, "name", w * 0.72, ink)
                 bar(mut v, "about", w * 0.38, ink)
             }
@@ -247,7 +265,4 @@ priv fn posters_waiting(mut v: ui.View<Msg>, a: App, key: str) {
 }
 
 /// Where words will be.
-priv fn bar(mut v: ui.View<Msg>, key: str, w: f32, ink: Ink) { v.rect(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 9.0 }, style: v.style(ui.Style { bg: .Some(waiting(ink)), radius: 4.5 }) }) }
-
-/// What stands in for what is on its way. A card is white in the light, and would not show on the page.
-priv fn waiting(ink: Ink) -> ui.Color { if ink.theme is .Light { ink.lifted } else { ink.card } }
+priv fn bar(mut v: ui.View<Msg>, key: str, w: f32, ink: Ink) { v.rect(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 9.0 }, style: v.style(ui.Style { bg: .Some(ink.lifted), radius: 4.5 }) }) }

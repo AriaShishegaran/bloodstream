@@ -38,7 +38,8 @@ pub fn Pictures.want(mut p: Pictures, urls: [str]) -> Vec<str> {
             .Some(h) => p.held.insert(url.clone(), Held { seen: p.turn, ..h })
             .None => {
                 p.held.insert(url.clone(), Held { fetched: .Waiting, seen: p.turn, bytes: 0 })
-                out.push(url.clone())
+                // The app's own are painted here and now, and are on the graphics card with the next frame.
+                if paint_own(url) is .Some(px) { p.arrived.push((url.clone(), px)) } else { out.push(url.clone()) }
             }
         }
     }

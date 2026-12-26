@@ -7,32 +7,62 @@ pub struct Ink {
     pub back: ui.Color
     pub side: ui.Color
     pub card: ui.Color
-    /// What the pointer is over, or what is chosen.
+    /// What the pointer is over.
     pub lifted: ui.Color
     pub line: ui.Color
     /// To read, to read when interested, and only to find when looked for.
     pub text: ui.Color
     pub soft: ui.Color
     pub faint: ui.Color
-    pub accent: ui.Color
-    pub on_accent: ui.Color
+    /// The one bright red. It is only for tiny things: the caret, how far somebody got, a drop.
+    pub bright: ui.Color
+    /// What is picked: whole at its left, coming apart into dots, and what is behind them.
+    pub burn: ui.Color
+    pub ash: ui.Color
+    /// The same for the one button that matters most on a page.
+    pub hot: ui.Color
+    pub ember: ui.Color
+    pub on_hot: ui.Color
+    /// The choice that is on, and its edge.
+    pub chosen: ui.Color
+    pub edge: ui.Color
+    /// The tile of an icon, the dots on it, and the icon.
+    pub tile: ui.Color
+    pub tile_dot: ui.Color
+    pub on_tile: ui.Color
+    /// `back`, and the dots of what is on its way, for the pictures that the app paints itself.
+    pub page: u32
+    pub waiting: u32
 }
 
+priv const DARK_PAGE: u32 = 0x0F080A
+priv const LIGHT_PAGE: u32 = 0xFBF5F0
+
+/// Blast's own look: black with red in it, and warm words.
 pub const DARK: Ink = Ink {
-    theme: .Dark, back: ui.Color.from_rgb(0x0C0C0F, 1.0), side: ui.Color.from_rgb(0x121216, 1.0), card: ui.Color.from_rgb(0x1A1A20, 1.0), lifted: ui.Color.from_rgb(0x26262E, 1.0), line: ui.Color.from_rgb(0x2A2A33, 1.0)
-    text: ui.Color.from_rgb(0xF5F5F7, 1.0), soft: ui.Color.from_rgb(0xB4B4BF, 1.0), faint: ui.Color.from_rgb(0x85858F, 1.0), accent: ui.Color.from_rgb(0xE5283B, 1.0), on_accent: ui.Color.from_rgb(0xFFFFFF, 1.0)
+    theme: .Dark, back: solid(DARK_PAGE), side: solid(0x0A0507), card: solid(0x1A1113), lifted: solid(0x261B1C), line: solid(0x2C2021)
+    text: solid(0xFFF1EA), soft: solid(0xCBB0AA), faint: solid(0x9C807B), bright: solid(0xFF4057)
+    burn: solid(0x4A0F1C), ash: solid(0x21090E), hot: solid(0x9C2139), ember: solid(0x57111F), on_hot: solid(0xFFF6F1)
+    chosen: solid(0x561322), edge: solid(0x8E3444), tile: solid(0x470F1A), tile_dot: solid(0x67202E), on_tile: solid(0xFBE3DB), page: DARK_PAGE, waiting: 0x24181A
 }
 
 pub const LIGHT: Ink = Ink {
-    theme: .Light, back: ui.Color.from_rgb(0xFAFAFB, 1.0), side: ui.Color.from_rgb(0xF0F0F3, 1.0), card: ui.Color.from_rgb(0xFFFFFF, 1.0), lifted: ui.Color.from_rgb(0xE6E6EB, 1.0), line: ui.Color.from_rgb(0xDCDCE2, 1.0)
-    text: ui.Color.from_rgb(0x17171A, 1.0), soft: ui.Color.from_rgb(0x4E4E58, 1.0), faint: ui.Color.from_rgb(0x6C6C77, 1.0), accent: ui.Color.from_rgb(0xC91F32, 1.0), on_accent: ui.Color.from_rgb(0xFFFFFF, 1.0)
+    theme: .Light, back: solid(LIGHT_PAGE), side: solid(0xF3E9E2), card: solid(0xFEFCFA), lifted: solid(0xEFE4E0), line: solid(0xE6D8D4)
+    text: solid(0x230B0F), soft: solid(0x643F40), faint: solid(0x7D5C5A), bright: solid(0xC91631)
+    burn: solid(0xEDC4C1), ash: solid(0xF3DEDA), hot: solid(0x9A2C3C), ember: solid(0xB5505C), on_hot: solid(0xFFF6F1)
+    chosen: solid(0xEFC9C6), edge: solid(0xC98A8C), tile: solid(0x963846), tile_dot: solid(0xA84F60), on_tile: solid(0xFFF6F1), page: LIGHT_PAGE, waiting: 0xEADCD7
 }
 
-/// A film is always on black, whatever the look of the app: light words, and veils of white over it.
+/// A film is always on black, whatever the look of the app: light words, and veils of a warm white over it.
 pub const CINEMA: Ink = Ink {
-    theme: .Dark, back: ui.Color.from_rgb(0x000000, 1.0), side: ui.Color.from_rgb(0x000000, 1.0), card: ui.Color.from_rgb(0xFFFFFF, 0.10), lifted: ui.Color.from_rgb(0xFFFFFF, 0.16), line: ui.Color.from_rgb(0xFFFFFF, 0.14)
-    text: ui.Color.from_rgb(0xF5F5F7, 1.0), soft: ui.Color.from_rgb(0xD6D6DC, 1.0), faint: ui.Color.from_rgb(0x9C9CA6, 1.0), accent: ui.Color.from_rgb(0xE5283B, 1.0), on_accent: ui.Color.from_rgb(0xFFFFFF, 1.0)
+    theme: .Dark, back: solid(0x000000), side: solid(0x000000), card: veil(0.10), lifted: veil(0.16), line: veil(0.14)
+    text: solid(0xFFF1EA), soft: solid(0xE2CDC6), faint: solid(0xAC948F), bright: solid(0xFF4057)
+    burn: solid(0x4A0F1C), ash: solid(0x21090E), hot: solid(0x9C2139), ember: solid(0x57111F), on_hot: solid(0xFFF6F1)
+    chosen: solid(0x561322), edge: solid(0x8E3444), tile: solid(0x470F1A), tile_dot: solid(0x67202E), on_tile: solid(0xFBE3DB), page: 0, waiting: 0x24181A
 }
+
+pub fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+priv fn veil(a: f32) -> ui.Color { ui.Color.from_rgb(0xFFDCD2, a) }
 
 pub fn App.ink(a: App) -> Ink { if a.settings.look is .Light { LIGHT } else { DARK } }
 
@@ -45,4 +75,9 @@ pub const NAME: ui.Font = font(13.0, ui.FACE_MEDIUM)
 pub const BODY: ui.Font = font(14.0, ui.FACE_REGULAR)
 pub const SMALL: ui.Font = font(12.0, ui.FACE_REGULAR)
 
-pub const ROUND: f32 = 10.0
+pub const ROUND: f32 = 9.0
+pub const CHIP_ROUND: f32 = 7.0
+pub const BUTTON: f32 = 36.0
+pub const TILE: f32 = 24.0
+/// As much of the pattern as the largest poster needs.
+pub const EVEN: (f32, f32) = (240.0, 360.0)
