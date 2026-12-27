@@ -1,9 +1,11 @@
 /// The list that a television begins with: what the film is made of, so that it knows whether it can play that, and its subtitles.
 ///
-/// A film with Dolby is offered twice. First with that sound as it is, in a list of its own beside the picture, as Apple wants it. Then as every
-/// film is, picture and stereo in one, which every television has played so far. One that does not take Dolby leaves the first out, by what the
-/// list says of it, and has what it always had. A Chromecast, whose player is Google's Shaka, would leave everything out that has more than two
-/// channels as soon as it has a choice. So the second does not say that it has a sound to choose: then the first is taken wherever it plays.
+/// A film with Dolby is offered twice. First with that sound as it is, in a list of its own beside the picture. Then as every film is, picture
+/// and stereo in one, which every television has played so far. One that does not take Dolby leaves the first out, by what the list says of it,
+/// and has what it always had. The two kinds of television want that told in different ways, and each was tried with the player it has. Apple's
+/// refuses a list in which one has a sound to choose and the other has none, so there the stereo is named too, as a sound that lies in the
+/// picture's list. A Chromecast, whose player is Google's Shaka, leaves everything out that has more than two channels as soon as it knows of a
+/// sound with two. So there nothing is said of the stereo, and the first is taken wherever it plays.
 namespace bloodstream.relay
 
 priv fn unquoted(s: str) -> str { s.replace("\"", "'").replace("\n", " ").replace("\r", " ") }
@@ -40,15 +42,17 @@ fn Film.list_abroad(f: Film, caption: Option<Caption>, apple: bool) -> str {
     if apple && !t.rate_words().is_empty() { about.push(",FRAME-RATE=${t.rate_words()}") }
     if apple && !t.light_words().is_empty() { about.push(",VIDEO-RANGE=${t.light_words()}") }
     let line: fn(bloodstream.media.Load) -> str = { l => "#EXT-X-STREAM-INF:BANDWIDTH=${std.num.max(l.peak, 1)},AVERAGE-BANDWIDTH=${std.num.max(l.average, 1)}" }
+    let inside = ""
     if f.remake is .Some(m) && m.surround is .Some(s) {
         let language = short_language(m.track.language)
         let tag: str = if language.is_empty() { "und" } else { unquoted(language) }
-        let name: str = if m.track.name.trim().is_empty() { "Surround" } else { unquoted(m.track.name) }
-        out.push("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"surround\",NAME=\"$name\",LANGUAGE=\"$tag\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"${s.frame.channel_words()}\",URI=\"surround.m3u8\"\n")
+        let called: fn(str, str, str) -> str = { group, tag, channels => "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"$group\",NAME=\"Film\",LANGUAGE=\"$tag\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"$channels\"" }
+        out.push("${called("surround", tag, s.frame.channel_words())},URI=\"surround.m3u8\"\n")
+        if apple { out.push("${called("stereo", tag, "2")}\n"); inside = ",AUDIO=\"stereo\"" }
         out.push("${line(f.load(.Some(s.frame)))},CODECS=\"${t.picture_words()},${s.frame.codec_words()}\",$about,AUDIO=\"surround\"$words\npicture.m3u8\n")
     }
     let sound = if f.outlets.len() > 1 { ",mp4a.40.2" } else { "" }
-    out.push("${line(f.load(.None))},CODECS=\"${t.picture_words()}$sound\",$about$words\nfilm.m3u8\n")
+    out.push("${line(f.load(.None))},CODECS=\"${t.picture_words()}$sound\",$about$inside$words\nfilm.m3u8\n")
     out
 }
 

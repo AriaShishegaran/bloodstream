@@ -67,7 +67,7 @@ fn Film.slice(f: Film, i: u64) -> Option<Slice> {
 priv fn Slice.ns(s: Slice, tick: u64) -> i64 { tick.to_i64().saturating_sub(s.zero.to_i64()).saturating_mul(s.tick_ns.to_i64()) }
 
 /// The good frames of the sound among `frames`, and the slots that the part has for them.
-priv fn Slice.row(s: Slice, frames: [bloodstream.media.Frame], bytes: [u8]) -> Option<(Vec<bloodstream.media.Unit>, bloodstream.media.Row)> {
+fn Slice.row(s: Slice, frames: [bloodstream.media.Frame], bytes: [u8]) -> Option<(Vec<bloodstream.media.Unit>, bloodstream.media.Row)> {
     let units = bloodstream.media.track_units(s.track, .Some(s.own.clone()), frames, bytes, (s.tick_ns, s.zero))
     units.retain({ u => frame_of(s.track, u, bytes) is .Some(f) && f.plus == s.sound.frame.plus })
     // The last part goes on for as long as the sound does, or, when that has ended before it, for as long as the picture.
@@ -115,7 +115,7 @@ fn Slice.cut(s: Slice, e: bloodstream.engine.Engine, number: u32, keep: () -> bo
 
 priv fn frames_in(bytes: [u8], from: u64) -> Vec<bloodstream.media.Frame> fails { Trouble } { try { bloodstream.media.read_frames(bytes, from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged } }
 
-priv fn Slice.written(s: Slice, number: u32, what: (Vec<bloodstream.media.Unit>, bloodstream.media.Row), move bytes: Vec<u8>) -> Option<Vec<u8>> {
+fn Slice.written(s: Slice, number: u32, what: (Vec<bloodstream.media.Unit>, bloodstream.media.Row), move bytes: Vec<u8>) -> Option<Vec<u8>> {
     let (units, row) = what
     let fills = row.filled(!s.sound.quiet.is_empty())?
     let quiet = bytes.len()

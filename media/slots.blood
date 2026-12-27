@@ -13,6 +13,8 @@ priv const ROUNDED_NS: i64 = 1_000_000
 pub const MOST_REPEATED: u64 = 4
 /// No part has more: it is a minute and a half.
 priv const MOST_SLOTS: i64 = 3_000
+/// No film is a hundred days long. A time further away is damage, and nothing here has to count that far.
+priv const FARTHEST_NS: i64 = 100 * 24 * 3600 * 1_000_000_000
 
 /// The clock of such a sound: when slot 0 begins, in samples from the film's zero.
 @derive(Copy, Eq, Show)
@@ -61,11 +63,12 @@ priv fn Slots.near(s: Slots, ns: i64) -> i64 { (ns.saturating_sub(s.phase_ns()).
 pub fn Slots.row(s: Slots, units: [Unit], from: i64, to: Option<i64>) -> Option<Row> {
     let placed: Vec<(i64, u64)> = []
     for i in 0..units.len() {
+        if units[i].time_ns > FARTHEST_NS || units[i].time_ns < -FARTHEST_NS { continue }
         let n = s.near(units[i].time_ns)
         if placed.get_view(placed.len().saturating_sub(1)) is .Some(before) {
             let (last, at) = (before.0, units[before.1].time_ns)
             // One that begins where the one before ends is the next, whatever a file makes of half a slot.
-            if (units[i].time_ns.saturating_sub(at).saturating_sub(SLOT_NS)).abs() < SLOT_NS / 2 && (n - last - 1).abs() <= 1 { n = last + 1 }
+            if (units[i].time_ns - at - SLOT_NS).abs() < SLOT_NS / 2 && (n - last - 1).abs() <= 1 { n = last + 1 }
             if n <= last { continue }
         }
         placed.push((n, i))

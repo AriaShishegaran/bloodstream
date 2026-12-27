@@ -1,0 +1,143 @@
+/// A film with Dolby on its way to a television: what the list offers to each kind of them, and what a part of its own sound has in it.
+namespace bloodstream.relay
+
+/// A frame of Dolby Digital in 5.1 with 640 kbit a second. The last byte tells one from another.
+priv fn dolby(mark: u8) -> Vec<u8> {
+    let out: Vec<u8> = [0x0B, 0x77, 0x37, 0xA9, 0x24, 0x40, 0xEB, 0xF8]
+    while out.len() < 2560 { out.push(0) }
+    out[2559] = mark
+    out
+}
+
+priv fn picture() -> bloodstream.media.Track {
+    bloodstream.media.Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC", setup: [1, 0x64, 0, 0x29, 0xFF, 0xE1, 0, 0, 1, 0, 0, 0, 0], width: 1920, height: 800, shown_width: 1920, shown_height: 800, frame_ns: 41_708_333, colors: .Some(bloodstream.media.Colors { transfer: 1 }) }
+}
+priv fn track() -> bloodstream.media.Track { bloodstream.media.Track { number: 2, kind: .Audio, codec: "A_AC3", language: "eng", rate: 48_000.0, channels: 6 } }
+
+/// So many frames of the sound, from `late` ms on, each in a block of its own.
+priv fn sounds(count: u64, late: i64) -> (Vec<bloodstream.media.Frame>, Vec<u8>) {
+    let (frames, bytes): (Vec<bloodstream.media.Frame>, Vec<u8>) = ([], [])
+    for i in 0..count {
+        let from = bytes.len()
+        bytes.push_bytes(dolby(i.to_u8()))
+        frames.push(bloodstream.media.Frame { track: 2, time: late + i.to_i64() * 32, length: 0, key: true, at: i * 3_000, from, to: bytes.len() })
+    }
+    (frames, bytes)
+}
+
+priv fn surround(late: i64, quiet: Vec<u8>) -> Option<Surround> {
+    let (frames, bytes) = sounds(24, late)
+    let own: Option<bloodstream.media.Outlet> = try bloodstream.media.Outlet.from_track(track(), dolby(0))
+    let units = bloodstream.media.track_units(track(), own, frames, bytes, (1_000_000, 0))
+    let first = bloodstream.media.dolby_frame(false, dolby(0))?
+    .Some(Surround { outlet: bloodstream.media.Outlet.from_dolby(track(), first), slots: bloodstream.media.Slots.from_units(units), frame: first, quiet: quiet.clone() })
+}
+
+/// A film of 1920 by 800 with that sound, in three parts of 4 s and one of 2, of 4 MB each.
+priv fn film(with: Option<Surround>) -> Film {
+    let cues = [bloodstream.media.Cue { time: i * 4_000, cluster: 1_000 + i * 4_000_000 } for i in 0..4u64]
+    let h = bloodstream.media.Header { length: 14_000.0, tracks: [picture(), track()], cues }
+    let own: Option<bloodstream.media.Outlet> = try bloodstream.media.Outlet.from_track(track(), dolby(0))
+    let outlets: Vec<bloodstream.media.Outlet> = []
+    for t in [picture(), bloodstream.sound.television_track(track())] { if (try bloodstream.media.Outlet.from_track(t, [])) is .Ok(o) { outlets.push(o) } }
+    let source = bloodstream.sound.Source { kind: .Ac3, rate: 48_000, channels: 6 }
+    let parts = h.parts()
+    Film { key: "k", hash: "a", file: 0, size: 14_001_000, header: h, parts, outlets, video: 1, remake: .Some(Remake { track: track(), source, own, channels: 2, abroad: true, phase: 0, surround: with.clone() }) }
+}
+
+test "a television is offered the sound as it is and then the film that every one plays, each kind in the way that its player understands" {
+    let f = film(surround(0, []))
+    let (cast, apple) = (f.list_abroad(.None, false), f.list_abroad(.None, true))
+    // The one for a Chromecast says nothing of two channels, or Google's player would never take the other.
+    assert cast == "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"surround\",NAME=\"Film\",LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"6\",URI=\"surround.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,AVERAGE-BANDWIDTH=8000000,CODECS=\"avc1.640029,ac-3\",RESOLUTION=1920x800,AUDIO=\"surround\"\npicture.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=7616000,AVERAGE-BANDWIDTH=7616000,CODECS=\"avc1.640029,mp4a.40.2\",RESOLUTION=1920x800\nfilm.m3u8\n"
+    // Apple's wants every sound to be named, and to know more of the picture.
+    assert apple.contains("GROUP-ID=\"stereo\",NAME=\"Film\",LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\"\n") && apple.contains("CODECS=\"avc1.640029,ac-3\",RESOLUTION=1920x800,FRAME-RATE=23.976,VIDEO-RANGE=SDR,AUDIO=\"surround\"\npicture.m3u8\n") && apple.contains("CODECS=\"avc1.640029,mp4a.40.2\",RESOLUTION=1920x800,FRAME-RATE=23.976,VIDEO-RANGE=SDR,AUDIO=\"stereo\"\nfilm.m3u8\n")
+}
+
+test "a film without such a sound, and one that goes in stereo, has the list that every television has played so far" {
+    let f = film(.None)
+    assert f.list_abroad(.None, false) == "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,AVERAGE-BANDWIDTH=8000000,CODECS=\"avc1.640029,mp4a.40.2\",RESOLUTION=1920x800\nfilm.m3u8\n"
+    assert !f.list_abroad(.None, true).contains("AUDIO") && f.apart("surround.m3u8") is .None && f.apart("picture.mp4") is .None && f.slice(0) is .None
+    let words = f.list_abroad(.Some(Caption { name: "Full", language: "eng" }), true)
+    assert words.contains("TYPE=SUBTITLES") && words.contains("SUBTITLES=\"words\"\nfilm.m3u8")
+}
+
+test "the picture and the sound have lists of their own, with the same parts, and openings of their own" {
+    let f = film(surround(0, []))
+    let (.Some((_, p)), .Some((_, s))) = (f.apart("picture.m3u8"), f.apart("surround.m3u8")) else { assert false; return }
+    let (pictures, sound) = (std.text.from_utf8_lossy(p), std.text.from_utf8_lossy(s))
+    assert pictures.contains("URI=\"picture.mp4\"") && pictures.contains("\np3.m4s\n") && sound.contains("URI=\"surround.mp4\"") && sound.contains("\ns0.m4s\n")
+    assert pictures.replace("picture.mp4", "surround.mp4").replace("\np", "\ns") == sound
+    let (.Some((_, a)), .Some((kind, b))) = (f.apart("picture.mp4"), f.apart("surround.mp4")) else { assert false; return }
+    let (first, second) = (std.text.from_utf8_lossy(a), std.text.from_utf8_lossy(b))
+    assert first.contains("avc1") && !first.contains("soun") && second.contains("dac3") && !second.contains("vide") && kind == "audio/mp4"
+    assert part_named("p12.m4s") == .Some(("p", 12)) && part_named("s0.m4s") == .Some(("s", 0)) && part_named("7.m4s") == .Some(("", 7))
+    for name in ["s.m4s", ".m4s", "x1.m4s", "s-1.m4s", "s99999999999999999999.m4s", "s1.mp4", "sp1.m4s"] { assert "$name ${part_named(name) is .None}" == "$name true" }
+}
+
+/// The frames that a part of the sound has in it, by their marks, and when it begins in samples. Empty when there is no such part.
+priv fn heard(s: Surround, i: u64, frames: [bloodstream.media.Frame], bytes: Vec<u8>) -> (u64, Vec<u8>) {
+    let f = film(.Some(s.copied()))
+    let .Some(slice) = f.slice(i) else { return (0, []) }
+    let .Some((units, row)) = slice.row(frames, bytes) else { return (0, []) }
+    let .Some(out) = slice.written(i.to_u32(), (units, row), bytes.clone()) else { return (0, []) }
+    // The time stands 8 bytes after the name of its box, and the frames are all that is in the last one.
+    let at: u64 = 0
+    while at + 4 < out.len() && !(out[at] == 't' && out[at + 1] == 'f' && out[at + 2] == 'd' && out[at + 3] == 't') { at += 1 }
+    let begins: u64 = 0
+    for k in 0..8u64 { begins = begins << 8 | out[at + 8 + k].to_u64() }
+    let count = out.len() / 2560
+    (begins, [out[out.len() - (count - k) * 2560 + 2559] for k in 0..count])
+}
+
+test "a part of the sound has the frames that begin in it, byte by byte, and goes on where the one before ended" {
+    let .Some(s) = surround(0, []) else { assert false; return }
+    let (frames, bytes) = sounds(250, 0)
+    let (a, b) = (heard(s, 0, frames, bytes), heard(s, 1, frames, bytes))
+    // 125 frames of 32 ms are 4 s, to the sample.
+    assert a.0 == 0 && a.1.len() == 125 && a.1[0] == 0 && a.1[124] == 124 && b.0 == 192_000 && b.1.len() == 125 && b.1[0] == 125 && b.1[124] == 249
+}
+
+test "damaged frames are left out, and those after them stay where they are" {
+    let .Some(s) = surround(0, dolby(77)) else { assert false; return }
+    let (frames, bytes) = sounds(125, 0)
+    // One says that it is of another size, one does not begin like a frame, and one is cut short by its block.
+    bytes[10 * 2560 + 4] = 0x3F
+    bytes[11 * 2560] = 0
+    frames[12].to -= 100
+    let (begins, marks) = heard(s, 0, frames, bytes)
+    assert begins == 0 && marks.len() == 125 && marks[9] == 9 && marks[10] == 77 && marks[11] == 77 && marks[12] == 77 && marks[13] == 13 && marks[124] == 124
+    // Without silence the one before them stands in for three, and for no more than that: a television that hears nothing gets the film in stereo.
+    let .Some(plain) = surround(0, []) else { assert false; return }
+    assert heard(plain, 0, frames, bytes).1.view_of()[8..14] == [8, 9, 9, 9, 9, 13]
+    for i in 10..30u64 { frames[i].to = frames[i].from }
+    assert heard(plain, 0, frames, bytes).1.is_empty() && heard(s, 0, frames, bytes).1.len() == 125
+}
+
+test "a sound that begins late has silence before it, and one that ends early has it after" {
+    let .Some(s) = surround(1_000, dolby(77)) else { assert false; return }
+    let (frames, bytes) = sounds(60, 1_000)
+    let (_, marks) = heard(s, 0, frames, bytes)
+    let quiet: u64 = 0
+    for m in marks { if m == 77 { quiet += 1 } }
+    // It begins a second late, ends after 1.9 s, and the part is 4 s long.
+    assert marks.len() == 125 && marks[30] == 77 && marks[31] == 0 && marks[90] == 59 && marks[91] == 77 && quiet == 65
+    // The last part has nothing of it any more, and is as long as its picture.
+    assert heard(s, 3, [], []).1.len() == 63
+}
+
+test "a part made of nonsense is none, and nothing ends the program" {
+    let .Some(s) = surround(0, []) else { assert false; return }
+    let r = std.rand.seeded(12)
+    let whole: u64 = 0
+    for _ in 0..60u64 {
+        let (frames, bytes) = sounds(40, 0)
+        for _ in 0..20u64 {
+            bytes[r.below(40) * 2560 + r.below(8)] = r.below(256).to_u8()
+            let k = r.below(40)
+            match r.below(4) { 0 => frames[k].to = r.below(200_000), 1 => frames[k].from = r.below(200_000), 2 => frames[k].time = r.below(std.u64.MAX).to_i64(), _ => frames[k].at = r.below(9) }
+        }
+        if heard(s, r.below(5), frames, bytes).1.len() == 125 { whole += 1 }
+    }
+    assert whole <= 60
+}

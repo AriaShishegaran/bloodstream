@@ -62,6 +62,8 @@ test "a frame that is missing, or there twice, moves none of the others" {
     let far = units.clone()
     far[6].time_ns = 3_600_000_000_000
     far[7].time_ns = -5_000_000_000
+    far[8].time_ns = std.i64.MIN
+    far[9].time_ns = std.i64.MAX
     assert drawn(s.row(far, 0, .Some(384_000_000))).starts_with("0 1 2 3 4 5 .") && s.row(units, 0, .Some(std.i64.MAX)) is .None && s.row(units, 5, .Some(0)) is .Some(_)
 }
 
