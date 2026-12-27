@@ -64,6 +64,8 @@ pub struct Screen {
     priv drawn_in: Option<Win> = .None
     /// The Mac stays awake for a television.
     priv awake: Option<bloodstream.window.Awake> = .None
+    /// What keeps a computer with Linux awake for one: a program that asks for that for as long as it runs.
+    priv keeper: Option<u32> = .None
     /// The small window is dressed, and where it was and where the pointer was when that took hold of it.
     priv dressed: u64 = 0
     priv grabbed: Option<(bloodstream.window.Rect, bloodstream.window.Spot)> = .None
@@ -157,6 +159,7 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     a.stop_watching()
     while !screen.player.is_empty() { close_player(mut screen, mut r) }
     close_beam(mut screen)
+    keep_awake(false, mut screen)
     leave_window(screen)
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     status
@@ -261,11 +264,30 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     changed
 }
 
-/// Keeps the Mac awake for as long as a television gets its film from here.
+/// Keeps the computer awake for as long as a television gets its film from here.
 priv fn tend_sleep(a: App, mut screen: Screen) needs { Computer } {
-    if !(std.os.target() is .MacOs) { return }
+    if !(std.os.target() is .MacOs) { keep_awake(a.feeds_television(), mut screen); return }
     if a.feeds_television() && screen.awake is .None { screen.awake = .Some(bloodstream.window.Awake.begin("A film plays on a television")) }
     if !a.feeds_television() && std.mem.take(mut screen.awake) is .Some(w) { w.end() }
+}
+
+/// `systemd-inhibit` keeps it awake while the program that it starts runs. This one only waits for Bloodstream to end, so it ends too,
+/// however that goes. Without systemd the computer goes to sleep when it wants to.
+priv fn keep_awake(on: bool, mut screen: Screen) needs { std.sys.Process } {
+    if on == screen.keeper.is_some() { return }
+    if std.mem.take(mut screen.keeper) is .Some(pid) {
+        // It and what it started are one group, which a number below 0 means.
+        let _done: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-TERM", "--", "-$pid"], ..std.sys.command("kill") })
+        return
+    }
+    let me = std.sys.Process.pid()
+    let cmd = std.sys.Command { args: ["--what=sleep", "--who=Bloodstream", "--why=A film plays on a television", "tail", "--pid=$me", "-f", "/dev/null"], timeout_ns: 0, stdout: .Null, stderr: .Null, ..std.sys.command("systemd-inhibit") }
+    let started: Option<std.sys.IoChild> = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })
+    let .Some(k) = move started else { return }
+    match k.detach() {
+        .Ok(pid) => screen.keeper = .Some(pid)
+        .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; child.abort() }
+    }
 }
 
 /// What macOS says of the window: whether it fills the screen, by the app's own button, by the green one or by the menu, and where its

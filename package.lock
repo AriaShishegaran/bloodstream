@@ -62,6 +62,15 @@ Lock {
       deps: ["media.bitstream", "media.core", "media.dsp", "media.resample"]
     }
     LockedDep {
+      name: "media.audio.aac"
+      url: "https://github.com/mweinbach/blood-media.git"
+      version: "0.1.0"
+      commit: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce"
+      hash: "blake3:d9113550a72ee039343a46c6c8746def36158c685ed477385da1a4405e8d7174"
+      path: "pkg/media/audio/aac"
+      deps: ["media.audio", "media.bitstream", "media.core", "media.dsp", "media.resample"]
+    }
+    LockedDep {
       name: "media.audio.dolby"
       url: "https://github.com/mweinbach/blood-media.git"
       version: "0.1.0"
@@ -77,6 +86,15 @@ Lock {
       commit: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce"
       hash: "blake3:cfeab1ffc056ad2b4fbe7a7eb7e86f65f36a9b4cfb72180b3b56a2c5e878e176"
       path: "pkg/media/audio/dts"
+      deps: ["media.audio", "media.bitstream", "media.core", "media.dsp", "media.spatial"]
+    }
+    LockedDep {
+      name: "media.audio.opus"
+      url: "https://github.com/mweinbach/blood-media.git"
+      version: "0.1.0"
+      commit: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce"
+      hash: "blake3:f6e7c1f1e9a454f1c98cbfdb343e4f58dedeb505094b556354dd4828c4ceddb8"
+      path: "pkg/media/audio/opus"
       deps: ["media.audio", "media.bitstream", "media.core", "media.dsp", "media.spatial"]
     }
     LockedDep {
@@ -157,8 +175,8 @@ Lock {
       url: "https://github.com/erik-kroon/bloodtorrent.git"
       version: "0.1.0"
       ref: "refs/heads/cast-address"
-      commit: "f4fb6a89b94151a90ec8ba4a38eb37921741794f"
-      hash: "blake3:8116fbb98b06e904dc3062a3245221dd71bb4157bfe1841e866b4cdeaadbf2c0"
+      commit: "717e91d9bd1acd4d1b5aa771155deea24f0f72de"
+      hash: "blake3:09e124d8fccdab2820de2d853d5ae8889023f32b4c60369937750b0d2a505247"
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
       allow_ffi: true
     }

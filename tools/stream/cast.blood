@@ -11,7 +11,7 @@ priv const ORDERS_GAP_NS: u64 = 2_000_000_000
 fn cast_trial(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.sound.Codecs } fails { Stop } {
     let (port, from) = (log.cast_port, log.cast_from)
     let tv = bloodstream.engine.Device { name: "stand-in", ip: "127.0.0.1", port: port.to_u32() }
-    let p = try { relay.prepare(bloodstream.relay.Order { abroad: true, ..order.clone() })? } catch { why => fail Stop { why: "the relay said $why" } }
+    let p = try { relay.prepare(bloodstream.relay.Order { abroad: true, whole: false, ..order.clone() })? } catch { why => fail Stop { why: "the relay said $why" } }
     let caption: Option<bloodstream.relay.Caption> = if p.captions.is_empty() { .None } else { .Some(bloodstream.relay.Caption { language: p.captions[0].language.clone(), track: .Some(p.captions[0].number) }) }
     let .Some(at) = relay.open_door(p.key, caption, tv.ip) else { fail Stop { why: "the door to the film did not open" } }
     defer relay.shut_door()

@@ -1,0 +1,111 @@
+/// The same as macOS's decoders and encoder in `codec.blood`, for where macOS is not: blood-media reads what a film has, and makes AAC.
+/// What it reads is what strangers wrote, so a frame that is damaged is silent, and never moves what comes after it.
+namespace bloodstream.sound
+
+/// How many samples later than macOS's encoder blood-media's would have to be, for the two to be equally late: see `AAC_BEAT` in
+/// `media/recode.blood`, which goes by macOS's.
+priv const LATER: u64 = 64
+
+/// The packets of AAC that `pcm`, two channels at 48 kHz, comes to. What does not fill the last one is left out.
+fn aac_of(pcm: [f32], bits: u32) -> Vec<Vec<u8>> fails { Balk } {
+    let maker = try { media.audio.aac.Encoder.new(media.audio.aac.EncoderOptions { bitrate_bps: bits }, media.core.Limits {})? } catch { _ => fail Balk.Refused(0) }
+    let out: Vec<Vec<u8>> = []
+    let count = pcm.len() / 2 + LATER
+    let ears: Vec<Vec<f64>> = [Vec.filled(AAC_SAMPLES.to_u64(), 0.0), Vec.filled(AAC_SAMPLES.to_u64(), 0.0)]
+    for p in 0..count / AAC_SAMPLES.to_u64() {
+        for i in 0..AAC_SAMPLES.to_u64() {
+            let at = p * AAC_SAMPLES.to_u64() + i
+            for c in 0..2u64 { ears[c][i] = if at < LATER { 0.0 } else { std.f32.clamp(pcm[(at - LATER) * 2 + c], -1.0, 1.0).to_f64() } }
+        }
+        let made: Result<Vec<u8>, media.core.Error> = try maker.encode_frame(ears)
+        let .Ok(packet) = move made else { fail .Refused(0) }
+        out.push(packet)
+    }
+    out
+}
+
+/// What was read so far.
+priv struct Heard { pcm: Vec<i32> = [], places: Vec<Place> = [], rate: u32 = 0, owed: u64 = 0 }
+
+/// Adds the frames of one unit, or as much silence as it has samples when there are none, or when they are not like those before.
+priv fn Heard.add(mut h: Heard, frames: [media.core.AudioFrame], samples: u64) {
+    let whole: Option<Vec<i32>> = h.joined(frames)
+    if whole is .Some(pcm) { h.pcm.append_copy(pcm); return }
+    if h.places.is_empty() { h.owed += samples } else { for _ in 0..samples * h.places.len() { h.pcm.push(0) } }
+}
+
+/// The samples of the frames of one unit, one after the other. The first ones say how many channels there are, and how fast they go.
+priv fn Heard.joined(mut h: Heard, frames: [media.core.AudioFrame]) -> Option<Vec<i32>> {
+    if frames.is_empty() { return .None }
+    let out: Vec<i32> = []
+    for f in frames {
+        let places = places_of_layout(f.layout)?
+        if h.places.is_empty() {
+            h.places = places.clone()
+            h.rate = f.sample_rate
+            for _ in 0..h.owed * h.places.len() { h.pcm.push(0) }
+        }
+        if f.sample_rate != h.rate || places != h.places || !push_frame(f, places.len(), mut out) { return .None }
+    }
+    .Some(out)
+}
+
+/// The samples of `units`, which lie in `bytes`, where their channels stand, and how many a second has.
+fn read_in_blood(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> (Vec<f32>, Vec<Place>, u32) fails { Balk } {
+    let h = Heard {}
+    let config = media.audio.DecodeConfig { preserve_spatial_side_data: false }
+    let whole: u64 = 0
+    match s.kind {
+        .Aac => {
+            let reader = try { media.audio.aac.Decoder.from_asc_bytes(s.setup, media.audio.aac.DecodeOptions {})? } catch { _ => fail Balk.Refused(0) }
+            for u in units {
+                let read: Option<media.core.AudioFrame> = (try reader.decode_raw_block(bytes_of(u, bytes))).ok() ?? .None
+                h.add(alone(move read), u.samples.to_u64())
+            }
+        }
+        .Ac3 | .Eac3 => {
+            let reader = try { media.audio.dolby.Eac3Decoder.new(config)? } catch { _ => fail Balk.Refused(0) }
+            for u in units {
+                let read: Result<Vec<media.core.AudioFrame>, media.core.Error> = try reader.decode_packet(packet_of(bytes_of(u, bytes)))
+                h.add((move read).ok() ?? [], u.samples.to_u64())
+            }
+        }
+        .Opus => {
+            // An MP4 has the head in a form of its own.
+            let reader = try { if s.setup.view_of().starts_with(b"OpusHead") { media.audio.opus.MultistreamDecoder.from_opus_head(s.setup, media.core.Limits {})? } else { media.audio.opus.MultistreamDecoder.from_dops(s.setup, media.core.Limits {})? } } catch { _ => fail Balk.Refused(0) }
+            for u in units {
+                let read: Result<Vec<media.core.AudioFrame>, media.core.Error> = try reader.decode_packet(packet_of(bytes_of(u, bytes)))
+                whole += u.samples.to_u64()
+                h.add((move read).ok() ?? [], u.samples.to_u64())
+            }
+        }
+        .Mp3 => {
+            let reader = media.audio.MpegAudioDecoder.new(media.audio.DecodeConfig {})
+            for u in units {
+                let read: Option<media.core.AudioFrame> = (try reader.decode_frame(bytes_of(u, bytes))).ok() ?? .None
+                h.add(alone(move read), u.samples.to_u64())
+            }
+        }
+        _ => fail .Missing
+    }
+    if h.places.is_empty() { fail .Refused(0) }
+    let heard = [n.to_f32() / 8_388_608.0 for n in h.pcm]
+    // Opus leaves out what its decoder needs before it can begin, and everything after it would come too early.
+    if heard.len() < whole * h.places.len() {
+        let all: Vec<f32> = Vec.filled(whole * h.places.len() - heard.len(), 0.0)
+        all.append_copy(heard)
+        heard = all
+    }
+    (heard, h.places.clone(), h.rate)
+}
+
+priv fn alone(move f: Option<media.core.AudioFrame>) -> Vec<media.core.AudioFrame> {
+    let out: Vec<media.core.AudioFrame> = []
+    if move f is .Some(one) { out.push(one) }
+    out
+}
+
+/// The bytes of a unit, or none when it says that they are where nothing is.
+priv fn bytes_of(u: bloodstream.media.Unit, bytes: [u8]) -> [u8] { if u.to > bytes.len() || u.from > u.to { bytes[..0] } else { bytes[u.from..u.to] } }
+
+priv fn packet_of(data: [u8]) -> media.core.Packet { media.core.Packet { stream_index: 0, data: data.to_vec(), timing: media.core.Timestamp {}, side_data: [] } }

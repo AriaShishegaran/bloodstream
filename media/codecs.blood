@@ -64,6 +64,9 @@ pub fn Track.decoder_setup(t: Track) -> Vec<u8> {
     descriptor(0x40, if t.setup.is_empty() { aac_setup(t) } else { t.setup.clone() }).view_of()[12..].to_vec()
 }
 
+/// The same as the film has it, for a decoder that reads it so: of AAC what kind it is, and of Opus its head.
+pub fn Track.plain_setup(t: Track) -> Vec<u8> { if t.codec.starts_with("A_AAC") && t.setup.is_empty() { aac_setup(t) } else { t.setup.clone() } }
+
 /// Whether every television that takes H.264 or H.265 plays this picture. None that is common plays H.264 with more than 8 bits.
 pub fn Track.is_picture_for_television(t: Track) -> bool {
     if t.packed || t.setup.len() < 13 { return false }
