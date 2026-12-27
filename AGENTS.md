@@ -38,6 +38,8 @@ blood pkg fetch                                         # once in a new checkout
 blood test app                                          # one package, while you work
 blood build bloodstream.main --dev -o build/bloodstream
 build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small, --point:X,Y. Needs the graphics card
+build/bloodstream listen talk.wav                       # what is said in it, as SRT. --english, --language de, --model FILE
+scripts/listen                                          # what the tests of words listen to, into build/listen
 scripts/check                                           # everything, at the end
 scripts/linux --install                                 # on Linux: builds it, and puts it into ~/.local
 ```

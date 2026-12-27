@@ -1,0 +1,48 @@
+/// `bloodstream listen FILE.wav`: writes down what is said in a sound file, as SRT, with what the app uses to make subtitles of
+/// its own. `--english` writes it in English, `--language CODE` says which language it is in, and `--model FILE` names another
+/// model than the one that the app fetched.
+namespace bloodstream
+
+pub fn listen_to_file(args: [str], places: Places) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    let file = args[0]
+    let model = places.words_model()
+    let language: str = ""
+    for i in 1..args.len() {
+        if args[i] == "--model" && i + 1 < args.len() { model = args[i + 1].clone() }
+        if args[i] == "--language" && i + 1 < args.len() { language = args[i + 1].clone() }
+    }
+    let task: bloodstream.words.Task = if args.any({ x => x == "--english" }) { .English } else { .Same }
+    let begun = std.sys.Clock.now()
+    let read: Result<bloodstream.words.Whisper, Unheard> = try heard_model(model)
+    let .Ok(w) = move read else { std.sys.Stdio.eprintln("There is no model at $model. Make subtitles for a film once, or say where one is with --model."); return 1 }
+    let wave: Result<bloodstream.words.Wave, Unheard> = try { bloodstream.words.Wave.read(std.sys.Fs.read(file) catch { _ => fail Unheard {} }) catch { _ => fail Unheard {} } }
+    let .Ok(sound) = move wave else { std.sys.Stdio.eprintln("$file is not a WAV file that can be read."); return 1 }
+    let heard = sound.heard()
+    let ready = std.sys.Clock.now()
+    let lines = w.transcribe(heard, task, language)
+    let done = std.sys.Clock.now()
+    let said = bloodstream.media.srt_of(lines)
+    let _out = try std.sys.Stdio.write_out(std.bytes.of_str(said))
+    let seconds = heard.len().to_f64() / 16_000.0
+    std.sys.Stdio.eprintln("Listened to ${tenths(seconds)} s in ${tenths((done - ready).to_f64() / 1e9)} s, after ${tenths((ready - begun).to_f64() / 1e9)} s to begin.")
+    0
+}
+
+/// The model, or nothing that says why.
+@derive(Copy)
+priv struct Unheard {}
+
+priv fn heard_model(path: str) -> bloodstream.words.Whisper needs { std.sys.Fs } fails { Unheard } {
+    let bytes = std.sys.Fs.read(path) catch { _ => fail Unheard {} }
+    let model = bloodstream.words.Model.read(move bytes) catch { _ => fail Unheard {} }
+    bloodstream.words.Whisper.of(move model) catch { _ => fail Unheard {} }
+}
+
+/// "2.5".
+priv fn tenths(x: f64) -> str {
+    let t = (x * 10.0).round().to_u64()
+    "${t / 10}.${t % 10}"
+}
+
+/// Where the model is kept once it was fetched.
+pub fn Places.words_model(p: Places) -> str { std.path.join(std.path.join(p.caches, "listening"), "ggml-tiny.bin") }
