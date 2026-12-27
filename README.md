@@ -127,7 +127,7 @@ Press **T** to send a film to a **Chromecast, a television with Google TV, an Ap
 - **The next episode follows there,** and your Mac stays awake for it.
 - **When it does not work, it says why,** and the film is here again.
 
-This is new. A film has played on one real television so far, as on a Chromecast, and the rest was tried with a stand-in. **AirPlay has not been tried on a real television yet.** Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there.
+This is new. A film has played on one Chromecast so far, and with AirPlay on one Samsung television. **No Apple TV has played one yet:** the one that was tried, an Apple TV HD, took the film and did not start it. The rest was tried with a stand-in. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there.
 
 ### Your library
 

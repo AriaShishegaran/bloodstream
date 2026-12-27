@@ -1,0 +1,59 @@
+/// When a film counts as begun on a television, and when it is told to play once more.
+namespace bloodstream.player
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// Looks at it four times a second from `from` to `to` seconds, while its time stands at `clock`. Says in which seconds it was told to play.
+priv fn stands(mut s: Beginning, clock: f64, rests: bool, from: u64, to: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in from * 4..to * 4 { if s.step(clock, rests, i * (SECOND / 4)) { out.push(i / 4) } }
+    out
+}
+
+test "a television that takes the film and rests is told to play until it does" {
+    let s = Beginning {}
+    assert stands(mut s, 2220.0, true, 0, 7) == [2, 4, 6] && !s.runs && !s.never(7 * SECOND)
+    assert !s.step(2220.3, false, 7 * SECOND) && !s.runs
+    assert !s.step(2220.5, false, 8 * SECOND) && s.runs
+    // From here on it is somebody with the remote control who pauses it, and that is left alone.
+    assert stands(mut s, 2230.0, true, 9, 60).is_empty() && s.runs && !s.never(60 * SECOND)
+}
+
+test "one that takes its time to fetch the film is not told anything" {
+    let s = Beginning {}
+    assert stands(mut s, 2248.0, false, 0, 9).is_empty() && !s.step(2248.6, false, 9 * SECOND) && s.runs
+}
+
+test "a jump to where the film is to begin is not yet playing" {
+    let s = Beginning {}
+    let _ = stands(mut s, 0.0, false, 0, 2)
+    assert !s.step(2220.0, false, 2 * SECOND) && !s.runs
+    assert !s.step(2221.0, false, 3 * SECOND) && s.runs
+    let back = Beginning {}
+    let _ = back.step(2220.0, false, 0)
+    assert !back.step(0.0, false, SECOND) && !back.runs && !back.step(0.5, false, 2 * SECOND) && back.runs
+}
+
+test "one that never begins is given up, but not one that played before" {
+    let s = Beginning {}
+    let _ = stands(mut s, 2220.0, true, 0, 40)
+    assert !s.never(39 * SECOND) && s.never(40 * SECOND)
+    let played = Beginning {}
+    let _ = played.step(10.0, false, 0)
+    let _ = played.step(11.0, false, SECOND)
+    played.anew()
+    assert !played.runs && stands(mut played, 3000.0, true, 2, 7) == [4, 6] && !played.never(200 * SECOND)
+}
+
+test "one that only creeps on each time it is told to play has not begun" {
+    let s = Beginning {}
+    for i in 0..160u64 { let _ = s.step(2220.0 + i.to_f64() * 0.02, i % 8 != 0, i * (SECOND / 4)) }
+    assert !s.runs && s.never(40 * SECOND)
+}
+
+test "while somebody has it paused, nobody waits for it" {
+    let s = Beginning {}
+    let _ = stands(mut s, 2220.0, true, 0, 30)
+    s.anew()
+    assert !s.never(60 * SECOND) && stands(mut s, 2220.0, true, 60, 63) == [62] && !s.never(63 * SECOND)
+}

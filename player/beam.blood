@@ -29,6 +29,8 @@ struct MacBeam {
     /// Where it was sent, until it is there, and when anything about it was last changed from here.
     priv goal: Option<f64> = .None
     priv changed: u64 = 0
+    /// Whether it has begun there.
+    priv begins: Beginning = Beginning {}
     /// Since when the television has nothing to play, though it was given the film.
     priv empty: Option<u64> = .None
     /// Where it was on the television when that was last known, and how long it is.
@@ -247,6 +249,7 @@ priv fn MacBeam.send(mut b: MacBeam, to: f64, now: u64) needs { Native } {
     b.goal = .Some(to)
     b.time = to
     b.changed = now
+    b.begins.anew()
     Av.seek(b.player, moment(to), moment(0.0), moment(0.0))
 }
 
@@ -262,6 +265,7 @@ priv fn MacBeam.rest(mut b: MacBeam, now: u64) needs { Native } {
 priv fn MacBeam.follow(mut b: MacBeam, now: u64) needs { Native } {
     let clock = Av.now(b.player).seconds()
     b.arrive(clock, now)
+    if !b.wants_play { b.begins.anew() } else if b.begins.step(clock, Av.control(b.player) == 0, now) { b.run() }
     if b.goal is .Some(_) { return }
     if !b.placed {
         b.placed = true
@@ -270,10 +274,11 @@ priv fn MacBeam.follow(mut b: MacBeam, now: u64) needs { Native } {
         if !b.wants_play { Av.pause(b.player) }
         return
     }
-    b.time = clock
+    // One that has not begun may know no time at all, and then says 0.
+    if b.begins.runs { b.time = clock }
     if Av.length(b.item).seconds() > 0.0 { b.length = Av.length(b.item).seconds() }
-    // Somebody with the remote control has a say too.
-    if now - b.changed > SETTLES_NS && !b.has_ended() { b.wants_play = Av.control(b.player) != 0 }
+    // Somebody with the remote control has a say too. But one that rests and has not begun yet was not paused by anybody.
+    if (b.begins.runs || !b.wants_play) && now - b.changed > SETTLES_NS && !b.has_ended() { b.wants_play = Av.control(b.player) != 0 }
 }
 
 /// Holds it near its beginning while it runs here only so that macOS says whether a television has it.
@@ -291,7 +296,7 @@ priv fn MacBeam.arrive(mut b: MacBeam, clock: f64, now: u64) {
 /// Whether it has come to its end there. A television that then shows something else of its own does not change that.
 priv fn MacBeam.has_ended(b: MacBeam) -> bool needs { Native } {
     let stopped = b.wants_play && Av.control(b.player) == 0
-    b.placed && b.goal is .None && b.length > 0.0 && b.time >= b.length - if stopped { STOPPED_END } else { END }
+    b.placed && b.begins.runs && b.goal is .None && b.length > 0.0 && b.time >= b.length - if stopped { STOPPED_END } else { END }
 }
 
 fn MacBeam.there(b: MacBeam) -> There needs { Native } {
@@ -304,9 +309,10 @@ priv fn MacBeam.state(b: MacBeam) -> State needs { Native } {
     let still: State = if b.wants_play && (b.route.has || b.route.is_trying()) { .Waiting } else { .Paused }
     if Av.status(b.item) == 2 { return .Failed(why_failed(b.item)) }
     if b.empty is .Some(since) && std.perf.now_ns() - since >= REFUSED_NS { return .Failed("the television let go of the film") }
+    if b.route.has && b.wants_play && b.begins.never(std.perf.now_ns()) { return .Failed("the television did not begin") }
     if b.has_ended() { return .Ended }
     if !b.begun { return .Loading }
-    if !b.placed || b.goal is .Some(_) || Av.is_abroad(b.player) == 0 { return still }
+    if !b.placed || b.goal is .Some(_) || Av.is_abroad(b.player) == 0 || b.wants_play && !b.begins.runs { return still }
     match Av.control(b.player) { 2 => .Playing, 1 => .Waiting, _ => .Paused }
 }
 
@@ -348,6 +354,7 @@ fn MacBeam.change(mut b: MacBeam, url: str, start: f64) -> bool needs { Native }
     b.time = b.start
     b.length = 0.0
     b.empty = .None
+    b.begins = Beginning {}
     b.goal = .None
     b.begun = false
     b.placed = false

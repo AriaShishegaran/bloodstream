@@ -1,0 +1,43 @@
+/// Whether a film has really begun on a television. Some take a film, show its name, and rest: an Apple TV does when it is told where to
+/// begin before it has looked at the film. To macOS that looks as if somebody had paused it there. So until its time was seen to go on
+/// nobody paused it, and it is told to play again and again.
+namespace bloodstream.player
+
+@derive(Copy)
+struct Beginning {
+    /// Whether its time went on since it was sent to where it is, and whether it ever did.
+    runs: bool = false
+    priv ran: bool = false
+    /// Where its time was when that was last looked at.
+    priv mark: Option<f64> = .None
+    /// Since when it is waited for, and when it was last told to play.
+    priv since: Option<u64> = .None
+    priv told: u64 = 0
+}
+
+/// Its time went on when it is this much later than it was. More than the other is a jump, and says nothing.
+priv const WENT_ON: f64 = 0.4
+priv const JUMPED: f64 = 20.0
+/// How long it may rest before it is told to play once more.
+priv const AGAIN_NS: u64 = 2_000_000_000
+/// A television that has not begun after this will not.
+priv const NEVER_NS: u64 = 40_000_000_000
+
+/// Looks at it once more, now that its time is `clock`. Says whether it has to be told to play.
+fn Beginning.step(mut s: Beginning, clock: f64, rests: bool, now: u64) -> bool {
+    if s.runs { return false }
+    if s.since is .None { s.since = .Some(now); s.told = now }
+    let from = s.mark ?? clock
+    if !rests && clock >= from + WENT_ON && clock < from + JUMPED { s.runs = true; s.ran = true; return false }
+    // One that rests may creep on a little each time it is told to play. That is not playing.
+    if rests || s.mark is .None || clock < from || clock >= from + JUMPED { s.mark = .Some(clock) }
+    if !rests || now - s.told < AGAIN_NS { return false }
+    s.told = now
+    true
+}
+
+/// It was sent to another place, or nobody wants it to play now. Then it begins anew.
+fn Beginning.anew(mut s: Beginning) { s = Beginning { ran: s.ran } }
+
+/// Whether nothing comes of it. One that has played there before is only slow, for example after a jump to what is not here yet.
+fn Beginning.never(s: Beginning, now: u64) -> bool { !s.ran && s.since is .Some(at) && now - at >= NEVER_NS }
