@@ -7,7 +7,7 @@
 **Find a film or a show, press Play, and watch it while it comes in.**
 
 A native Mac app that looks like the services you know, with no browser inside and no account to make.<br>
-The download is 4.7 MB.
+The download is 4.8 MB.
 
 <a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="docs/images/download.svg" width="280" height="48" alt="Download for Mac"></a>
 
@@ -30,20 +30,6 @@ The download is 4.7 MB.
 **[Download Bloodstream](https://github.com/erik-kroon/bloodstream/releases/latest)**, open the disk image, and drag Bloodstream to Applications. You need a Mac with Apple silicon and macOS 15 or later. It is signed by Drastic AB and checked by Apple, so it opens like any other app.
 
 The first time it looks for televisions, macOS may ask whether Bloodstream may find devices on your network. Say yes if you want to send films to one. You can change your mind in **System Settings › Privacy & Security › Local Network**.
-
-### Not in the download yet
-
-This page describes the newest code. The download is version 0.1.6, and this came after it. To have it now, build it yourself.
-
-- **The quality** can be changed while a film plays.
-- **Channel lists:** paste one into Settings, and its channels show under Live.
-- **Channels that come as one endless stream,** as television itself sends them, play on a Mac too.
-- **MP2,** the sound of much of Europe’s television, plays on a Mac, also in an MKV.
-- **Channels and films from a web address** that want to be asked in a certain way, as some add-ons say, now play.
-- **Dragging over a film** no longer pauses it. Only a press does.
-- **The source you picked** for a film or an episode is the one it plays from the next time too, and the next episode comes from the same people’s release.
-- **Files of a sensible size:** Play no longer takes the largest that your connection carries. You can have that back in Settings, or smaller ones.
-- **Fakes that are only a still picture** are passed over.
 
 ### Linux
 
