@@ -1,0 +1,48 @@
+/// The last step: the new app and the old one change names, and the new one is opened once the old one is gone.
+namespace bloodstream.renewal
+
+/// Lets the app beside `app` and `app` itself change places, both at once or not at all. Done twice, all is as it was.
+pub fn swap(app: str) -> bool needs { std.os.Libc } { (try std.os.exchange(beside(app), app)).is_ok() }
+
+/// The word that has this program wait for another one and then open an app: `bloodstream again PID APP`.
+pub const AGAIN: str = "again"
+
+/// Puts the new app that was got ready in the place of `app`, and starts the program that opens it once this one is gone: the old one's own, under its hidden name by then,
+/// so that a later version need not know how this is done. When that cannot be started, all is put back.
+pub fn take_place(app: str) needs { std.os.Libc, std.sys.Process } fails { Trouble } {
+    if !swap(app) { fail .Stuck }
+    if wait_and_open(std.path.join(beside(app), "Contents/MacOS/bloodstream"), app) { return }
+    let _back = swap(app)
+    fail .Stuck
+}
+
+/// Starts `program` so that it waits for this one to be gone, and goes on without it.
+priv fn wait_and_open(program: str, app: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.Command { args: [AGAIN, "${std.sys.Process.pid()}", app.clone()], cwd: "/", ..std.sys.command(program) }
+    let started: Option<std.sys.IoChild> = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })
+    let .Some(child) = move started else { return false }
+    match move child.detach() {
+        .Ok(_) => true
+        .Err(why) => { let std.sys.IoDetachError { child: left, .. } = move why; left.abort(); false }
+    }
+}
+
+/// Closing takes some seconds when the engine does not answer. After this long it is not waited for any more.
+priv const MOST_WAIT_NS: u64 = 120_000_000_000
+
+/// Waits until the program `pid` is gone, and then opens `app` with `opener`, as a click in the Dock would. macOS can take a moment to notice that the old one is gone,
+/// so it is asked again. Whether it opened.
+pub fn open_after(pid: u64, app: str, opener: str) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let since = std.sys.Clock.now()
+    while !is_gone(pid) {
+        if std.sys.Clock.now() - since > MOST_WAIT_NS { return false }
+        std.time.sleep(std.time.millis(50))
+    }
+    for _ in 0..10u64 {
+        if went_well(opener, [app.clone()]) { return true }
+        std.time.sleep(std.time.millis(500))
+    }
+    false
+}
+
+priv fn is_gone(pid: u64) -> bool needs { std.sys.Process } { (try std.sys.Process.kill(pid, 0)) is .Err(why) && why.code == std.os.ESRCH }

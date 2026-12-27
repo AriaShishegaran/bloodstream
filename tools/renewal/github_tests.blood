@@ -1,0 +1,71 @@
+/// Asking a server and fetching from it, over a real line on 127.0.0.1: what is true, what is old, and all that can be wrong with an image.
+namespace bloodstream.tools.renewal
+
+const MINE: bloodstream.renewal.Version = bloodstream.renewal.Version { major: 0, minor: 1, patch: 3 }
+
+/// Asks `shop` and fetches the image, in a folder of its own: "0.1.4 is here", or how far it came.
+priv fn try_shop(shop: Shop) -> str needs { std.sys.Host, std.tasks.Tasks, bloodstream.sources.Web } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("shop")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let folder = dir.path().clone()
+    let told = shop.serve_while({ port =>
+        match bloodstream.renewal.ask(origin_at(port), folder, MINE) {
+            .Away => "nobody there"
+            .Nothing => "nothing new"
+            .News(n) => match n.image {
+                .None => "${n.version.words()} without a button"
+                .Some(image) => match (try bloodstream.renewal.fetch_image(image, folder)) { .Ok(_) => "${n.version.words()} is here", .Err(why) => "${n.version.words()}: $why" }
+            }
+        }
+    })?
+    // What is there is the whole image, or none.
+    let there: Option<Vec<u8>> = try std.sys.Fs.read(std.path.join(folder, "Bloodstream.dmg"))
+    assert told == "0.1.4 is here" && there == .Some(shop.file.clone()) || told != "0.1.4 is here" && there is .None
+    told
+}
+
+priv fn image() -> Vec<u8> { [ (i * 7 % 251).to_u8() for i in 0..300_000u64 ] }
+
+test "a newer version comes, and the same or an older one is not fetched" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Web.Near } {
+        assert try_shop(Shop { file: image() })? == "0.1.4 is here"
+        assert try_shop(Shop { file: image(), tag: "v0.1.3", name: "Bloodstream-0.1.3.dmg" })? == "nothing new"
+        assert try_shop(Shop { file: image(), tag: "v0.0.9", name: "Bloodstream-0.0.9.dmg" })? == "nothing new"
+    }
+}
+
+test "without a sum there is no button, and with a wrong one nothing is kept" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Web.Near } {
+        assert try_shop(Shop { file: image(), digest: .Some("") })? == "0.1.4 without a button"
+        assert try_shop(Shop { file: image(), digest: .Some("sha256:${bloodstream.renewal.sum_of(b"another")}") })? == "0.1.4: Trouble.Damaged"
+    }
+}
+
+test "an image that is cut off, or longer or shorter than was said, is not kept" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Web.Near } {
+        assert try_shop(Shop { file: image(), cut: .Some(150_000) })? == "0.1.4: Trouble.Away"
+        assert try_shop(Shop { file: image(), size: .Some(299_999) })? == "0.1.4: Trouble.Damaged"
+        assert try_shop(Shop { file: image(), size: .Some(300_001) })? == "0.1.4: Trouble.Damaged"
+        // Far too large, whether it says so or not.
+        assert try_shop(Shop { file: image(), size: .Some(bloodstream.renewal.MOST_IMAGE + 1) })? == "0.1.4 without a button"
+        assert try_shop(Shop { file: Vec.filled(40_000_000, 1), size: .Some(1000) })? == "0.1.4: Trouble.Damaged"
+    }
+}
+
+test "an answer that is no answer tells of nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Web.Near } {
+        for says in ["<html>Unicorn!</html>", "{\"message\":\"API rate limit exceeded\"}", "[1,2", "\u{0}", "null"] { assert try_shop(Shop { file: image(), says: .Some(says.clone()) })? == "nothing new" }
+        // An empty answer is a no.
+        assert try_shop(Shop { says: .Some("") })? == "nothing new"
+    }
+}
+
+test "when nobody listens, nothing was asked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Web.Near } {
+        let dir = std.test.TempDir.with_prefix("shop")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let port = Shop {}.serve_while({ p => p })?
+        assert bloodstream.renewal.ask(origin_at(port), dir.path(), MINE) is .Away
+        assert !std.sys.Fs.exists(std.path.join(dir.path(), "newest.json"))?
+    }
+}

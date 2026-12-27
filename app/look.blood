@@ -4,7 +4,7 @@ namespace bloodstream
 
 /// The pages that `look` knows, and what is shown on them.
 pub fn sample(name: str) -> Option<App> {
-    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true }
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true, renewal: Renewal { app: "/Applications/Bloodstream.app" } }
     let list = bloodstream.sources.Shown { base: a.settings.addons[0].base.clone(), kind: .Movie, id: "top", name: "Popular", genres: ["Action", "Comedy", "Drama", "Horror"], searches: true }
     let shows = bloodstream.sources.Shown { kind: .Series, ..list.clone() }
     a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), bloodstream.sources.Shown { id: "new", name: "New", ..list.clone() }, bloodstream.sources.Shown { id: "featured", name: "Featured", ..list.clone() }, shows.clone()] }]
@@ -67,6 +67,7 @@ pub fn sample(name: str) -> Option<App> {
             }
         }
         "settings" => a.page = .Section(.Settings)
+        "update" | "update-page" | "update-getting" | "update-failed" | "update-film" | "settings-update" | "settings-update-failed" | "settings-version" => a.renewal_sample(film, name)
         "film" | "sources" => { a.open_sample(film); a.desk[0].listing = name == "sources" }
         "many" => {
             a.open_sample(film)
@@ -169,6 +170,21 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     // On a television whose name nobody knows, with the menu open, where one takes another one or gives the film back.
     if name == "airplay" { w.air = .There; w.menu = .Cast; w.casting = .Some(bloodstream.engine.Casting { active: true, state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 1.0 }) }
     a.watch = [w]
+}
+
+/// A newer Bloodstream: offered, only on its page, on its way, failed, and while a film floats.
+priv fn App.renewal_sample(mut a: App, film: bloodstream.core.Title, name: str) {
+    let image = bloodstream.renewal.Image { url: "https://github.com/sample", size: 1, sum: "" }
+    if name != "settings-version" { a.renewal.news = .Some(bloodstream.renewal.News { version: bloodstream.renewal.Version { major: 9, minor: 9, patch: 9 }, page: "", image: if name == "update-page" { .None } else { .Some(image) } }) }
+    if name == "update-getting" { a.renewal.step = .Fetching }
+    if name.ends_with("-failed") { a.renewal.step = .Failed(.Damaged) }
+    if name == "update-film" { a.watch_sample(film, "playing"); a.float = Floating { on: true, at: .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: 236.0 }) }; a.page = .Section(.Home) }
+    // The last group is far down, and the page goes there with the pick.
+    if name.starts_with("settings") {
+        a.page = .Section(.Settings)
+        a.want = page_id().child("settings").child("page").child("version").child("rows").child("looks").child("on").child("action")
+        a.settle = false
+    }
 }
 
 /// The parts of a film, and of an episode as such files have them.

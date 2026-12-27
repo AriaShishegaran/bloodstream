@@ -309,6 +309,8 @@ pub struct App {
     /// A film is being got ready for a television with AirPlay, and once that has come back, it is wanted anew.
     pub beam_out: bool = false
     pub beam_again: bool = false
+    /// A newer Bloodstream: see `renewal.blood`.
+    pub renewal: Renewal = Renewal {}
     pub engine_up: bool = false
     /// Since when it does not answer.
     pub engine_gone_at: u64 = 0
@@ -349,6 +351,8 @@ pub enum Order {
     AskPlace(Carry)
     /// Bring the window with the pages to the front.
     Forward
+    /// The newer version takes the place of this one, which closes.
+    Renew
     Quit
 }
 

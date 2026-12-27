@@ -1,0 +1,13 @@
+/// `tools/renewal`: tries on this Mac how a newer Bloodstream takes the place of an older one, with a real disk image, in a temporary folder.
+Package {
+    name: "bloodstream.tools.renewal"
+    entry: "bloodstream.tools.renewal.main"
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler]
+    deps: [
+        Dep { name: "bloodstream.renewal", caps: [.Clock, .Fs, .Process], allow_ffi: true }
+        Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }
+        Dep { name: "bloodstream.sources.mac", caps: [.Clock, .Fs], allow_ffi: true }
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

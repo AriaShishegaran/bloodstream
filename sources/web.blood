@@ -5,6 +5,8 @@ namespace bloodstream.sources
 pub shareable service Web {
     /// What is at `url`, up to `most` bytes. More than that is `Strange`.
     fn get(url: str, most: u64) -> Vec<u8> fails { Trouble }
+    /// The same for something large, which may take its time for as long as it keeps coming.
+    fn load(url: str, most: u64) -> Vec<u8> fails { Trouble } { Web.get(url, most)? }
     /// Gives up all that is under way, and whatever comes after. For when the app closes.
     fn stop()
 }

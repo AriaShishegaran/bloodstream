@@ -1,0 +1,62 @@
+/// Asking once a day, and fetching what was named or nothing.
+namespace bloodstream.renewal
+
+/// A web that says one thing, or why it does not.
+priv layer Web.Says(move body: Vec<u8>): bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { body.clone() }
+    fn stop() {}
+}
+priv layer Web.Gone(why: bloodstream.sources.Trouble): bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fail why }
+    fn stop() {}
+}
+
+priv fn release(tag: str) -> Vec<u8> { std.bytes.of_str("{\"tag_name\":\"$tag\",\"assets\":[]}") }
+
+priv fn asked(mine: str) -> str needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    match ask(Origin.github(), "/r", Version.from(mine) ?? Version { major: 0, minor: 0, patch: 0 }) { .News(n) => n.version.words(), .Nothing => "nothing", .Away => "away" }
+}
+
+test "it is asked once a day, however often the app is opened" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { Web.Says(release("v0.1.4")) } { assert asked("0.1.3") == "0.1.4" }
+        // The web says something else by now, and nobody asks it.
+        provide { Web.Says(release("v0.1.5")) } {
+            assert asked("0.1.3") == "0.1.4"
+            // The one that was put in place finds the same answer, and it is no news any more.
+            assert asked("0.1.4") == "nothing"
+            std.sys.Clock.Test.advance(std.time.seconds(DAY))
+            assert asked("0.1.4") == "0.1.5"
+        }
+    }
+}
+
+test "a server that says no was asked for today, and one that nobody reached was not" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { Web.Gone(.Offline) } { assert asked("0.1.3") == "away" }
+        provide { Web.Gone(.Refused(403)) } { assert asked("0.1.3") == "nothing" }
+        provide { Web.Says(release("v0.1.4")) } { assert asked("0.1.3") == "nothing" }
+        std.sys.Clock.Test.advance(std.time.seconds(DAY))
+        provide { Web.Says(release("v0.1.4")) } { assert asked("0.1.3") == "0.1.4" }
+        // What was known yesterday is still true without a network.
+        std.sys.Clock.Test.advance(std.time.seconds(DAY))
+        provide { Web.Gone(.Offline) } { assert asked("0.1.3") == "0.1.4" }
+        provide { Web.Gone(.Late) } { assert asked("0.1.3") == "0.1.4" }
+    }
+}
+
+priv fn fetched(image: Image) -> Result<str, Trouble> needs { bloodstream.sources.Web, std.sys.Fs } { try fetch_image(image, "/r") }
+
+test "an image is kept only when it is the one that was named" {
+    provide { std.sys.MemFs } {
+        let good = Image { url: "https://github.com/a.dmg", size: 3, sum: sum_of(b"abc") }
+        provide { Web.Says(b"abc") } { assert fetched(good) is .Ok(at) && at == "/r/Bloodstream.dmg" && std.sys.Fs.read(at)? == b"abc" }
+        std.sys.Fs.remove("/r/Bloodstream.dmg")?
+        provide { Web.Says(b"abd") } { assert fetched(good) == .Err(.Damaged) }
+        provide { Web.Says(b"ab") } { assert fetched(good) == .Err(.Damaged) }
+        provide { Web.Says(b"abcd") } { assert fetched(good) == .Err(.Damaged) }
+        provide { Web.Gone(.Strange) } { assert fetched(good) == .Err(.Damaged) }
+        for why in [bloodstream.sources.Trouble.Offline, .Late, .Refused(404)] { provide { Web.Gone(why) } { assert fetched(good) == .Err(.Away) } }
+        assert !std.sys.Fs.exists("/r/Bloodstream.dmg")?
+    }
+}

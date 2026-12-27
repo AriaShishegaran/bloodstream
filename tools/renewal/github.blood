@@ -1,0 +1,104 @@
+/// A GitHub that is not there: it answers on 127.0.0.1 alone, for as long as something is tried with it, and tells of one version.
+namespace bloodstream.tools.renewal
+
+/// What it says of the version, which need not be true, and what it hands out.
+pub struct Shop {
+    pub tag: str = "v0.1.4"
+    pub name: str = "Bloodstream-0.1.4.dmg"
+    pub file: Vec<u8> = []
+    /// The sum it names, as GitHub writes it, or nothing for the right one.
+    pub digest: Option<str> = .None
+    pub size: Option<u64> = .None
+    /// It hangs up after so many bytes of the file.
+    pub cut: Option<u64> = .None
+    /// Answers with this instead, whoever asks for the version.
+    pub says: Option<str> = .None
+}
+
+/// Where a Bloodstream finds it.
+pub fn origin_at(port: u16) -> bloodstream.renewal.Origin { bloodstream.renewal.Origin { asks: "http://127.0.0.1:$port/latest", files: "http://127.0.0.1:$port/", pages: "http://127.0.0.1:$port/tag/" } }
+
+priv fn Shop.answer(s: Shop, port: u16) -> str {
+    if s.says is .Some(other) { return other.clone() }
+    let digest = match s.digest { .Some(d) => d.clone(), .None => "sha256:${bloodstream.renewal.sum_of(s.file)}" }
+    "{\"tag_name\":${std.json.encode(s.tag)},\"assets\":[{\"name\":${std.json.encode(s.name)},\"size\":${s.size ?? s.file.len()},\"digest\":${std.json.encode(digest)},\"browser_download_url\":\"http://127.0.0.1:$port/file\"}]}"
+}
+
+/// Opens it for as long as `meanwhile` takes, which gets its port.
+pub fn Shop.serve_while<T>(s: Shop, meanwhile: (u16) -> T) -> T needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let stop = Shared.new_atomic(false)
+    let out = scope {
+        let server = fork {
+            loop {
+                let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
+                let .Ok(fd) = move came else { break }
+                if stop.with({ x => x.load(.Acquire) }) { std.sys.Net.close_quiet(move fd); break }
+                s.reply(fd, port)
+                std.sys.Net.close_quiet(move fd)
+            }
+        }
+        let got = meanwhile(port)
+        stop.with { x => x.store(true, .Release) }
+        // It waits for somebody, so somebody comes.
+        if move (try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)) is .Ok(fd) { std.sys.Net.close_quiet(move fd) }
+        std.tasks.Task.join_ok(move server)
+        got
+    }
+    Shared.release_atomic(move stop)
+    out
+}
+
+/// One question, and its answer. Whoever hangs up in the middle of it has had enough.
+priv fn Shop.reply(s: Shop, fd: std.os.Fd, port: u16) needs { std.sys.Net } {
+    let asked = std.bytes.Bytes.new()
+    while !(asked.to_str() ?? "").contains("\r\n\r\n") { if !((try std.sys.Net.recv_upto(fd, mut asked, 4096)) is .Ok(n) && n > 0) { return } }
+    let line = (asked.to_str() ?? "").split("\r\n")[0]
+    let body = if line == "GET /latest HTTP/1.1" { std.bytes.of_str(s.answer(port)) } else if line == "GET /file HTTP/1.1" { s.file.clone() } else { [] }
+    let sent = if line == "GET /file HTTP/1.1" { std.num.min(s.cut ?? body.len(), body.len()) } else { body.len() }
+    let head = "HTTP/1.1 ${if body.is_empty() { "404 Not Found" } else { "200 OK" }}\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n"
+    if (try std.sys.Net.send(fd, std.bytes.of_str(head))).is_ok() { let _sent = (try std.sys.Net.send(fd, body[..sent])).is_ok() }
+}
+
+/// The web as far as that server: plain http, and to nobody but 127.0.0.1. It is for trials, and no program that people use has it.
+pub layer Web.Near: bloodstream.sources.Web needs { std.sys.Net } {
+    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+        let start = "http://127.0.0.1:"
+        if !url.starts_with(start) { fail .Strange }
+        let words = url[start.len()..].clone().split("/")
+        if words.len() != 2 { fail .Strange }
+        let port: Option<u64> = try std.num.parse_u64(words[0])
+        ask_near((port ?? 0).to_u16(), words[1], most)?
+    }
+    fn stop() {}
+}
+
+priv fn ask_near(port: u16, path: str, most: u64) -> Vec<u8> needs { std.sys.Net } fails { bloodstream.sources.Trouble } {
+    let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)
+    let .Ok(fd) = move came else { fail .Offline }
+    defer std.sys.Net.close_quiet(move fd)
+    if (try std.sys.Net.send(fd, std.bytes.of_str("GET /$path HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))).is_err() { fail .Offline }
+    let all = std.bytes.Bytes.new()
+    let head: Option<(u64, u64)> = .None
+    loop {
+        if head is .None { head = head_of(all) }
+        if head is .Some(h) && all.len() - h.0 > most { fail .Strange }
+        match (try std.sys.Net.recv_upto(fd, mut all, 256 * 1024)) { .Ok(n) => if n == 0 { break }, .Err(_) => fail .Offline }
+    }
+    if head is .None { head = head_of(all) }
+    let .Some((at, length)) = head else { fail .Strange }
+    if !(all.view_of()[..12] == std.bytes.of_str("HTTP/1.1 200").view_of()) { fail .Refused(404) }
+    // It hung up before it had said all.
+    if all.len() - at < length { fail .Offline }
+    all.view_of()[at..].to_vec()
+}
+
+/// Where the answer itself begins, and how long it says that it is.
+priv fn head_of(all: std.bytes.Bytes) -> Option<(u64, u64)> {
+    let text = std.text.from_utf8_lossy(all.view_of()[..std.num.min(all.len(), 400)])
+    let end: u64 = (try text.find("\r\n\r\n")).ok()?
+    for line in text[..end].clone().split("\r\n") { if line.starts_with("Content-Length: ") { let n: Option<u64> = try std.num.parse_u64(line[16..].clone()); return .Some((end + 4, n ?? 0)) } }
+    .None
+}

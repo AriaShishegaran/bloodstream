@@ -39,6 +39,12 @@ pub const FLOATS_AS: str = "Picture in picture"
 /// Whether films are handed to the player as they are. mpv reads them all, and for macOS an MKV has to be repacked.
 pub const WHOLE: bool = !std.os.macos()
 
+/// The program that opens `url` in the browser that the person chose, with its arguments.
+pub fn browser(url: str) -> (str, Vec<str>) {
+    if std.os.target() is .MacOs { return ("/usr/bin/open", [url.clone()]) }
+    ("/bin/sh", ["-c", "command -v xdg-open >/dev/null && exec setsid -f xdg-open \"$$1\" >/dev/null 2>&1", "sh", url.clone()])
+}
+
 /// The program that opens `url` in `app`, another player, and does not wait for it, with its arguments.
 pub fn opener(app: str, url: str) -> (str, Vec<str>) {
     if std.os.target() is .MacOs { return ("/usr/bin/open", ["-a", app.clone(), url.clone()]) }

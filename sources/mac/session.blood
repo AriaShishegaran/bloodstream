@@ -41,14 +41,16 @@ pub bundle Native = { Net, mackit.base.Cf, mackit.base.Runtime }
 /// A server that says nothing for so long is given up, and so is an answer that takes longer than this in all.
 priv const SILENCE: f64 = 15.0
 priv const WHOLE: f64 = 40.0
+/// Something large may take this long in all.
+priv const LARGE: f64 = 1200.0
 
 /// The session keeps nothing on the disk, takes and sends no cookies, and says nothing of who asks.
-priv fn open_session() -> mackit.base.Ref needs { Net, mackit.base.Cf } {
+priv fn open_session(whole: f64) -> mackit.base.Ref needs { Net, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let s = Net.private_settings(Net.c_settings())
     Net.set_silence(s, SILENCE)
-    Net.set_whole(s, WHOLE)
+    Net.set_whole(s, whole)
     Net.send_cookies(s, 0)
     // `NSHTTPCookieAcceptPolicyNever`
     Net.take_cookies(s, 1)
@@ -97,18 +99,16 @@ pub fn on_ended(me: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, _se
 
 pub layer Web.Mac: bloodstream.sources.Web needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let ears: mackit.base.Ref = ear_class()
-    let session: mackit.base.Ref = open_session()
+    let session: mackit.base.Ref = open_session(WHOLE)
     defer close_session(session)
+    let patient: mackit.base.Ref = open_session(LARGE)
+    defer close_session(patient)
     // The session itself is closed only when nobody can ask any more: a request on a closed one would end the program.
     let closing: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
 
-    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
-        // Never a file, and nothing that others on the way could read or change.
-        if !url.starts_with("https://") { fail .Strange }
-        let pool = mackit.base.Cf.push()
-        defer mackit.base.Cf.pop(pool)
-        fetch((session, ears), url, most, closing)?
-    }
+    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((session, ears), url, most, closing)? }
+
+    fn load(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((patient, ears), url, most, closing)? }
 
     fn stop() { closing.with { c => c.store(true, .Release) } }
 }
@@ -117,6 +117,14 @@ pub layer Web.Mac: bloodstream.sources.Web needs { Net, mackit.base.Cf, mackit.b
 priv const TIMED_OUT: u64 = 1001
 
 priv fn trouble_of(error: u64) -> bloodstream.sources.Trouble { if error == TIMED_OUT { .Late } else { .Offline } }
+
+priv fn fetch_safely(by: (mackit.base.Ref, mackit.base.Ref), url: str, most: u64, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    // Never a file, and nothing that others on the way could read or change.
+    if !url.starts_with("https://") { fail .Strange }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    fetch(by, url, most, closing)?
+}
 
 priv fn fetch(by: (mackit.base.Ref, mackit.base.Ref), url: str, most: u64, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     let (session, ears) = by

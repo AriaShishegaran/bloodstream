@@ -8,6 +8,8 @@ pub struct Places {
     pub support: str
     /// What can come again: the answers of add-ons, posters, and films.
     pub caches: str
+    /// The app that this program is in, when a newer one can take its place: see `renewal.blood`.
+    pub app: str = ""
 }
 
 /// The places of a Mac whose home is `home`.

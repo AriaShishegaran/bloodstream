@@ -45,6 +45,7 @@ pub enum Job {
     /// A library to take along: written, or read and the one that is here, as `now`, kept as it was.
     SaveCopy { path: str, text: str }
     BringCopy { path: str, now: str }
+    Renewal(RenewalJob)
 }
 
 /// A film for a television: a file of a torrent, what it is called, from where it begins, its sound by its number in the file, or the one
@@ -92,6 +93,7 @@ pub enum Done {
     KeptWords { video: str, hash: str, language: str }
     CopySaved { path: str, worked: bool }
     Copy(Result<bloodstream.core.Carried, BringTrouble>)
+    Renewal(RenewalDone)
     Trouble(str)
 }
 

@@ -1,0 +1,10 @@
+/// A newer version of Bloodstream: asks whether there is one, fetches it, checks that it is ours, and puts it in the place of this one.
+/// What is only read and compared is in `news.blood`, what touches the disk and macOS in the others. The window's part is in `app`.
+Package {
+    name: "bloodstream.renewal"
+    caps: [.Clock, .Fs, .Process]
+    test_caps: [.Clock, .Env, .Fs, .Process]
+    deps: [Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }]
+    // For the one call that lets two apps change places at once.
+    ffi: Ffi {}
+}

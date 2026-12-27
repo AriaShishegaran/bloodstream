@@ -1,7 +1,8 @@
 /// The program. It is the app, and started once more by the app, it is the torrent engine.
 ///
 /// `bloodstream` opens the window. `bloodstream engine CONFIG` is the engine. `bloodstream look PAGE FILE` photographs a page,
-/// and `bloodstream rehearse FOLDER STEP...` runs the whole app without a window, in a home of its own inside FOLDER.
+/// and `bloodstream rehearse FOLDER STEP...` runs the whole app without a window, in a home of its own inside FOLDER. `bloodstream again PID APP` is how one that
+/// was replaced opens the newer one: it waits until PID is gone.
 namespace bloodstream
 
 pub fn main() -> u8 needs { std.sys.Host } {
@@ -9,6 +10,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
     if args.len() >= 2 && args[0] == "engine" {
         provide { std.tasks.PoolTasks, std.os.Libc, torr.sys.OsExt, bloodstream.engine.Sockets } { bloodstream.engine.host.run(args[1]) }
         return 0
+    }
+    if args.len() == 3 && args[0] == bloodstream.renewal.AGAIN && args[2].starts_with("/") {
+        if !(std.os.target() is .MacOs) { return 2 }
+        return if bloodstream.renewal.open_after(std.num.parse_u64(args[1]) ?? 0, args[2], "/usr/bin/open") { 0 } else { 1 }
     }
     if args.len() >= 3 && args[0] == "look" {
         let .Some(a) = sample(args[1]) else { std.sys.Stdio.eprintln("There is no page called ${args[1]}."); return 2 }
@@ -37,8 +42,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
     // The engine is this program once more, started from where it is on the disk.
     let program: str = provide { std.os.Libc } { (try std.os.self_path()).ok() ?? "" }
     if program.is_empty() { std.sys.Stdio.eprintln("Bloodstream cannot find itself on the disk."); return 1 }
+    // A rehearsal stays as it is.
+    if rehearsal is .None { places.app = renewable(program, std.sys.Env.var("HOME") ?? "") }
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    provide { std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.sound.Codecs, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, MainLoop, Ignition.Itself(program, tmp) } {
+    provide { std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.sound.Codecs, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, MainLoop, Ignition.Itself(program, tmp) } {
         if std.os.target() is .MacOs {
             provide { bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac } { run_bloodstream(places, move rehearsal) }
         } else {

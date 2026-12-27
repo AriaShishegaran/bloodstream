@@ -1,0 +1,234 @@
+/// A renewal in a temporary folder, with a stand-in for macOS's programs: all goes well, each step fails, and it is cut short in between. The old app is whole every time.
+namespace bloodstream.renewal
+
+/// Does to files what macOS's programs do, as far as it matters here. A program whose name and words hold `fails` does not work, and the new app says that it is `version`.
+priv layer Process.Mac(move fails: str, move version: str): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let line = "${cmd.program} ${std.text.join(cmd.args, " ")}"
+        let bad = !fails.is_empty() && line.contains(fails)
+        let last = cmd.args[cmd.args.len() - 1].clone()
+        let said: str = ""
+        match cmd.program.split("/")[cmd.program.split("/").len() - 1] {
+            "hdiutil" if cmd.args[0] == "attach" && !bad => app_at(std.path.join(cmd.args[cmd.args.len() - 2], "Bloodstream.app"), "new")?
+            // It can stop in the middle, and leaves half of it.
+            "ditto" => { std.sys.Fs.make_dir_all(std.path.join(last, "Contents"))?; if !bad { app_at(last, "new")? } }
+            "plutil" => said = if line.contains("CFBundleShortVersionString") { version.clone() } else { "15.0" }
+            "sw_vers" => said = if fails == "old macOS" { "14.7.1" } else { "15.2" }
+            _ => {}
+        }
+        std.sys.Output { status: .Code { code: if bad { 1 } else { 0 } }, stdout: "$said\n", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.ESRCH } }
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+/// An app at `path` that says `what` it is.
+priv fn app_at(path: str, what: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(path, "Contents/MacOS"))?
+    std.sys.Fs.write_atomic(std.path.join(path, "Contents/MacOS/bloodstream"), std.bytes.of_str(what))?
+}
+
+priv fn is_app(path: str, what: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.read(std.path.join(path, "Contents/MacOS/bloodstream"))) is .Ok(b) && b == std.bytes.of_str(what) }
+
+const OLD: Version = Version { major: 0, minor: 1, patch: 3 }
+const NEW: Version = Version { major: 0, minor: 1, patch: 4 }
+
+/// The old app in `Applications`, and an image of the new one in the renewal's own folder. Where the app is, and that folder.
+priv fn begin(home: str) -> (str, str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (app, folder) = (std.path.join(home, "Applications/Bloodstream.app"), std.path.join(home, "caches"))
+    app_at(app, "old")?
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_atomic(image_in_folder(folder), b"an image")?
+    (app, folder)
+}
+
+priv fn got_ready(at: (str, str), versions: (Version, Version)) -> Result<(), Trouble> needs { std.sys.Fs, std.sys.Process } { try prepare(at.0, versions, at.1, { => true }) }
+
+/// Nothing is left of a renewal: no app beside the one that is there, no image, and nothing mounted.
+priv fn is_tidy(at: (str, str)) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { !std.sys.Fs.exists(beside(at.0))? && !std.sys.Fs.exists(image_in_folder(at.1))? && !std.sys.Fs.exists(std.path.join(at.1, "disk"))? }
+
+@target(os: "macos")
+test "a new app is got ready beside the old one, takes its place, and the old one goes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let at = begin(dir.path())?
+        provide { Process.Mac("", "0.1.4") } {
+            assert can_replace(at.0) && got_ready(at, (NEW, OLD)) is .Ok(_)
+            // Until it is told to, nothing changes, and the image is gone already.
+            assert is_app(at.0, "old") && is_app(beside(at.0), "new") && !std.sys.Fs.exists(image_in_folder(at.1))? && !std.sys.Fs.exists(std.path.join(at.1, "disk"))?
+            assert swap(at.0) && is_app(at.0, "new") && is_app(beside(at.0), "old")
+            tidy(at.0, at.1)
+            assert is_app(at.0, "new") && is_tidy(at)?
+        }
+    }
+}
+
+@target(os: "macos")
+test "when a step fails the old app is as it was, and nothing is left" {
+    provide { std.sys.Host, std.os.Libc } {
+        let steps: Vec<(str, Trouble)> = [("hdiutil attach", .Damaged), ("ditto", .NoRoom), ("codesign", .NotOurs), ("spctl", .NotOurs), ("old macOS", .TooNew)]
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        for (step, why) in steps {
+            let at = begin(dir.path())?
+            provide { Process.Mac(step.clone(), "0.1.4") } { assert got_ready(at, (NEW, OLD)) == .Err(why) }
+            assert is_app(at.0, "old") && is_tidy(at)?
+            // With nothing beside it, there is nothing to change places with.
+            assert !swap(at.0) && is_app(at.0, "old")
+        }
+    }
+}
+
+@target(os: "macos")
+test "an app that is not the version that was promised, or not a newer one, is refused" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        for (says, promised, mine) in [("0.1.3", NEW, OLD), ("0.1.5", NEW, OLD), ("", NEW, OLD), ("0.1.4", NEW, NEW), ("0.1.3", OLD, NEW)] {
+            let at = begin(dir.path())?
+            provide { Process.Mac("", says.clone()) } { assert got_ready(at, (promised, mine)) == .Err(.NotOurs) }
+            assert is_app(at.0, "old") && is_tidy(at)?
+        }
+    }
+}
+
+@target(os: "macos")
+test "nobody waits for it any more, at whichever step" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        for n in 0..3u64 {
+            let at = begin(dir.path())?
+            let asked = Shared.new_atomic<u64>(0)
+            provide { Process.Mac("", "0.1.4") } {
+                let ended: Result<(), Trouble> = try prepare(at.0, (NEW, OLD), at.1, { => asked.with({ a => a.fetch_add(1, .Relaxed) }) < n })
+                assert ended == .Err(.Stopped)
+            }
+            Shared.release_atomic(move asked)
+            assert is_app(at.0, "old") && is_tidy(at)?
+        }
+    }
+}
+
+test "what a renewal left that was cut short goes the next time" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        // Before the two changed places: half an app beside the old one, and the image open.
+        let at = begin(dir.path())?
+        std.sys.Fs.make_dir_all(std.path.join(beside(at.0), "Contents"))?
+        app_at(std.path.join(at.1, "disk/Bloodstream.app"), "new")?
+        provide { Process.Mac("", "") } { tidy(at.0, at.1) }
+        assert is_app(at.0, "old") && is_tidy(at)?
+        // And after it.
+        app_at(beside(at.0), "new")?
+        assert swap(at.0)
+        provide { Process.Mac("", "") } { tidy(at.0, at.1) }
+        assert is_app(at.0, "new") && is_tidy(at)?
+        // A program that is in no app has nothing to tidy, and does not begin to.
+        app_at(beside(at.0), "somebody's")?
+        provide { Process.Mac("", "") } { tidy("", at.1) }
+        assert is_app(beside(at.0), "somebody's")
+    }
+}
+
+@target(os: "macos")
+test "a copy that cannot be replaced has no button that does it" {
+    provide { std.sys.MemFs } {
+        provide { Process.Mac("", "") } {
+            assert can_replace("/Applications/Bloodstream.app")
+            for bad in ["", "/usr/local/bin/bloodstream", "Bloodstream.app", "/private/var/folders/x/AppTranslocation/1-2/d/Bloodstream.app"] { assert !can_replace(bad) }
+        }
+        // On the disk image nobody can write, and one that somebody built is not signed by us.
+        for no in ["-w /Volumes/Bloodstream", "codesign"] { provide { Process.Mac(no.clone(), "") } { assert !can_replace("/Volumes/Bloodstream/Bloodstream.app") } }
+    }
+}
+
+test "the app that a program is in" {
+    assert app_of("/Applications/Bloodstream.app/Contents/MacOS/bloodstream") == "/Applications/Bloodstream.app"
+    assert app_of("/Users/x/My Apps/B.app/Contents/MacOS/bloodstream") == "/Users/x/My Apps/B.app"
+    for no in ["", "/Users/x/bloodstream/build/bloodstream", "build/Bloodstream.app/Contents/MacOS/bloodstream", "/usr/bin/bloodstream"] { assert app_of(no) == "" }
+    assert beside("/Applications/Bloodstream.app") == "/Applications/.Bloodstream-next.app"
+}
+
+test "whether a macOS is new enough" {
+    assert is_enough("15.0", "15.0") && is_enough("15.2.1", "15.0") && is_enough("27.3", "15.0") && is_enough("15.10", "15.9") && is_enough("15", "15.0")
+    assert !is_enough("14.7.1", "15.0") && !is_enough("15.0", "15.0.1") && !is_enough("", "15.0") && !is_enough("15.0", "") && !is_enough("15.0", "new")
+}
+
+test "the new one is opened once the old one is gone, and not before" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let opened = std.path.join(dir.path(), "opened")
+        // Somebody else's child, as the app is not one of who waits for it.
+        let ran = std.sys.Process.run(std.sys.Command { args: ["-c", "sleep 0.6 >/dev/null 2>&1 & echo $$!"], ..std.sys.command("/bin/sh") })?
+        let (pid, began) = (std.num.parse_u64(ran.stdout.trim())?, std.sys.Clock.now())
+        assert open_after(pid, opened, "/usr/bin/touch") && std.sys.Fs.exists(opened)?
+        assert std.sys.Clock.now() - began > 400_000_000
+    }
+}
+
+test "of all the images that are open only ours is let go of" {
+    let info = """
+        framework       : 671
+        ================================================
+        image-path      : /Users/x/Downloads/Bloodstream.dmg
+        /dev/disk4\tGUID_partition_scheme\t
+        /dev/disk4s1\t48465300\t/Volumes/Bloodstream
+        ================================================
+        image-path      : /Users/x/Library/Caches/Bloodstream/renewal/Bloodstream.dmg
+        process ID      : 47119
+        /dev/disk13\tGUID_partition_scheme\t
+        /dev/disk13s1\t48465300\t/Users/x/Library/Caches/Bloodstream/renewal/disk
+        ================================================
+        image-path      : /Users/x/Library/Caches/Bloodstream/renewal/Bloodstream.dmg.old
+        /dev/disk14\tGUID_partition_scheme\t
+        """
+    assert disks_of(info, "/Users/x/Library/Caches/Bloodstream/renewal/Bloodstream.dmg") == ["/dev/disk13"]
+    assert disks_of(info, "/Users/x/other.dmg").is_empty() && disks_of("", "").is_empty() && disks_of("/dev/disk1 x", "").is_empty()
+}
+
+/// Makes `path` a program that writes down what it was told, beside `APP`, its third word.
+priv fn note_taker(path: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("#!/bin/sh\necho \"$$1 $$2 $$3\" > \"$$3.told\"\n"))?
+    let _ = std.sys.Process.run(std.sys.Command { args: ["755", path.clone()], ..std.sys.command("/bin/chmod") })?
+}
+
+@target(os: "macos")
+test "once the new one is in place, the old one's own program is told whom to wait for and what to open" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let app = std.path.join(dir.path(), "Bloodstream.app")
+        app_at(app, "old")?
+        note_taker(std.path.join(app, "Contents/MacOS/bloodstream"))?
+        app_at(beside(app), "new")?
+        take_place(app)?
+        assert is_app(app, "new")
+        let waits = std.sys.Command { args: ["-c", "until [ -s \"$$1\" ]; do sleep 0.05; done", "sh", "$app.told"], timeout_ns: 10_000_000_000, ..std.sys.command("/bin/sh") }
+        let _ = std.sys.Process.run(waits)?
+        assert std.sys.Fs.read_text("$app.told")? == "again ${std.sys.Process.pid()} $app\n"
+    }
+}
+
+@target(os: "macos")
+test "when nobody can open the new one afterwards, the old one is back in its place" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.with_prefix("renewal")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let app = std.path.join(dir.path(), "Bloodstream.app")
+        // What is in it is no program, so it cannot be started.
+        app_at(app, "old")?
+        app_at(beside(app), "new")?
+        let ended: Result<(), Trouble> = try take_place(app)
+        assert ended == .Err(.Stuck) && is_app(app, "old") && is_app(beside(app), "new")
+        std.sys.Fs.remove_tree(beside(app))?
+        let nothing: Result<(), Trouble> = try take_place(app)
+        assert nothing == .Err(.Stuck) && is_app(app, "old")
+    }
+}
