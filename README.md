@@ -36,6 +36,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 This page describes the newest code. The download is version 0.1.4, and this came after it. To have it now, build it yourself.
 
 - **Intros, recaps and credits are skipped by themselves,** if you want that. And they are found in files that do not say where they are.
+- **Watch with a friend:** both films play, stop and jump together, without a server.
 - **Subtitles it makes itself,** for a film that has none in your language: it listens to the film a little ahead of you, and writes down what is said, in that language or in English.
 
 ### Linux
@@ -165,6 +166,17 @@ Press **Keep** on a film or an episode, and all of it comes to your computer whi
 - **Watch in IINA, VLC or mpv** instead, if you like one of them better.
 - **Live channels and events,** if you add an add-on that has them. Bloodstream brings none.
 
+### Together with a friend
+
+Press **W** while a film plays, or the two people among its buttons, and an invite is copied. Your friend pastes it into the search, and the same film opens for them where yours is. From then on, when either of you plays, pauses or jumps, the other's film does the same, and a film that falls behind catches up, unless it waits for more of itself.
+
+- **No account and no server.** You both fetch the film from the same group of people, so you are connected to each other already. What you do with the film goes over that connection, encrypted with a secret that is in the invite. The others who fetch the film can see that you watch with somebody, and not what you do. So send the invite only to whom you want there.
+- **Not every source can.** One that comes from a web address has no such group, and a private torrent stays among those its tracker knows. Pick another source with S.
+- **Each episode anew.** When the next one begins, you no longer watch together, and one of you sends another invite.
+- **One of you has to be reachable.** Inside the same home that works by itself. Across the internet it works when the router of one of you lets people in, as it has to for the film to come in fast anyway.
+
+This is new, and was tried with two copies on one computer. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) between two homes.
+
 ## Keys
 
 | On the pages | |
@@ -188,6 +200,7 @@ Press **Keep** on a film or an episode, and all of it comes to your computer whi
 | F, P, T | Full screen, small window, television |
 | N, Shift-N | The next episode, and the one before |
 | S | Other sources |
+| W | Watch together: copy an invite |
 
 On Linux, Ctrl takes the place of Command. The rest of the keys, and why each page works as it does, is in [docs/ux.md](docs/ux.md).
 
@@ -231,6 +244,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 - **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
+- **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
 - **To IntroDB,** when you watch a show, and no more than once a week: the whole list of where intros and credits are is fetched, so nobody hears which show it is for. **Never** under “Skip intros and credits” in **Settings** turns that off.
 - **To GitHub,** once a day: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.

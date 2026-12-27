@@ -421,9 +421,26 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
         .BeamVolume => if !screen.beam.is_empty() && a.is_on_airplay() { let (level, muted) = a.loudness(); screen.beam[0].set_volume(level, muted) }
         .AskPlace(what) => a.carry_at(what, ask_place(a, what))
         .Forward => bring_forward(screen)
+        .Copy(text) => { let host = r.window_handle(Win.Main); if host == 0 || !ui.engine.host_clipboard_write(host, text) { a.tell("The invite could not be copied: $text") } }
+        .Gather => if chance(16) is .Some(key) && number_of_chance() is .Some(me) { a.gather(key, me) }
+        .Join(i) => if number_of_chance() is .Some(me) { a.join(i, me) }
         .Renew => if a.hand_place_over() { r.request_quit() }
         .Quit => r.request_quit()
     }
+}
+
+/// So many bytes of chance, as hex.
+priv fn chance(n: u64) -> Option<str> needs { std.sys.Random } {
+    let got: Option<Vec<u8>> = try std.sys.Random.bytes(n)
+    .Some(std.enc.hex_str(got?.view_of()))
+}
+
+/// Who somebody is in a party. No two may be the same, or their messages would have the same seal. Nobody is 0.
+priv fn number_of_chance() -> Option<u64> needs { std.sys.Random } {
+    let got: Option<Vec<u8>> = try std.sys.Random.bytes(8)
+    let n: u64 = 0
+    for b in got? { n = n << 8 | b.to_u64() }
+    if n == 0 { .None } else { .Some(n) }
 }
 
 /// A desktop on Linux lets no window come to the front by itself.

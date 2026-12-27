@@ -75,6 +75,8 @@ pub enum Msg {
     /// The film on the television in stereo, or with its own sound again.
     InStereo(bool)
     StopCast
+    /// Watches the film together with a friend: see `together.blood`.
+    Together
     NextEpisode
     EpisodeBefore
     /// The next episode shall not play by itself, this once.
@@ -136,7 +138,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
     if msg.is_press() || msg.wakes_film() || msg is .Step(_) | .Press { a.alone = 0 }
     match msg {
         .Woke | .Ready | .Frame => {}
-        .Second => { a.tick_watch(); a.remember(); if a.now > a.notice_until { a.notice = "" } }
+        .Second => { a.tick_watch(); a.tend_together(); a.remember(); if a.now > a.notice_until { a.notice = "" } }
         .Resized { width, height } => { a.width = width; a.height = height }
         .Go(s) => {
             // Asked for by its key, the search begins anew.
@@ -208,6 +210,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .AirPlay => a.ask_airplay()
         .InStereo(on) => a.play_in_stereo(on)
         .StopCast => a.stop_cast()
+        .Together => a.ask_together()
         .NextEpisode => if a.next_episode() is .Some(v) { a.learn_ending(); let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .EpisodeBefore => if a.episode_before() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .RefuseNext => { a.tend_coming(); if !a.coming.is_empty() { a.coming[0].refused = true }; a.unlearn_ending() }
@@ -287,6 +290,8 @@ priv fn App.type_on(mut a: App, words: str) {
     a.settle = true
     a.among = false
     if words.is_empty() { if a.page == .Section(.Search) { a.step_back() }; return }
+    // An invite to watch together opens its film at once.
+    if bloodstream.core.Invite.read(words) is .Some(i) { a.typed = ui.TextField {}; a.orders.push(.Join(i)); return }
     if a.page != .Section(.Search) { a.go(.Section(.Search)) }
     if words.len() >= 2 { a.search(words) } else { a.searched = words.clone(); a.found = [] }
 }
@@ -442,6 +447,7 @@ priv fn App.play_pause(mut a: App) {
     a.watch[0].paused_at = a.now
     a.orders.push(if paused { .Play } else { .Pause })
     if !paused { a.note_place() }
+    a.together_acted()
 }
 
 pub fn App.seek(mut a: App, to: f64) {
@@ -455,6 +461,7 @@ pub fn App.seek(mut a: App, to: f64) {
     a.watch[0].time = place
     a.watch[0].moved = a.now
     if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.watch[0].going = true; a.orders.push(.Seek(place)) }
+    a.together_acted()
 }
 
 /// The pointer is over the bar, or holds it. A film on this Mac shows the place under the pointer while the bar is held, and
@@ -551,6 +558,8 @@ pub fn App.land(mut a: App, done: Done) {
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
         .Status { try_number, torrent } => a.take_status(try_number, torrent)
+        .TogetherOpen { hash, at } => a.take_together_open(hash, at)
+        .Together { hash, heard } => a.take_together(hash, heard)
         .Painted { of, at, made } => a.take_painted(of, at, made)
         .Heard { round, news } => a.take_heard(round, news)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }

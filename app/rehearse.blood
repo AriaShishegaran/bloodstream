@@ -185,6 +185,11 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             if first { a.hear(.PickCaptions(.Made(if rest == "english" { .English } else { .Same }))) }
             .Happened(if a.can_make_captions() { "the menu offers them." } else { "the menu would not offer them, since there are subtitles in the language of the person." })
         }
+        // As if somebody pasted it into the search field, as with an invite.
+        "paste" => {
+            if first { let end = a.typed.value.len(); a.hear(.Typed(ui.FieldChange { operation: .Paste, selection: ui.FieldSelection { anchor: end, caret: end }, text: rest.clone() })) }
+            .Happened(describe_watch(a))
+        }
         "point" => {
             // The pointer goes there in small steps, one for each turn, as a hand moves it, and rests for the last of them.
             let to = [((try std.num.parse_f64(n)).ok() ?? 0.0).to_f32() for n in rest.split(",")]
@@ -221,7 +226,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed|words kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON captions:made|english pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON captions:made|english pages:closed|back close.")
     }
 }
 
@@ -270,7 +275,9 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
             for l in w.lines { if l.to >= w.time - 5.0 && l.from <= w.time + 60.0 { said.push(" / ${l.text}") } }
             .Happened("${w.lines.len()} lines, heard from ${w.making.from.to_u64()} s to ${w.making.until.to_u64()} s, at ${w.time.to_u64()} s:$said")
         }
-        _ => .Failed("one can wait until home, playing, there, cast, back, kept, failed or words.")
+        // Friends who watch together have heard each other.
+        "together" => if !a.together.is_empty() && a.together[0].friends > 0 { .Happened("${a.together[0].friends} watching along. ${describe_watch(a)}${if a.watch[0].paused { " Paused." } else { "" }}") } else { .Waiting }
+        _ => .Failed("one can wait until home, playing, there, cast, back, kept, failed, words or together.")
     }
 }
 

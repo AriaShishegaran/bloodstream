@@ -1,0 +1,136 @@
+/// Two people who watch together, each with an app of their own: what one says over the torrent is what the other hears.
+namespace bloodstream
+
+priv const SECRET: str = "00112233445566778899aabbccddeeff"
+
+/// What the app asked the engine to say to the others since the last time.
+priv fn said_over(mut a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in taken(mut a) { if j is .TogetherSay { says, .. } { out.push(says.clone()) } }
+    out
+}
+
+/// What the engine of the other one heard, as it hands it on.
+priv fn heard_over(hash: str, said: Vec<str>) -> Done {
+    .Together { hash: hash.clone(), heard: .Ok(bloodstream.engine.Together { on: true, peers: 1, heard: [bloodstream.engine.Heard { from: "192.168.1.20:6881", says: s.clone() } for s in said] }) }
+}
+
+priv fn copied(a: App) -> str {
+    for o in a.orders { if o is .Copy(text) { return text.clone() } }
+    ""
+}
+
+/// A plays the film from source "a" and invites, and B pastes the invite and plays it too.
+priv fn party_of_two() -> (App, App) {
+    let a = playing_a()
+    a.hear(.Together)
+    assert a.orders.contains(.Gather)
+    a.gather(SECRET, 1)
+    let hash = hash_playing(a)
+    assert a.jobs.any({ j => j is .TogetherOpen { hash: h, on: true, .. } && h == hash })
+    a.land(.TogetherOpen { hash: hash.clone(), at: .Some(["192.168.1.20:6881"]) })
+    let invite = copied(a)
+    assert invite.starts_with(bloodstream.core.INVITE)
+    let b = started()
+    b.hear(.Typed(typed(b.typed, "Watch with me: $invite")))
+    let .Some(i) = bloodstream.core.Invite.read(invite) else { assert false; return (a, b) }
+    assert b.orders.contains(.Join(i.clone())) && b.typed.value.is_empty()
+    b.join(i, 2)
+    assert b.is_watching() && b.watch[0].title.id == FILM && b.jobs.any({ j => j is .Open { source, .. } && source.hash == hash })
+    b.land(.Opened { try_number: b.watch[0].try_number, file: 0, film: .Ok(bloodstream.relay.Playable { key: "k", url: "http://film", length: 6000.0 }) })
+    b.follow(.Playing, 0.0, 6000.0)
+    let _ = taken(mut b)
+    b.tend_together()
+    // B's engine meets A at the address in the invite.
+    assert b.jobs.any({ j => j is .TogetherOpen { hash: h, on: true, meet } && h == hash && meet == ["192.168.1.20:6881"] })
+    a.orders = []
+    b.orders = []
+    (a, b)
+}
+
+test "a friend who pastes the invite plays the film where the one who invited is" {
+    let (a, b) = party_of_two()
+    let hash = hash_playing(a)
+    a.now += 2_000_000_000
+    a.tend_together()
+    let _ = said_over(mut b)
+    b.land(heard_over(hash, said_over(mut a)))
+    assert !b.watch[0].paused && (b.watch[0].time - 1200.25).abs() < 0.01 && b.orders.contains(.Seek(b.watch[0].time))
+    assert b.together[0].friends == 1
+    // What B did for the party is not said back to it.
+    assert said_over(mut b).is_empty()
+}
+
+test "either one pauses or jumps, and the other's film does the same" {
+    let (a, b) = party_of_two()
+    let hash = hash_playing(a)
+    a.now += 2_000_000_000
+    a.tend_together()
+    b.land(heard_over(hash, said_over(mut a)))
+    let _ = said_over(mut b)
+    // B pauses: A pauses there too.
+    b.hear(.PlayPause)
+    let from_b = said_over(mut b)
+    assert from_b.len() == 1
+    a.land(heard_over(hash, from_b))
+    assert a.watch[0].paused && (a.watch[0].time - b.watch[0].time).abs() < 1.0
+    // A jumps to the end of the first act: B goes there and stays paused.
+    a.hear(.SeekTo(3000.0))
+    b.land(heard_over(hash, said_over(mut a)))
+    assert b.watch[0].paused && b.watch[0].time == 3000.0
+    // Then A plays again.
+    a.hear(.PlayPause)
+    b.land(heard_over(hash, said_over(mut a)))
+    assert !b.watch[0].paused
+}
+
+test "a stranger in the swarm, or an old message, moves nobody's film" {
+    let (a, b) = party_of_two()
+    let hash = hash_playing(a)
+    let stranger = bloodstream.core.Party.new("ffeeddccbbaa99887766554433221100", 9)
+    let lie = stranger.text(stranger.act(false, 10.0))
+    b.land(heard_over(hash, [lie, "hello", ""]))
+    assert !b.watch[0].paused && b.watch[0].time == 0.0 && b.together[0].friends == 0
+    // What is heard for another torrent is not for this party.
+    a.now += 2_000_000_000
+    a.tend_together()
+    b.land(heard_over("cccccccccccccccccccccccccccccccccccccccc", said_over(mut a)))
+    assert b.watch[0].time == 0.0
+}
+
+test "who closes the film leaves the party, and only a film from a torrent can have one" {
+    let (_, b) = party_of_two()
+    let hash = hash_playing(b)
+    b.hear(.CloseFilm)
+    assert b.together.is_empty() && b.jobs.any({ j => j is .TogetherOpen { hash: h, on: false, .. } && h == hash })
+    let c = playing_a()
+    c.watch[0].source = .Some(bloodstream.core.Source { name: "Film", url: "https://example.org/film.mp4" })
+    c.hear(.Together)
+    assert !c.orders.contains(.Gather) && c.together.is_empty() && !c.notice.is_empty()
+}
+
+test "a friend whose film waits for more of it is left to wait" {
+    let (a, b) = party_of_two()
+    let hash = hash_playing(a)
+    a.now += 2_000_000_000
+    a.tend_together()
+    b.land(heard_over(hash, said_over(mut a)))
+    for _ in 0..10u64 {
+        b.watch[0].stalled = true
+        b.orders = []
+        a.now += 2_000_000_000
+        b.now += 2_000_000_000
+        a.watch[0].time += 2.0
+        a.tend_together()
+        b.land(heard_over(hash, said_over(mut a)))
+        assert !b.orders.any({ o => o is .Seek(_) })
+    }
+}
+
+test "a source that those who share it keep among themselves has no invite" {
+    let a = playing_a()
+    a.hear(.Together)
+    a.gather(SECRET, 1)
+    a.land(.TogetherOpen { hash: hash_playing(a), at: .None })
+    assert a.together.is_empty() && copied(a).is_empty() && !a.notice.is_empty() && a.is_watching()
+}

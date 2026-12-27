@@ -53,6 +53,10 @@ pub enum Job {
     BringCopy { path: str, now: str }
     /// Where the intros and the credits of a show are: see `skipping.blood`.
     Marks(str)
+    /// Has the engine let the party of torrent `hash` talk over it, or not any more, and meet those at `meet`.
+    TogetherOpen { hash: str, on: bool, meet: Vec<str> }
+    TogetherSay { hash: str, says: str }
+    TogetherHear { hash: str }
     Renewal(RenewalJob)
 }
 
@@ -107,6 +111,9 @@ pub enum Done {
     Copy(Result<bloodstream.core.Carried, BringTrouble>)
     Marks { show: str, marks: Option<Vec<bloodstream.core.Mark>> }
     Renewal(RenewalDone)
+    /// The party can talk, and where this computer can be reached. Nothing when this source cannot be watched together.
+    TogetherOpen { hash: str, at: Option<Vec<str>> }
+    Together { hash: str, heard: Result<bloodstream.engine.Together, bloodstream.engine.Trouble> }
     Trouble(str)
 }
 
@@ -119,7 +126,8 @@ pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } | .Stock { .. } => .Pictures
         .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
-        .Status { .. } | .CastStatus | .Outside { .. } => .Status
+        .Status { .. } | .CastStatus | .Outside { .. } | .TogetherOpen { .. } | .TogetherHear { .. } => .Status
+        .TogetherSay { .. } => .Remote
         .CastOrder { .. } => .Remote
         .Listen { .. } => .Listen
         .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) | .SaveCopy { .. } | .BringCopy { .. } => .Disk

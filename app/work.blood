@@ -110,6 +110,16 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .SaveAirings(text) => { let _ = save_whole(tools.places.airings(), text); .None }
         .Marks(show) => .Some(.Marks { show: show.clone(), marks: find_marks(tools.places, show) })
         .Renewal(errand) => do_renewal(errand, tools.places, hands)
+        .TogetherOpen { hash, on, meet } => {
+            let open = (try e.together(hash, on)) is .Ok(now) && now
+            if !on { return .None }
+            if !open { return .Some(.TogetherOpen { hash: hash.clone(), at: .None }) }
+            let _ = try e.meet(hash, meet)
+            let port: Option<u64> = try e.port()
+            .Some(.TogetherOpen { hash: hash.clone(), at: .Some(match (address_here(), port) { (.Some(me), .Some(p)) => if p > 0 { ["$me:$p"] } else { [] }, _ => [] }) })
+        }
+        .TogetherSay { hash, says } => { let _ = try e.say(hash, says); .None }
+        .TogetherHear { hash } => .Some(.Together { hash: hash.clone(), heard: try e.heard(hash) })
     }
 }
 
