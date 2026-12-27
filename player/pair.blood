@@ -180,7 +180,7 @@ priv fn Player.send_behind(mut p: Player, film: f64) needs { Av } {
     let .Some((to, speed)) = p.own_time(1, film) else { return }
     p.mac[1].set_speed(speed)
     Av.pause(p.mac[1].player)
-    Av.seek(p.mac[1].player, nanos(to), moment(0.0), moment(0.0))
+    Av.seek(p.mac[1].player, nanos(to + HAIR), moment(0.0), moment(0.0))
 }
 
 /// Starts the one behind from where it waits, so that it is where the one in front is at `cut`, whatever the speed of that one.

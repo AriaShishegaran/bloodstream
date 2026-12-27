@@ -213,7 +213,7 @@ priv fn MacPlayer.follow_course(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
         // Without a sound until a picture of the new place is there.
         Av.pause(p.player)
         // To the very picture: macOS finds it as fast as one nearby.
-        Av.seek(p.player, moment(to), moment(0.0), moment(0.0))
+        Av.seek(p.player, moment(to + HAIR), moment(0.0), moment(0.0))
         p.quiet_since = now
         p.quiet_at = to
         return
@@ -223,6 +223,7 @@ priv fn MacPlayer.follow_course(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
         .Wait => {}
         // The film of that place is here, and yet no picture of it came. A new output picks them up again.
         .LookAgain => p.renew_output()
+        .Nudge => { p.renew_output(); Av.seek(p.player, moment(at + A_PICTURE), moment(0.0), moment(0.0)) }
         .GoOn => p.go_on()
     }
 }
