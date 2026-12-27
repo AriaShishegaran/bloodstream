@@ -4,7 +4,7 @@ namespace bloodstream
 
 test "the next episode is wanted while its try is the one the window says, and its torrent is spared while it is fetched" {
     let h = Hands.open()
-    h.tell(4, "playing")
+    h.tell(4, "playing", "")
     h.tell_coming(7)
     let ahead = Job.Ahead { source: bloodstream.core.Source { name: "n", hash: "next" }, video: "v", language: "eng", playing: Played { hash: "playing", file: 0, share: 0.9 }, try_number: 7 }
     assert h.wants_coming(7) && !h.wants_coming(6) && !h.is_old(ahead) && h.wants(4) && !h.wants(3)

@@ -73,7 +73,7 @@ priv fn quality_place(has: Quality, wants: Quality) -> u64 {
 priv fn rank(q: Quality) -> u64 { match q { .Unknown => 0, .P480 => 1, .P720 => 2, .P1080 => 3, .P2160 => 4 } }
 
 /// How many bytes one second of it has, or 0 when nobody says how large it is.
-priv fn Source.rate(s: Source, wants: Wants) -> f64 { s.bytes.to_f64() / (if wants.seconds > 60.0 { wants.seconds } else { USUAL }) }
+fn Source.rate(s: Source, wants: Wants) -> f64 { s.bytes.to_f64() / (if wants.seconds > 60.0 { wants.seconds } else { USUAL }) }
 /// A film is about so long, in seconds.
 priv const USUAL: f64 = 6600.0
 
@@ -88,7 +88,7 @@ priv const SPARE: f64 = 2.5
 
 /// Whether it comes much faster than it plays, by how many have it and by what the line carried lately. What does not is taken as it
 /// always was, by how soon it begins.
-priv fn Source.is_smooth(s: Source, wants: Wants) -> bool {
+fn Source.is_smooth(s: Source, wants: Wants) -> bool {
     let need = s.rate(wants) * SPARE
     let crowd = match s.seeders { .Some(n) => if n < PLENTY { 0.0 } else { n.to_f64() * EACH }, .None => LINE }
     need <= crowd && need <= (if wants.speed > 0.0 { wants.speed } else { LINE })

@@ -7,20 +7,20 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | Folder | What it does |
 |---|---|
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
-| `media` | Reads Matroska and MP4, writes fragmented MP4 and playlists, reads subtitles. Pure |
-| `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television. On a Mac with macOS's own codecs (`codec.blood`), and on Linux with blood-media's (`blood.blood`) |
+| `media` | Reads Matroska and MP4, writes fragmented MP4 and playlists, reads subtitles. Finds where two releases of a film show the same, from their indexes alone (`cuts.blood`, `flow.blood`, `lay.blood`). Pure |
+| `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television. On a Mac with macOS's own codecs (`codec.blood`), and on Linux with blood-media's (`blood.blood`). `listen.blood` says how two releases of a film sound beside each other: when, how fast and how loud |
 | `words` | Hears what is said in a sound and writes it down, with the times it is said: OpenAI's Whisper, in Blood, reading the model file of whisper.cpp. Pure, and fast because of `maths.blood`, which shares rows of sums between the cores. `scripts/listen` fetches what its tests listen to |
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession, and `sources/linux` with libcurl |
 | `renewal` | A newer Bloodstream: asks GitHub every few hours, fetches it, checks that it is ours, and puts it in the place of this one in one step. What only reads and compares is in `news.blood` |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
-| `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there. `spoken.blood` hands the sound of a part to whoever listens to what is said |
-| `player` | AVFoundation on a Mac (`mac.blood`), libmpv on Linux (`mpv.blood`), and how a film is sent to another place in it: see `course.blood`. `airplay.blood` hands it to an Apple TV. Hands out pictures, which say when it is there |
+| `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there. `spoken.blood` hands the sound of a part to whoever listens to what is said. `pair.blood` says where two releases of a film show the same |
+| `player` | AVFoundation on a Mac (`mac.blood`), libmpv on Linux (`mpv.blood`), and how a film is sent to another place in it: see `course.blood`. On a Mac it can have two releases of a film at once: `duet.blood` says which is seen, and `pair.blood` has macOS do it. `airplay.blood` hands it to an Apple TV. Hands out pictures, which say when it is there |
 | `window` | What macOS knows of the windows: full screen, the lights, the layer that the film plays on, and its panels to save and choose a file |
 | `wishes` | Media keys, headsets, Control Center, and the app's menu. `wishes/linux` is the same on Linux: D-Bus, written in Blood, for MPRIS, and for a screen that stays on while a film plays |
-| `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others. `made` and `hearing` make subtitles by listening |
+| `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others. `made` and `hearing` make subtitles by listening. `light` has a small release beside the good one, for “Faster jumps” |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
 | `icon` | What is drawn when Bloodstream is packed: the icon, and how the disk image opens. `scripts/bundle` runs it |
-| `tools` | Programs for whoever works on this. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is. `tools/renewal` tries a disk image as the next version, in a temporary folder: run it before a release |
+| `tools` | Programs for whoever works on this. `lineup.blood` says how two files lie beside each other. `tools/stream` plays a torrent as the app does, on a line as slow as you say, and `--light` with a second release, also with `--rough` and `--dies`. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is. `tools/renewal` tries a disk image as the next version, in a temporary folder: run it before a release |
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
 
@@ -64,6 +64,7 @@ A bare `blood check` also checks the program inside the engine's package, which 
 
 ## Traps
 
+- macOS sends a playing MP4 back to where it began when its pitch algorithm is set, ends the program when `setRate:time:atHostTime:` comes while `automaticallyWaitsToMinimizeStalling` is on, and reads all it can of a plain MP4 whatever it was told of reading ahead. See `player/pair.blood`.
 - What is in an `Option` cannot be changed where it is. That is why `App.desk` and `App.watch` are lists of at most one.
 - `(try f()) is .Ok(x)` needs the parentheses. `for x in move xs` hands over what is in `xs`.
 - A closure that captures goes straight into a call. It cannot be kept in a `let`.

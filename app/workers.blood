@@ -18,6 +18,8 @@ pub struct Tools {
 priv struct Now {
     try_number: u64 = 0
     hash: str = ""
+    /// The torrent of the light release beside it.
+    light: str = ""
     coming: u64 = 0
     /// Somebody still waits for the film that is got ready for a television with AirPlay.
     beam: bool = false
@@ -66,7 +68,7 @@ pub fn Hands.release(move h: Hands) {
 }
 
 /// Says which try plays now, and from which torrent. Answers for older tries are not wanted any more.
-pub fn Hands.tell(h: Hands, try_number: u64, hash: str) { h.now.with_mutex { mut n => n.try_number = try_number; n.hash = hash.clone() } }
+pub fn Hands.tell(h: Hands, try_number: u64, hash: str, light: str) { h.now.with_mutex { mut n => n.try_number = try_number; n.hash = hash.clone(); n.light = light.clone() } }
 
 /// Whether the film of the try `try_number` is still waited for, and the app goes on.
 pub fn Hands.wants(h: Hands, try_number: u64) -> bool { !h.is_stopping() && h.now.with_mutex { mut n => n.try_number == try_number } }
@@ -118,7 +120,7 @@ pub fn Hands.know(h: Hands, s: bloodstream.core.Source) {
 
 /// What is wanted of the engine now. A torrent whose source was never seen here is added by its name alone.
 pub fn Hands.wanted(h: Hands) -> Wanted {
-    h.now.with_mutex { mut n => Wanted { playing: source_of(n.sources, n.hash), next: source_of(n.sources, n.ahead), keep: source_of(n.sources, n.keep_hash), kept: n.kept.clone() } }
+    h.now.with_mutex { mut n => Wanted { playing: source_of(n.sources, n.hash), light: source_of(n.sources, n.light), next: source_of(n.sources, n.ahead), keep: source_of(n.sources, n.keep_hash), kept: n.kept.clone() } }
 }
 
 /// The source of the torrent `hash` among those that are `known`, or one by its name alone, or none for no torrent.
@@ -138,7 +140,7 @@ pub fn Hands.take_asks(h: Hands) -> (Option<u64>, bool) { h.now.with_mutex { mut
 /// An `Open`, a `Status` or an `Ahead` for a try that nobody waits for any more.
 pub fn Hands.is_old(h: Hands, job: Job) -> bool {
     let (current, coming, keep) = h.now.with_mutex { mut n => (n.try_number, n.coming, n.keep) }
-    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, .Listen { round, .. } => !h.wants_listen(round), _ => false }
+    match job { .Open { try_number, .. } | .OpenLight { try_number, .. } | .Compare { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, .Listen { round, .. } => !h.wants_listen(round), _ => false }
 }
 
 pub fn Hands.stop(h: Hands) { h.stopping.with { s => s.store(true, .Release) } }
@@ -177,7 +179,7 @@ pub linear struct Lanes {
 
 /// How many workers each lane has. The engine has four, since some can wait long for a swarm, and the pictures of subtitles cannot.
 /// One listens, with all the cores.
-pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 4, .Status => 1, .Remote => 1, .Disk => 1, .Listen => 1 } }
+pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 5, .Status => 1, .Remote => 1, .Disk => 1, .Listen => 1 } }
 
 pub fn Lanes.open() -> Lanes needs { std.sys.Unix } fails { std.sys.IoError } {
     let (bell, ringer) = std.sys.Unix.pair_nonblocking()?

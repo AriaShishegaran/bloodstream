@@ -119,6 +119,9 @@ pub struct Watching {
     pub since: u64
     pub start: f64 = 0.0
     pub playable: Option<bloodstream.relay.Playable> = .None
+    /// The light release beside it, one at most, and the good one while it waits to be compared with that: see `light.blood`.
+    pub light: Vec<Light> = []
+    pub good: Option<(u32, bloodstream.relay.Playable)> = .None
     pub torrent: Option<bloodstream.engine.Torrent> = .None
     pub file: u32 = 0
     pub time: f64 = 0.0
@@ -171,7 +174,9 @@ pub struct Watching {
     pub shift: f64 = 0.0
     /// How many seconds the player has from here on.
     pub ahead: f64 = 0.0
+    /// How large the picture is that is seen now, and the one that gives the film its shape: see `saw_picture`.
     pub picture: Option<(u64, u64)> = .None
+    pub shape: Option<(u64, u64)> = .None
     pub noted: f64 = 0.0
     /// What was skipped of it: see `skipping.blood`.
     pub passed: Passed = Passed {}
@@ -349,6 +354,9 @@ pub struct App {
 @derive(Eq)
 pub enum Order {
     Open { url: str, start: f64 }
+    /// The same with a light release, which another one will join. And that one: the good release or the light one, as `light` says.
+    OpenLight { url: str, start: f64 }
+    Pair { url: str, lay: bloodstream.media.Lay, light: bool }
     Play
     Pause
     Seek(f64)
