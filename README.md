@@ -22,14 +22,7 @@ The download has no certificate from Apple yet, so macOS stops it the first time
 
 ### Not in the download yet
 
-This page describes the newest code. The download is version 0.1.1, and these came after it. To have them now, build it yourself.
-
-- The large window can be closed while a film floats, and the film plays on.
-- Of several sources it takes the one with the best picture that your connection carries. Version 0.1.1 takes the one that begins first.
-- A jump to a far part of a film takes a few seconds. In 0.1.1 one could wait for a minute.
-- Posters and pictures are sharper.
-- The small window can be sized by its edges too, and the pointer shows where.
-- Bloodstream brings its own ffmpeg, so that a film can go to a television as an MKV, with 5.1 sound, or while it is still coming in. When an episode is over there, the next one follows, and the Mac stays awake for it. This is new, and has not been tried with a television yet.
+Nothing at the moment: the download is version 0.1.2, and that is the newest code.
 
 ### Build it yourself
 
@@ -117,7 +110,7 @@ AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
 Bloodstream is new, and some of it has only been tried in parts: films in IINA, VLC or mpv, and AV1 on a Mac with an M1 or M2 chip. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
 
-**Films on a television are new.** There is a button for a Chromecast or a television with Google TV. Version 0.1.1 sends only an MP4 whose sound is in stereo, and only once all of it is here. With the ffmpeg that Bloodstream now brings along, an MKV, 5.1 sound and a film that is still coming in can go too, but that has not been tried with a television yet. Subtitles do not go along yet.
+**Films on a television are new.** There is a button for a Chromecast or a television with Google TV. It sends an MP4 or an MKV, in stereo or 5.1, also while the film is still coming in, and the next episode follows there. That has been tried with a stand-in, and not with a real television yet. Subtitles do not go along yet.
 
 ## Where films come from
 
