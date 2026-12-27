@@ -1,0 +1,64 @@
+/// The list that a television begins with: what the film is made of, so that it knows whether it can play that, and its subtitles.
+///
+/// A film with Dolby is offered twice. First with that sound as it is, in a list of its own beside the picture. Then as every film is, picture
+/// and stereo in one, which every television has played so far. One that does not take Dolby leaves the first out, by what the list says of it,
+/// and has what it always had. The two kinds of television want that told in different ways, and each was tried with the player it has. Apple's
+/// refuses a list in which one has a sound to choose and the other has none, so there the stereo is named too, as a sound that lies in the
+/// picture's list. A Chromecast, whose player is Google's Shaka, leaves everything out that has more than two channels as soon as it knows of a
+/// sound with two. So there nothing is said of the stereo, and the first is taken wherever it plays.
+namespace bloodstream.relay
+
+priv fn unquoted(s: str) -> str { s.replace("\"", "'").replace("\n", " ").replace("\r", " ") }
+
+/// How many kbit a second the stereo has that is made here.
+priv const STEREO_KBPS: u32 = 256
+
+/// How much of the line the film needs with the stereo that is made here, or with its own sound when that goes as it is.
+priv fn Film.load(f: Film, sound: Option<bloodstream.media.DolbyFrame>) -> bloodstream.media.Load {
+    let dolby: u32 = match f.remake { .Some(m) => match m.surround { .Some(s) => s.frame.kbps, .None => 0 }, .None => 0 }
+    // Of an MP4 the picture can be weighed alone. In a Matroska file it lies among everything else, and all of that is counted.
+    if f.mp4 is .Some(m) {
+        let l = bloodstream.media.load_of(f.parts, f.header.tick_ns, m.picture_bytes(f.parts))
+        return l.with_sound(match sound { .Some(s) => s.kbps, .None => STEREO_KBPS }, 0)
+    }
+    let l = bloodstream.media.load_of(f.parts, f.header.tick_ns, bloodstream.media.part_bytes(f.parts, f.size))
+    if sound is .Some(_) || dolby == 0 { l } else { l.with_sound(STEREO_KBPS, dolby) }
+}
+
+/// The list. `apple` when it is for a television with AirPlay: Apple wants to know more of a picture. A Chromecast would ask its television about
+/// that and refuse films that it plays, so it is not told.
+fn Film.list_abroad(f: Film, caption: Option<Caption>, apple: bool) -> str {
+    let out: str = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+    let words = if caption is .Some(c) {
+        // What stands in quotes there ends at the next one.
+        let name: str = if c.name.is_empty() { "Subtitles" } else { unquoted(c.name) }
+        let language: str = if c.language.is_empty() { "und" } else { unquoted(c.language) }
+        out.push("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"words\",NAME=\"$name\",LANGUAGE=\"$language\",DEFAULT=YES,AUTOSELECT=YES,URI=\"words.m3u8\"\n")
+        ",SUBTITLES=\"words\""
+    } else { "" }
+    let .Some(v) = f.header.video() else { return out }
+    let t = f.header.tracks[v]
+    let about = "RESOLUTION=${t.width}x${t.height}"
+    if apple && !t.rate_words().is_empty() { about.push(",FRAME-RATE=${t.rate_words()}") }
+    if apple && !t.light_words().is_empty() { about.push(",VIDEO-RANGE=${t.light_words()}") }
+    let line: fn(bloodstream.media.Load) -> str = { l => "#EXT-X-STREAM-INF:BANDWIDTH=${std.num.max(l.peak, 1)},AVERAGE-BANDWIDTH=${std.num.max(l.average, 1)}" }
+    let inside = ""
+    if f.remake is .Some(m) && m.surround is .Some(s) {
+        let language = short_language(m.track.language)
+        let tag: str = if language.is_empty() { "und" } else { unquoted(language) }
+        let called: fn(str, str, str) -> str = { group, tag, channels => "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"$group\",NAME=\"Film\",LANGUAGE=\"$tag\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"$channels\"" }
+        out.push("${called("surround", tag, s.frame.channel_words())},URI=\"surround.m3u8\"\n")
+        if apple { out.push("${called("stereo", tag, "2")}\n"); inside = ",AUDIO=\"stereo\"" }
+        out.push("${line(f.load(.Some(s.frame)))},CODECS=\"${t.picture_words()},${s.frame.codec_words()}\",$about,AUDIO=\"surround\"$words\npicture.m3u8\n")
+    }
+    let sound = if f.outlets.len() > 1 { ",mp4a.40.2" } else { "" }
+    out.push("${line(f.load(.None))},CODECS=\"${t.picture_words()}$sound\",$about$inside$words\nfilm.m3u8\n")
+    out
+}
+
+/// Part `i` with nothing but the picture, for a television that gets the sound beside it. What the subtitles say in it is read all the same.
+fn Film.picture_plan(f: Film, i: u64) -> Option<Plan> {
+    let p = f.plan(i)?
+    let video = p.video
+    .Some(Plan { outlets: [o.clone() for o in p.outlets if o.source == video], remake: .None, ..p })
+}

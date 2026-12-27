@@ -17,6 +17,10 @@ pub struct Ways {
     pub hangs_up: bool = false
     /// Somebody starts another app a few seconds into the film.
     pub taken: bool = false
+    /// It says that it takes Dolby. And then gives up on it, or has it and never begins.
+    pub dolby: bool = false
+    pub dolby_fails: bool = false
+    pub dolby_rests: bool = false
 }
 
 @derive(Copy, Eq, Show)

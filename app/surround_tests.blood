@@ -1,0 +1,199 @@
+/// A television that says it takes Dolby and then does not play it, as somebody in front of this Mac sees it. The televisions are made up.
+namespace bloodstream
+
+priv const SECONDS: u64 = 1_000_000_000
+
+priv fn the_den() -> bloodstream.engine.Device { bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" } }
+priv fn offered(parts: u64) -> bloodstream.relay.Taken { bloodstream.relay.Taken { offered: true, parts } }
+priv fn says(state: str, time: f64) -> Done { .Casting { begins: false, now: .Ok(bloodstream.engine.Casting { active: true, device: "Den", current_time: time, duration: 6000.0, state: state.clone() }) } }
+priv fn fails(why: str) -> Done { .Casting { begins: true, now: .Err(.Refused { status: 400, why: why.clone() }) } }
+
+/// A film that is on its way to a Chromecast from 1200 seconds on, with its own sound.
+priv fn sent() -> App {
+    let a = sample("playing") ?? App {}
+    a.watch[0].playable = .Some(playable())
+    a.watch[0].time = 1200.0
+    a.watch[0].length = 6000.0
+    a.hear(.CastTo(the_den()))
+    a.tend_surround(offered(0))
+    a
+}
+
+/// How the film went to a Chromecast since the last time: from where, and whether only in stereo.
+priv fn went(mut a: App) -> Vec<(f64, bool)> { let out: Vec<(f64, bool)> = []; for j in a.jobs { if j is .Cast(s) { out.push((s.start, s.stereo)) } }; a.jobs = []; out }
+
+/// Time goes by, and the relay sees `taken` all along.
+priv fn wait(mut a: App, seconds: u64, taken: bloodstream.relay.Taken) { for _ in 0..seconds { a.now += SECONDS; a.tend_surround(taken) } }
+
+test "a television that cannot play the own sound of a film gets it in stereo, by itself and once" {
+    let a = sent()
+    assert went(mut a) == [(1200.0, false)]
+    a.land(fails("Chromecast load failed (905)"))
+    assert a.is_casting() && went(mut a) == [(1200.0, true)] && a.notice == "Den did not play the surround sound. The film goes there in stereo."
+    // What the relay still says of the time before counts no more, nor does it once the film is there anew.
+    wait(mut a, 40, offered(3))
+    wait(mut a, 5, bloodstream.relay.Taken {})
+    a.land(.Casting { begins: true, now: .Ok(bloodstream.engine.Casting { active: true, state: "PLAYING", current_time: 1200.0, duration: 6000.0 }) })
+    assert a.is_casting() && went(mut a).is_empty() && a.is_plain(the_den())
+    // It is remembered for that television and no other.
+    a.hear(.StopCast)
+    a.hear(.CastTo(the_den()))
+    assert went(mut a) == [(1200.0, true)]
+    a.hear(.StopCast)
+    a.hear(.CastTo(bloodstream.engine.Device { name: "Kitchen", ip: "10.0.0.3" }))
+    assert went(mut a) == [(1200.0, false)]
+}
+
+test "a film that does not play in stereo either comes back, and the sound is not blamed for it" {
+    let a = sent()
+    a.land(fails("Chromecast playback error"))
+    a.tend_surround(bloodstream.relay.Taken {})
+    let _ = went(mut a)
+    a.land(fails("Chromecast playback error"))
+    assert !a.is_casting() && went(mut a).is_empty() && a.notice.contains("cannot play this source") && !a.is_plain(the_den())
+}
+
+test "a television that is off, or that somebody else uses, is no better with stereo" {
+    for why in ["could not connect to Chromecast at 10.0.0.2:8009", "Chromecast playback was interrupted", "TV rejected Default Media Receiver (CANCELLED)", "never asked this Mac", "not buffer in time"] {
+        let a = sent()
+        let _ = went(mut a)
+        a.land(fails(why))
+        assert "$why ${a.is_casting()} ${went(mut a).len()} ${a.plain.len()}" == "$why false 0 0"
+    }
+    // And a film that had no such sound to begin with is not sent twice.
+    let b = sent()
+    b.tend_surround(bloodstream.relay.Taken {})
+    let _ = went(mut b)
+    b.land(fails("Chromecast load failed (905)"))
+    assert !b.is_casting() && went(mut b).is_empty()
+}
+
+test "a television that has enough of the sound and does not begin gets stereo, and one that only waits for the film does not" {
+    let a = sent()
+    a.land(says("BUFFERING", 1200.0))
+    let _ = went(mut a)
+    // Nothing of the sound has gone there yet: the film is slow to come.
+    wait(mut a, 60, offered(0))
+    assert went(mut a).is_empty()
+    let b = a.clone()
+    wait(mut a, 14, offered(2))
+    assert went(mut a).is_empty() && a.is_casting()
+    wait(mut a, 3, offered(2))
+    assert went(mut a) == [(1200.0, true)] && a.is_plain(the_den())
+    // One part alone may still wait for the next, but not for ever.
+    wait(mut b, 25, offered(1))
+    assert went(mut b).is_empty()
+    wait(mut b, 8, offered(1))
+    assert went(mut b) == [(1200.0, true)]
+}
+
+test "one that has played it only waits, however long, and whoever pauses it may take their time" {
+    let a = sent()
+    a.land(says("PLAYING", 1200.0))
+    a.tend_surround(offered(2))
+    a.land(says("PLAYING", 1203.0))
+    a.tend_surround(offered(3))
+    a.land(says("BUFFERING", 1210.0))
+    let _ = went(mut a)
+    wait(mut a, 90, offered(4))
+    assert went(mut a).is_empty() && a.is_casting()
+    let b = sent()
+    b.land(says("PAUSED", 1200.0))
+    let _ = went(mut b)
+    wait(mut b, 90, offered(3))
+    assert went(mut b).is_empty() && b.plain.is_empty()
+    // Once a part of the sound cannot be had any more it does not wait.
+    a.tend_surround(bloodstream.relay.Taken { offered: true, parts: 5, broken: true })
+    assert went(mut a) == [(1210.0, true)]
+}
+
+test "a television that stops at once is taken to have failed, and one that stops later was stopped by somebody" {
+    let a = sent()
+    a.land(says("PLAYING", 1200.0))
+    a.tend_surround(offered(2))
+    let _ = went(mut a)
+    let b = a.clone()
+    wait(mut a, 5, offered(2))
+    a.land(says("IDLE", 0.0))
+    assert a.is_casting() && went(mut a) == [(1200.0, true)]
+    b.land(says("PLAYING", 1240.0))
+    wait(mut b, 40, offered(9))
+    b.land(says("IDLE", 0.0))
+    assert !b.is_casting() && went(mut b).is_empty() && b.notice.starts_with("Den stopped the film")
+}
+
+/// The film on a television with AirPlay.
+priv fn on_apple() -> App {
+    let a = sample("cast") ?? App {}
+    a.watch[0].playable = .Some(playable())
+    a.watch[0].source = .Some(source("Film 1080p", "a"))
+    a.watch[0].captions = .Off
+    a.watch[0].time = 1200.0
+    a.watch[0].length = 6000.0
+    a.hear(.AirPlay)
+    a.land(.Beam(.Ok("http://192.168.1.20:5000/secret/k/tv.m3u8")))
+    let _ = a.take_beam(true, bloodstream.player.There {})
+    // This Mac reads the film while they choose, and that says nothing about the television.
+    a.tend_surround(offered(4))
+    let _ = a.take_beam(false, bloodstream.player.There { active: true, state: .Waiting, time: 1200.0, length: 6000.0 })
+    a.jobs = []
+    a.orders = []
+    a
+}
+
+/// How the film was got ready for one with AirPlay since the last time: whether only in stereo.
+priv fn readied(mut a: App) -> Vec<bool> { let out: Vec<bool> = []; for j in a.jobs { if j is .Beam(s) { out.push(s.stereo) } }; a.jobs = []; out }
+
+test "with AirPlay it goes back to stereo in the same way, on the same television and without asking" {
+    let a = on_apple()
+    let gone = bloodstream.player.There { active: true, state: .Failed("the television let go of the film"), length: 6000.0 }
+    let _ = a.take_beam(false, gone)
+    assert a.is_on_airplay() && readied(mut a) == [true] && a.notice.starts_with("The television did not play the surround sound")
+    // Until the film is ready anew, what is said is about the one before.
+    let _ = a.take_beam(false, gone)
+    a.tend_surround(offered(4))
+    assert a.is_on_airplay() && readied(mut a).is_empty()
+    a.land(.Beam(.Ok("http://192.168.1.20:5000/other/k/tv.m3u8")))
+    a.tend_surround(bloodstream.relay.Taken {})
+    assert a.orders.contains(.Beam { url: "http://192.168.1.20:5000/other/k/tv.m3u8", start: 1200.0 }) && !a.orders.contains(.AskBeam)
+    let _ = a.take_beam(false, bloodstream.player.There { active: true, state: .Playing, time: 1201.0, length: 6000.0 })
+    assert a.is_on_airplay() && a.plays_there()
+}
+
+test "a television with AirPlay that rests with the film in it gets stereo, long before it is given up" {
+    let a = on_apple()
+    wait(mut a, 30, offered(4))
+    assert readied(mut a).is_empty()
+    wait(mut a, 17, offered(6))
+    assert a.is_on_airplay() && readied(mut a) == [true]
+    // What cannot even be opened on this Mac is got ready in stereo the next time.
+    let b = sample("cast") ?? App {}
+    b.watch[0].playable = .Some(playable())
+    b.watch[0].source = .Some(source("Film 1080p", "a"))
+    b.hear(.AirPlay)
+    b.land(.Beam(.Ok("http://192.168.1.20:5000/secret/k/tv.m3u8")))
+    b.tend_surround(offered(0))
+    let _ = b.take_beam(false, bloodstream.player.There { state: .Failed("CoreMediaErrorDomain error -12642") })
+    b.jobs = []
+    b.hear(.AirPlay)
+    assert readied(mut b) == [true]
+}
+
+test "whoever hears nothing has the film in stereo with one press, and gets the other sound back with the next" {
+    let a = sent()
+    a.land(says("PLAYING", 1200.0))
+    assert a.in_stereo() == .Some(false)
+    let _ = went(mut a)
+    a.hear(.InStereo(true))
+    assert went(mut a) == [(1200.0, true)] && a.in_stereo() == .Some(true)
+    a.tend_surround(bloodstream.relay.Taken {})
+    a.land(says("PLAYING", 1230.0))
+    a.hear(.InStereo(false))
+    assert went(mut a) == [(1230.0, false)] && a.plain.is_empty()
+    // A film that has no other sound, and one that plays here, has no such row.
+    a.tend_surround(bloodstream.relay.Taken {})
+    assert a.in_stereo() is .None
+    a.hear(.StopCast)
+    a.tend_surround(offered(2))
+    assert a.in_stereo() is .None
+}

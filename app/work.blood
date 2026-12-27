@@ -245,14 +245,14 @@ priv fn door_job(tools: Tools, relay: bloodstream.relay.Relay, away: Away, keep:
     let known: Option<bloodstream.engine.Torrent> = (try tools.engine.torrent(away.hash)).ok()
     let .Some(t) = known else { return .Err("not buffer in time") }
     let .Some(i) = t.files.find_index({ f => f.index == away.file }) else { return .Err("not buffer in time") }
-    let o = bloodstream.relay.Order { hash: away.hash.clone(), file: away.file, size: t.files[i].size, language: away.language.clone(), sound: away.sound, abroad: true }
+    let o = bloodstream.relay.Order { hash: away.hash.clone(), file: away.file, size: t.files[i].size, language: away.language.clone(), sound: away.sound, abroad: true, stereo: away.stereo }
     let p = match (try relay.prepare_while(o, keep)) {
         .Ok(p) => p
         .Err(.Format) | .Err(.NoCues) => return .Err("not for a television")
         .Err(_) => return .Err("not buffer in time")
     }
     if !keep() { return .Err("given up") }
-    match relay.open_door(p.key, away.caption, away.to.ip) { .Some(at) => .Ok((at, p.length)), .None => .Err("no door") }
+    match relay.open_door(p.key, away.caption, bloodstream.relay.Guest { ip: away.to.ip.clone(), airplay: away.to.ip.is_empty() }) { .Some(at) => .Ok((at, p.length)), .None => .Err("no door") }
 }
 
 /// Sends a film to a Chromecast: the engine tells it the address.

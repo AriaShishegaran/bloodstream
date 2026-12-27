@@ -52,6 +52,9 @@ pub fn seconds_of(parts: [Part], tick_ns: u64) -> f64 {
 /// The list of parts, as the player asks for it.
 pub fn playlist(parts: [Part], tick_ns: u64) -> str { list_of(parts, tick_ns, ("", ".m4s"), "#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n") }
 
+/// The same for one that goes alone: the picture, or a sound. Its parts are called `name` and their number, and `opening` comes before them.
+pub fn list_apart(parts: [Part], tick_ns: u64, name: str, opening: str) -> str { list_of(parts, tick_ns, (name.clone(), ".m4s"), "#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"$opening\"\n") }
+
 /// The same list for the subtitles beside the picture: "w0.vtt" and on, each as long as its part.
 pub fn words_list(parts: [Part], tick_ns: u64) -> str { list_of(parts, tick_ns, ("w", ".vtt"), "") }
 
@@ -176,7 +179,13 @@ priv struct Turn { decode: i64, length: u32, later: i32 }
 /// The clock of a part: how many nanoseconds a tick is, the tick that the player counts as the beginning of the film, and the
 /// tick at which the next part begins. A film can begin at another time than 0, and the player is told it begins at 0.
 @derive(Copy, Eq, Show)
-pub struct Timing { pub tick_ns: u64, pub zero: u64 = 0, pub end: u64 }
+pub struct Timing {
+    pub tick_ns: u64
+    pub zero: u64 = 0
+    pub end: u64
+    /// When the first sound of the part begins on its own clock, when that is known to the sample.
+    pub sound_at: Option<i64> = .None
+}
 
 /// Part `number` of the film. `bytes` is what `frames` lie in.
 pub fn write_part(number: u32, bytes: [u8], frames: [Frame], outlets: [Outlet], clock: Timing) -> Vec<u8> {
@@ -223,7 +232,7 @@ priv fn turns_of(o: Outlet, frames: [Frame], bytes: [u8], clock: Timing) -> Vec<
     let zero = clock.zero.to_i64()
     if o.samples > 0 {
         // The file rounds to a thousandth of a second. Sound is counted in samples instead, or it would crackle.
-        let at = o.scaled(frames[0].time.saturating_sub(zero), clock.tick_ns)
+        let at = clock.sound_at ?? o.scaled(frames[0].time.saturating_sub(zero), clock.tick_ns)
         let out: Vec<Turn> = Vec.with_capacity(frames.len())
         for f in frames {
             let length = o.samples_in(bytes[f.from..f.to])

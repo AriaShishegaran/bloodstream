@@ -123,13 +123,13 @@ pub fn sound_units(kind: str, frames: [Frame], bytes: [u8], clock: (u64, u64)) -
     let out: Vec<Unit> = []
     // TrueHD says its rate only where decoding can begin, and that goes on for the units after it.
     let rate: u32 = 0
-    let (block, since): (Option<u64>, i64) = (.None, 0)
+    let (block, since): (Option<(u64, i64)>, i64) = (.None, 0)
     for f in frames {
         if f.to > bytes.len() || f.from > f.to || out.len() >= MOST_UNITS { continue }
         let begins = f.time.saturating_sub(zero.to_i64()).saturating_mul(tick_ns.to_i64())
         let body = bytes[f.from..f.to]
-        // Several frames can share a block, which says only when the first of them begins.
-        if block != .Some(f.at) { block = .Some(f.at); since = 0 }
+        // Several frames can share a block, which says only when the first of them begins. Those of an MP4 each say when they do.
+        if block != .Some((f.at, f.time)) { block = .Some((f.at, f.time)); since = 0 }
         if kind == "dts" {
             if dts_head(body) is .Some((samples, r, _)) {
                 out.push(Unit { from: f.from, to: f.to, at: f.at, time_ns: begins.saturating_add(since), samples, rate: r, starts: true })
@@ -153,11 +153,11 @@ pub fn sound_units(kind: str, frames: [Frame], bytes: [u8], clock: (u64, u64)) -
 pub fn packet_units(o: Outlet, frames: [Frame], bytes: [u8], clock: (u64, u64)) -> Vec<Unit> {
     let (tick_ns, zero) = clock
     let out: Vec<Unit> = []
-    let (block, since): (Option<u64>, i64) = (.None, 0)
+    let (block, since): (Option<(u64, i64)>, i64) = (.None, 0)
     for f in frames {
         if f.track != o.source || f.to > bytes.len() || f.from >= f.to || out.len() >= MOST_UNITS { continue }
         // As in `sound_units`: a block says only when its first frame begins.
-        if block != .Some(f.at) { block = .Some(f.at); since = 0 }
+        if block != .Some((f.at, f.time)) { block = .Some((f.at, f.time)); since = 0 }
         let begins = f.time.saturating_sub(zero.to_i64()).saturating_mul(tick_ns.to_i64()).saturating_add(since)
         let samples = o.samples_in(bytes[f.from..f.to])
         out.push(Unit { from: f.from, to: f.to, at: f.at, time_ns: begins, samples, rate: o.scale, starts: true })

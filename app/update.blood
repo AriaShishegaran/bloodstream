@@ -72,6 +72,8 @@ pub enum Msg {
     CastTo(bloodstream.engine.Device)
     /// To a television that somebody chooses in Apple's own list: see `airplay.blood`.
     AirPlay
+    /// The film on the television in stereo, or with its own sound again.
+    InStereo(bool)
     StopCast
     NextEpisode
     EpisodeBefore
@@ -121,7 +123,7 @@ pub enum Msg {
 pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_) | .FloatSized { .. }) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
-pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) }
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) | .InStereo(_) }
 
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { a.engine_gone_at = a.now; for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
@@ -204,6 +206,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PickSound(n) => a.pick_sound(n)
         .CastTo(d) => a.cast_to(d)
         .AirPlay => a.ask_airplay()
+        .InStereo(on) => a.play_in_stereo(on)
         .StopCast => a.stop_cast()
         .NextEpisode => if a.next_episode() is .Some(v) { a.learn_ending(); let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .EpisodeBefore => if a.episode_before() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }

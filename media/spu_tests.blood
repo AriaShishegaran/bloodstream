@@ -2,7 +2,7 @@
 /// end, and frames that are damaged at every place.
 namespace bloodstream.media
 
-priv const SETUP: str = "# VobSub index file, v7\nsize: 720x576\norg: 0, 0\npalette: 000000, ff0000, 00ff00, 0000ff, ffffff, 101010\nforced subs: OFF\n"
+priv const DVD_SETUP: str = "# VobSub index file, v7\nsize: 720x576\norg: 0, 0\npalette: 000000, ff0000, 00ff00, 0000ff, ffffff, 101010\nforced subs: OFF\n"
 priv fn dvd(setup: str) -> Track { Track { number: 4, kind: .Subtitles, codec: "S_VOBSUB", setup: std.bytes.of_str(setup) } }
 
 /// A picture of six by four at 100 and 500. Its lines are, from the top: six of 1, six of 2, two of 1 and four clear, and clear to its end.
@@ -31,7 +31,7 @@ priv fn end_step(when: u8) -> Vec<u8> { [0, when, 0x02, 0xFF] }
 priv fn drawn_dvd(t: Track, shots: [Shot]) -> Vec<Drawing> { draw(t, shots, (0.0, 100.0), 8, 4096).0 }
 
 test "a picture of a DVD shows where it belongs, in the colors of its track, for as long as it says" {
-    let out = drawn_dvd(dvd(SETUP), [Shot { from: 10.0, length: 5.0, bytes: spu([begin_step(), end_step(176)]) }])
+    let out = drawn_dvd(dvd(DVD_SETUP), [Shot { from: 10.0, length: 5.0, bytes: spu([begin_step(), end_step(176)]) }])
     assert out.len() == 1 && out[0].canvas == (720, 576) && out[0].from == 10.0 && (out[0].to - 12.0025).abs() < 0.001 && !out[0].forced
     let p = out[0].pieces[0]
     // The last line is clear, so it is cut off.
@@ -41,7 +41,7 @@ test "a picture of a DVD shows where it belongs, in the colors of its track, for
 
 test "one that does not say when it goes stays as long as the file says, or until the next" {
     let still = spu([begin_step()])
-    let t = dvd(SETUP)
+    let t = dvd(DVD_SETUP)
     assert drawn_dvd(t, [Shot { from: 1.0, length: 2.5, bytes: still.clone() }])[0].to == 3.5
     let two_of = drawn_dvd(t, [Shot { from: 1.0, bytes: still.clone() }, Shot { from: 4.0, bytes: still.clone() }])
     assert two_of[0].to == 4.0 && two_of[1].to == 64.0
@@ -51,11 +51,11 @@ test "one that does not say when it goes stays as long as the file says, or unti
 
 test "one that fades out changes how solid it is, and one for everybody says so" {
     let fades = spu([begin_step(), [0, 88, 0x04, 0x88, 0x80, 0xFF], [0, 176, 0x04, 0, 0, 0xFF]])
-    let out = drawn_dvd(dvd(SETUP), [Shot { from: 0.0, bytes: fades }])
+    let out = drawn_dvd(dvd(DVD_SETUP), [Shot { from: 0.0, bytes: fades }])
     assert out.len() == 2 && dot(out[0].pieces[0], 0, 0)[3] == 255 && dot(out[1].pieces[0], 0, 0)[3] == 136 && out[1].from == out[0].to
     let sign = begin_step()
     sign[20] = 0
-    assert drawn_dvd(dvd(SETUP), [Shot { from: 0.0, bytes: spu([sign, end_step(88)]) }])[0].forced
+    assert drawn_dvd(dvd(DVD_SETUP), [Shot { from: 0.0, bytes: spu([sign, end_step(88)]) }])[0].forced
 }
 
 test "a track that lost its colors has light letters with a dark edge, on the canvas that fits" {
@@ -67,7 +67,7 @@ test "a track that lost its colors has light letters with a dark edge, on the ca
 
 test "a frame of a DVD that is cut off at any byte, or damaged at any byte, does no harm" {
     let whole = spu([begin_step(), [0, 88, 0x04, 0x88, 0x80, 0xFF], end_step(176)])
-    let t = dvd(SETUP)
+    let t = dvd(DVD_SETUP)
     let shown: u64 = 0
     for len in 0..whole.len() { shown += drawn_dvd(t, [Shot { from: 1.0, bytes: whole[..len].to_vec() }]).len() }
     for i in 0..whole.len() {

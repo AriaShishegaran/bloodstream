@@ -1,0 +1,28 @@
+/// A silent frame of a film's own sound. macOS makes no Dolby, so what fills a gap in a sound that a television gets as it is has to come
+/// from the film: nearly every one begins with a moment of silence.
+namespace bloodstream.sound
+
+/// Nobody hears anything below this: it is 70 dB under the loudest.
+priv const SILENT: f32 = 0.0003
+
+/// The first of `units`, which lie in `bytes`, that is silent in every channel, as is the one after it: each lasts on into the next. Nothing
+/// when there is none, or when this computer cannot decode them.
+pub fn quiet_unit(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<u64> needs { Codecs } {
+    if std.os.target() is .MacOs { return silent_in(s, units, bytes) }
+    .None
+}
+
+priv fn silent_in(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<u64> needs { Codecs } {
+    if units.is_empty() || s.channels == 0 { return .None }
+    let long = units[0].samples.to_u64() * s.channels.to_u64()
+    let read: Option<(Vec<f32>, Vec<Place>, u32)> = try decoded(s, units, bytes)
+    let .Some((heard, _, _)) = read else { return .None }
+    if long == 0 { return .None }
+    let run: u64 = 0
+    for i in 0..heard.len() / long {
+        let loud = for x in heard.view_of()[i * long..(i + 1) * long] { if x.abs() > SILENT { break true } } else { false }
+        run = if loud { 0 } else { run + 1 }
+        if run == 2 { return .Some(i - 1) }
+    }
+    .None
+}

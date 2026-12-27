@@ -1,0 +1,141 @@
+/// The sound that goes to a television as it is: that its parts meet to the sample, however a file has its frames, and that a list says of
+/// a film only what is known.
+namespace bloodstream.media
+
+/// Frames of 32 ms from `late` ms on, as a file has their times, one block each 1000 bytes apart.
+priv fn dolby_units(count: u64, late: i64) -> Vec<Unit> {
+    [Unit { from: i, to: i + 1, at: i * 1_000, time_ns: (i.to_i64() * 32 + late) * 1_000_000, samples: DOLBY_SAMPLES, rate: DOLBY_RATE, starts: true } for i in 0..count]
+}
+
+/// The units of `r`, by their number, with a dot where there is none.
+priv fn drawn(r: Option<Row>) -> str {
+    let .Some(row) = r else { return "none" }
+    std.text.join([match u { .Some(i) => "$i", .None => "." } for u in row.units], " ")
+}
+
+priv fn drawn_fill(f: Option<Vec<Fill>>) -> str {
+    let .Some(all) = f else { return "none" }
+    std.text.join([match x { .Unit(i) => "$i", .Quiet => "q" } for x in all], " ")
+}
+
+test "each part has the frames that begin in it, and together they are the whole sound, once" {
+    // Parts begin where pictures do, and those know nothing of the frames of the sound.
+    let borders: Vec<i64> = [0, 4_171_000_000, 8_342_000_000, 13_013_000_000, 17_017_000_000]
+    for late in [0i64, -83, 7, 21, -5] {
+        let units = dolby_units(700, late)
+        let s = Slots.from_units(units[..24])
+        let (seen, next): (Vec<u64>, Option<i64>) = ([], .None)
+        for i in 0..borders.len() {
+            let to: Option<i64> = if i + 1 < borders.len() { .Some(borders[i + 1]) } else { .None }
+            let .Some(r) = s.row(units, borders[i], to) else { assert false; return }
+            assert (next ?? r.first) == r.first && !r.lacks_first && !r.lacks_last
+            // It begins with the part, or less than a frame after it, and never before 0.
+            let begins = s.begins(r.first) * 1000 / 48
+            assert begins >= 0 && begins * 1000 >= borders[i] - 1_000_000 && begins * 1000 < borders[i] + 33_000_000
+            next = .Some(r.first + r.units.len().to_i64())
+            for u in r.units { if u is .Some(n) { seen.push(n) } }
+        }
+        // What lies before the first picture is left out, and nothing else.
+        let left_out: u64 = if late == -83 { 3 } else if late == -5 { 1 } else { 0 }
+        assert "$late ${seen[0]}" == "$late $left_out" && seen.len() == 700 - seen[0] && seen[seen.len() - 1] == 699
+    }
+}
+
+test "two parts find the same border, though each has read only what is around it" {
+    let units = dolby_units(300, 11)
+    let s = Slots.from_units(units[..24])
+    let (a, b) = (s.row(units[0..150], 0, .Some(4_200_000_000)), s.row(units[120..300], 4_200_000_000, .Some(8_000_000_000)))
+    assert a is .Some(x) && b is .Some(y) && x.first + x.units.len().to_i64() == y.first && !x.lacks_last && !y.lacks_first
+    // One that has read too little says on which side.
+    assert s.row(units[0..100], 0, .Some(4_200_000_000)) is .Some(x) && x.lacks_last && !x.lacks_first
+    assert s.row(units[140..300], 4_200_000_000, .Some(8_000_000_000)) is .Some(x) && x.lacks_first
+}
+
+test "a frame that is missing, or there twice, moves none of the others" {
+    let units = dolby_units(12, 0)
+    let s = Slots.from_units(units)
+    let holes = [units[i] for i in 0..12u64 if i != 4 && i != 5]
+    assert drawn(s.row(holes, 0, .Some(384_000_000))) == "0 1 2 3 . . 4 5 6 7 8 9"
+    let twice = all_units(units[..6], units[5..])
+    assert drawn(s.row(twice, 0, .Some(384_000_000))) == "0 1 2 3 4 5 7 8 9 10 11 12"
+    // A time that is an hour away is damage, and puts nothing anywhere.
+    let far = units.clone()
+    far[6].time_ns = 3_600_000_000_000
+    far[7].time_ns = -5_000_000_000
+    far[8].time_ns = std.i64.MIN
+    far[9].time_ns = std.i64.MAX
+    assert drawn(s.row(far, 0, .Some(384_000_000))).starts_with("0 1 2 3 4 5 .") && s.row(units, 0, .Some(std.i64.MAX)) is .None && s.row(units, 5, .Some(0)) is .Some(_)
+}
+
+priv fn all_units(a: [Unit], b: [Unit]) -> Vec<Unit> { let out = a.to_vec(); for u in b { out.push(u) }; out }
+
+test "a hole is filled with silence, or for a moment with the frame before it" {
+    let row: fn(Vec<Option<u64>>) -> Row = { units => Row { first: 0, units: units.clone() } }
+    let (o, gap): (Option<u64>, Vec<Option<u64>>) = (.None, [.None, .None, .None, .None, .None])
+    let one = row([.Some(7), o, o, .Some(8)])
+    assert drawn_fill(one.filled(true)) == "7 q q 8" && drawn_fill(one.filled(false)) == "7 7 7 8"
+    assert drawn_fill(row([o, o, .Some(3), .Some(4)]).filled(false)) == "3 3 3 4" && drawn_fill(row([o, o, .Some(3)]).filled(true)) == "q q 3"
+    // More than a moment without a silent frame: then there is nothing to go on with.
+    let long: Vec<Option<u64>> = [.Some(1)]
+    for g in gap { long.push(g) }
+    assert drawn_fill(row(long.clone()).filled(false)) == "1"
+    long.push(.Some(2))
+    assert drawn_fill(row(long.clone()).filled(false)) == "none" && drawn_fill(row(long).filled(true)) == "1 q q q q q 2"
+    assert drawn_fill(row(gap.clone()).filled(false)) == "none" && drawn_fill(row(gap).filled(true)) == "q q q q q" && drawn_fill(row([]).filled(true)) == "none"
+}
+
+test "a sound that begins late begins with silence, and stays where it was" {
+    let units = dolby_units(60, 1_500)
+    let s = Slots.from_units(units[..24])
+    let .Some(r) = s.row(units, 0, .None) else { assert false; return }
+    // The film begins with a slot, and the first frame is in the one that begins when it does.
+    assert s.begins(r.first) >= 0 && s.begins(r.first) < 1536 && r.units[46] == .Some(0) && r.units[45] is .None && s.begins(r.first + 46) == 72_000
+}
+
+/// The setup of a decoder of H.265 as Apple's encoder writes it for 1920 by 800 in 10 bits, SDR, and with the two bytes in it that say how the
+/// numbers of the picture become light.
+priv const SETUP: [u8; 113] = [
+    0x01, 0x02, 0x20, 0x00, 0x00, 0x00, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0xF0, 0x00, 0xFC, 0xFD, 0xFA, 0xFA, 0x00, 0x00, 0x0F, 0x03, 0xA0,
+    0x00, 0x01, 0x00, 0x18, 0x40, 0x01, 0x0C, 0x01, 0xFF, 0xFF, 0x02, 0x20, 0x00, 0x00, 0x03, 0x00, 0xB0, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00,
+    0x78, 0x17, 0x02, 0x40, 0xA1, 0x00, 0x01, 0x00, 0x2C, 0x42, 0x01, 0x01, 0x02, 0x20, 0x00, 0x00, 0x03, 0x00, 0xB0, 0x00, 0x00, 0x03, 0x00, 0x00,
+    0x03, 0x00, 0x78, 0xA0, 0x03, 0xC0, 0x80, 0x32, 0x13, 0x62, 0x05, 0xE4, 0x91, 0x64, 0x55, 0xCB, 0x97, 0x2E, 0xBF, 0xF0, 0x03, 0x20, 0x03, 0x36,
+    0xA1, 0x20, 0x21, 0x20, 0x10, 0xA2, 0x00, 0x01, 0x00, 0x07, 0x44, 0x01, 0xC0, 0x76, 0x4C, 0x14, 0xC9
+]
+priv fn setup_with(a: u8, b: u8) -> Vec<u8> { let out = SETUP.to_vec(); out[97] = a; out[98] = b; out }
+
+test "a list says how bright a picture can be when the film or its picture says so, and else nothing" {
+    let t = Track { number: 1, kind: .Video, codec: "V_MPEGH/ISO/HEVC", setup: [] }
+    assert t.light_words() == "" && Track { colors: .Some(Colors { transfer: 16 }), ..t.clone() }.light_words() == "PQ" && Track { colors: .Some(Colors { transfer: 18 }), ..t.clone() }.light_words() == "HLG" && Track { colors: .Some(Colors { transfer: 1 }), ..t.clone() }.light_words() == "SDR"
+    let (sdr, pq, hlg) = (setup_with(0x20, 0x21), setup_with(0x22, 0x01), setup_with(0x22, 0x41))
+    assert Track { setup: sdr, ..t.clone() }.light_words() == "SDR" && Track { setup: pq.clone(), ..t.clone() }.light_words() == "PQ" && Track { setup: hlg, ..t.clone() }.light_words() == "HLG"
+    // What the file says of itself comes first, unless it says that it does not know.
+    assert Track { setup: pq.clone(), colors: .Some(Colors {}), ..t.clone() }.light_words() == "PQ" && Track { setup: pq.clone(), colors: .Some(Colors { transfer: 1 }), ..t.clone() }.light_words() == "SDR"
+    let r = std.rand.seeded(3)
+    for _ in 0..4000u64 {
+        let bad = pq.clone()
+        for _ in 0..1 + r.below(8) { bad[r.below(bad.len())] = r.below(256).to_u8() }
+        let words = Track { setup: bad[..r.below(bad.len() + 1)].to_vec(), ..t.clone() }.light_words()
+        assert words == "" || words == "PQ" || words == "HLG" || words == "SDR"
+    }
+}
+
+test "a list says how many pictures a second has when all are as long, and else nothing" {
+    let t = Track { number: 1, kind: .Video }
+    assert t.rate_words() == "" && Track { frame_ns: 41_708_333, ..t.clone() }.rate_words() == "23.976" && Track { frame_ns: 40_000_000, ..t.clone() }.rate_words() == "25.000" && Track { frame_ns: 1, ..t.clone() }.rate_words() == ""
+    // In an MP4 they are counted. They are decoded in another order than they are shown.
+    let table = [Sample { at: 0, size: 10, shown: k * 41_708 + k / 3, key: k == 0 } for k in [0i64, 3, 1, 2, 6, 4, 5, 7]]
+    assert Track { frame_ns: frame_ns_of(table), ..t.clone() }.rate_words() == "23.976"
+    table[7].shown += 30_000
+    assert frame_ns_of(table) == 0 && frame_ns_of([]) == 0
+}
+
+test "how much of the line a film needs is counted from its parts" {
+    let part: fn(u64, u64, Option<u64>) -> Part = { start, from, to => Part { start, length: 4_000, from, to } }
+    let parts = [part(0, 1_000, .Some(2_001_000)), part(4_000, 2_001_000, .Some(8_001_000)), Part { length: 10, ..part(8_000, 8_001_000, .None) }]
+    let sizes = part_bytes(parts, 8_101_000)
+    assert sizes == [2_000_000, 6_000_000, 100_000]
+    // The last part is a moment long, and would say 80 Mbit a second.
+    let l = load_of(parts, 1_000_000, sizes)
+    assert l.peak == 12_000_000 && l.average / 1000 == 8_089 && l.with_sound(256, 640).peak == 11_616_000 && l.with_sound(256, 0).average > l.average
+    assert load_of([], 1_000_000, []) == Load {} && load_of(parts, 0, sizes) == Load {} && load_of(parts, 1_000_000, part_bytes(parts, 0)).peak == 12_000_000
+}

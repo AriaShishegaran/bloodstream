@@ -13,7 +13,7 @@ priv fn answers(caption: Option<Caption>, asked: [str]) -> (Vec<str>, bool, bool
     defer std.sys.Net.close_quiet(move listener)
     r.films.with_mutex { mut all => all.push(Film { key: "k-tv", ..subtitled() }); all.push(Film { key: "other", ..subtitled() }) }
     r.serve_while(listener) { =>
-        let .Some(at) = r.open_door("k-tv", caption, "127.0.0.1") else { return (["the door did not open"], false, false) }
+        let .Some(at) = r.open_door("k-tv", caption, Guest { ip: "127.0.0.1" }) else { return (["the door did not open"], false, false) }
         let here = at.path[..at.path.len() - "/tv.m3u8".len()].clone()
         let out: Vec<str> = []
         let before = r.was_visited()

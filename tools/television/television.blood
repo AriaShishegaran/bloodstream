@@ -1,11 +1,12 @@
 /// A Chromecast that is not there, on this Mac alone:
 ///
-///     television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up] [taken]
+///     television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up] [taken] [dolby] [dolby-fails] [dolby-rests]
 ///
 /// It takes a film from whoever sends one to 127.0.0.1, fetches it as a television does, and says what came, how large and how fast.
 /// `times` has the film pass so many times faster. `busy` has another app on it that takes three seconds to close, `launch-error` refuses
 /// the first film app, `load-failed` gives up on every film, and `never-fetches` is one behind a firewall. `hangs-up` is gone five seconds
-/// into the film, and with `taken` somebody starts another app three seconds into it. It ends by itself, after two minutes when nothing
+/// into the film, and with `taken` somebody starts another app three seconds into it. `dolby` takes a film with that sound as it is, which one
+/// without the word does not, `dolby-fails` says so too and gives up on it, and `dolby-rests` has it and never begins. It ends by itself, after two minutes when nothing
 /// else was asked for, and with 0 only when a film played.
 namespace bloodstream.tools.television
 
@@ -23,10 +24,13 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "never-fetches" => ways.never_fetches = true
             "hangs-up" => ways.hangs_up = true
             "taken" => ways.taken = true
+            "dolby" => ways.dolby = true
+            "dolby-fails" => { ways.dolby = true; ways.dolby_fails = true }
+            "dolby-rests" => { ways.dolby = true; ways.dolby_rests = true }
             "port" => port = n.to_u16()
             "for" => seconds = std.num.clamp(n, 1, 3600)
             "times" => speed = std.num.clamp(n, 1, 100).to_f64()
-            _ => { std.sys.Stdio.eprintln("usage: television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up] [taken]"); return 2 }
+            _ => { std.sys.Stdio.eprintln("usage: television [port:8009] [for:SECONDS] [times:N] [busy] [launch-error] [load-failed] [never-fetches] [hangs-up] [taken] [dolby] [dolby-fails] [dolby-rests]"); return 2 }
         }
     }
     provide { std.tasks.PoolTasks, std.os.Libc } {

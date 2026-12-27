@@ -72,10 +72,13 @@ priv fn note(tv: Shared<Mutex<Television>>, words: str) { tv.with_mutex { mut t 
 priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) -> Option<(str, u32)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let (url, next, before, formats): (str, u64, f64, Vec<str>) = (w.url.clone(), 0, 0.0, [])
     let (known, opened, waits, empty): (u64, bool, u64, u64) = (0, false, 0, 0)
+    let ways = tv.with_mutex { mut t => t.ways }
+    // The parts of a sound that has a list of its own.
+    let sounds: Vec<Part> = []
     loop {
         if !keep() { return .None }
         let came = get(url, .None, keep)
-        let list = List.read(std.text.from_utf8_lossy(came.bytes), url)
+        let list = List.read_for(std.text.from_utf8_lossy(came.bytes), url, ways.dolby)
         let .Some(l) = list else {
             if !keep() { return .None }
             return .Some(("the list did not come: ${came.story()}", 312))
@@ -84,6 +87,14 @@ priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) ->
         if !l.instead.is_empty() {
             if !l.words.is_empty() { let words = l.words.clone(); tv.with_mutex { mut t => t.finds_words(words) } }
             url = l.instead.clone()
+            if !l.sound.is_empty() {
+                let .Some(s) = List.read(std.text.from_utf8_lossy(get(l.sound, .None, keep).bytes), l.sound) else { return .Some(("the list of the sound did not come", 312)) }
+                let o = get(s.opening, .None, keep)
+                if o.status != 200 { return .Some(("the opening of the sound did not come: ${o.story()}", 315)) }
+                note(tv, "the sound has a list of its own, of ${s.parts.len()} parts  ${o.story()}  ${std.text.join(formats_in_mp4(o.bytes), ", ")}")
+                if ways.dolby_fails { return .Some(("it said that it takes this sound, and does not", 104)) }
+                sounds = s.parts.clone()
+            }
             continue
         }
         if l.parts.len() != known {
@@ -116,8 +127,17 @@ priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) ->
             if formats.is_empty() { return .Some(("part $next is neither a transport stream nor a piece of an MP4", 316)) }
             if formats.any({ f => f == "DTS" || f == "TrueHD" }) { return .Some(("no Chromecast plays ${std.text.join(formats, ", ")}", 104)) }
             note(tv, "part $next  ${tenths(before)} to ${tenths(before + p.seconds)} s  ${part.story()}  ${std.text.join(formats, ", ")}${if part.open { "" } else { "  NOT OPEN TO PAGES" }}")
+            if !sounds.is_empty() {
+                if next >= sounds.len() || sounds[next].seconds != p.seconds { return .Some(("the sound has other parts than the picture", 316)) }
+                let s = get(sounds[next].url, .None, keep)
+                if !keep() { return .None }
+                if s.status != 200 || s.bytes.is_empty() { return .Some(("the sound of part $next did not come: ${s.story()}", 315)) }
+                note(tv, "  its sound  ${s.story()}${if s.open { "" } else { "  NOT OPEN TO PAGES" }}")
+            }
             before += p.seconds
             next += 1
+            // It has the film, and stands there.
+            if ways.dolby_rests && !sounds.is_empty() { continue }
             let whole = l.ended && next >= l.parts.len()
             tv.with_mutex { mut t => t.fetched(w.place, before, whole) }
         }

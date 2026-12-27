@@ -79,6 +79,17 @@ test "frames that share a block follow each other, though the file says only whe
     assert [u.time_ns / 1_000_000 for u in units] == [1_000, 1_021, 1_042, 1_063, 1_085, 1_106, 1_127, 1_148]
 }
 
+test "frames of an MP4 are where each says, though all of a part lie in one place" {
+    let t = Track { number: 2, kind: .Audio, codec: "A_AAC", channels: 2, rate: 48_000.0, setup: [0x11, 0x90] }
+    let frames = [Frame { track: 2, time: 1_000_000 + (i * 21_333).to_i64(), length: 0, key: true, at: 7, from: i, to: i + 1 } for i in 0..6u64]
+    let units = track_units(t, .Some(Outlet.from_track(t, [])?), frames, [0, 0, 0, 0, 0, 0], (1_000, 0))
+    assert [u.time_ns / 1_000_000 for u in units] == [1_000, 1_021, 1_042, 1_063, 1_085, 1_106]
+    // DTS and TrueHD are read by another way, with the same rule.
+    let body = all([unit(20, .Some(0)), unit(20, .Some(0))])
+    let two = [Frame { track: 2, time: 1_000 + i.to_i64() * 833, length: 0, key: true, at: 7, from: i * 40, to: (i + 1) * 40 } for i in 0..2u64]
+    assert [u.time_ns / 1_000 for u in sound_units("truehd", two, body, (1_000, 0))] == [1_000, 1_833]
+}
+
 /// Frames of 32 ms, one of which is a step.
 priv const EVEN: Beat = Beat { samples: 1536, frames: 1, delay: 256, warm: 1 }
 

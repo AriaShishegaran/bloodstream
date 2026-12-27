@@ -1,0 +1,58 @@
+/// How much of the line a film needs, which a list for a television has to say: counted from how large its parts are, and not guessed.
+namespace bloodstream.media
+
+/// Bits a second: in the part that needs the most, and over the whole film.
+@derive(Copy, Eq, Show)
+pub struct Load { pub peak: u64 = 0, pub average: u64 = 0 }
+
+/// The load of `parts`, of which each has so many bytes. The last one can be a moment long, and then says nothing about the most.
+pub fn load_of(parts: [Part], tick_ns: u64, bytes: [u64]) -> Load {
+    let (all, long, out): (f64, f64, Load) = (0.0, 0.0, Load {})
+    for i in 0..std.num.min(parts.len(), bytes.len()) {
+        let seconds = parts[i].length.to_f64() * tick_ns.to_f64() / 1_000_000_000.0
+        if seconds <= 0.0 { continue }
+        let bits = bytes[i].to_f64() * 8.0
+        all += bits
+        long += seconds
+        if i + 1 < parts.len() || i == 0 { out.peak = std.num.max(out.peak, (bits / seconds).to_u64()) }
+    }
+    if long > 0.0 { out.average = (all / long).to_u64() }
+    out.peak = std.num.max(out.peak, out.average)
+    out
+}
+
+/// The same with a sound of `kbps` more, or instead of one of `without`.
+pub fn Load.with_sound(l: Load, kbps: u32, without: u32) -> Load {
+    let (more, less) = (kbps.to_u64() * 1000, without.to_u64() * 1000)
+    Load { peak: l.peak.saturating_sub(less).saturating_add(more), average: l.average.saturating_sub(less).saturating_add(more) }
+}
+
+/// How many bytes each of the parts of a Matroska file of `size` bytes has, with all that is in them.
+pub fn part_bytes(parts: [Part], size: u64) -> Vec<u64> { [(p.to ?? size).saturating_sub(p.from) for p in parts] }
+
+/// The same for the picture of an MP4 alone.
+pub fn Mp4.picture_bytes(m: Mp4, parts: [Part]) -> Vec<u64> {
+    let .Some(v) = m.header.video() else { return [] }
+    let out: Vec<u64> = []
+    for (track, table) in m.tables {
+        if track != m.header.tracks[v].number { continue }
+        for p in parts {
+            // They say as their clusters how many samples come before them, and one more.
+            let sum: u64 = 0
+            for i in std.num.max(p.from, 1) - 1..std.num.min(std.num.max(p.to ?? std.u64.MAX, 1) - 1, table.len()) { sum += table[i].size.to_u64() }
+            out.push(sum)
+        }
+        break
+    }
+    out
+}
+
+/// How long each picture of `table` is, in ns, when all are as long as each other, or 0.
+fn frame_ns_of(table: [Sample]) -> u64 {
+    if table.len() < 2 { return 0 }
+    let shown = [s.shown for s in table]
+    shown.sort()
+    let long = shown[shown.len() - 1].saturating_sub(shown[0]).to_f64() / (shown.len() - 1).to_f64()
+    for i in 1..shown.len() { if (shown[i].saturating_sub(shown[i - 1]).to_f64() - long).abs() > long / 50.0 + 1.0 { return 0 } }
+    (long * TICK_NS.to_f64()).round().to_u64()
+}

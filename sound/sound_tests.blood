@@ -54,6 +54,34 @@ priv fn climbing() -> Vec<f32> {
     out
 }
 
+test "a damaged frame is silent, and those around it are where they were" {
+    if std.os.target() is .MacOs {
+        provide { Codecs } {
+            let maker = Codec.to_aac(48_000, 2, 256_000)?
+            defer Codec.close(move maker)
+            let packets = maker.encode(tone(1000.0))?
+            let (bytes, units): (Vec<u8>, Vec<bloodstream.media.Unit>) = ([], [])
+            for i in 0..packets.len() {
+                let from = bytes.len()
+                // A frame of AAC that says it is a sound of a kind that is not in the stream, and goes on with nonsense.
+                if i == 20 { bytes.push_bytes([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]) } else { bytes.push_bytes(packets[i]) }
+                units.push(bloodstream.media.Unit { from, to: bytes.len(), at: i, time_ns: 0, samples: 1024, rate: 48_000, starts: true })
+            }
+            let source = Source { kind: .Aac, rate: 48_000, channels: 2, cookie: maker.cookie()? }
+            let (heard, _, _) = decoded(source, units, bytes)?
+            assert heard.len() == packets.len() * 2048
+            // Ten frames further on the tone is as loud as it was, and in the damaged one there is none.
+            let (hole, after): (f32, f32) = (0.0, 0.0)
+            for x in heard.view_of()[20 * 2048 + 400..20 * 2048 + 800] { hole = std.f32.max(hole, x.abs()) }
+            for x in heard.view_of()[30 * 2048..31 * 2048] { after = std.f32.max(after, x.abs()) }
+            assert hole < 0.01 && after > 0.45
+            // Where nothing can be read there is no sound at all, and nobody gets a silent film.
+            let nonsense = [bloodstream.media.Unit { from: 0, to: 7, ..units[0] } for _ in 0..8u64]
+            assert (try decoded(source, nonsense, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])) is .Err(_)
+        }
+    } else { assert !std.os.macos() }
+}
+
 /// How many samples later than in `before` the same sound comes in `after`.
 priv fn lateness(before: [f32], after: [f32]) -> u64 {
     let (best, most): (u64, f64) = (0, 0.0)

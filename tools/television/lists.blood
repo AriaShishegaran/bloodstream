@@ -15,28 +15,47 @@ pub struct List {
     pub ended: bool = false
     /// It is a list of lists, and this is the first of them.
     pub instead: str = ""
+    /// The list of the sound that goes with it, when that has one of its own.
+    pub sound: str = ""
     /// The list of the subtitles that a list of lists names.
     pub words: str = ""
 }
 
 /// Reads a list that came from `url`. Nothing when it is none.
-pub fn List.read(text: str, url: str) -> Option<List> {
+pub fn List.read(text: str, url: str) -> Option<List> { List.read_for(text, url, false) }
+
+/// Whether a television plays what a list of lists says of one of them, when it takes Dolby or not.
+priv fn plays(about: str, dolby: bool) -> bool { dolby || !(about.contains("ac-3") || about.contains("ec-3")) }
+
+/// The same for a television that takes Dolby, or not. As a Chromecast does it leaves out the lists whose sound it does not take, and of the others
+/// it has the first.
+pub fn List.read_for(text: str, url: str, dolby: bool) -> Option<List> {
     let lines = text.replace("\r", "").split("\n")
     if !lines[0].starts_with("#EXTM3U") { return .None }
     let l = List {}
-    let (seconds, lists) = (0.0f64, false)
+    let (seconds, lists, about): (f64, bool, str) = (0.0, false, "")
+    let sounds: Vec<(str, str)> = []
     for line in lines {
         if line.starts_with("#EXTINF:") { seconds = (try std.num.parse_f64(line[8..].clone().split(",")[0].trim())).ok() ?? 0.0 }
-        if line.starts_with("#EXT-X-STREAM-INF") { lists = true }
+        if line.starts_with("#EXT-X-STREAM-INF") { lists = true; about = line.clone() }
+        if line.starts_with("#EXT-X-MEDIA:TYPE=AUDIO") && line.contains("URI=\"") { sounds.push((quoted_in(line, "GROUP-ID"), beside(url, quoted_in(line, "URI")))) }
         if line.starts_with("#EXT-X-MEDIA:TYPE=SUBTITLES") { let halves = line.split("URI=\""); if halves.len() > 1 { l.words = beside(url, halves[1].split("\"")[0]) } }
         if line.starts_with("#EXT-X-ENDLIST") { l.ended = true }
         if line.starts_with("#EXT-X-MAP:") { let words = line.split("\""); if words.len() > 1 { l.opening = beside(url, words[1]) } }
         if line.is_empty() || line.starts_with("#") { continue }
-        if lists { l.instead = beside(url, line); return .Some(l) }
+        if lists && plays(about, dolby) {
+            l.instead = beside(url, line)
+            for (group, sound) in sounds { if about.contains(",AUDIO=\"$group\"") { l.sound = sound.clone() } }
+            return .Some(l)
+        }
+        if lists { continue }
         l.parts.push(Part { url: beside(url, line), seconds })
     }
     .Some(l)
 }
+
+/// What stands in quotes after `name` in a line of a list.
+priv fn quoted_in(line: str, name: str) -> str { let halves = line.split("$name=\""); if halves.len() > 1 { halves[1].split("\"")[0].clone() } else { "" } }
 
 /// How many seconds the parts are together.
 pub fn List.seconds(l: List) -> f64 { let out = 0.0; for p in l.parts { out += p.seconds }; out }

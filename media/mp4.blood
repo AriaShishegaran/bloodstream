@@ -35,6 +35,7 @@ pub fn Mp4.read(bytes: [u8]) -> Option<Mp4> {
     for i in 0..table.len() { if table[i].key && table[i].shown >= 0 { cues.push(Cue { time: table[i].shown.to_u64(), cluster: i + 1 }) } }
     if cues.is_empty() { return .None }
     out.header.cues = cues
+    out.header.tracks[v].frame_ns = frame_ns_of(table)
     out.header.first_cluster = .Some(out.header.cues[0].cluster)
     .Some(out)
 }

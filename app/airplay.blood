@@ -172,7 +172,7 @@ priv fn App.shown_there(a: App) -> Option<((Air, bool, bool), str, u64)> {
 /// Until a television begins, the film goes on here as if nothing were.
 priv fn App.await_choice(mut a: App, asking: bool, now: bloodstream.player.There) {
     if !(a.watch[0].air is .Asking | .Waiting(_)) { return }
-    if now.state is .Failed(_) { a.refuse_film(); return }
+    if now.state is .Failed(_) { a.leave_surround(); a.refuse_film(); return }
     if now.active { a.begin_there(now); return }
     match a.watch[0].air {
         _ if asking => a.watch[0].air = .Asking
@@ -213,7 +213,7 @@ priv fn App.follow_beam(mut a: App, now: bloodstream.player.There) {
     // What it says while the next one gets ready is about the one before.
     if a.watch[0].air is .No | .Readying { return }
     let fresh = a.watch[0].casting is .Some(c) && c.state == "LOADING"
-    if now.state is .Failed(_) { a.end_cast(cast_trouble("could not load", TELEVISION), a.watch[0].followed); return }
+    if now.state is .Failed(_) { if a.falls_back() { return }; a.end_cast(cast_trouble("could not load", TELEVISION), a.watch[0].followed); return }
     if now.state is .Ended && !fresh { a.finish_beam(); return }
     if now.active { a.watch[0].air = .There } else {
         if a.watch[0].air is .Waiting(since) && a.now < since + CHOSEN { return }

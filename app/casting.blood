@@ -33,7 +33,7 @@ pub const NOT_FROM_THE_WEB: str = "A film from a web address cannot be sent to a
 /// The film as it plays here, for the television `d`.
 pub fn App.away(a: App, d: bloodstream.engine.Device) -> Away {
     let w = a.watch[0]
-    Away { hash: match w.source { .Some(s) => s.hash.clone(), .None => "" }, file: w.file, to: d.clone(), title: w.title.name.clone(), start: w.time, language: a.settings.speech.clone(), sound: a.sound_there(), caption: a.words_there() }
+    Away { hash: match w.source { .Some(s) => s.hash.clone(), .None => "" }, file: w.file, to: d.clone(), title: w.title.name.clone(), start: w.time, language: a.settings.speech.clone(), sound: a.sound_there(), caption: a.words_there(), stereo: a.is_plain(d) }
 }
 
 /// Asks something of the television that has the film.
@@ -156,7 +156,7 @@ pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine
     match now {
         .Ok(c) => {
             a.watch[0].misses = 0
-            if c.error is .Some(why) && !c.active { a.end_cast(cast_trouble(why, device), a.watch[0].followed); return }
+            if c.error is .Some(why) && !c.active { if a.falls_back_from(why) { return }; a.end_cast(cast_trouble(why, device), a.watch[0].followed); return }
             // It takes some seconds until the television says anything of its own. Once it had the film, it can lose it.
             let had = a.watch[0].casting is .Some(before) && before.active && before.state != "IDLE" && before.state != "LOADING"
             if c.current_time > 0.0 { a.watch[0].time = c.current_time }
@@ -165,7 +165,7 @@ pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine
             // What runs there now is somebody's, so it is left alone.
             if had && !c.active { a.come_back(true); a.tell("Something else is on $device now. The film waits here."); return }
             if had && c.state == "IDLE" {
-                if a.watch[0].length - a.watch[0].time < LAST || a.is_over() { a.finish_cast() } else { a.end_cast("$device stopped the film. It waits here.", true) }
+                if a.watch[0].length - a.watch[0].time < LAST || a.is_over() { a.finish_cast() } else if !a.falls_back_soon() { a.end_cast("$device stopped the film. It waits here.", true) }
                 return
             }
             if c.active {
@@ -177,6 +177,7 @@ pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine
             a.tend_coming()
         }
         .Err(t) => {
+            if begins && t is .Refused { why, .. } && a.falls_back_from(why) { return }
             if begins { a.end_cast(match t { .Refused { why, .. } => cast_trouble(why, device), .Away => "The film could not be sent to the television. Try again." }, a.watch[0].followed); return }
             a.watch[0].misses += 1
             if a.watch[0].misses >= MISSES { a.end_cast("$device does not answer any more. The film waits here.", true) }

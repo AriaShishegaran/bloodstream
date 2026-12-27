@@ -1,0 +1,113 @@
+/// A sound that goes to a television as it is, in a list of its own beside the picture: which of its frames belong to which part.
+///
+/// Its frames are all equally long, so the sound is a row of slots on one clock that runs from the film's zero. A part has the slots that
+/// begin in it, and always all of them: a player that gets picture and sound apart puts the sound of each part right after that of the
+/// part before, and a frame too few would move everything after it. So a slot that the file has no good frame for is filled.
+namespace bloodstream.media
+
+/// A slot is 32 ms long.
+priv const SLOT_NS: i64 = 32_000_000
+/// A file says its times to the millisecond, so a frame that begins less than that before a part belongs to it.
+priv const ROUNDED_NS: i64 = 1_000_000
+/// So many frames in a row can be stood in for by the one before them. More would be heard as a hum.
+pub const MOST_REPEATED: u64 = 4
+/// No part has more: it is a minute and a half.
+priv const MOST_SLOTS: i64 = 3_000
+/// No film is a hundred days long. A time further away is damage, and nothing here has to count that far.
+priv const FARTHEST_NS: i64 = 100 * 24 * 3600 * 1_000_000_000
+
+/// The clock of such a sound: when slot 0 begins, in samples from the film's zero.
+@derive(Copy, Eq, Show)
+pub struct Slots { pub phase: i64 }
+
+/// What a slot is filled with: a unit of the file, or silence.
+@derive(Copy, Eq, Show)
+pub enum Fill { Unit(u64), Quiet }
+
+/// The slots of a part from `first` on, each with the unit that the file has for it.
+@derive(Eq, Show)
+pub struct Row {
+    pub first: i64
+    pub units: Vec<Option<u64>>
+    /// The first slot, or the last, has none: what lies before or after the bytes that were read could have it.
+    pub lacks_first: bool = false
+    pub lacks_last: bool = false
+}
+
+/// The clock of the sound whose first units these are.
+pub fn Slots.from_units(units: [Unit]) -> Slots {
+    let s = Slots { phase: (phase_of(units).to_f64() * DOLBY_RATE.to_f64() / 1_000_000_000.0).round().to_i64() }
+    // The film begins with a slot, and none begins before 0.
+    let early = s.begins(s.slot_from(0))
+    if early < 0 { s.phase -= early }
+    s
+}
+
+/// When slot `n` begins, in samples from the film's zero.
+pub fn Slots.begins(s: Slots, n: i64) -> i64 { s.phase + n * DOLBY_SAMPLES.to_i64() }
+
+priv fn Slots.phase_ns(s: Slots) -> i64 { s.phase * 1_000_000_000 / DOLBY_RATE.to_i64() }
+
+/// The first slot that begins at `ns` of the film's clock or later.
+pub fn Slots.slot_from(s: Slots, ns: i64) -> i64 {
+    let since = ns.saturating_sub(s.phase_ns()).saturating_sub(ROUNDED_NS)
+    let n = since / SLOT_NS
+    if n * SLOT_NS < since { n + 1 } else { n }
+}
+
+/// The slot that is nearest to `ns`.
+priv fn Slots.near(s: Slots, ns: i64) -> i64 { (ns.saturating_sub(s.phase_ns()).to_f64() / SLOT_NS.to_f64()).round().to_i64() }
+
+/// The slots of the part that begins at `from`, in ns of the film's clock, when the next one begins at `to`, or none for the last part.
+/// `units` are those around it, in the order of the file. Nothing for a part that is longer than any.
+pub fn Slots.row(s: Slots, units: [Unit], from: i64, to: Option<i64>) -> Option<Row> {
+    let placed: Vec<(i64, u64)> = []
+    for i in 0..units.len() {
+        if units[i].time_ns > FARTHEST_NS || units[i].time_ns < -FARTHEST_NS { continue }
+        let n = s.near(units[i].time_ns)
+        if placed.get_view(placed.len().saturating_sub(1)) is .Some(before) {
+            let (last, at) = (before.0, units[before.1].time_ns)
+            // One that begins where the one before ends is the next, whatever a file makes of half a slot.
+            if (units[i].time_ns - at - SLOT_NS).abs() < SLOT_NS / 2 && (n - last - 1).abs() <= 1 { n = last + 1 }
+            if n <= last { continue }
+        }
+        placed.push((n, i))
+    }
+    let first = s.slot_from(from)
+    let end: i64 = match to { .Some(t) => s.slot_from(t), .None => if placed.is_empty() { first } else { placed[placed.len() - 1].0 + 1 } }
+    if end < first || end - first > MOST_SLOTS { return .None }
+    let out = Row { first, units: Vec.filled((end - first).to_u64(), .None) }
+    for (n, i) in placed { if n >= first && n < end { out.units[(n - first).to_u64()] = .Some(i) } }
+    if !out.units.is_empty() {
+        out.lacks_first = out.units[0] is .None
+        out.lacks_last = out.units[out.units.len() - 1] is .None
+    }
+    .Some(out)
+}
+
+/// What each slot is filled with. `has_quiet` when there is a silent frame to be had. Without one a frame stands in for a few after it, or
+/// before it where the part begins. Nothing when more are missing than that, and when the part would have nothing to say at all.
+pub fn Row.filled(r: Row, has_quiet: bool) -> Option<Vec<Fill>> {
+    let out: Vec<Fill> = Vec.with_capacity(r.units.len())
+    let missing: u64 = 0
+    let last: Option<u64> = .None
+    for i in 0..r.units.len() {
+        if r.units[i] is .Some(u) {
+            // The slots before the first frame of the part get that one.
+            if last is .None && !has_quiet { for k in 0..missing { out[k] = .Unit(u) } }
+            last = .Some(u)
+            missing = 0
+            out.push(.Unit(u))
+            continue
+        }
+        missing += 1
+        if !has_quiet && missing > MOST_REPEATED {
+            // The sound may have ended here. Then the part ends with it.
+            if last is .None || r.units.view_of()[i..].any({ x => x is .Some(_) }) { return .None }
+            out.truncate(out.len() - MOST_REPEATED)
+            return .Some(out)
+        }
+        out.push(if !has_quiet && last is .Some(u) { .Unit(u) } else { .Quiet })
+    }
+    if out.is_empty() || last is .None && !has_quiet { .None } else { .Some(out) }
+}
