@@ -81,7 +81,7 @@ priv fn time_shown(w: Watching) -> f64 { if w.held && w.aim is .Some(r) { r.to_f
 
 /// Over the bar: the time under the pointer and the chapter that is there, or what the lit button does, and its key.
 priv fn draw_tip(a: App, w: Watching, next: bool, track: f32, mut v: ui.View<Msg>) {
-    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), w.chapter_name(r.to_f64() * w.length), r * track)) } else if lit_tool(a, w, next, track) is .Some(t) { .Some(t) } else if a.way_back() is .Some(at) && w.length > 0.0 { .Some(("Back to ${clock(at)}", "⌘Z", (at / w.length).to_f32() * track)) } else { .None }
+    let said: Option<(str, str, f32)> = if w.length > 0.0 && w.aim is .Some(r) { .Some((clock(r.to_f64() * w.length), w.chapter_name(r.to_f64() * w.length), r * track)) } else if lit_tool(a, w, next, track) is .Some(t) { .Some(t) } else if a.way_back() is .Some(at) && w.length > 0.0 { .Some(("Back to ${clock(at)}", with_command("Z"), (at / w.length).to_f32() * track)) } else { .None }
     v.row("tip", ui.Box { h: .Fixed { pt: TIP_H }, align: .Start }) { mut v =>
         let .Some((words, cap, middle)) = said else { return }
         let beside = std.num.min(std.f32.ceil(v.measure_text(cap, CLOCK)), NAME_W)

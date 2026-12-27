@@ -28,6 +28,10 @@ struct Door {
     came: bool = false
 }
 
+/// Where the door is on Linux, unless something else is there already, so that one rule in a firewall is enough for every film. A Mac's
+/// firewall goes by the program and not by the port, so there it is anywhere.
+pub const DOOR: u16 = if std.os.macos() { 0 } else { 47_810 }
+
 /// As many as a television asks at once, and as many again: with AirPlay this Mac's own player reads the film by the same door until a
 /// television has it, and a slow part that it waits for may not keep the television out.
 const GUESTS: u64 = 8
@@ -44,8 +48,7 @@ pub fn Relay.open_door(r: Relay, key: str, caption: Option<Caption>, to: str) ->
     r.door.with_mutex { mut d =>
         if d.fd >= 0 && d.near != near { return .None }
         if d.fd < 0 {
-            let opened: Option<std.os.Fd> = try std.sys.Net.listen(std.sys.SocketAddr.v4(if near { std.sys.Ipv4Addr.LOCALHOST } else { std.sys.Ipv4Addr.from_bits(0) }, 0), std.sys.ListenOptions {})
-            let .Some(listener) = move opened else { return .None }
+            let .Some(listener) = move new_door(near) else { return .None }
             let port: Option<u16> = try std.sys.Net.local_port(listener)
             let quiet = (try std.sys.Net.set_nonblocking(listener, true)).is_ok()
             if port is .None || !quiet { std.sys.Net.close_quiet(move listener); return .None }
@@ -60,6 +63,15 @@ pub fn Relay.open_door(r: Relay, key: str, caption: Option<Caption>, to: str) ->
         d.came = false
         .Some(Address { port: d.port, path: "/$secret/$key/tv.m3u8" })
     }
+}
+
+priv fn new_door(near: bool) -> Option<std.os.Fd> needs { std.sys.Net } {
+    let here = if near { std.sys.Ipv4Addr.LOCALHOST } else { std.sys.Ipv4Addr.from_bits(0) }
+    if !near && DOOR != 0 {
+        let opened: Option<std.os.Fd> = try std.sys.Net.listen(std.sys.SocketAddr.v4(here, DOOR), std.sys.ListenOptions {})
+        if move opened is .Some(fd) { return .Some(move fd) }
+    }
+    try std.sys.Net.listen(std.sys.SocketAddr.v4(here, 0), std.sys.ListenOptions {})
 }
 
 /// Shuts it. Nothing of this Mac can be reached from the network after that.

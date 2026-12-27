@@ -8,7 +8,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 |---|---|
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
 | `media` | Reads Matroska and MP4, writes fragmented MP4 and playlists, reads subtitles. Pure |
-| `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television, with macOS's own encoder. On Linux nothing needs it |
+| `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television. On a Mac with macOS's own codecs (`codec.blood`), and on Linux with blood-media's (`blood.blood`) |
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession, and `sources/linux` with libcurl |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there |

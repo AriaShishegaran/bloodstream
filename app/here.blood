@@ -9,6 +9,9 @@ pub const CARRY_FOLDER: str = "your Downloads folder"
 pub const SAVED_WHERE: str = if std.os.macos() { "" } else { " It goes into your Downloads folder." }
 pub const BROUGHT_WHERE: str = if std.os.macos() { "" } else { " It is looked for in your Downloads folder." }
 
+/// What to do about a firewall that keeps a television out. The port is `DOOR` in `relay/abroad.blood`.
+pub const LET_IN: str = if std.os.macos() { "Let Bloodstream take connections in System Settings › Network › Firewall, and try again." } else { "Its firewall has to let port 47810 in, as with: sudo ufw allow 47810/tcp" }
+
 /// A key pressed together with the one that a computer uses for what apps do: "⌘S" on a Mac, "Ctrl S" elsewhere.
 pub fn with_command(key: str) -> str { if std.os.target() is .MacOs { "⌘$key" } else { "Ctrl $key" } }
 
@@ -28,7 +31,7 @@ pub struct Can {
 /// What it can do here. `desktop` is what `XDG_CURRENT_DESKTOP` says on Linux. A program cannot keep its own window over the others there, so
 /// a film floats only where the desktop does that for it: on Hyprland, whose rules for small windows of films, such as Omarchy's, go by
 /// the name of the window.
-pub fn Can.here(desktop: str) -> Can { if std.os.target() is .MacOs { Can {} } else { Can { float: std.text.lower(desktop).contains("hyprland"), cast: false, airplay: false, iina: false } } }
+pub fn Can.here(desktop: str) -> Can { if std.os.target() is .MacOs { Can {} } else { Can { float: std.text.lower(desktop).contains("hyprland"), airplay: false, iina: false } } }
 
 /// What the small window is called where the desktop knows it by its name, which is what browsers call theirs.
 pub const FLOATS_AS: str = "Picture in picture"
