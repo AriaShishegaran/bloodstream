@@ -1,0 +1,110 @@
+/// Invites, and a party of people who each do what they like with the film and still end up in the same place.
+namespace bloodstream.core
+
+priv fn nosferatu() -> Invite {
+    Invite {
+        title: Title { id: "tt0013442", name: "Nosferatu", year: "1922", poster: "https://images.metahub.space/poster/medium/tt0013442/img", genres: ["Horror"] }
+        video: "tt0013442"
+        source: Source { name: "Nosferatu 1922 1080p", hash: "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c", file: .Some(2), trackers: ["udp://tracker.opentrackr.org:1337/announce", "wss://not.a.tracker"] }
+        key: "00112233445566778899aabbccddeeff"
+        at: ["192.168.1.20:6881", "10.0.0.7:50000"]
+    }
+}
+
+test "an invite comes back as it was sent, from wherever it is in a message" {
+    let text = nosferatu().text()
+    assert text.starts_with(INVITE)
+    let back = Invite.read("Come and watch! $text  See you.")
+    let i = nosferatu()
+    // Only what a friend needs comes along: no genres, and no tracker that the engine does not know.
+    assert back == .Some(Invite { title: Title { genres: [], ..i.title.clone() }, source: Source { trackers: ["udp://tracker.opentrackr.org:1337/announce"], ..i.source.clone() }, ..i })
+}
+
+test "an invite that is cut short, changed or made up is no invite" {
+    let text = nosferatu().text()
+    for broken in [text[..text.len() - 6].clone(), text.replace("bloodstream://together/", "bloodstream://together/x"), INVITE.clone(), "bloodstream://together/e30", "nosferatu"] {
+        assert Invite.read(broken) is .None
+    }
+    // One that has no torrent, or an odd secret, or a file that cannot be.
+    let no_torrent = Invite { source: Source { name: "x", url: "https://example.org/film.mp4" }, ..nosferatu() }
+    assert Invite.read(no_torrent.text()) is .None
+    let short_key = Invite { key: "0011", ..nosferatu() }
+    assert Invite.read(short_key.text()) is .None
+}
+
+test "addresses are four numbers and a port, and nothing else" {
+    for (a, good) in [("1.2.3.4:6881", true), ("255.255.255.255:65535", true), ("1.2.3.4", false), ("1.2.3.256:80", false), ("1.2.3.4:0", false), ("1.2.3:80", false), ("host:80", false), ("::1:80", false), ("1.2.3.4:65536", false)] {
+        assert "$a ${is_address(a)}" == "$a $good"
+    }
+}
+
+priv fn party(me: u64) -> Party { Party { key: "00112233445566778899aabbccddeeff", me } }
+
+test "only the party reads what the party says, and nobody hears themselves" {
+    let (a, b) = (party(1), party(2))
+    let said = a.act(true, 61.5)
+    let text = a.text(said)
+    assert b.read(text) == .Some(said)
+    assert a.read(text) is .None
+    // Another party, a changed word, and a seal that is not one.
+    let stranger = Party { key: "ffeeddccbbaa99887766554433221100", me: 3 }
+    assert stranger.read(text) is .None
+    assert b.read(text.replace("61.5", "62.5")) is .None
+    let forged: str = "00000000000000000000000000000000${text[32..]}"
+    assert b.read(forged) is .None
+    for nonsense in ["", "hello", text[..40].clone()] { assert b.read(nonsense) is .None }
+}
+
+test "what one does, the others follow, and what was done last counts" {
+    let (a, b) = (party(10), party(20))
+    // A starts the party, playing at a minute. B has not begun yet.
+    let hello = a.act(true, 60.0)
+    assert b.hear(hello, false, 0.0, 0) == .Some(Follow { playing: true, at: 60.25 })
+    // B pauses at two minutes: A pauses there too.
+    let paused = b.act(false, 120.0)
+    assert a.hear(paused, true, 120.4, 1) == .Some(Follow { playing: false, at: 120.0 })
+    // A jumps to the end of the first act, and plays.
+    let jump = a.act(true, 1800.0)
+    assert b.hear(jump, false, 120.0, 2) == .Some(Follow { playing: true, at: 1800.25 })
+    // What came late, from before that jump, changes nothing.
+    assert a.hear(paused, true, 1805.0, 3) is .None
+    assert a.latest == b.latest && a.latest.turn == 3
+}
+
+test "two who do something at once end up agreeing, without asking each other" {
+    let (a, b) = (party(10), party(20))
+    let _ = b.hear(a.act(true, 0.0), false, 0.0, 0)
+    // Both do something in the same turn.
+    let from_a = a.act(false, 300.0)
+    let from_b = b.act(true, 900.0)
+    let a_does = a.hear(from_b, false, 300.0, 1)
+    let b_does = b.hear(from_a, true, 900.0, 1)
+    // B's counts for both, since B is the higher: A follows it, and B stays.
+    assert a_does == .Some(Follow { playing: true, at: 900.25 }) && b_does is .None
+    assert a.latest == b.latest
+}
+
+test "a film that wandered off is put back where the one who leads is, and only by that one" {
+    let (a, b, c) = (party(10), party(20), party(30))
+    let start = a.act(true, 100.0)
+    let _ = b.hear(start, false, 0.0, 0)
+    let _ = c.hear(start, false, 0.0, 0)
+    // A plays on. B is a second behind, which is fine; three seconds is not.
+    assert b.hear(a.now(true, 200.0), true, 199.0, 1) is .None
+    assert b.hear(a.now(true, 200.0), true, 197.0, 1) == .Some(Follow { playing: true, at: 200.25 })
+    // C says where it is, far away: B does not follow C, who does not lead.
+    assert b.hear(c.now(true, 50.0), true, 200.0, 2) is .None
+    // A film that stopped by itself is told to go on.
+    assert b.hear(a.now(true, 210.0), false, 210.0, 3) == .Some(Follow { playing: true, at: 210.25 })
+}
+
+test "the party knows who is still there" {
+    let (a, b, c) = (party(10), party(20), party(30))
+    let _ = a.hear(b.now(true, 1.0), true, 1.0, 1_000_000_000)
+    let _ = a.hear(c.now(true, 1.0), true, 1.0, 2_000_000_000)
+    let _ = a.hear(b.now(true, 2.0), true, 2.0, 9_000_000_000)
+    assert a.count(9_000_000_000) == 2
+    // C said nothing for a long time.
+    assert a.count(15_000_000_000) == 1
+    assert a.count(30_000_000_000) == 0
+}
