@@ -1,0 +1,76 @@
+/// Listening to a film as its sound comes in, a part at a time, from wherever somebody began: the parts are put one after the other on
+/// the film's clock, and what is said in them is written down with the times of the film. Pure, apart from the sums it shares out.
+namespace bloodstream
+
+/// What was heard, from `base` seconds of the film on, and where the next part should begin.
+pub struct Ear {
+    priv listening: bloodstream.words.Listening
+    /// At 16 kHz. What was listened to already is let go of.
+    priv sound: Vec<f32> = []
+    priv base: f64
+    /// Where the sound that was taken ends, in seconds of the film.
+    pub next: f64
+    /// Changes the sound to 16 kHz: a list of at most one, made for the rate of the first part.
+    priv ears: Vec<bloodstream.words.Ears> = []
+    priv rate: u32 = 0
+}
+
+/// So far apart the end of one part and the beginning of the next may be, and they still meet.
+priv const MEET: f64 = 0.02
+
+/// Ready to listen from `at` seconds of the film on, in its own language or in English, and in the language with that code, or "" to
+/// find out.
+pub fn Ear.new(w: bloodstream.words.Whisper, said: (bloodstream.words.Task, str), at: f64) -> Ear { Ear { listening: w.listening(said.0, said.1), base: at, next: at } }
+
+/// Until where every line is written down, in seconds of the film.
+pub fn Ear.heard(e: Ear) -> f64 { e.base + e.listening.seek.to_f64() / 16_000.0 }
+
+/// Takes the next part, and gives the lines that could be written down after it, on the film's clock.
+pub fn Ear.take(mut e: Ear, w: bloodstream.words.Whisper, piece: bloodstream.relay.Spoken) -> Vec<bloodstream.media.Line> needs { std.tasks.Tasks } {
+    if piece.rate == 0 || piece.samples.is_empty() { return [] }
+    if e.ears.is_empty() || e.rate != piece.rate {
+        if !e.ears.is_empty() { e.finish_sound() }
+        e.ears = [bloodstream.words.Ears.new(piece.rate)]
+        e.rate = piece.rate
+    }
+    let rate = piece.rate.to_f64()
+    let ends = piece.from + piece.samples.len().to_f64() / rate
+    if ends <= e.next + MEET { return [] }
+    // What was heard already is left out, and a gap is quiet, so that each sound stays where it is in the film.
+    let skip = if piece.from < e.next { ((e.next - piece.from) * rate).to_u64() } else { 0 }
+    let gap = if piece.from > e.next + MEET { ((piece.from - e.next) * rate).to_u64() } else { 0 }
+    for r in mut e.ears {
+        if gap > 0 { let quiet: Vec<f32> = Vec.filled(gap, 0.0); r.take(quiet, mut e.sound) }
+        r.take(piece.samples.view_of()[std.num.min(skip, piece.samples.len())..], mut e.sound)
+    }
+    e.next = ends
+    e.write(w, piece.last)
+}
+
+/// The film ended, or nothing more is to come: what is left is listened to.
+pub fn Ear.finish(mut e: Ear, w: bloodstream.words.Whisper) -> Vec<bloodstream.media.Line> needs { std.tasks.Tasks } { e.write(w, true) }
+
+priv fn Ear.finish_sound(mut e: Ear) { for r in mut e.ears { r.finish(mut e.sound) } }
+
+/// Listens to each window that is all there, or to the rest when `ended`, and lets go of what it is through with.
+priv fn Ear.write(mut e: Ear, w: bloodstream.words.Whisper, ended: bool) -> Vec<bloodstream.media.Line> needs { std.tasks.Tasks } {
+    if ended { e.finish_sound(); e.ears = [] }
+    let out: Vec<bloodstream.media.Line> = []
+    while w.step(mut e.listening, e.sound, ended) {}
+    for l in move std.mem.take(mut e.listening.lines) { if !only_sounds(l.text) { out.push(bloodstream.media.Line { from: l.from + e.base, to: l.to + e.base, text: l.text.clone() }) } }
+    let done = std.num.min(e.listening.seek, e.sound.len())
+    e.sound = e.sound.view_of()[done..].to_vec()
+    e.listening.seek -= done
+    e.base += done.to_f64() / 16_000.0
+    out
+}
+
+/// "[MUSIC PLAYING]" or "(gasps)": what it hears in a film that nobody says. It hears that where there is music every few seconds, and
+/// it is often wrong, so it is left out. "(laughs) Yes." stays.
+fn only_sounds(text: str) -> bool {
+    let t = text.trim()
+    if t.starts_with("♪") || t.ends_with("♪") { return true }
+    let shut = if t.starts_with("[") { "]" } else if t.starts_with("(") { ")" } else { return false }
+    // One that never ends was cut off at the end of a window.
+    t.ends_with(shut) || !t.contains(shut)
+}

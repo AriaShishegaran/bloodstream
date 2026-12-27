@@ -1,0 +1,29 @@
+/// The sound of a film as it is listened to for what is said in it: what is damaged gives nothing, and breaks nothing.
+namespace bloodstream.relay
+
+priv fn sound_track(codec: str) -> bloodstream.media.Track { bloodstream.media.Track { number: 2, kind: .Audio, codec: codec.clone(), channels: 2, rate: 48_000.0 } }
+
+test "a part whose sound is damaged, cut short or missing is not listened to, and nothing breaks" {
+    let noise: Vec<u8> = [((i * 89 + 7) % 256).to_u8() for i in 0..4096u64]
+    let frames: Vec<bloodstream.media.Frame> = [
+        bloodstream.media.Frame { track: 2, time: 0, length: 0, key: true, at: 0, from: 0, to: 700 }
+        bloodstream.media.Frame { track: 2, time: 32, length: 0, key: true, at: 0, from: 700, to: 9000 }
+        bloodstream.media.Frame { track: 2, time: 64, length: 0, key: true, at: 0, from: 900, to: 800 }
+        bloodstream.media.Frame { track: 1, time: 0, length: 0, key: true, at: 0, from: 0, to: 4096 }
+    ]
+    for codec in ["A_AC3", "A_EAC3", "A_AAC", "A_OPUS", "A_MPEG/L3", "A_DTS", "A_TRUEHD", "A_FLAC", "A_VORBIS"] {
+        let heard = heard_in(sound_track(codec), frames, noise, (1_000_000, 0), (5.0, false))
+        if heard is .Some(s) { assert s.rate > 0 && s.from >= 0.0 && s.to >= s.from && s.samples.all({ x => x.is_finite() }) }
+        assert heard_in(sound_track(codec), frames, [], (1_000_000, 0), (5.0, false)) is .None
+        assert heard_in(sound_track(codec), [], noise, (1_000_000, 0), (5.0, false)) is .None
+    }
+}
+
+test "a file that is no film, or a film cut short, has no sound to listen to" {
+    assert spoken_in([]).is_empty() && spoken_in(b"RIFF....WAVEfmt ").is_empty()
+    let noise: Vec<u8> = [((i * 31 + 3) % 256).to_u8() for i in 0..65_536u64]
+    assert spoken_in(noise).is_empty()
+    let start: Vec<u8> = [0x1A, 0x45, 0xDF, 0xA3, 0x9F]
+    start.push_bytes(noise)
+    assert spoken_in(start).is_empty()
+}

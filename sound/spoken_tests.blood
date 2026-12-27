@@ -1,0 +1,40 @@
+/// What is said in a film is listened to in one channel: the middle one where there is one.
+namespace bloodstream.sound
+
+test "of five channels and a low one, the voices in the middle are what is listened to" {
+    let places: Vec<Place> = [.Left, .Right, .Center, .Low, .LeftBack, .RightBack]
+    let pcm: Vec<f32> = []
+    for i in 0..4u64 { for c in 0..6u64 { pcm.push(if c == 2 { i.to_f32() } else { 9.0 }) } }
+    assert one_channel(pcm, places) == [0.0, 1.0, 2.0, 3.0]
+}
+
+test "of two ears, both are listened to" {
+    assert one_channel([1.0, 0.0, 0.5, 0.5], [Place.Left, .Right]) == [0.5, 0.5]
+}
+
+test "sound that is damaged or missing is not listened to, and nothing breaks" {
+    let units = [bloodstream.media.Unit { from: 0, to: 64, at: 0, time_ns: 0, samples: 1024, rate: 48_000, starts: true }, bloodstream.media.Unit { from: 60, to: 9000, at: 0, time_ns: 0, samples: 1024, rate: 48_000, starts: true }]
+    let noise: Vec<u8> = [((i * 37 + 11) % 251).to_u8() for i in 0..64u64]
+    for kind in [Kind.Aac, .Ac3, .Eac3, .Opus, .Mp3, .Dts, .TrueHd, .Flac] {
+        let s = Source { kind, rate: 48_000, channels: 2, setup: [0x11, 0x90] }
+        if spoken(s, units, noise) is .Some((pcm, rate)) { assert rate > 0 && pcm.all({ x => x.is_finite() && x.abs() <= 1.5 }) }
+        assert spoken(s, [], noise) is .None
+        assert spoken(s, units, []) is .None
+    }
+}
+
+test "a tone made into AAC is heard again in one channel, at the rate it had" {
+    let pcm: Vec<f32> = []
+    for i in 0..48_000u64 { let s = (0.5 * (2.0 * std.f64.PI * 1000.0 * i.to_f64() / 48_000.0).sin()).to_f32(); pcm.push(s); pcm.push(s) }
+    let packets = aac_of(pcm, 256_000)?
+    let (bytes, units): (Vec<u8>, Vec<bloodstream.media.Unit>) = ([], [])
+    for p in packets {
+        units.push(bloodstream.media.Unit { from: bytes.len(), to: bytes.len() + p.len(), at: 0, time_ns: 0, samples: 1024, rate: 48_000, starts: true })
+        bytes.push_bytes(p)
+    }
+    let .Some((heard, rate)) = spoken(Source { kind: .Aac, rate: 48_000, channels: 2, setup: [0x11, 0x90] }, units, bytes) else { assert false; return }
+    assert rate == 48_000 && heard.len() == units.len() * 1024
+    let loudest: f32 = 0.0
+    for x in heard.view_of()[9600..38_400] { loudest = std.f32.max(loudest, x.abs()) }
+    assert loudest > 0.45 && loudest < 0.55
+}

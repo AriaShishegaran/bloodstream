@@ -238,7 +238,7 @@ The player is macOS’s own, AVFoundation, and on Linux it is mpv. Between the e
 ```sh
 blood test app                               # one package, while you work
 build/bloodstream look home home.png         # any page as a picture, without a window
-build/bloodstream listen talk.wav --english  # what is said in a WAV file, as subtitles in English
+build/bloodstream listen film.mkv --english  # what is said in a film or a WAV file, as subtitles in English
 scripts/check                                # everything, before a change is done
 scripts/pictures                             # the pictures on this page, taken anew
 ```
