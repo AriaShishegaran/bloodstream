@@ -20,3 +20,23 @@ test "the bus takes Bloodstream's name, answers the desktop, and says what the d
         std.sys.Net.close_quiet(move theirs)
     }
 }
+
+test "the screen is let go before the bus hangs up" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let .Some((line, theirs)) = move open_line() else { assert false; return }
+        let b = Bus.over(move line)
+        let _ = heard(theirs)
+        let _ = b.tend(.Some(film()), true, 0)
+        let asked = heard(theirs).filter({ m => m.member == "Inhibit" })
+        assert asked.len() == 1
+        say(theirs, cookie(asked[0].serial, 42))
+        let _ = b.tend(.Some(film()), true, 1)
+        assert b.keeps_awake()
+        b.close()
+        let gone = heard(theirs)
+        assert gone.len() == 1 && gone[0].member == "UnInhibit" && !b.is_open()
+        let r = gone[0].reader()
+        assert r.word() == .Some(42)
+        std.sys.Net.close_quiet(move theirs)
+    }
+}

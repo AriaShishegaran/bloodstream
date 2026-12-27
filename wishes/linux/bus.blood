@@ -56,5 +56,9 @@ pub fn Bus.tend(mut b: Bus, told: Option<bloodstream.wishes.Told>, awake: bool, 
     wishes
 }
 
-/// Hangs up. The desktop forgets the player, and the screen may go to sleep again.
-pub fn Bus.close(mut b: Bus) needs { std.sys.Net } { b.line.close() }
+/// Lets the screen go, and hangs up. The desktop forgets the player. The one that kept the screen on would let go once the line is gone
+/// too, but it is told, rather than left to notice.
+pub fn Bus.close(mut b: Bus) needs { std.sys.Net } {
+    b.awake.want(mut b.line, false)
+    b.line.close()
+}
