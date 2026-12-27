@@ -37,6 +37,7 @@ blood build bloodstream.main --dev -o build/bloodstream
 build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small, --point:X,Y. Needs the graphics card
 scripts/check                                           # everything, at the end
 scripts/ffmpeg                                          # once: the ffmpeg that scripts/bundle puts into the app
+scripts/linux --install                                 # on Linux: builds it, and puts it into ~/.local
 ```
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.

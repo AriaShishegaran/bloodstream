@@ -76,9 +76,9 @@ Lock {
       name: "torr"
       url: "https://github.com/erik-kroon/bloodtorrent.git"
       version: "0.1.0"
-      ref: "refs/heads/cast-launch"
-      commit: "8c344ff07e0235000518ad9b7bb150b0f59c3781"
-      hash: "blake3:03d9bcceaf3cd67c40175d7e5b544f34c41e7a5223954552b67f2d1987802e97"
+      ref: "refs/heads/linux"
+      commit: "054220a9179646e7606f2cda6fe9b5365ebcd9b1"
+      hash: "blake3:f9b9b1778a8a1a18039ff715211bf604a4c6c40ec71e4ca5fa1921a778880133"
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
       allow_ffi: true
     }
