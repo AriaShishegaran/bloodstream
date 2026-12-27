@@ -1,0 +1,53 @@
+/// The door for a television: what comes through it for who knows the way, that nothing does for anybody else, and that it shuts.
+namespace bloodstream.relay
+
+/// What a relay with one film for a television answers to `asked`, one after the other, "HERE" being the path to that film. The last is asked
+/// once the door is shut. And whether anybody had come before and after the first of them.
+priv fn answers(caption: Option<Caption>, asked: [str]) -> (Vec<str>, bool, bool) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } fails { std.sys.IoError, std.os.Errno } {
+    let dir = std.test.TempDir.new_in("/tmp", "bs")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let engine = silent_engine(dir.path())?
+    defer std.sys.Net.close_quiet(move engine)
+    let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+    defer r.release()
+    defer std.sys.Net.close_quiet(move listener)
+    r.films.with_mutex { mut all => all.push(Film { key: "k-tv", ..subtitled() }); all.push(Film { key: "other", ..subtitled() }) }
+    r.serve_while(listener) { =>
+        let .Some(at) = r.open_door("k-tv", caption, "127.0.0.1") else { return (["the door did not open"], false, false) }
+        let here = at.path[..at.path.len() - "/tv.m3u8".len()].clone()
+        let out: Vec<str> = []
+        let before = r.was_visited()
+        let after = before
+        for i in 0..asked.len() {
+            if i + 1 == asked.len() { r.shut_door() }
+            out.push(ask_relay(at.port, "${asked[i].replace("HERE", here)} HTTP/1.1\r\n\r\n", 2_000_000_000))
+            if i == 0 { after = r.was_visited() }
+        }
+        (out, before, after)
+    }
+}
+
+test "the door leads a television to its film, and nobody anywhere else" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        let (said, before, after) = answers(.None, ["GET HERE/film.m3u8", "OPTIONS HERE/film.m3u8", "GET /0123456789abcdef0123456789abcdef/k-tv/film.m3u8", "GET HERE/../other/film.m3u8", "POST HERE/film.m3u8", "GET HERE/w0.vtt", "GET //k-tv/film.m3u8", "GET HERE/film.m3u8"])?
+        assert said[0].starts_with("HTTP/1.1 200") && said[0].contains("Access-Control-Allow-Origin: *") && said[0].contains("\n3.m4s\n") && !before && after
+        // It asks whether it may before it does.
+        assert said[1].starts_with("HTTP/1.1 204") && said[1].contains("Access-Control-Allow-Methods: GET")
+        for i in [2u64, 3, 5, 6] { assert "$i ${said[i]}".starts_with("$i HTTP/1.1 404") }
+        assert said[4].starts_with("HTTP/1.1 405")
+        // Once it is shut, whoever is still let in finds nothing.
+        assert said[7].is_empty() || said[7].starts_with("HTTP/1.1 404")
+    }
+}
+
+test "the subtitles go to a television part by part, moved as somebody moved them" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        let words = Caption { name: "Full \"SDH\"", language: "eng", lines: [bloodstream.media.Line { from: 3.5, to: 4.5, text: "Hello <there>" }], shift: 0.25 }
+        let (said, _, _) = answers(.Some(words), ["GET HERE/tv.m3u8", "GET HERE/words.m3u8", "GET HERE/w0.vtt", "GET HERE/w1.vtt", "GET HERE/w2.vtt", "GET HERE/w99.vtt", "GET HERE/tv.m3u8"])?
+        assert said[0].contains("TYPE=SUBTITLES") && said[0].contains("NAME=\"Full 'SDH'\"") && said[0].contains("SUBTITLES=\"words\"\nfilm.m3u8")
+        assert said[1].contains("\nw0.vtt\n") && !said[1].contains("m4s") && !said[1].contains("EXT-X-MAP")
+        // The line goes on into the second part, so it is in both.
+        for i in [2u64, 3] { assert said[i].contains("X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n00:00:03.750 --> 00:00:04.750\nHello &lt;there&gt;") }
+        assert said[4].contains("WEBVTT") && !said[4].contains("-->") && said[5].starts_with("HTTP/1.1 503")
+    }
+}

@@ -35,8 +35,6 @@ pub struct Wants {
     /// How long the film is, in seconds, and how many bytes a second came here lately. 0 while nobody knows.
     pub seconds: f64 = 0.0
     pub speed: f64 = 0.0
-    /// Whether Bloodstream has its own ffmpeg, so that DTS and TrueHD play: see `Facts.plays_here`.
-    pub recodes: bool = false
 }
 
 /// Tells one source from every other.
@@ -49,7 +47,7 @@ pub fn Source.key(s: Source) -> str {
 /// a smaller number goes first.
 priv fn places(s: Source, wants: Wants) -> [u64; 11] {
     let failed: u64 = if wants.failed.contains(s.key()) { 1 } else { 0 }
-    let plays: u64 = if s.facts.plays_here(wants.recodes) && !s.facts.samples { 0 } else { 1 }
+    let plays: u64 = if s.facts.plays_here() && !s.facts.samples { 0 } else { 1 }
     // Nobody has it. Without a number it may well be alive.
     let dead: u64 = if s.seeders is .Some(0) { 1 } else { 0 }
     // A dub that nobody asked for is worse than a smaller picture.

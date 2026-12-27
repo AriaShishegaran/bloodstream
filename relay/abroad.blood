@@ -1,0 +1,167 @@
+/// What a television asks of this Mac while a film is there: a list of its parts, the parts, and its subtitles. It comes in by a door
+/// of its own, which is open to the network only as long as a film is there, leads to that film and no other, and only for who knows
+/// its secret path.
+namespace bloodstream.relay
+
+/// The subtitles that a television shows: those of the track `track` inside the film, or else `lines`. Each comes `shift` seconds later
+/// than it says.
+@derive(Eq)
+pub struct Caption { pub name: str = "", pub language: str = "", pub track: Option<u64> = .None, pub lines: Vec<bloodstream.media.Line> = [], pub shift: f64 = 0.0 }
+
+/// Where a television finds the film: the port of this Mac, and what comes after it in the address.
+@derive(Eq, Show)
+pub struct Address { pub port: u16, pub path: str }
+
+struct Door {
+    /// The socket, or less than 0. It is closed once the door is shut and nobody holds it any more.
+    fd: i32 = -1
+    port: u16 = 0
+    /// Whether it leads only to this Mac itself.
+    near: bool = false
+    open: bool = false
+    holds: u64 = 0
+    secret: str = ""
+    /// The film that it leads to.
+    key: str = ""
+    caption: Option<Caption> = .None
+    /// Whether anybody came for it: a television behind a firewall never does.
+    came: bool = false
+}
+
+/// As many as a television asks at once.
+const GUESTS: u64 = 4
+/// How long a guest waits at the door before it looks whether that is still open.
+priv const AT_THE_DOOR_NS: u64 = 250_000_000
+/// How often it looks whether there is a door.
+priv const CLOSED_MS: i64 = 500
+
+/// Opens the door to the film `key`, which `prepare` got ready, for the television at the address `to`. One on this Mac, as for a trial,
+/// needs nothing that the network can see. The address before this one leads nowhere any more.
+pub fn Relay.open_door(r: Relay, key: str, caption: Option<Caption>, to: str) -> Option<Address> needs { std.sys.Net, std.sys.Random } {
+    let secret = new_secret() ?? return .None
+    let near = to.starts_with("127.")
+    r.door.with_mutex { mut d =>
+        if d.fd >= 0 && d.near != near { return .None }
+        if d.fd < 0 {
+            let opened: Option<std.os.Fd> = try std.sys.Net.listen(std.sys.SocketAddr.v4(if near { std.sys.Ipv4Addr.LOCALHOST } else { std.sys.Ipv4Addr.from_bits(0) }, 0), std.sys.ListenOptions {})
+            let .Some(listener) = move opened else { return .None }
+            let port: Option<u16> = try std.sys.Net.local_port(listener)
+            let quiet = (try std.sys.Net.set_nonblocking(listener, true)).is_ok()
+            if port is .None || !quiet { std.sys.Net.close_quiet(move listener); return .None }
+            d.port = port ?? 0
+            d.near = near
+            d.fd = std.os.into_raw(move listener)
+        }
+        d.open = true
+        d.secret = secret.clone()
+        d.key = key.clone()
+        d.caption = caption.clone()
+        d.came = false
+        .Some(Address { port: d.port, path: "/$secret/$key/tv.m3u8" })
+    }
+}
+
+/// Shuts it. Nothing of this Mac can be reached from the network after that.
+pub fn Relay.shut_door(r: Relay) { r.door.with_mutex { mut d => d.open = false; d.key = ""; d.secret = ""; d.caption = .None } }
+
+/// Whether a television came for the film since the door was opened.
+pub fn Relay.was_visited(r: Relay) -> bool { r.door.with_mutex { mut d => d.came } }
+
+/// Answers who comes to the door, while there is one, until the relay stops.
+fn Relay.serve_guests(r: Relay) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Clock, bloodstream.sound.Codecs } {
+    while !r.is_stopping() {
+        let fd = r.door.with_mutex { mut d =>
+            if d.open { d.holds += 1; return d.fd }
+            if d.fd >= 0 && d.holds == 0 { std.sys.Net.close_quiet(std.os.from_raw(d.fd)); d.fd = -1 }
+            -1
+        }
+        if fd < 0 { std.time.sleep(std.time.millis(CLOSED_MS)); continue }
+        let listener = std.os.from_raw(fd)
+        let until = std.perf.now_ns() + AT_THE_DOOR_NS
+        let came: Option<std.os.Fd> = if bloodstream.engine.ready(listener, { => !r.is_stopping() && std.perf.now_ns() < until }) { (try std.sys.Net.accept_nonblocking(listener)).ok() } else { .None }
+        let _ = std.os.into_raw(move listener)
+        r.door.with_mutex { mut d => d.holds -= 1 }
+        if move came is .Some(caller) {
+            if (try std.sys.Net.set_nonblocking(caller, false)).is_ok() { r.answer_guest(caller) }
+            std.sys.Net.close_quiet(move caller)
+        }
+    }
+    // The last of them closes it.
+    r.door.with_mutex { mut d => if d.fd >= 0 && d.holds == 0 { std.sys.Net.close_quiet(std.os.from_raw(d.fd)); d.fd = -1; d.open = false } }
+}
+
+priv fn Relay.answer_guest(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+    let rest = std.bytes.Bytes.new()
+    let until = std.perf.now_ns() + ASKING_NS
+    let .Some(head) = bloodstream.engine.Head.read_while(caller, mut rest, { => !r.is_stopping() && std.perf.now_ns() < until }) else { return }
+    let .Some((method, path)) = head.asks() else { return tell(caller, 400, ("", true), []) }
+    let steps = path.split("/")
+    let (secret, key, caption) = r.door.with_mutex { mut d => (d.secret.clone(), d.key.clone(), d.caption.clone()) }
+    if secret.is_empty() || steps.len() != 4 || !same_secret(steps[1], secret) || steps[2] != key { return tell(caller, 404, ("", true), []) }
+    // A television asks first whether it may.
+    if method == "OPTIONS" { return tell(caller, 204, ("", true), []) }
+    if method != "GET" && method != "HEAD" { return tell(caller, 405, ("", true), []) }
+    r.door.with_mutex { mut d => d.came = true }
+    let name = steps[3]
+    if name == "tv.m3u8" || name == "words.m3u8" {
+        let list: Option<str> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { .Some(if name == "tv.m3u8" { all[k].list_abroad(caption) } else { bloodstream.media.words_list(all[k].parts, all[k].header.tick_ns) }) } else { .None } }
+        return match list { .Some(l) => tell(caller, 200, (LIST, true), std.bytes.of_str(l)), .None => tell(caller, 404, ("", true), []) }
+    }
+    if name.starts_with("w") && name.ends_with(".vtt") {
+        let part: Option<u64> = try std.num.parse_u64(name[1..name.len() - 4].clone())
+        let (.Some(i), .Some(c)) = (part, caption) else { return tell(caller, 404, ("", true), []) }
+        return match r.words_of(key, i, c, { => r.wanted(caller) }) { .Some(w) => tell(caller, 200, ("text/vtt", true), std.bytes.of_str(w)), .None => tell(caller, 503, ("", true), []) }
+    }
+    r.answer_film(caller, key, name, true)
+}
+
+/// What the subtitles say in part `i` of the film `key`, as a file of its own. Those inside the film are read from it, unless the part
+/// was played already. Nothing when they did not come.
+priv fn Relay.words_of(r: Relay, key: str, i: u64, c: Caption, keep: () -> bool) -> Option<str> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let todo: Vec<(Option<u64>, Plan)> = r.films.with_mutex { mut all =>
+        let out: Vec<(Option<u64>, Plan)> = []
+        if c.track is .None { return out }
+        let .Some(k) = all.find_index({ f => f.key == key }) else { return out }
+        // A line that began in a part that was jumped over can still be there.
+        if move all[k].lookback(i) is .Some(b) { out.push((.None, b)) }
+        if !all[k].heard.contains(i) && move all[k].plan(i) is .Some(p) { out.push((.Some(i), p.reaching(all[k].size))) }
+        out
+    }
+    for (part, plan) in todo {
+        let read: Option<Vec<(u64, bloodstream.media.Line)>> = if part is .None { (try plan.lines_on_screen(r.engine, keep)).ok() } else { (try plan.lines_after(r.engine, -1.0, keep)).ok() }
+        let .Some(lines) = read else { return .None }
+        r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { if part is .Some(n) { all[k].keep(n, lines) } else { all[k].keep_lines(lines) } } }
+    }
+    r.films.with_mutex { mut all =>
+        let .Some(k) = all.find_index({ f => f.key == key }) else { return .None }
+        if i >= all[k].parts.len() { return .None }
+        let span = (if i == 0 { 0.0 } else { all[k].end_of(i - 1) }, all[k].end_of(i))
+        if c.track is .Some(t) {
+            for l in all[k].lines { if l.0 == t { return .Some(bloodstream.media.words_part(l.1, c.shift, span)) } }
+            return .Some(bloodstream.media.words_part([], 0.0, span))
+        }
+        .Some(bloodstream.media.words_part(c.lines, c.shift, span))
+    }
+}
+
+priv fn unquoted(s: str) -> str { s.replace("\"", "'").replace("\n", " ").replace("\r", " ") }
+
+/// The list that a television begins with: what the film is made of, so that it knows whether it can play that, and its subtitles.
+fn Film.list_abroad(f: Film, caption: Option<Caption>) -> str {
+    let out: str = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+    let words = if caption is .Some(c) {
+        // What stands in quotes there ends at the next one.
+        let name: str = if c.name.is_empty() { "Subtitles" } else { unquoted(c.name) }
+        let language: str = if c.language.is_empty() { "und" } else { unquoted(c.language) }
+        out.push("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"words\",NAME=\"$name\",LANGUAGE=\"$language\",DEFAULT=YES,AUTOSELECT=YES,URI=\"words.m3u8\"\n")
+        ",SUBTITLES=\"words\""
+    } else { "" }
+    let length = std.f64.max(bloodstream.media.seconds_of(f.parts, f.header.tick_ns), 1.0)
+    // Twice the average, since some scenes need more than others.
+    let bits = std.num.max((f.size.to_f64() * 16.0 / length).to_u64(), 1_000_000)
+    let sound = if f.outlets.len() > 1 { ",mp4a.40.2" } else { "" }
+    let .Some(v) = f.header.video() else { return out }
+    let t = f.header.tracks[v]
+    out.push("#EXT-X-STREAM-INF:BANDWIDTH=$bits,CODECS=\"${t.picture_words()}$sound\",RESOLUTION=${t.width}x${t.height}$words\nfilm.m3u8\n")
+    out
+}

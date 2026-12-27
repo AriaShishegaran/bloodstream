@@ -10,8 +10,6 @@ namespace bloodstream
 pub shareable service Ignition {
     /// Starts the engine with its things in `home`, fetching into `films`.
     fn start(home: str, films: str) -> std.sys.IoChild fails { std.sys.IoError };
-    /// The ffmpeg that came with Bloodstream, which recodes DTS and TrueHD, or "" when it came without.
-    fn recoder() -> str;
 }
 
 /// It is started again after a fall, but not more often than this in a row. An engine that ran this long and then fell did not

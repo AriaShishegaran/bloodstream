@@ -21,16 +21,16 @@ pub fn Atom.read(bytes: [u8], at: u64) -> Atom fails { Short, std.Malformed } {
     Atom { kind, at, from, to: at.checked_add(length) ?? fail std.Malformed { at } }
 }
 
-priv fn be(bytes: [u8], at: u64, n: u64) -> u64 {
+fn be(bytes: [u8], at: u64, n: u64) -> u64 {
     let out: u64 = 0
     for i in 0..n { out = (out << 8) | bytes[at + i].to_u64() }
     out
 }
 
-priv fn kind_of(name: str) -> u32 { be(name, 0, 4).to_u32() }
+fn kind_of(name: str) -> u32 { be(name, 0, 4).to_u32() }
 
 /// The boxes inside `b`, as far as they are at hand.
-priv fn inside(bytes: [u8], b: Atom) -> Vec<Atom> {
+fn inside(bytes: [u8], b: Atom) -> Vec<Atom> {
     let out: Vec<Atom> = []
     let at = b.from
     let end = std.num.min(b.to, bytes.len())
@@ -45,7 +45,7 @@ priv fn inside(bytes: [u8], b: Atom) -> Vec<Atom> {
     out
 }
 
-priv fn first(bytes: [u8], b: Atom, name: str) -> Option<Atom> {
+fn first(bytes: [u8], b: Atom, name: str) -> Option<Atom> {
     let want = kind_of(name)
     for a in inside(bytes, b) { if a.kind == want { return .Some(a) } }
     .None
@@ -78,10 +78,7 @@ pub fn sounds_in(bytes: [u8]) -> Vec<str> {
 /// What a sound called "mp4a" holds, by the decoder that its `esds` box names: ffmpeg puts DTS into an MP4 under that name too.
 /// "dtsc" for DTS, and "mp4a" for all else, also when it does not say.
 priv fn mp4a_kind(bytes: [u8], e: Atom) -> str {
-    // The head of a sound entry is 28 bytes, 16 more in version 1 and 36 more in version 2. Its boxes come after it.
-    if e.from + 10 > bytes.len() { return "mp4a" }
-    let head: u64 = match be(bytes, e.from + 8, 2) { 1 => 44, 2 => 64, _ => 28 }
-    let .Some(esds) = first(bytes, Atom { from: e.from + head, ..e }, "esds") else { return "mp4a" }
+    let .Some(esds) = first(bytes, Atom { from: e.from + sound_head(bytes, e), ..e }, "esds") else { return "mp4a" }
     let decoder = object_type(bytes[std.num.min(esds.from, bytes.len())..std.num.min(esds.to, bytes.len())])
     // DTS, DTS-HD with a high rate, DTS-HD Master Audio and DTS Express.
     if decoder is .Some(0xA9 | 0xAA | 0xAB | 0xAC) { "dtsc" } else { "mp4a" }
@@ -89,7 +86,20 @@ priv fn mp4a_kind(bytes: [u8], e: Atom) -> str {
 
 /// The decoder that an `esds` box names, `d` being what is in it: its version and flags, the descriptor of the stream (tag 3), and
 /// in that the descriptor of its decoder (tag 4), whose first byte it is.
-priv fn object_type(d: [u8]) -> Option<u8> {
+fn object_type(d: [u8]) -> Option<u8> { .Some(d[decoder_in(d)?]) }
+
+/// What that decoder has to know first: the descriptor in its own (tag 5), 13 bytes after where that begins.
+fn decoder_words(d: [u8]) -> Option<Vec<u8>> {
+    let at = decoder_in(d)? + 13
+    let (tag, from) = descriptor_in(d, at)?
+    if tag != 5 { return .None }
+    // Its size, seven bits a byte.
+    let size: u64 = 0
+    for i in at + 1..from { size = (size << 7) | (d[i] & 0x7F).to_u64() }
+    if size > d.len() - from { .None } else { .Some(d[from..from + size].to_vec()) }
+}
+
+priv fn decoder_in(d: [u8]) -> Option<u64> {
     let (stream, at) = descriptor_in(d, 4)?
     if stream != 3 || at + 3 > d.len() { return .None }
     // Its number, and flags that say which of three things follow before the descriptor of the decoder.
@@ -103,7 +113,7 @@ priv fn object_type(d: [u8]) -> Option<u8> {
     if flags & 0x20 != 0 { next += 2 }
     let (decoder, inner) = descriptor_in(d, next)?
     if decoder != 4 || inner >= d.len() { return .None }
-    .Some(d[inner])
+    .Some(inner)
 }
 
 /// The tag of the descriptor at `at`, and where what is in it begins: after its size, which takes one to four bytes.

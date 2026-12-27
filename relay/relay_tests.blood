@@ -13,27 +13,28 @@ test "the sound is in the language that was asked for, if macOS plays it" {
     assert choose_sound(h, Order { language: "deu", ..o.clone() }) == .Some(2)
     assert choose_sound(h, Order { language: "jpn", ..o.clone() }) == .Some(2)
     assert choose_sound(h, Order { sound: .Some(3), language: "deu", ..o.clone() }) == .Some(3)
-    assert choose_sound(bloodstream.media.Header { tracks: [sound(1, "A_DTS", "eng", true)] }, o) is .None
+    assert choose_sound(bloodstream.media.Header { tracks: [sound(1, "A_VORBIS", "eng", true)] }, o) is .None
 }
 
-test "with ffmpeg a sound that macOS does not play can be heard, and one that it plays comes first in the same language" {
+test "a sound that macOS does not play can be heard, and one that it plays comes first in the same language" {
     let o = Order { hash: "a", file: 0, size: 1 }
-    let with = Order { recoder: "/Applications/Bloodstream.app/Contents/MacOS/ffmpeg", ..o.clone() }
     let h = bloodstream.media.Header { tracks: [sound(1, "A_DTS", "eng", true), sound(2, "A_TRUEHD", "ger", false)] }
-    assert choose_sound(h, o) is .None && choose_sound(h, with) == .Some(1) && choose_sound(h, Order { language: "deu", ..with.clone() }) == .Some(2)
-    // The file prefers its DTS, and the same language plays without ffmpeg too.
+    assert choose_sound(h, o) == .Some(1) && choose_sound(h, Order { language: "deu", ..o.clone() }) == .Some(2)
+    // The file prefers its DTS, and the same language is there as macOS plays it.
     let both = bloodstream.media.Header { tracks: [sound(1, "A_DTS", "eng", true), sound(2, "A_AC3", "eng", false)] }
-    assert choose_sound(both, with) == .Some(2) && with.hears(sound(1, "A_DTS/LOSSLESS", "eng", true)) && !o.hears(sound(1, "A_DTS", "eng", true))
-    assert (try sound_for(h, with)) == .Ok(.Some(1)) && (try sound_for(h, o)) == .Err(.Format)
+    assert choose_sound(both, o) == .Some(2) && o.hears(sound(1, "A_DTS/LOSSLESS", "eng", true)) && !o.hears(sound(1, "A_VORBIS", "eng", true))
+    assert (try sound_for(h, o)) == .Ok(.Some(1))
+    // A television takes only AAC in stereo as it is, and the rest is made into that.
+    let there = Order { abroad: true, ..o.clone() }
+    assert there.hears(sound(1, "A_DTS", "eng", true)) && there.remakes(sound(1, "A_AC3", "eng", true)) && !there.remakes(bloodstream.media.Track { rate: 48_000.0, channels: 2, ..sound(1, "A_AAC", "eng", true) }) && !o.remakes(sound(1, "A_AC3", "eng", true))
 }
 
-test "with ffmpeg DTS and TrueHD are offered too, and every sound says what sort it is" {
+test "DTS and TrueHD are offered too, and every sound says what sort it is" {
     let h = bloodstream.media.Header { tracks: [sound(1, "A_TRUEHD", "eng", true), sound(2, "A_AC3", "eng", false), sound(3, "A_DTS/LOSSLESS", "fre", false)] }
     let o = Order { hash: "a", file: 0, size: 1 }
-    let (without, _) = choices(h, o)
-    assert without.len() == 1 && without[0].kind == "Dolby Digital"
-    let (with, _) = choices(h, Order { recoder: "/Applications/Bloodstream.app/Contents/MacOS/ffmpeg", ..o.clone() })
-    assert [c.kind.clone() for c in with] == ["TrueHD", "Dolby Digital", "DTS"]
+    let (all, _) = choices(h, o)
+    assert [c.kind.clone() for c in all] == ["TrueHD", "Dolby Digital", "DTS"]
+    assert [c.place for c in all] == [0, 1, 2]
 }
 
 test "languages under all their names" {
@@ -45,10 +46,10 @@ test "a secret is all or nothing" { assert same_secret("abcd", "abcd") && !same_
 test "a film whose sounds macOS cannot play is refused, and a film without sound plays" {
     let picture = bloodstream.media.Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC" }
     let o = Order { hash: "a", file: 0, size: 1 }
-    let dts = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_DTS", "eng", true), sound(3, "A_TRUEHD", "eng", false)] }
+    let strange = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_VORBIS", "eng", true), sound(3, "A_WMA", "eng", false)] }
     let silent = bloodstream.media.Header { tracks: [picture.clone()] }
     let both = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_DTS", "eng", true), sound(3, "A_AC3", "eng", false)] }
-    let refused: Result<Option<u64>, Trouble> = try sound_for(dts, o)
+    let refused: Result<Option<u64>, Trouble> = try sound_for(strange, o)
     assert refused == .Err(.Format)
     assert sound_for(silent, o)? is .None && sound_for(both, o)? == .Some(3)
 }

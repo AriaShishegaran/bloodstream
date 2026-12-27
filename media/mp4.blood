@@ -1,0 +1,271 @@
+/// The film in an MP4, read from its `moov` box as the same tracks, parts and frames that a Matroska file is read as, so that it can be
+/// repacked like one: for a television, and for a sound that macOS does not play.
+namespace bloodstream.media
+
+/// One sample of a track: where it lies in the file, when it is shown in ticks, and whether it needs none before it.
+@derive(Copy, Eq, Show)
+pub struct Sample { pub at: u64, pub size: u32, pub shown: i64, pub key: bool }
+
+/// A cue of its header says, as its cluster, how many samples of the picture come before it, and one more. A frame says there to which cue
+/// it belongs, and in `from` and `to` where it lies in the file.
+pub struct Mp4 { pub header: Header, priv tables: Vec<(u64, Vec<Sample>)> }
+
+/// A tick is a thousandth of a millisecond.
+priv const TICK_NS: u64 = 1_000
+/// More than a day of any film has.
+priv const MOST_SAMPLES: u64 = 8_000_000
+/// How much of the sound after a part comes with it, for one that is made anew: see `recoding`.
+priv const AFTER: i64 = 1_200_000
+
+/// The film whose `moov` box `bytes` begin with. Nothing for one that is damaged, that has no picture, or that keeps its tables elsewhere,
+/// in fragments.
+pub fn Mp4.read(bytes: [u8]) -> Option<Mp4> {
+    let read: Option<Atom> = try { .Some(Atom.read(bytes, 0)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+    let moov = read?
+    let out = Mp4 { header: Header { tick_ns: TICK_NS, length: seconds_in(bytes) * 1_000_000.0 }, tables: [] }
+    let movie: u64 = match first(bytes, moov, "mvhd") { .Some(m) => word_in(bytes, m, if byte_in(bytes, m, 0) == 1 { 20 } else { 12 }), .None => 0 }
+    for trak in inside(bytes, moov) {
+        if trak.kind != kind_of("trak") || out.header.tracks.len() >= 64 { continue }
+        let one: Option<(Track, Vec<Sample>)> = track_in(bytes, trak, movie)
+        if move one is .Some((t, samples)) { out.tables.push((t.number, samples)); out.header.tracks.push(t) }
+    }
+    let v = out.header.video()?
+    let table = out.table(out.header.tracks[v].number)?
+    let cues: Vec<Cue> = []
+    for i in 0..table.len() { if table[i].key && table[i].shown >= 0 { cues.push(Cue { time: table[i].shown.to_u64(), cluster: i + 1 }) } }
+    if cues.is_empty() { return .None }
+    out.header.cues = cues
+    out.header.first_cluster = .Some(out.header.cues[0].cluster)
+    .Some(out)
+}
+
+priv fn Mp4.table(m: Mp4, track: u64) -> Option<Vec<Sample>> {
+    for t in m.tables { if t.0 == track { return .Some(t.1.clone()) } }
+    .None
+}
+
+/// The frames of `tracks` for the part `p`, and of the track `more`, which is made anew, some that come after it. They are in the order
+/// of the file for each track, and `at` says to which part each belongs.
+pub fn Mp4.frames(m: Mp4, p: Part, next: Option<u64>, tracks: [u64], more: Option<u64>) -> Vec<Frame> {
+    let out: Vec<Frame> = []
+    let video: Option<u64> = match m.header.video() { .Some(v) => .Some(m.header.tracks[v].number), .None => .None }
+    let start = p.start.to_i64()
+    let end: i64 = match next { .Some(n) => n.to_i64(), .None => std.i64.MAX }
+    let is_first = p.from <= (m.header.first_cluster ?? 0)
+    for (track, table) in m.tables {
+        if !tracks.any({ t => t == track }) { continue }
+        if video == .Some(track) {
+            // A picture is where it is decoded, not where it is shown. Some of the next part say when that begins.
+            let to = std.num.min(match p.to { .Some(t) => t + 32, .None => table.len() + 1 }, table.len() + 1)
+            for i in p.from - 1..to - 1 { out.push(table[i].frame(track, if i + 1 < (p.to ?? std.u64.MAX) { p.from } else { p.to ?? p.from })) }
+            continue
+        }
+        let until = if more == .Some(track) { end.saturating_add(AFTER) } else { end }
+        // They are in the order of time, so the first can be found by halves.
+        let (low, high): (u64, u64) = (0, table.len())
+        while low < high { let mid = (low + high) / 2; if table[mid].shown < start { low = mid + 1 } else { high = mid } }
+        for i in (if is_first { 0 } else { low })..table.len() {
+            if table[i].shown >= until { break }
+            out.push(table[i].frame(track, if table[i].shown < end { p.from } else { p.to ?? p.from }))
+        }
+    }
+    out
+}
+
+/// The first frames of `track`, no more than `most`.
+pub fn Mp4.first_frames(m: Mp4, track: u64, most: u64) -> Vec<Frame> {
+    for (number, table) in m.tables { if number == track { return [table[i].frame(track, 0) for i in 0..std.num.min(most, table.len())] } }
+    []
+}
+
+priv fn Sample.frame(s: Sample, track: u64, at: u64) -> Frame { Frame { track, time: s.shown, length: 0, key: s.key, at, from: s.at, to: s.at + s.size.to_u64() } }
+
+// ---- a track
+
+priv fn byte_in(bytes: [u8], b: Atom, at: u64) -> u64 { if b.from + at < std.num.min(b.to, bytes.len()) { bytes[b.from + at].to_u64() } else { 0 } }
+priv fn word_in(bytes: [u8], b: Atom, at: u64) -> u64 { if b.from + at + 4 <= std.num.min(b.to, bytes.len()) { be(bytes, b.from + at, 4) } else { 0 } }
+
+/// Where the entries of a table begin, which come after `head` bytes with their number last, and how many of `wide` bytes there are.
+priv fn entries(bytes: [u8], b: Atom, head: u64, wide: u64) -> (u64, u64) {
+    let end = std.num.min(b.to, bytes.len())
+    if b.from + head > end { return (0, 0) }
+    (b.from + head, std.num.min(word_in(bytes, b, head - 4), (end - b.from - head) / wide))
+}
+
+priv fn track_in(bytes: [u8], trak: Atom, movie: u64) -> Option<(Track, Vec<Sample>)> {
+    let tkhd = first(bytes, trak, "tkhd")?
+    let mdia = first(bytes, trak, "mdia")?
+    let mdhd = first(bytes, mdia, "mdhd")?
+    let hdlr = first(bytes, mdia, "hdlr")?
+    let stbl = first(bytes, first(bytes, mdia, "minf")?, "stbl")?
+    let late = byte_in(bytes, mdhd, 0) == 1
+    let scale = word_in(bytes, mdhd, if late { 20 } else { 12 })
+    if scale == 0 { return .None }
+    // Three letters of five bits each.
+    let code = word_in(bytes, mdhd, if late { 32 } else { 20 }) >> 16
+    let language: str = ""
+    for k in [10u64, 5, 0] { let letter = (code >> k) & 31; if letter > 0 && letter < 27 { language.push("abcdefghijklmnopqrstuvwxyz"[letter - 1..letter]) } }
+    let old = byte_in(bytes, tkhd, 0) == 1
+    let t = described(bytes, first(bytes, stbl, "stsd")?, word_in(bytes, hdlr, 8).to_u32())?
+    t.number = word_in(bytes, tkhd, if old { 20 } else { 12 })
+    t.language = if language.len() == 3 { language } else { "und" }
+    // The first flag says whether it is on.
+    t.is_default = word_in(bytes, tkhd, 0) & 1 == 1
+    if t.kind == .Video {
+        let (wide, high) = (word_in(bytes, tkhd, if old { 88 } else { 76 }) >> 16, word_in(bytes, tkhd, if old { 92 } else { 80 }) >> 16)
+        t.shown_width = if wide > 0 { wide.to_u32() } else { t.width }
+        t.shown_height = if high > 0 { high.to_u32() } else { t.height }
+    }
+    let samples = samples_in(bytes, stbl, scale, beginning(bytes, trak, scale, movie))?
+    .Some((t, samples))
+}
+
+/// What a track is, by the first entry of its `stsd` box. `handler` says whether it is a picture, a sound or a text.
+priv fn described(bytes: [u8], stsd: Atom, handler: u32) -> Option<Track> {
+    let read: Option<Atom> = try { .Some(Atom.read(bytes[..std.num.min(stsd.to, bytes.len())], stsd.from + 8)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
+    let e = read?
+    let kind = std.text.from_utf8_lossy(bytes[e.at + 4..e.at + 8])
+    let head: u64 = if handler == kind_of("vide") { 78 } else { sound_head(bytes, e) }
+    if handler == kind_of("vide") {
+        let (codec, setup) = match kind {
+            "avc1" | "avc3" => ("V_MPEG4/ISO/AVC", setup_in(bytes, Atom { from: e.from + head, ..e }, "avcC", 0))
+            "hvc1" | "hev1" => ("V_MPEGH/ISO/HEVC", setup_in(bytes, Atom { from: e.from + head, ..e }, "hvcC", 0))
+            "av01" => ("V_AV1", setup_in(bytes, Atom { from: e.from + head, ..e }, "av1C", 0))
+            _ => return .None
+        }
+        let size = word_in(bytes, e, 24)
+        return .Some(Track { number: 0, kind: .Video, codec: codec.clone(), setup, width: (size >> 16).to_u32(), height: (size & 0xFFFF).to_u32() })
+    }
+    if handler == kind_of("soun") {
+        let t = Track { number: 0, kind: .Audio, channels: (word_in(bytes, e, 16) >> 16).to_u32(), rate: (word_in(bytes, e, 24) >> 16).to_f64() }
+        match kind {
+            "ac-3" => t.codec = "A_AC3"
+            "ec-3" => t.codec = "A_EAC3"
+            "dtsc" | "dtsh" | "dtsl" | "dtse" => t.codec = "A_DTS"
+            "mlpa" => t.codec = "A_TRUEHD"
+            ".mp3" => t.codec = "A_MPEG/L3"
+            "fLaC" => { t.codec = "A_FLAC"; t.setup = setup_in(bytes, Atom { from: e.from + head, ..e }, "dfLa", 4) }
+            "mp4a" => t.name_mp4a(setup_in(bytes, Atom { from: e.from + head, ..e }, "esds", 0))
+            _ => return .None
+        }
+        return .Some(t)
+    }
+    if kind == "tx3g" { .Some(Track { number: 0, kind: .Subtitles, codec: "S_TEXT/TX3G" }) } else { .None }
+}
+
+/// What is in the box `name` of `b`, after so many bytes.
+priv fn setup_in(bytes: [u8], b: Atom, name: str, skip: u64) -> Vec<u8> {
+    let .Some(x) = first(bytes, b, name) else { return [] }
+    let end = std.num.min(x.to, bytes.len())
+    if x.from + skip <= end { bytes[x.from + skip..end].to_vec() } else { [] }
+}
+
+/// The head of a sound entry is 28 bytes, 16 more in version 1 and 36 more in version 2. Its boxes come after it.
+fn sound_head(bytes: [u8], e: Atom) -> u64 { match word_in(bytes, e, 8) >> 16 { 1 => 44, 2 => 64, _ => 28 } }
+
+/// What a sound called "mp4a" is, by its `esds` box `d`: AAC with what its decoder has to know, MP3, or DTS.
+priv fn Track.name_mp4a(mut t: Track, d: [u8]) {
+    t.codec = "A_AAC"
+    match object_type(d) {
+        .Some(0xA9 | 0xAA | 0xAB | 0xAC) => { t.codec = "A_DTS"; return }
+        .Some(0x69 | 0x6B) => { t.codec = "A_MPEG/L3"; return }
+        .Some(0xA5) => { t.codec = "A_AC3"; return }
+        .Some(0xA6) => { t.codec = "A_EAC3"; return }
+        _ => {}
+    }
+    let setup = decoder_words(d) ?? return
+    if setup.len() < 2 { return }
+    t.setup = setup
+    // The entry often says two channels, whatever there are. These words are right.
+    let (bits, rates): (u32, [u32; 13]) = ((t.setup[0].to_u32() << 8) | t.setup[1].to_u32(), AAC_RATES)
+    let which = ((bits >> 7) & 15).to_u64()
+    let count = ((bits >> 3) & 15).to_u64()
+    if bits >> 11 == 2 && which < 13 { t.rate = rates[which].to_f64() }
+    if count >= 1 && count <= 7 { t.channels = [0u32, 1, 2, 3, 4, 5, 6, 8][count] }
+}
+
+/// How much later than its samples say a track is shown, in ticks: a file can cut off its beginning, or have it wait.
+priv fn beginning(bytes: [u8], trak: Atom, scale: u64, movie: u64) -> i64 {
+    let .Some(edts) = first(bytes, trak, "edts") else { return 0 }
+    let .Some(elst) = first(bytes, edts, "elst") else { return 0 }
+    let late = byte_in(bytes, elst, 0) == 1
+    let wide: u64 = if late { 20 } else { 12 }
+    let (at, count) = entries(bytes, elst, 8, wide)
+    let waits: i64 = 0
+    for i in 0..std.num.min(count, 16) {
+        let e = at + i * wide
+        let (length, from) = if late { (be(bytes, e, 8), be(bytes, e + 8, 8)) } else { (be(bytes, e, 4), be(bytes, e + 4, 4)) }
+        // A time of all ones is nothing for a while.
+        if from == (if late { std.u64.MAX } else { 0xFFFF_FFFF }) { if movie > 0 { waits = waits.saturating_add(ticks(length, movie)) }; continue }
+        return waits.saturating_sub(ticks(from, scale))
+    }
+    waits
+}
+
+/// A time of the file, of which a second has `scale`, in ticks. One that no film reaches is damage, and stays far from overflowing.
+priv fn ticks(n: u64, scale: u64) -> i64 { (std.num.min(n, 8_000_000_000_000).saturating_mul(1_000_000) / scale).to_i64() }
+
+/// Where all samples of a track lie, and when they are shown. Nothing when the tables do not fit each other.
+priv fn samples_in(bytes: [u8], stbl: Atom, scale: u64, shift: i64) -> Option<Vec<Sample>> {
+    let (stsz, stsc, stts) = (first(bytes, stbl, "stsz")?, first(bytes, stbl, "stsc")?, first(bytes, stbl, "stts")?)
+    let same = word_in(bytes, stsz, 4)
+    let (sizes, listed) = entries(bytes, stsz, 12, 4)
+    let count = std.num.min(if same > 0 { word_in(bytes, stsz, 8) } else { listed }, MOST_SAMPLES)
+    let far = first(bytes, stbl, "co64")
+    let (places, chunks) = match far { .Some(b) => entries(bytes, b, 8, 8), .None => entries(bytes, first(bytes, stbl, "stco")?, 8, 4) }
+    let wide: u64 = if far is .Some(_) { 8 } else { 4 }
+    let (runs, many) = entries(bytes, stsc, 8, 12)
+    let out: Vec<Sample> = []
+    if many == 0 { return .Some(out) }
+    // Which samples lie in which chunk.
+    let run: u64 = 0
+    for c in 0..chunks {
+        while run + 1 < many && be(bytes, runs + (run + 1) * 12, 4) <= c + 1 { run += 1 }
+        let at = be(bytes, places + c * wide, wide)
+        for _ in 0..be(bytes, runs + run * 12 + 4, 4) {
+            if out.len() >= count { break }
+            let size = if same > 0 { same } else { be(bytes, sizes + out.len() * 4, 4) }
+            // No file is so long, and a sum past it would overflow.
+            if at > std.u64.MAX / 4 { return .None }
+            out.push(Sample { at, size: size.to_u32(), shown: 0, key: true })
+            at += size
+        }
+        if out.len() >= count { break }
+    }
+    // When each is decoded, and how much later it is shown.
+    let (steps, stretches) = entries(bytes, stts, 8, 8)
+    let (now, i): (u64, u64) = (0, 0)
+    for s in 0..stretches {
+        let (n, by) = (be(bytes, steps + s * 8, 4), be(bytes, steps + s * 8 + 4, 4))
+        for _ in 0..n {
+            if i >= out.len() { break }
+            out[i].shown = ticks(now, scale)
+            now += by
+            i += 1
+        }
+    }
+    // Those that no step was left for have no time.
+    out.truncate(i)
+    if first(bytes, stbl, "ctts") is .Some(ctts) {
+        let (rows, stretches) = entries(bytes, ctts, 8, 8)
+        let i: u64 = 0
+        for s in 0..stretches {
+            let later = be(bytes, rows + s * 8 + 4, 4).to_u32().to_i64()
+            // Some are written as negative numbers, whatever the version says.
+            if later >= 2_147_483_648 { later -= 4_294_967_296 }
+            let by = if later >= 0 { ticks(later.to_u64(), scale) } else { -ticks((-later).to_u64(), scale) }
+            for _ in 0..be(bytes, rows + s * 8, 4) {
+                if i >= out.len() { break }
+                out[i].shown += by
+                i += 1
+            }
+        }
+    }
+    if first(bytes, stbl, "stss") is .Some(stss) {
+        for s in mut out { s.key = false }
+        let (rows, n) = entries(bytes, stss, 8, 4)
+        for k in 0..n { let i = be(bytes, rows + k * 4, 4); if i >= 1 && i <= out.len() { out[i - 1].key = true } }
+    }
+    if shift != 0 { for s in mut out { s.shown = s.shown.saturating_add(shift) } }
+    .Some(out)
+}

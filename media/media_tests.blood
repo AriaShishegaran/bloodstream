@@ -152,3 +152,14 @@ test "subtitles for a television say the same as they do here, and are moved" {
     assert read_subtitles(std.bytes.of_str(web_captions(lines, -5.0))).len() == 1
     assert web_captions([], 0.0) == "WEBVTT\n"
 }
+
+test "a list for a television says what the picture is, and a picture that not every television plays does not go there" {
+    let old = Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC", setup: [1, 100, 0, 40, 255, 225, 0, 0, 0, 0, 0, 0, 0] }
+    assert old.is_picture_for_television() && old.picture_words() == "avc1.640028"
+    // H.265 with ten bits, as films in 4K have it.
+    let new = Track { codec: "V_MPEGH/ISO/HEVC", setup: [1, 2, 0x20, 0, 0, 0, 0xB0, 0, 0, 0, 0, 0, 120, 0xF0], ..old.clone() }
+    assert new.is_picture_for_television() && new.picture_words() == "hvc1.2.4.L120.B0"
+    // H.264 with ten bits, AV1, and a file that does not say.
+    assert !Track { setup: [1, 110, 0, 40, 255, 225, 0, 0, 0, 0, 0, 0, 0], ..old.clone() }.is_picture_for_television()
+    assert !Track { codec: "V_AV1", ..old.clone() }.is_picture_for_television() && Track { setup: [], ..old.clone() }.picture_words() == ""
+}

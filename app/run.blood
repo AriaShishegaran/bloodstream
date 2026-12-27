@@ -6,7 +6,7 @@ namespace bloodstream
 pub bundle Mac = {
     ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
-    std.sys.Process, std.sys.Stdio, std.tasks.Tasks
+    std.sys.Process, std.sys.Stdio, std.tasks.Tasks, bloodstream.sound.Codecs
 }
 
 /// The main thread's run loop. A window turns it by itself. Without one it has to be turned now and then, or AVFoundation never
@@ -82,9 +82,7 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
     let .Some((relay, listener)) = move opened else { std.sys.Stdio.eprintln("Bloodstream cannot listen on this Mac."); return 1 }
     let .Ok(lanes) = move (try Lanes.open()) else { std.sys.Stdio.eprintln("Bloodstream cannot talk to its workers."); relay.release(); std.sys.Net.close_quiet(move listener); return 1 }
     let hands = Hands.open()
-    let recoder = Ignition.recoder()
-    a.recodes = !recoder.is_empty()
-    let tools = Tools { places: places.clone(), engine, shelf: bloodstream.sources.Shelf { folder: places.answers() }, films, bell: lanes.ringer(), recoder }
+    let tools = Tools { places: places.clone(), engine, shelf: bloodstream.sources.Shelf { folder: places.answers() }, films, bell: lanes.ringer() }
     // A list of at most one, since what is in an `Option` cannot be changed where it is.
     let script: Vec<Script> = []
     if move rehearsal is .Some(s) { script.push(s) }
@@ -236,6 +234,8 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     if show_pictures(mut a, mut r) { changed = true }
     if a.feeds_television() && screen.awake is .None { screen.awake = .Some(bloodstream.window.Awake.begin("A film plays on a television")) }
     if !a.feeds_television() && std.mem.take(mut screen.awake) is .Some(w) { w.end() }
+    // Nothing of this Mac is open to the network but the film that a television plays.
+    if !a.is_casting() { relay.shut_door() }
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
     hands.tell_coming(if a.is_watching() && a.goes_on() && !a.coming.is_empty() { a.coming[0].try_number } else { 0 })
@@ -413,7 +413,7 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     if a.is_watching() {
         a.watch[0].said = said_now(a, relay)
         if a.watch[0].last_lines.is_empty() && a.watch[0].playable is .Some(p) { a.watch[0].last_lines = relay.last_lines(p.key) }
-        // ffmpeg made no sound of DTS or TrueHD, part after part: another source is better than a silent film.
+        // No sound could be made of DTS or TrueHD, part after part: another source is better than a silent film.
         let deaf = match a.watch[0].playable { .Some(p) => relay.gives_up(p.key), .None => false }
         if deaf { a.give_up("That one’s sound didn’t play.") }
     }

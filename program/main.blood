@@ -38,7 +38,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let program: str = provide { std.os.Libc } { (try std.os.self_path()).ok() ?? "" }
     if program.is_empty() { std.sys.Stdio.eprintln("Bloodstream cannot find itself on the disk."); return 1 }
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    provide { std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac, MainLoop, Ignition.Itself(program, tmp) } {
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.sound.Codecs, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac, MainLoop, Ignition.Itself(program, tmp) } {
         run_bloodstream(places, move rehearsal)
     }
 }
@@ -49,5 +49,4 @@ priv layer Ignition.Itself(move program: str, move tmp: str): Ignition needs { s
         let env = std.sys.EnvMap.from([("TMPDIR", tmp.clone())]) ?? std.sys.EnvMap.empty()
         provide { std.sys.Env.Fixed(env) } { bloodstream.engine.host.start(program, home, films)? }
     }
-    fn recoder() -> str { bloodstream.engine.host.own_ffmpeg(program) }
 }

@@ -6,12 +6,13 @@ Package {
     deps: [
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
         Dep { name: "bloodstream.engine.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty], allow_ffi: true }
-        Dep { name: "bloodstream.relay", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "bloodstream.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "bloodstream.player", allow_ffi: true }
+        Dep { name: "bloodstream.sound", allow_ffi: true }
         Dep { name: "bloodstream.tools.skips", caps: [.Clock, .Stdio], allow_ffi: true }
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
         // MIT, by Ilias Ism.
-        Dep { name: "torr", source: .Git { url: "https://github.com/erik-kroon/bloodtorrent.git", branch: "captions" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty] }
+        Dep { name: "torr", source: .Git { url: "https://github.com/erik-kroon/bloodtorrent.git", branch: "cast-address" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty] }
     ]
     ffi: Ffi {}
 }

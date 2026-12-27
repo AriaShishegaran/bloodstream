@@ -1,20 +1,36 @@
 /// Repacks a Matroska file into a folder that any player of HTTP Live Streaming can open, as the app does while it plays:
-/// `blood run bloodstream.tools.repack.main -- film.mkv folder`.
+/// `blood run bloodstream.tools.repack.main -- film.mkv folder [--television]`, with the sound that a television is given.
 namespace bloodstream.tools.repack
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
-    if args.len() != 2 { std.sys.Stdio.eprintln("usage: repack <film.mkv> <folder>"); return 2 }
-    try { repack(args[0], args[1])? } catch {
-        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: $kind"); return 1 }
-        std.Malformed { at } => { std.sys.Stdio.eprintln("${args[0]} is damaged at byte $at"); return 1 }
-        bloodstream.media.Short { } => { std.sys.Stdio.eprintln("${args[0]} ends too early"); return 1 }
-        why => { std.sys.Stdio.eprintln("macOS cannot play it: $why"); return 1 }
-    }
+    let away = args.len() == 3 && args[2] == "--television"
+    if args.len() != 2 && !away { std.sys.Stdio.eprintln("usage: repack <film.mkv> <folder> [--television]"); return 2 }
+    let done: Result<(), str> = provide { bloodstream.sound.Codecs } { try_repack(args[0], args[1], away) }
+    if done is .Err(why) { std.sys.Stdio.eprintln(why); return 1 }
     0
 }
 
-priv fn repack(film: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bloodstream.media.Short, bloodstream.media.Refusal } {
+/// How far into the next part is read.
+priv const LEAD: u64 = 4_000_000
+
+/// Repacks it, or says what went wrong.
+priv fn try_repack(film: str, folder: str, away: bool) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio, bloodstream.sound.Codecs } {
+    try { repack(film, folder, away)? } catch {
+        std.sys.IoError { path, kind } => return .Err("$path: $kind")
+        std.Malformed { at } => return .Err("$film is damaged at byte $at")
+        bloodstream.media.Short { } => return .Err("$film ends too early")
+        bloodstream.media.Refusal.Codec => return .Err("$film has a picture or a sound of a kind that is not repacked")
+        bloodstream.media.Refusal.Packed => return .Err("$film has a track that is packed in a way that is not read here")
+        bloodstream.media.Refusal.Broken => return .Err("$film does not say what its picture or its sound is")
+        bloodstream.sound.Balk.Few => return .Err("macOS gave less sound than a part needs")
+        bloodstream.sound.Balk.Missing => return .Err("this Mac has no codec for the sound, or hides it from this program")
+        bloodstream.sound.Balk.Refused(n) => return .Err("macOS does not take the sound, and says $n")
+    }
+    .Ok(())
+}
+
+priv fn repack(film: str, folder: str, away: bool) needs { std.sys.Fs, std.sys.Stdio, bloodstream.sound.Codecs } fails { std.sys.IoError, std.Malformed, bloodstream.media.Short, bloodstream.media.Refusal, bloodstream.sound.Balk } {
     let bytes = std.sys.Fs.read(film)?
     let h = bloodstream.media.Header.read(bytes)?
     if h.cues_at is .Some(at) { h.read_cues(bytes.view_of()[at..])? }
@@ -22,21 +38,59 @@ priv fn repack(film: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } fails
     let parts = h.parts()
     std.sys.Stdio.eprintln("${h.seconds()} seconds in ${parts.len()} parts, ${h.cues.len()} cues")
     let .Some(first) = h.first_cluster else { fail std.Malformed { at: 0 } }
-    let (frames, _) = bloodstream.media.read_frames(bytes.view_of()[first..], first)?
+    let (frames, _) = bloodstream.media.read_frames(bytes.view_of()[first..std.num.min(first + 16 * LEAD, bytes.len())], first)?
     let outlets: Vec<bloodstream.media.Outlet> = []
+    // The sound is made anew, unless whoever plays it takes that of the file.
+    let heard: Option<(bloodstream.sound.Source, bloodstream.media.Track, Option<bloodstream.media.Outlet>)> = .None
+    let (channels, phase): (u32, i64) = (2, 0)
     for kind in [bloodstream.media.TrackKind.Video, .Audio] {
         for t in h.tracks {
             if t.kind != kind { continue }
-            for f in frames { if f.track == t.number { outlets.push(bloodstream.media.Outlet.from_track(t, bytes.view_of()[first + f.from..first + f.to])?); break } }
+            let .Some(k) = frames.find_index({ f => f.track == t.number }) else { break }
+            let head = bytes.view_of()[first + frames[k].from..first + frames[k].to]
+            if away && kind == .Audio && !bloodstream.sound.is_for_television(t) {
+                let .Some(s) = bloodstream.sound.Source.of(t) else { fail bloodstream.media.Refusal.Codec }
+                let own: Option<bloodstream.media.Outlet> = if t.is_known() { .Some(bloodstream.media.Outlet.from_track(t, head)?) } else { .None }
+                heard = .Some((s, t.clone(), own))
+                outlets.push(bloodstream.media.Outlet.from_track(bloodstream.sound.television_track(t), [])?)
+            } else if !away && bloodstream.sound.is_for_mac(t) {
+                let .Some(s) = bloodstream.sound.Source.of(t) else { fail bloodstream.media.Refusal.Codec }
+                let some = bloodstream.media.track_units(t, .None, frames, bytes.view_of()[first..], (1, 0))
+                let .Some(sound) = bloodstream.sound.mac_track(t, some[..std.num.min(some.len(), 48)], bytes.view_of()[first..]) else { fail bloodstream.media.Refusal.Broken }
+                channels = sound.channels
+                heard = .Some((s, t.clone(), .None))
+                outlets.push(bloodstream.media.Outlet.from_track(sound, [])?)
+            } else { outlets.push(bloodstream.media.Outlet.from_track(t, head)?) }
             break
         }
+    }
+    if heard is .Some((_, t, own)) {
+        let some = bloodstream.media.track_units(t, own, frames, bytes.view_of()[first..], (h.tick_ns, parts[0].start))
+        phase = bloodstream.media.phase_of(some[..std.num.min(some.len(), 48)])
     }
     std.sys.Fs.make_dir_all(folder)?
     std.sys.Fs.write("$folder/init.mp4", bloodstream.media.opening(outlets))?
     std.sys.Fs.write("$folder/film.m3u8", std.bytes.of_str(bloodstream.media.playlist(parts, h.tick_ns)))?
     for i in 0..parts.len() {
+        // A part at a time, as the relay reads them, with a little of the next.
+        let from = parts[i].from
+        let to = std.num.min((parts[i].to ?? bytes.len()).saturating_add(LEAD), bytes.len())
+        let body = bytes.view_of()[from..to].to_vec()
+        let near = bloodstream.media.read_frames(body, from)?.0
         let next: Option<u64> = if i + 1 < parts.len() { .Some(parts[i + 1].start) } else { .None }
-        let mine = bloodstream.media.frames_between(frames, outlets[0].source, parts[i].start, next) ?? []
-        std.sys.Fs.write("$folder/$i.m4s", bloodstream.media.write_part(i.to_u32(), bytes.view_of()[first..], mine, outlets, bloodstream.media.Timing { tick_ns: h.tick_ns, zero: parts[0].start, end: parts[i].start + parts[i].length }))?
+        let mine = bloodstream.media.frames_between(near, outlets[0].source, parts[i].start, next) ?? near.clone()
+        if heard is .Some((s, t, own)) {
+            mine = [f for f in mine if f.track != t.number]
+            let units = bloodstream.media.track_units(t, own, near, body, (h.tick_ns, parts[0].start))
+            if bloodstream.media.recoding(units, from, parts[i].to, bloodstream.media.Beat { phase: .Some(phase), ..if away { bloodstream.media.AAC_BEAT } else { bloodstream.media.FLAC_BEAT } }) is .Ready(r) {
+                let made = if away { bloodstream.sound.for_television(s, units, body, r, parts[i].to is .None)? } else { bloodstream.sound.for_mac(s, units, body, r, channels)? }
+                for (packet, at) in made {
+                    let place = body.len()
+                    body.push_bytes(packet)
+                    mine.push(bloodstream.media.Frame { track: t.number, time: parts[0].start.to_i64() + at / h.tick_ns.to_i64(), length: 0, key: true, at: from, from: place, to: body.len() })
+                }
+            } else { std.sys.Stdio.eprintln("part $i has no sound") }
+        }
+        std.sys.Fs.write("$folder/$i.m4s", bloodstream.media.write_part(i.to_u32(), body, mine, outlets, bloodstream.media.Timing { tick_ns: h.tick_ns, zero: parts[0].start, end: parts[i].start + parts[i].length }))?
     }
 }

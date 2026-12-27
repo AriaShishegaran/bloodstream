@@ -22,24 +22,3 @@ test "a torrent of a file on disk is the torrent of its bytes" {
         assert torrent_of_file(path, 0)?.hash == torrent_of("a.mkv", bytes, 256 * 1024).hash && torrent_of_file(path, 65_536)?.hash == torrent_of("a.mkv", bytes, 65_536).hash
     }
 }
-
-test "the engine finds Bloodstream's own ffmpeg before any other, in the app and beside a build from source" {
-    assert tools_path("/Applications/Bloodstream.app/Contents/MacOS/bloodstream").starts_with("/Applications/Bloodstream.app/Contents/MacOS/ffmpeg/bin:/Applications/Bloodstream.app/Contents/MacOS:")
-    // The folder called ffmpeg beside a program built from source is not taken for the program.
-    assert tools_path("/somewhere/build/bloodstream").starts_with("/somewhere/build/ffmpeg/bin:/somewhere/build:/opt/homebrew/bin:")
-}
-
-test "the app recodes with Bloodstream's own ffmpeg, in the app and beside a build from source, and with no other" {
-    provide { std.sys.Host } {
-        let dir = std.test.TempDir.with_prefix("t")?
-        defer std.test.TempDir.close_quiet(move dir)
-        let (app, build) = (std.path.join(dir.path(), "MacOS"), std.path.join(dir.path(), "build"))
-        std.sys.Fs.make_dir_all(app)?
-        std.sys.Fs.make_dir_all(std.path.join(build, "ffmpeg/bin"))?
-        // Beside a build from source, the folder called ffmpeg is not the program, and without the program there is none.
-        assert own_ffmpeg(std.path.join(build, "bloodstream")) == "" && own_ffmpeg(std.path.join(app, "bloodstream")) == ""
-        std.sys.Fs.write(std.path.join(build, "ffmpeg/bin/ffmpeg"), [])?
-        std.sys.Fs.write(std.path.join(app, "ffmpeg"), [])?
-        assert own_ffmpeg(std.path.join(build, "bloodstream")) == std.path.join(build, "ffmpeg/bin/ffmpeg") && own_ffmpeg(std.path.join(app, "bloodstream")) == std.path.join(app, "ffmpeg")
-    }
-}

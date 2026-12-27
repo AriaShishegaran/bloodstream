@@ -4,7 +4,7 @@ namespace bloodstream
 
 /// The pages that `look` knows, and what is shown on them.
 pub fn sample(name: str) -> Option<App> {
-    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true, recodes: true }
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true }
     let list = bloodstream.sources.Shown { base: a.settings.addons[0].base.clone(), kind: .Movie, id: "top", name: "Popular", genres: ["Action", "Comedy", "Drama", "Horror"], searches: true }
     let shows = bloodstream.sources.Shown { kind: .Series, ..list.clone() }
     a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), bloodstream.sources.Shown { id: "new", name: "New", ..list.clone() }, bloodstream.sources.Shown { id: "featured", name: "Featured", ..list.clone() }, shows.clone()] }]

@@ -98,11 +98,11 @@ test "a film that is stopped on a television, or pushed off it, waits here" {
 
 test "why a television has no film is said so that one can do something about it" {
     for (why, words) in [
-        ("ffmpeg is required to cast MKV, 5.1 audio, or live torrents", "This source cannot be sent"), ("could not connect to Chromecast at 10.0.0.2:8009", "Den does not answer. Is it on"), ("Chromecast did not return receiver status", "Den does not answer")
+        ("not for a television", "This source cannot be sent"), ("could not connect to Chromecast at 10.0.0.2:8009", "Den does not answer. Is it on"), ("Chromecast did not return receiver status", "Den does not answer")
         ("TV rejected Default Media Receiver (CANCELLED)", "Den would not start a film. End what plays there"), ("Chromecast receiver failed to start Default Media Receiver", "Den would not start"), ("Chromecast load failed (905)", "Den cannot play this source")
         ("Chromecast stayed idle and could not fetch the stream", "Den cannot play this source"), ("timed out waiting for Chromecast playback to start", "Den cannot play this source"), ("Chromecast playback was interrupted", "Somebody ended the film on Den")
-        ("video stream did not buffer in time (waiting for torrent pieces or codec error)", "Too little of the film"), ("", "Den did not take the film."), ("something new", "Den did not take the film.")
-        ("the TV never asked this Mac for the film", "Den cannot reach this Mac. Let Bloodstream take connections"), ("failed to launch ffmpeg HLS streamer", "The film could not be made ready for Den.")
+        ("not buffer in time", "Too little of the film"), ("", "Den did not take the film."), ("something new", "Den did not take the film.")
+        ("never asked this Mac", "Den cannot reach this Mac. Let Bloodstream take connections"), ("no door", "The film could not be made ready for Den.")
     ] { assert "$why: ${cast_trouble(why, "Den")}".starts_with("$why: $words") }
     // It is said at once when the film was only just sent there, and the film goes on here.
     let a = started()
@@ -155,31 +155,31 @@ priv fn volumes(a: App) -> Vec<str> {
 }
 
 /// What the television was sent last: the subtitles of a film, or others for it.
-priv fn words_sent(a: App) -> Vec<bloodstream.engine.Words> {
-    let out: Vec<bloodstream.engine.Words> = []
-    for j in a.jobs { match j { .Cast(s) => out.push(s.words.clone()), .CastWords(w) => out.push(w.clone()), _ => {} } }
+priv fn words_sent(a: App) -> Vec<Option<bloodstream.relay.Caption>> {
+    let out: Vec<Option<bloodstream.relay.Caption>> = []
+    for j in a.jobs { if j is .Cast(s) { out.push(s.caption.clone()) } }
     out
 }
 
 test "the subtitles and the sound that are on here go along to a television" {
     let a = on_television(1200.0)
     a.hear(.StopCast)
-    let german = bloodstream.relay.Choice { number: 4, language: "ger", place: 1 }
-    a.watch[0].playable = .Some(bloodstream.relay.Playable { sounds: [bloodstream.relay.Choice { number: 1, language: "eng", place: 0 }, german], sound: 4, captions: [bloodstream.relay.Choice { number: 7, language: "ger", place: 2 }], ..playable() })
+    let german = bloodstream.relay.Choice { number: 4, language: "ger" }
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, german], sound: 4, captions: [bloodstream.relay.Choice { number: 7, language: "ger" }], ..playable() })
     a.watch[0].offered = [bloodstream.sources.Caption { language: "eng", url: "https://words.example/1.srt" }]
     a.watch[0].captions = .Inside(7)
     a.watch[0].shift = 0.5
     let den = bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" }
     a.jobs = []
     a.hear(.CastTo(den))
-    assert words_sent(a) == [.Inside { name: "German", language: "ger", place: 2, shift: 0.5 }] && a.jobs.any({ j => j is .Cast(s) && s.sound == .Some(1) })
+    assert words_sent(a) == [.Some(bloodstream.relay.Caption { name: "German", language: "ger", track: .Some(7), shift: 0.5 })] && a.jobs.any({ j => j is .Cast(s) && s.sound == .Some(4) && s.begins })
     a.land(.Casting { begins: true, now: .Ok(there("PLAYING", 1200.0)) })
     // Others, from an add-on: they go once they are here.
     a.jobs = []
     a.hear(.PickCaptions(.Outside(0)))
     assert words_sent(a).is_empty()
     a.land(.CaptionFile { url: "https://words.example/1.srt", try_number: a.watch[0].try_number, lines: [bloodstream.media.Line { from: 10.0, to: 12.0, text: "Hello." }] })
-    assert words_sent(a).len() == 1 && words_sent(a)[0] is .Text { text, .. } && text.contains("00:00:10.500 --> 00:00:12.500\nHello.")
+    assert words_sent(a).len() == 1 && words_sent(a)[0] is .Some(c) && c.lines[0].text == "Hello." && c.shift == 0.5 && c.track is .None && a.jobs.any({ j => j is .Cast(s) && !s.begins && s.start == 1200.0 })
     // Moved three times, and sent once, when nobody presses any more.
     a.jobs = []
     for _ in 0..3u64 { a.hear(.ShiftWords(0.25)); a.now += 300_000_000; a.tick_watch() }
@@ -187,10 +187,10 @@ test "the subtitles and the sound that are on here go along to a television" {
     a.now += 1_000_000_000
     a.tick_watch()
     a.tick_watch()
-    assert words_sent(a).len() == 1 && words_sent(a)[0] is .Text { text, .. } && text.contains("00:00:11.250")
+    assert words_sent(a).len() == 1 && words_sent(a)[0] is .Some(c) && c.shift == 1.25
     a.jobs = []
     a.hear(.PickCaptions(.Off))
-    assert words_sent(a) == [.None]
+    assert words_sent(a).len() == 1 && words_sent(a)[0] is .None
 }
 
 test "another sound on a television begins the film anew there, from where it is" {
@@ -216,15 +216,15 @@ test "an episode waits a moment for its subtitles before it goes to a television
         a.land(.Opened { try_number: a.watch[0].try_number, file: 2, film: .Ok(bloodstream.relay.Playable { captions: [], ..playable() }) })
         assert a.watch[0].stage is .Opening && words_sent(a).is_empty() && !a.orders.any({ o => o is .Open { .. } })
         if came { a.land(.CaptionFile { url: "https://words.example/3.srt", try_number: a.watch[0].try_number, lines: [bloodstream.media.Line { from: 1.0, to: 2.0, text: "Hello." }] }) } else { a.now += WORDS_WAIT; a.tick_watch() }
-        assert a.watch[0].stage is .Casting && words_sent(a).len() == 1 && (words_sent(a)[0] is .Text { .. }) == came
+        assert a.watch[0].stage is .Casting && words_sent(a).len() == 1 && (words_sent(a)[0] is .Some(_)) == came
     }
 }
 
 test "a television gets the sound that plays here, and not the first in the file" {
     let a = on_television(1200.0)
     a.hear(.StopCast)
-    a.watch[0].playable = .Some(bloodstream.relay.Playable { sounds: [bloodstream.relay.Choice { number: 5, language: "fre", place: 1 }, bloodstream.relay.Choice { number: 9, language: "eng", place: 3 }], sound: 9, ..playable() })
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { sounds: [bloodstream.relay.Choice { number: 5, language: "fre" }, bloodstream.relay.Choice { number: 9, language: "eng" }], sound: 9, ..playable() })
     a.jobs = []
     a.hear(.CastTo(bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" }))
-    assert a.jobs.any({ j => j is .Cast(s) && s.sound == .Some(3) && s.start == 1200.0 })
+    assert a.jobs.any({ j => j is .Cast(s) && s.sound == .Some(9) && s.start == 1200.0 })
 }

@@ -25,14 +25,31 @@ pub enum Job {
     Rest { room: u64 }
     Empty
     Devices
-    Cast(bloodstream.engine.Sending)
-    CastWords(bloodstream.engine.Words)
+    Cast(Away)
     CastOrder { action: str, value: f64 }
     CastStatus
     /// Opens an address in another player.
     Outside { url: str, app: str }
     SaveLibrary(str)
     SaveSettings(str)
+}
+
+/// A film for a television: a file of a torrent, what it is called, from where it begins, its sound by its number in the file, or the one
+/// that fits `language`, and its subtitles.
+@derive(Eq)
+pub struct Away {
+    pub hash: str
+    pub file: u32
+    pub to: bloodstream.engine.Device
+    pub title: str = ""
+    pub start: f64 = 0.0
+    pub language: str = "eng"
+    pub sound: Option<u64> = .None
+    pub caption: Option<bloodstream.relay.Caption> = .None
+    /// It waits there for somebody to press Play.
+    pub paused: bool = false
+    /// It was not there before. Else it is sent again, with other subtitles.
+    pub begins: bool = true
 }
 
 /// The file that plays, and how much of it has played, as a share of it.
@@ -51,7 +68,7 @@ pub enum Done {
     Opened { try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble> }
     Status { try_number: u64, torrent: bloodstream.engine.Torrent }
     Devices(Vec<bloodstream.engine.Device>)
-    /// `begins` when it is the answer to `Cast`, and not to a question how that goes.
+    /// `begins` when it is the answer to a film that was sent there, and not to a question how that goes.
     Casting { begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> }
     Outside { app: str, worked: bool }
     Engine { up: bool }
@@ -68,7 +85,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Picture { .. } => .Pictures
         .Open { .. } | .Ahead { .. } | .Cast(_) | .Devices => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
-        .CastOrder { .. } | .CastWords(_) => .Remote
+        .CastOrder { .. } => .Remote
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk
         _ => .Web
     }

@@ -1,0 +1,91 @@
+/// In which order macOS's decoders give the channels.
+namespace bloodstream.sound
+
+priv const LAYOUT: u32 = 0x6F63_6C20
+
+priv fn word(bytes: [u8], at: u64) -> u32 { bytes[at].to_u32() | bytes[at + 1].to_u32() << 8 | bytes[at + 2].to_u32() << 16 | bytes[at + 3].to_u32() << 24 }
+
+/// The place of a channel by macOS's number for it. One that is not known here is left out of the mix.
+priv fn place_of(label: u32) -> Place {
+    match label { 1 => .Left, 2 => .Right, 3 | 42 => .Center, 5 | 10 | 33 => .LeftBack, 6 | 11 | 34 => .RightBack, 9 => .Back, _ => .Low }
+}
+
+/// The places of a layout that macOS knows by a number, or nothing for one that is not known here.
+fn places_named(tag: u32) -> Option<Vec<Place>> {
+    match tag >> 16 {
+        100 => .Some([.Center])
+        101 => .Some([.Left, .Right])
+        113 | 131 => .Some([.Left, .Right, .Center])
+        114 => .Some([.Center, .Left, .Right])
+        116 => .Some([.Center, .Left, .Right, .Back])
+        117 => .Some([.Left, .Right, .Center, .LeftBack, .RightBack])
+        120 => .Some([.Center, .Left, .Right, .LeftBack, .RightBack])
+        121 => .Some([.Left, .Right, .Center, .Low, .LeftBack, .RightBack])
+        122 => .Some([.Left, .Right, .LeftBack, .RightBack, .Center, .Low])
+        123 => .Some([.Left, .Center, .Right, .LeftBack, .RightBack, .Low])
+        124 => .Some([.Center, .Left, .Right, .LeftBack, .RightBack, .Low])
+        108 | 132 => .Some([.Left, .Right, .LeftBack, .RightBack])
+        149 => .Some([.Center, .Low])
+        150 => .Some([.Left, .Center, .Right])
+        151 => .Some([.Left, .Center, .Right, .Back])
+        152 => .Some([.Left, .Center, .Right, .Low])
+        153 => .Some([.Left, .Right, .Back, .Low])
+        154 => .Some([.Left, .Center, .Right, .Back, .Low])
+        160 => .Some([.Left, .Center, .Right, .LeftBack, .RightBack, .Low, .LeftBack, .RightBack])
+        183 => .Some([.Center, .Left, .Right, .LeftBack, .RightBack, .LeftBack, .RightBack, .Low])
+        _ => .None
+    }
+}
+
+/// The places of `bytes`, an `AudioChannelLayout`: a number, or a list with a number for each channel.
+fn places_in(bytes: [u8], channels: u64) -> Option<Vec<Place>> {
+    if bytes.len() < 12 { return .None }
+    let tag = word(bytes, 0)
+    let out: Vec<Place> = []
+    if tag == 0 {
+        let count = word(bytes, 8).to_u64()
+        if count != channels || bytes.len() < 12 + count * 20 { return .None }
+        for i in 0..count { out.push(place_of(word(bytes, 12 + i * 20))) }
+    } else { out = places_named(tag)? }
+    if out.len() == channels { .Some(out) } else { .None }
+}
+
+/// The order that AAC has when nobody says another.
+fn places_of_aac(channels: u32) -> Option<Vec<Place>> {
+    match channels {
+        1 => .Some([.Center])
+        2 => .Some([.Left, .Right])
+        3 => .Some([.Center, .Left, .Right])
+        4 => .Some([.Center, .Left, .Right, .Back])
+        5 => .Some([.Center, .Left, .Right, .LeftBack, .RightBack])
+        6 => .Some([.Center, .Left, .Right, .LeftBack, .RightBack, .Low])
+        8 => .Some([.Center, .Left, .Right, .LeftBack, .RightBack, .LeftBack, .RightBack, .Low])
+        _ => .None
+    }
+}
+
+/// The order that FLAC always has.
+fn places_of_flac(channels: u32) -> Option<Vec<Place>> {
+    match channels {
+        1 => .Some([.Center])
+        2 => .Some([.Left, .Right])
+        3 => .Some([.Left, .Right, .Center])
+        4 => .Some([.Left, .Right, .LeftBack, .RightBack])
+        5 => .Some([.Left, .Right, .Center, .LeftBack, .RightBack])
+        6 => .Some([.Left, .Right, .Center, .Low, .LeftBack, .RightBack])
+        7 => .Some([.Left, .Right, .Center, .Low, .Back, .LeftBack, .RightBack])
+        8 => .Some([.Left, .Right, .Center, .Low, .LeftBack, .RightBack, .LeftBack, .RightBack])
+        _ => .None
+    }
+}
+
+/// Where the channels stand that this decoder gives. When it does not say, one and two are what they always are, and more have no
+/// order that could be guessed.
+fn Codec.places(c: Codec) -> Option<Vec<Place>> needs { Codecs } {
+    let out: Vec<u8> = Vec.filled(1024, 0)
+    let size: u32 = 1024
+    if Codecs.get(c.handle, LAYOUT, mut size, mut out) == 0 {
+        if places_in(out.view_of()[..std.num.min(size.to_u64(), 1024)], c.channels.to_u64()) is .Some(p) { return .Some(p) }
+    }
+    match c.channels { 1 => .Some([.Center]), 2 => .Some([.Left, .Right]), _ => .None }
+}

@@ -1,0 +1,93 @@
+/// An MP4 made by hand, whole and damaged, read as the tracks, parts and frames of a film.
+namespace bloodstream.media
+
+priv fn boxed(name: str, inside: [u8]) -> Vec<u8> {
+    let b = Boxes {}
+    b.box(name) { mut b => b.raw(inside) }
+    b.into_vec()
+}
+
+priv fn words(all: [u32]) -> Vec<u8> {
+    let b = Boxes {}
+    for n in all { b.u32(n) }
+    b.into_vec()
+}
+
+priv fn joined(parts: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { out.push_bytes(p) }
+    out
+}
+
+/// A track `number` with a second of `scale`, whose handler and first entry are given, with its `tables`.
+priv fn trak(number: u32, scale: u32, what: (str, Vec<u8>), edits: Vec<u8>, tables: Vec<u8>) -> Vec<u8> {
+    let handler = joined([words([0, 0]), std.bytes.of_str(what.0), words([0, 0, 0])])
+    // "eng", as three letters of five bits.
+    let about = joined([boxed("mdhd", words([0, 0, 0, scale, 0, 0x15C7_0000])), boxed("hdlr", handler), boxed("minf", boxed("stbl", joined([boxed("stsd", joined([words([0, 1]), what.1.clone()])), tables.clone()])))])
+    let head: Vec<u32> = [1, 0, 0, number, 0, 0]
+    for _ in 0..13u64 { head.push(0) }
+    head.push(1280 << 16)
+    head.push(720 << 16)
+    boxed("trak", joined([boxed("tkhd", words(head)), edits.clone(), boxed("mdia", about)]))
+}
+
+/// Six seconds: pictures at 25 a second, a whole one every two seconds, each shown two pictures late, which the edit takes back, and AAC in
+/// six channels, though its entry says two. Ten pictures lie in a chunk, and then twenty frames of sound.
+priv fn small_film() -> Vec<u8> {
+    let picture = boxed("avc1", joined([words([0, 1, 0, 0, 0, 0]), words([(1280 << 16) | 720]), Vec.filled(50, 0), boxed("avcC", [1, 100, 0, 40, 255, 225, 0, 0, 0, 0, 0, 0, 0])]))
+    let sound = boxed("mp4a", joined([words([0, 1, 0, 0, (2 << 16) | 16, 0, 48_000 << 16]), boxed("esds", joined([words([0]), [3, 25, 0, 0, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x11, 0xB0, 6, 1, 2]]))]))
+    let (first, second): (Vec<u32>, Vec<u32>) = ([0, 15], [0, 15])
+    for c in 0..15u32 { first.push(1000 + c * 30_000); second.push(1000 + c * 30_000 + 10_000) }
+    let edits = boxed("edts", boxed("elst", words([0, 1, 6000, 1024, 1 << 16])))
+    let one = trak(1, 12_800, ("vide", picture), edits, joined([boxed("stts", words([0, 1, 150, 512])), boxed("ctts", words([0, 1, 150, 1024])), boxed("stss", words([0, 3, 1, 51, 101])), boxed("stsc", words([0, 1, 1, 10, 1])), boxed("stsz", words([0, 1000, 150])), boxed("stco", words(first))]))
+    let two = trak(2, 48_000, ("soun", sound), [], joined([boxed("stts", words([0, 1, 300, 1024])), boxed("stsc", words([0, 1, 1, 20, 1])), boxed("stsz", words([0, 400, 300])), boxed("stco", words(second))]))
+    boxed("moov", joined([boxed("mvhd", words([0, 0, 0, 1000, 6000, 0, 0, 0])), one, two]))
+}
+
+test "an MP4 is read as the film that is in it" {
+    let .Some(m) = Mp4.read(small_film()) else { assert false; return }
+    let h = m.header
+    assert h.tracks.len() == 2 && h.seconds() == 6.0 && h.tracks[0].codec == "V_MPEG4/ISO/AVC" && h.tracks[0].width == 1280 && h.tracks[0].height == 720 && h.tracks[0].setup.len() == 13
+    // What its decoder is told counts, and not what the entry says.
+    assert h.tracks[1].codec == "A_AAC" && h.tracks[1].channels == 6 && h.tracks[1].rate == 48_000.0 && h.tracks[1].setup == [0x11, 0xB0] && h.tracks[1].language == "eng"
+    // Every two seconds one can begin, and a part is four seconds at least.
+    assert [c.time for c in h.cues] == [0, 2_000_000, 4_000_000] && [c.cluster for c in h.cues] == [1, 51, 101]
+    let parts = h.parts()
+    assert parts.len() == 2 && parts[0].length == 4_000_000 && parts[1].start == 4_000_000 && parts[1].to is .None
+}
+
+test "each part of an MP4 has its own pictures and its own sound, and what a sound made anew hears after it" {
+    let .Some(m) = Mp4.read(small_film()) else { assert false; return }
+    let parts = m.header.parts()
+    let a = m.frames(parts[0], .Some(parts[1].start), [1, 2], .Some(2))
+    let pictures = [f for f in a if f.track == 1 && f.at < 101]
+    assert pictures.len() == 100 && pictures[0].time == 0 && pictures[0].key && !pictures[1].key && pictures[0].from == 1000 && pictures[10].from == 31_000 && pictures[1].time == 40_000
+    let sound = [f for f in a if f.track == 2 && f.at < 101]
+    assert sound.len() == 188 && sound[0].from == 11_000 && sound[0].to == 11_400 && sound[20].from == 41_000
+    let after = [f for f in a if f.track == 2 && f.at == 101]
+    assert after.len() > 50 && after[0].time >= 4_000_000 && next_shown(a, 1, parts[1].start) == .Some(4_000_000)
+    let b = m.frames(parts[1], .None, [1, 2], .None)
+    assert [f for f in b if f.track == 1].len() == 50 && [f for f in b if f.track == 2].len() == 112 && b[0].time == 4_000_000
+    assert m.first_frames(2, 3).len() == 3 && m.first_frames(9, 3).is_empty()
+}
+
+test "a damaged MP4 is refused, or read as far as it makes sense, and never ends the program" {
+    let whole = small_film()
+    for cut in [0u64, 7, 8, 100, 400, whole.len() - 1] { let _ = Mp4.read(whole[..cut]) }
+    let r = std.rand.seeded(41)
+    let (good, wrong): (u64, u64) = (0, 0)
+    for _ in 0..6000u64 {
+        let bad = whole.clone()
+        for _ in 0..1 + r.below(6) { bad[r.below(bad.len())] = if r.below(3) == 0 { 255 } else { r.below(256).to_u8() } }
+        if Mp4.read(bad) is .Some(m) {
+            good += 1
+            let parts = m.header.parts()
+            for i in 0..std.num.min(parts.len(), 4) {
+                let next: Option<u64> = if i + 1 < parts.len() { .Some(parts[i + 1].start) } else { .None }
+                for f in m.frames(parts[i], next, [1, 2], .Some(2)) { if f.to < f.from { wrong += 1 } }
+            }
+        }
+    }
+    // Most of the damage hits what is not needed to read it.
+    assert wrong == 0 && good > 1000
+}

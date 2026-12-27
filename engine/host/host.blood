@@ -41,27 +41,9 @@ priv fn start_told(program: str, home: str, films: str, trial: Option<Trial>) ->
     let cmd = std.sys.Command {
         program: program.clone(), args: ["engine", config], cwd: home.clone(), stdout: log.clone(), stderr: .MergeStdout, timeout_ns: 0
         // It finds its socket from its home.
-        env: .Some(["HOME=$home", "PATH=${tools_path(program)}", "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}"])
+        env: .Some(["HOME=$home", "PATH=/usr/bin:/bin", "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}"])
     }
     std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: log, stderr: .MergeStdout, own_group: true, reset_sigpipe: true })?
-}
-
-/// Where the engine looks for ffmpeg and ffprobe, which a television needs for most films. Bloodstream's own come first: in ffmpeg/bin
-/// beside the program in a build from source, and beside it in the app. In that order, since the engine takes the first thing of that
-/// name, and in a build from source the folder `ffmpeg` is beside the program. Then where a Mac keeps other programs.
-fn tools_path(program: str) -> str {
-    let mine = std.path.parent(program) ?? "."
-    "${std.path.join(mine, "ffmpeg/bin")}:$mine:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-}
-
-/// Bloodstream's own ffmpeg, which recodes a sound that macOS does not play, where `tools_path` finds it first. Never one of this
-/// Mac's, which may be built otherwise. "" when there is none.
-pub fn own_ffmpeg(program: str) -> str needs { std.sys.Fs } {
-    let mine = std.path.parent(program) ?? "."
-    for path in [std.path.join(mine, "ffmpeg/bin/ffmpeg"), std.path.join(mine, "ffmpeg")] {
-        if (try std.sys.Fs.stat(path)) is .Ok(about) && about.kind == .File { return path.clone() }
-    }
-    ""
 }
 
 /// Is the engine until the app is gone, and then ends the process.

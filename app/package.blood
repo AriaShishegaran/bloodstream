@@ -6,8 +6,9 @@ Package {
         Dep { name: "bloodstream.media" }
         Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
-        Dep { name: "bloodstream.relay", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "bloodstream.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "bloodstream.player", allow_ffi: true }
+        Dep { name: "bloodstream.sound", allow_ffi: true }
         Dep { name: "bloodstream.window", allow_ffi: true }
         Dep { name: "bloodstream.wishes", allow_ffi: true }
         Dep { name: "image", source: .Blood }

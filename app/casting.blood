@@ -9,7 +9,8 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
     a.watch[0].menu = .Closed
     let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
     if hash.is_empty() { a.tell("A film from a web address cannot be sent to a television yet. Another source may do."); return }
-    let (start, words, sound) = (a.watch[0].time, a.words_there(), a.sound_there())
+    let away = a.away(d)
+    let start = away.start
     a.watch[0].words_due = .None
     a.note_place()
     if a.watch[0].stage is .Playing { a.orders.push(.Close) }
@@ -17,7 +18,13 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
     a.watch[0].there = .Some(d.clone())
     a.watch[0].misses = 0
     a.watch[0].casting = .Some(bloodstream.engine.Casting { device: d.name.clone(), state: "LOADING", current_time: start, duration: a.watch[0].length })
-    a.jobs.push(.Cast(bloodstream.engine.Sending { hash, file: a.watch[0].file, to: d.clone(), start, sound, words }))
+    a.jobs.push(.Cast(away))
+}
+
+/// The film as it plays here, for the television `d`.
+priv fn App.away(a: App, d: bloodstream.engine.Device) -> Away {
+    let w = a.watch[0]
+    Away { hash: match w.source { .Some(s) => s.hash.clone(), .None => "" }, file: w.file, to: d.clone(), title: w.title.name.clone(), start: w.time, language: a.settings.speech.clone(), sound: a.sound_there(), caption: a.words_there() }
 }
 
 /// Asks something of the television that has the film.
@@ -25,26 +32,21 @@ pub fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w 
 
 // ---- its subtitles and its sound
 
-/// The subtitles that are on here, for the television. Those of an add-on go along as text, and moved as somebody moved them. Those inside
-/// the film come with it part by part, so of them it is told the place.
-priv fn App.words_there(a: App) -> bloodstream.engine.Words {
+/// The subtitles that are on here, for the television, moved as somebody moved them. Those inside the film are read as it goes there.
+priv fn App.words_there(a: App) -> Option<bloodstream.relay.Caption> {
     let w = a.watch[0]
     match w.captions {
         .Off => .None
-        .Outside(i) => if i < w.offered.len() && !w.lines.is_empty() { .Text { name: language_name(w.offered[i].language), language: w.offered[i].language.clone(), text: bloodstream.media.web_captions(w.lines, w.shift) } } else { .None }
+        .Outside(i) => if i < w.offered.len() && !w.lines.is_empty() { .Some(bloodstream.relay.Caption { name: language_name(w.offered[i].language), language: w.offered[i].language.clone(), lines: w.lines.clone(), shift: w.shift }) } else { .None }
         .Inside(n) => {
-            if w.playable is .Some(p) { for c in p.captions { if c.number == n { return .Inside { name: if c.name.is_empty() { language_name(c.language) } else { c.name.clone() }, language: c.language.clone(), place: c.place, shift: w.shift } } } }
+            if w.playable is .Some(p) { for c in p.captions { if c.number == n { return .Some(bloodstream.relay.Caption { name: if c.name.is_empty() { language_name(c.language) } else { c.name.clone() }, language: c.language.clone(), track: .Some(n), shift: w.shift }) } } }
             .None
         }
     }
 }
 
-/// The sound that plays here, by its place in the file. Nothing for a film with one, or of which nobody knows.
-priv fn App.sound_there(a: App) -> Option<u64> {
-    let .Some(p) = a.watch[0].playable else { return .None }
-    for c in p.sounds { if c.number == p.sound { return .Some(c.place) } }
-    .None
-}
+/// The sound that plays here, by its number in the file. Nothing for a film of which nobody knows.
+priv fn App.sound_there(a: App) -> Option<u64> { match a.watch[0].playable { .Some(p) => if p.sounds.any({ c => c.number == p.sound }) { .Some(p.sound) } else { .None }, .None => .None } }
 
 /// Whether the subtitles that are on are still on their way here.
 pub fn App.awaits_words(a: App) -> bool { a.watch[0].captions is .Outside(_) && a.watch[0].lines.is_empty() }
@@ -65,8 +67,11 @@ pub fn App.change_words_there(mut a: App, moving: bool) {
 pub fn App.tend_words_there(mut a: App) {
     if !a.is_casting() || !(a.watch[0].words_due is .Some(at) && a.now >= at) || a.awaits_words() { return }
     a.watch[0].words_due = .None
-    let words = a.words_there()
-    a.jobs.push(.CastWords(words))
+    // A television knows only what it was given with the film, so that is sent once more, from where it is now.
+    let .Some(d) = a.watch[0].there.clone() else { return }
+    let paused = a.watch[0].casting is .Some(c) && c.state == "PAUSED"
+    let away = a.away(d)
+    a.jobs.push(.Cast(Away { paused, begins: false, ..away }))
 }
 
 // ---- how loud it is there
@@ -174,18 +179,17 @@ priv fn App.end_cast(mut a: App, words: str, quiet: bool) {
 /// The Mac hands the film to the television, so it may not go to sleep. Its display may.
 pub fn App.feeds_television(a: App) -> bool { a.is_watching() && (a.watch[0].stage is .Casting || a.watch[0].there is .Some(_) && a.watch[0].stage is .Finding | .Opening) }
 
-/// What a person can do about it, by the reason that the engine gives. That one is for telling the cases apart, and not to be read.
+/// What a person can do about it, by the reason that the engine or `cast_job` gives. That one is for telling the cases apart, and not to be read.
 pub fn cast_trouble(why: str, device: str) -> str {
     for (sign, words) in TROUBLES { if why.contains(sign) { return words.replace("TV", device) } }
     "$device did not take the film."
 }
 
 /// A part of the engine's reason, and what it means, with TV for the name of the television. The first that fits counts.
-priv const TROUBLES: [(str, str); 19] = [
+priv const TROUBLES: [(str, str); 18] = [
     ("never asked this Mac", "TV cannot reach this Mac. Let Bloodstream take connections in System Settings › Network › Firewall, and try again.")
-    ("failed to launch ffmpeg", "The film could not be made ready for TV. Try again, or take another source.")
-    ("failed to detach ffmpeg", "The film could not be made ready for TV. Try again, or take another source.")
-    ("ffmpeg", "This source cannot be sent to a television. One that is an MP4 can, once all of it is here.")
+    ("not for a television", "This source cannot be sent to a television. Another one may do.")
+    ("no door", "The film could not be made ready for TV. Try again.")
     ("not buffer in time", "Too little of the film is here for a television. Try again in a moment.")
     ("finding peers", "Too little of the film is here for a television. Try again in a moment.")
     ("could not connect to Chromecast", "TV does not answer. Is it on, and in the same network?")

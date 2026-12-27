@@ -50,15 +50,21 @@ pub fn seconds_of(parts: [Part], tick_ns: u64) -> f64 {
 }
 
 /// The list of parts, as the player asks for it.
-pub fn playlist(parts: [Part], tick_ns: u64) -> str {
+pub fn playlist(parts: [Part], tick_ns: u64) -> str { list_of(parts, tick_ns, ("", ".m4s"), "#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n") }
+
+/// The same list for the subtitles beside the picture: "w0.vtt" and on, each as long as its part.
+pub fn words_list(parts: [Part], tick_ns: u64) -> str { list_of(parts, tick_ns, ("w", ".vtt"), "") }
+
+/// `name` is what stands before and after the number of a part, and `more` what the list says besides.
+priv fn list_of(parts: [Part], tick_ns: u64, name: (str, str), more: str) -> str {
     let longest: u64 = 1
     let out: str = ""
     for i in 0..parts.len() {
         let us = parts[i].length.saturating_mul(tick_ns) / 1000
         longest = std.num.max(longest, (us + 999_999) / 1_000_000)
-        out.push("#EXTINF:${us / 1_000_000}.${six(us % 1_000_000)},\n$i.m4s\n")
+        out.push("#EXTINF:${us / 1_000_000}.${six(us % 1_000_000)},\n${name.0}$i${name.1}\n")
     }
-    "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:$longest\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n$out#EXT-X-ENDLIST\n"
+    "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:$longest\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n$more$out#EXT-X-ENDLIST\n"
 }
 
 priv fn six(n: u64) -> str {

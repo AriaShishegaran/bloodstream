@@ -1,0 +1,111 @@
+/// Dolby TrueHD and DTS, read by blood-media. Of TrueHD and of DTS-HD Master Audio every sample comes out as it went in.
+namespace bloodstream.sound
+
+/// Samples of 24 bits, one channel after the other, where their channels stand, and how many of each a second has.
+pub struct Unpacked { pub pcm: Vec<i32>, pub places: Vec<Place>, pub rate: u32 }
+
+/// The order of the channels that blood-media gives, or nothing for one that is not known here.
+priv fn places_of_layout(l: media.core.ChannelLayout) -> Option<Vec<Place>> {
+    match l {
+        .Mono => .Some([.Center])
+        .Stereo => .Some([.Left, .Right])
+        .Surround21 => .Some([.Left, .Right, .Low])
+        .Surround30 => .Some([.Left, .Right, .Center])
+        .Surround31 => .Some([.Left, .Right, .Center, .Low])
+        .Surround40 => .Some([.Left, .Right, .Center, .Back])
+        .Quad => .Some([.Left, .Right, .LeftBack, .RightBack])
+        .Surround50 => .Some([.Left, .Right, .Center, .LeftBack, .RightBack])
+        .Surround51 | .Surround51Side => .Some([.Left, .Right, .Center, .Low, .LeftBack, .RightBack])
+        .Surround61 => .Some([.Left, .Right, .Center, .Low, .Back, .LeftBack, .RightBack])
+        .Surround71 => .Some([.Left, .Right, .Center, .Low, .LeftBack, .RightBack, .LeftBack, .RightBack])
+        _ => .None
+    }
+}
+
+/// The samples of `units` of TrueHD, which lie in `bytes`. One that is damaged is silent, and so are those after it until decoding can
+/// begin again. Nothing when none could be read.
+pub fn unpack_truehd(units: [bloodstream.media.Unit], bytes: [u8]) -> Option<Unpacked> {
+    let reader = media.audio.dolby.TrueHdDecoder.new(media.audio.DecodeConfig { preserve_spatial_side_data: false })
+    let out = Unpacked { pcm: [], places: [], rate: 0 }
+    // What was silent before it is known how many channels there are.
+    let owed: u64 = 0
+    for u in units {
+        if u.to > bytes.len() || u.from > u.to { continue }
+        let read: Option<media.audio.dolby.TrueHdDecodedFrame> = try reader.decode_access_unit(bytes[u.from..u.to], media.core.Timestamp {}, [])
+        if read is .Some(f) && places_of_layout(f.frame.layout) is .Some(p) && p.len() == f.samples.len() {
+            if out.places.is_empty() {
+                out.places = p
+                out.rate = f.frame.sample_rate
+                for _ in 0..owed * out.places.len() { out.pcm.push(0) }
+            }
+            if f.samples.len() == out.places.len() {
+                for i in 0..f.samples[0].len() { for c in 0..f.samples.len() { out.pcm.push(f.samples[c][i]) } }
+                continue
+            }
+        }
+        if out.places.is_empty() { owed += u.samples.to_u64() } else { for _ in 0..u.samples.to_u64() * out.places.len() { out.pcm.push(0) } }
+    }
+    if out.places.is_empty() { .None } else { .Some(out) }
+}
+
+/// The same for DTS. What a disc adds to it, up to all that was recorded, is read too, unless that is damaged or of a kind that is not
+/// read here: then the DTS that every player knows is taken alone.
+pub fn unpack_dts(units: [bloodstream.media.Unit], bytes: [u8]) -> Option<Unpacked> {
+    let whole = dts_with(units, bytes, true)
+    if whole is .Some((_, 0)) { return .Some(whole?.0) }
+    let plain = dts_with(units, bytes, false)
+    match (move whole, move plain) {
+        (.Some((a, x)), .Some((b, y))) => if y < x { .Some(b) } else { .Some(a) }
+        (.Some((a, _)), .None) => .Some(a)
+        (.None, .Some((b, _))) => .Some(b)
+        (.None, .None) => .None
+    }
+}
+
+/// The samples, and how many units could not be read. Those are silent.
+priv fn dts_with(units: [bloodstream.media.Unit], bytes: [u8], all: bool) -> Option<(Unpacked, u64)> {
+    let tables = dts_tables()?
+    let reader = media.audio.dts.CoreDecoder.new(media.audio.dts.CoreConfig { preserve_side_data: false, decode_extensions: all, decode_hd: all, vq_codebooks: tables })
+    let out = Unpacked { pcm: [], places: [], rate: 0 }
+    let (owed, bad, long): (u64, u64, u64) = (0, 0, 0)
+    for u in units {
+        if u.to > bytes.len() || u.from > u.to { continue }
+        let read: Option<media.core.AudioFrame> = try reader.decode_frame(bytes[u.from..u.to], media.core.Timestamp {}, [])
+        if read is .Some(f) && places_of_layout(f.layout) is .Some(p) {
+            if out.places.is_empty() {
+                out.places = p.clone()
+                out.rate = f.sample_rate
+                long = f.sample_count.to_u64()
+                for _ in 0..owed * long * out.places.len() { out.pcm.push(0) }
+            }
+            if f.sample_rate == out.rate && p.len() == out.places.len() && push_frame(f, p.len(), mut out.pcm) { continue }
+        }
+        bad += 1
+        if out.places.is_empty() { owed += 1 } else { for _ in 0..long * out.places.len() { out.pcm.push(0) } }
+    }
+    if out.places.is_empty() { .None } else { .Some((out, bad)) }
+}
+
+/// The samples of `f` as 24 bits. Whether they were of a form that is known here.
+priv fn push_frame(f: media.core.AudioFrame, channels: u64, mut out: Vec<i32>) -> bool {
+    let count = f.sample_count.to_u64()
+    match f.format {
+        .F32p => {
+            if f.planes.len() != channels || f.planes.any({ p => p.len() < count * 4 }) { return false }
+            for i in 0..count { for c in 0..channels { out.push((std.f32.clamp(std.f32.from_bits(std.bytes.load_u32_le(f.planes[c], i * 4)), -1.0, 1.0) * 8_388_607.0).round().to_i32()) } }
+        }
+        .S16 | .S24 | .S32 => {
+            let wide: u64 = match f.format { .S16 => 2, .S24 => 3, _ => 4 }
+            if f.planes.len() != 1 || f.planes[0].len() < count * channels * wide { return false }
+            for i in 0..count * channels {
+                // The upper three bytes of each number, the highest of which says whether it is negative.
+                let n: i32 = 0
+                for k in 0..std.num.min(wide, 3) { n = n * 256 + f.planes[0][i * wide + wide - 1 - k].to_i32() }
+                if wide == 2 { n = n * 256 }
+                out.push(signed(n, 16_777_216))
+            }
+        }
+        _ => return false
+    }
+    true
+}

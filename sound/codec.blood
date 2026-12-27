@@ -1,0 +1,165 @@
+/// macOS's own decoders and encoders of sound, those that AVFoundation uses too, asked directly. A television takes fewer kinds of
+/// sound than a Mac, so what it does not take is decoded here and made into AAC.
+namespace bloodstream.sound
+
+/// `AudioStreamBasicDescription`: what a sound is.
+@repr(C) @derive(Copy)
+priv struct Shape { rate: f64, kind: u32, flags: u32, packet_bytes: u32, packet_frames: u32, frame_bytes: u32, channels: u32, bits: u32, reserved: u32 }
+
+/// `AudioComponentDescription`: which codec is looked for. 0 is any.
+@repr(C) @derive(Copy)
+priv struct Wanted { sort: u32, kind: u32, maker: u32, flags: u32, mask: u32 }
+
+/// `AudioStreamPacketDescription`: where a packet lies among the bytes.
+@repr(C) @derive(Copy)
+priv struct Slot { at: i64, frames: u32, bytes: u32 }
+
+@target(os: "macos")
+pub shareable extern service Codecs {
+    priv fn find(after: u64, wanted: Wanted) -> u64 = "AudioComponentFindNext"
+    priv fn make(component: u64, mut codec: u64) -> i32 = "AudioComponentInstanceNew"
+    priv fn dispose(codec: u64) -> i32 = "AudioComponentInstanceDispose"
+    priv fn begin(codec: u64, from: Shape, to: Shape, @ptr cookie: Option<[u8]>, cookie_bytes: u32) -> i32 = "AudioCodecInitialize"
+    priv fn set(codec: u64, what: u32, bytes: u32, @ptr value: [u32]) -> i32 = "AudioCodecSetProperty"
+    priv fn get(codec: u64, what: u32, mut bytes: u32, @ptr mut value: [u8]) -> i32 = "AudioCodecGetProperty"
+    priv fn feed(codec: u64, @ptr data: [u8], mut bytes: u32, mut packets: u32, @ptr slots: Option<[Slot]>) -> i32 = "AudioCodecAppendInputData"
+    priv fn feed_samples(codec: u64, @ptr data: [f32], mut bytes: u32, mut packets: u32, @ptr slots: Option<[Slot]>) -> i32 = "AudioCodecAppendInputData"
+    priv fn take(codec: u64, @ptr mut data: [u8], mut bytes: u32, mut packets: u32, @ptr mut slots: [Slot], mut status: u32) -> i32 = "AudioCodecProduceOutputPackets"
+    priv fn take_samples(codec: u64, @ptr mut data: [f32], mut bytes: u32, mut packets: u32, @ptr slots: Option<[Slot]>, mut status: u32) -> i32 = "AudioCodecProduceOutputPackets"
+}
+
+/// Why macOS gave no sound.
+@derive(Copy, Eq, Show)
+pub enum Balk {
+    /// This Mac has no such codec.
+    Missing
+    /// It said no, with a number of macOS's.
+    Refused(i32)
+    /// It gave fewer frames than the part needs.
+    Few
+}
+
+/// A kind of sound.
+@derive(Copy, Eq, Show)
+pub enum Kind { Aac, Ac3, Dts, Eac3, Flac, Mp3, Opus, TrueHd }
+
+/// The four letters that macOS knows it by, or 0 for one that it does not know.
+priv fn Kind.letters(k: Kind) -> u32 {
+    match k { .Aac => 0x6161_6320, .Ac3 => 0x6163_2D33, .Eac3 => 0x6563_2D33, .Flac => 0x666C_6163, .Mp3 => 0x2E6D_7033, .Opus => 0x6F70_7573, .Dts | .TrueHd => 0 }
+}
+
+priv const DECODER: u32 = 0x6164_6563
+priv const ENCODER: u32 = 0x6165_6E63
+priv const SAMPLES: u32 = 0x6C70_636D
+priv const COOKIE: u32 = 0x6B75_6B69
+priv const BIT_RATE: u32 = 0x6272_6174
+priv const FRAMES_IN_PACKET: u32 = 0x7061_6B66
+
+/// How many samples of each channel a packet of AAC has.
+pub const AAC_SAMPLES: u32 = 1024
+/// No packet of AAC in stereo is larger.
+priv const MOST_AAC: u64 = 8192
+/// More samples than a packet of any kind has. A codec that says more is not believed.
+priv const MOST_FRAMES: u32 = 65_536
+
+/// Samples as this package hands them around: 32 bits each, one channel after the other.
+priv fn samples(rate: u32, channels: u32) -> Shape {
+    Shape { rate: rate.to_f64(), kind: SAMPLES, flags: 9, packet_bytes: 4 * channels, packet_frames: 1, frame_bytes: 4 * channels, channels, bits: 32, reserved: 0 }
+}
+
+/// A codec at work. It has to be closed.
+pub linear struct Codec { priv handle: u64, priv channels: u32, priv frames: u32 }
+
+priv fn open(sort: u32, kind: Kind) -> u64 needs { Codecs } fails { Balk } {
+    if kind.letters() == 0 { fail .Missing }
+    let found = Codecs.find(0, Wanted { sort, kind: kind.letters(), maker: 0, flags: 0, mask: 0 })
+    if found == 0 { fail .Missing }
+    let made: u64 = 0
+    let said = Codecs.make(found, mut made)
+    if said != 0 || made == 0 { fail .Refused(said) }
+    made
+}
+
+/// How many samples of each channel a packet has.
+priv fn frames_of(handle: u64) -> u32 needs { Codecs } {
+    let out: [u8; 4] = [0; 4]
+    let size: u32 = 4
+    if Codecs.get(handle, FRAMES_IN_PACKET, mut size, mut out) != 0 { return 0 }
+    out[0].to_u32() | out[1].to_u32() << 8 | out[2].to_u32() << 16 | out[3].to_u32() << 24
+}
+
+/// Makes AAC of samples, at `rate` with `channels`, and `bits` a second.
+pub fn Codec.to_aac(rate: u32, channels: u32, bits: u32) -> Codec needs { Codecs } fails { Balk } {
+    let handle = open(ENCODER, .Aac)?
+    let told = Codecs.set(handle, BIT_RATE, 4, [bits])
+    let to = Shape { rate: rate.to_f64(), kind: Kind.Aac.letters(), flags: 0, packet_bytes: 0, packet_frames: AAC_SAMPLES, frame_bytes: 0, channels, bits: 0, reserved: 0 }
+    let said = if told != 0 { told } else { Codecs.begin(handle, samples(rate, channels), to, .None, 0) }
+    if said != 0 { let _ = Codecs.dispose(handle); fail .Refused(said) }
+    Codec { handle, channels, frames: AAC_SAMPLES }
+}
+
+/// Makes samples of a sound. `cookie` is what its decoder has to know, as macOS wants it, or empty.
+pub fn Codec.from(kind: Kind, rate: u32, channels: u32, cookie: [u8]) -> Codec needs { Codecs } fails { Balk } {
+    let handle = open(DECODER, kind)?
+    let from = Shape { rate: rate.to_f64(), kind: kind.letters(), flags: 0, packet_bytes: 0, packet_frames: 0, frame_bytes: 0, channels, bits: 0, reserved: 0 }
+    let said = Codecs.begin(handle, from, samples(rate, channels), if cookie.is_empty() { .None } else { .Some(cookie) }, cookie.len().to_u32())
+    let frames = if said == 0 { frames_of(handle) } else { 0 }
+    if said != 0 || frames == 0 || frames > MOST_FRAMES { let _ = Codecs.dispose(handle); fail .Refused(said) }
+    Codec { handle, channels, frames }
+}
+
+pub fn Codec.close(move c: Codec) needs { Codecs } {
+    let Codec { handle, .. } = move c
+    let _ = Codecs.dispose(handle)
+}
+
+/// What a decoder has to know of what this encoder makes, as macOS writes it.
+pub fn Codec.cookie(c: Codec) -> Vec<u8> needs { Codecs } fails { Balk } {
+    let out: Vec<u8> = Vec.filled(1024, 0)
+    let size: u32 = 1024
+    let said = Codecs.get(c.handle, COOKIE, mut size, mut out)
+    if said != 0 { fail .Refused(said) }
+    out.truncate(size.to_u64())
+    out
+}
+
+/// Hands samples to an encoder, and gives the packets that are ready.
+pub fn Codec.encode(mut c: Codec, samples: [f32]) -> Vec<Vec<u8>> needs { Codecs } fails { Balk } {
+    let out: Vec<Vec<u8>> = []
+    let room: Vec<u8> = Vec.filled(MOST_AAC, 0)
+    let at: u64 = 0
+    while at < samples.len() {
+        let bytes = ((samples.len() - at) * 4).to_u32()
+        let packets = bytes / (4 * c.channels)
+        let said = Codecs.feed_samples(c.handle, samples[at..], mut bytes, mut packets, .None)
+        if said != 0 { fail .Refused(said) }
+        at += bytes.to_u64() / 4
+        let before = out.len()
+        loop {
+            let (size, count, status): (u32, u32, u32) = (MOST_AAC.to_u32(), 1, 0)
+            let slot: [Slot; 1] = [Slot { at: 0, frames: 0, bytes: 0 }]
+            let said = Codecs.take(c.handle, mut room, mut size, mut count, mut slot, mut status)
+            if said != 0 { fail .Refused(said) }
+            if count == 0 { break }
+            out.push(room.view_of()[..slot[0].bytes.to_u64()].to_vec())
+        }
+        // It took nothing and gave nothing, so it never will.
+        if bytes == 0 && out.len() == before { fail .Refused(0) }
+    }
+    out
+}
+
+/// Decodes one packet onto `out`.
+pub fn Codec.decode(mut c: Codec, packet: [u8], mut out: Vec<f32>) needs { Codecs } fails { Balk } {
+    let (bytes, packets) = (packet.len().to_u32(), 1u32)
+    let said = Codecs.feed(c.handle, packet, mut bytes, mut packets, .Some([Slot { at: 0, frames: 0, bytes: packet.len().to_u32() }]))
+    if said != 0 { fail .Refused(said) }
+    let room: Vec<f32> = Vec.filled(c.frames.to_u64() * c.channels.to_u64(), 0.0)
+    loop {
+        let (size, count, status): (u32, u32, u32) = ((room.len() * 4).to_u32(), c.frames, 0)
+        let said = Codecs.take_samples(c.handle, mut room, mut size, mut count, .None, mut status)
+        if said != 0 { fail .Refused(said) }
+        if count == 0 { break }
+        for s in room.view_of()[..count.to_u64() * c.channels.to_u64()] { out.push(s) }
+    }
+}

@@ -1,0 +1,82 @@
+/// The sound of a part of a film as macOS plays it, when it does not play that of the film: DTS and TrueHD, made into FLAC, which loses
+/// nothing. Pure.
+namespace bloodstream.sound
+
+/// Whether the track `t` is of a kind that macOS does not play and that is read here.
+pub fn is_for_mac(t: bloodstream.media.Track) -> bool { !t.packed && bloodstream.media.recoded_kind(t.codec) is .Some(_) }
+
+priv fn unpack(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<Unpacked> {
+    match s.kind { .Dts => unpack_dts(units, bytes), .TrueHd => unpack_truehd(units, bytes), _ => .None }
+}
+
+/// The fewest channels in an order that FLAC has with room for all of `places`, and which of those goes where. A place of the order
+/// that nothing goes to is silent.
+priv fn seats(places: [Place]) -> Option<Vec<Option<u64>>> {
+    for n in places.len()..9 {
+        let .Some(order) = places_of_flac(n.to_u32()) else { continue }
+        let taken: Vec<Option<u64>> = Vec.filled(n, .None)
+        let all = true
+        for i in 0..places.len() {
+            let free: Option<u64> = .None
+            for k in 0..n { if free is .None && taken[k] is .None && order[k] == places[i] { free = .Some(k) } }
+            if free is .Some(k) { taken[k] = .Some(i) } else { all = false }
+        }
+        if all { return .Some(taken) }
+    }
+    .None
+}
+
+/// The samples of `u` at 48 kHz in an order that FLAC has, 24 bits each with the lowest byte first, and of how many channels.
+priv fn seated(u: Unpacked) -> Option<(Vec<u8>, u64)> {
+    let order = seats(u.places)?
+    let had = u.places.len()
+    let pcm = if u.rate == 48_000 { u.pcm.clone() } else {
+        [(std.f32.clamp(s, -1.0, 1.0) * 8_388_607.0).round().to_i32() for s in at_48k([s.to_f32() / 8_388_608.0 for s in u.pcm], had, u.rate)]
+    }
+    let out: Vec<u8> = Vec.with_capacity(pcm.len() / had * order.len() * 3)
+    for i in 0..pcm.len() / had {
+        for from in order {
+            let n = match from { .Some(c) => pcm[i * had + c], .None => 0 }
+            let bits = (if n < 0 { n + 16_777_216 } else { n }).to_u32()
+            out.push((bits & 0xFF).to_u8())
+            out.push(((bits >> 8) & 0xFF).to_u8())
+            out.push(((bits >> 16) & 0xFF).to_u8())
+        }
+    }
+    .Some((out, order.len()))
+}
+
+priv fn shape(channels: u64) -> flac.Format { flac.Format { sample_rate: 48_000, channels: channels.to_u8(), bits_per_sample: 24 } }
+
+/// The track that comes out: `t`, made into FLAC. `units` are its first, which lie in `bytes`. Nothing when they cannot be read: then
+/// nobody gets a silent film.
+pub fn mac_track(t: bloodstream.media.Track, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<bloodstream.media.Track> {
+    let s = Source.of(t)?
+    let (_, channels) = seated(unpack(s, units, bytes)?)?
+    let maker: Option<flac.Encoder> = try flac.Encoder.new(shape(channels))
+    let .Some(m) = maker else { return .None }
+    .Some(bloodstream.media.Track { codec: "A_FLAC", channels: channels.to_u32(), rate: 48_000.0, setup: m.stream_header().to_vec(), prefix: [], ..t.clone() })
+}
+
+/// The frames of FLAC for one part, each with when it begins in ns of the film's clock: see `for_television`. `channels` is how many
+/// `mac_track` found, and a part with another number of them is a failure.
+pub fn for_mac(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r: bloodstream.media.Recoding, channels: u32) -> Vec<(Vec<u8>, i64)> fails { Balk } {
+    let .Some(u) = unpack(s, units[r.first..r.last], bytes) else { fail .Refused(0) }
+    let .Some((pcm, n)) = seated(u) else { fail .Refused(0) }
+    if n != channels.to_u64() { fail .Refused(0) }
+    let maker = try { flac.Encoder.new(shape(n))? } catch { _ => fail Balk.Refused(0) }
+    let long = r.samples.to_u64() * n * 3
+    let out: Vec<(Vec<u8>, i64)> = []
+    for i in 0..r.keep {
+        // Where the sound ends before the clock does, the rest of the frame is silent.
+        let from = std.num.min(r.trim * n * 3 + i * long, pcm.len())
+        let to = std.num.min(from + long, pcm.len())
+        if from == to { break }
+        let body = pcm.view_of()[from..to].to_vec()
+        body.append_copy(Vec.filled<u8>(long - body.len(), 0))
+        let made = try { maker.encode_frame(body)? } catch { _ => fail Balk.Refused(0) }
+        out.push((made, r.frame_ns(i)))
+    }
+    if out.is_empty() { fail .Few }
+    out
+}

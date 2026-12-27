@@ -6,12 +6,18 @@ namespace bloodstream.tools.stream
 /// What is done with the film on the television, and how long to wait before each.
 priv const ORDERS_GAP_NS: u64 = 2_000_000_000
 
-/// Sends the film of `path`, a torrent and a file of it, to the stand-in, and uses every control. Whether it played there.
-fn cast_trial(e: bloodstream.engine.Engine, path: (str, u32), log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, bloodstream.engine.Sockets } {
+/// Has the relay make the film of `order` ready for a television, sends its address to the stand-in, and uses every control. With the first
+/// subtitles inside the film, when it has some. Whether it played there.
+fn cast_trial(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.sound.Codecs } fails { Stop } {
     let (port, from) = (log.cast_port, log.cast_from)
     let tv = bloodstream.engine.Device { name: "stand-in", ip: "127.0.0.1", port: port.to_u32() }
+    let p = try { relay.prepare(bloodstream.relay.Order { abroad: true, ..order.clone() })? } catch { why => fail Stop { why: "the relay said $why" } }
+    let caption: Option<bloodstream.relay.Caption> = if p.captions.is_empty() { .None } else { .Some(bloodstream.relay.Caption { language: p.captions[0].language.clone(), track: .Some(p.captions[0].number) }) }
+    let .Some(at) = relay.open_door(p.key, caption, tv.ip) else { fail Stop { why: "the door to the film did not open" } }
+    defer relay.shut_door()
+    log.say("ready for a television at http://127.0.0.1:${at.port}${at.path}")
     let asked_at = std.perf.now_ns()
-    let sent = try e.cast(bloodstream.engine.Sending { hash: path.0.clone(), file: path.1, to: tv, start: from })
+    let sent = try e.cast(bloodstream.engine.Sending { to: tv, port: at.port, path: at.path, title: "Trial", length: p.length, start: from, words: caption is .Some(_) })
     log.say("sent from ${tenths(from)} s, after ${tenths_ms((std.perf.now_ns() - asked_at) / 1_000_000)} s: ${said_cast(sent)}")
     if !(sent is .Ok(c)) || !c.active { return false }
     let back = if from > 60.0 { from - 60.0 } else { 0.0 }

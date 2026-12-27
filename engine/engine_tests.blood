@@ -154,20 +154,14 @@ test "a film is fetched ahead a few megabytes at a time, and nothing is waited f
 
 test "when the engine says no, its reason comes along, and damage in it does no harm" {
     let long = std.text.from_utf8_lossy(Vec.filled<u8>(5000, 'x'))
-    let cases: Vec<(str, str)> = [("{\"error\":{\"code\":\"cast_error\",\"message\":\" ffmpeg is required \"}}", "ffmpeg is required"), ("{\"error\":\"no\"}", ""), ("<html>", ""), ("", ""), ("{\"error\":{\"message\":\"$long\"}}", long[..300].clone())]
+    let cases: Vec<(str, str)> = [("{\"error\":{\"code\":\"cast_error\",\"message\":\" no Cast device \"}}", "no Cast device"), ("{\"error\":\"no\"}", ""), ("<html>", ""), ("", ""), ("{\"error\":{\"message\":\"$long\"}}", long[..300].clone())]
     for (body, why) in cases { assert reason_in(std.bytes.of_str(body)) == why }
 }
 
-test "a film for a television says only what applies" {
-    let s = Sending { hash: "ab", file: 2, to: Device { name: "Den", ip: "10.0.0.2" }, start: 60.5 }
-    let plain = std.json.Value.parse(s.said())?
-    assert plain.get_view("start_secs") is .Some(n) && n.as_f64() == .Some(60.5)
-    assert plain.get_view("sound") is .None && plain.get_view("captions") is .Some(none) && none.is_null()
-    s.sound = .Some(1)
-    s.words = .Inside { name: "Full \"SDH\"", language: "eng", place: 3, shift: -0.25 }
-    let more = std.json.Value.parse(s.said())?
-    assert more.get_view("sound") is .Some(k) && k.as_u64() == .Some(1)
-    assert more.get_view("captions") is .Some(c) && c.get_view("inside") is .Some(p) && p.as_u64() == .Some(3) && c.get_view("name") is .Some(x) && x.as_str() == .Some("Full \"SDH\"") && c.get_view("text") is .None
-    s.words = .Text { name: "English", language: "eng", text: "WEBVTT\n" }
-    assert std.json.Value.parse(s.said())?.get_view("captions") is .Some(t) && t.get_view("text") is .Some(w) && w.as_str() == .Some("WEBVTT\n") && t.get_view("inside") is .None
+test "a film for a television is told by its address, and by what the television shows of it" {
+    let s = Sending { to: Device { name: "Den \"big\"", ip: "10.0.0.2" }, port: 5123, path: "/abc/film-tv/tv.m3u8", title: "A Film", length: 5400.0, start: 60.5, words: true }
+    let said = std.json.Value.parse(s.said())?
+    assert said.get_view("list_path") is .Some(p) && p.as_str() == .Some("/abc/film-tv/tv.m3u8") && said.get_view("list_port") is .Some(n) && n.as_u64() == .Some(5123)
+    assert said.get_view("start_secs") is .Some(t) && t.as_f64() == .Some(60.5) && said.get_view("device") is .Some(d) && d.as_str() == .Some("Den \"big\"")
+    assert said.get_view("list_words") is .Some(w) && w.as_bool() == .Some(true) && said.get_view("paused") is .Some(q) && q.as_bool() == .Some(false)
 }

@@ -1,0 +1,90 @@
+/// The sound of a film that whoever plays it does not take, made into one that it does as the relay repacks the film: DTS and TrueHD
+/// into FLAC for macOS, and nearly everything into AAC for a television. Once on the first frames, to see that it works, before the
+/// film begins, and then for each part as it is cut. How the parts meet is decided in `media/recode.blood`, and the sound is made in
+/// `sound`.
+namespace bloodstream.relay
+
+/// The sound that is made anew: its track, what it is, how macOS would be handed it when it plays that, how many channels come out,
+/// whether it is for a television, and when the sound begins.
+struct Remake { track: bloodstream.media.Track, source: bloodstream.sound.Source, own: Option<bloodstream.media.Outlet>, channels: u32, abroad: bool, phase: i64 }
+
+fn Remake.beat(m: Remake) -> bloodstream.media.Beat { bloodstream.media.Beat { phase: .Some(m.phase), ..if m.abroad { bloodstream.media.AAC_BEAT } else { bloodstream.media.FLAC_BEAT } } }
+
+fn Remake.copied(m: Remake) -> Remake { Remake { track: m.track.clone(), source: m.source.clone(), own: m.own.clone(), channels: m.channels, abroad: m.abroad, phase: m.phase } }
+
+/// So many of the first frames of the sound are tried before the film begins. A few would do.
+priv const PROOF_UNITS: u64 = 24
+/// How far past a part the bytes are read at most, when its sound has to hear a little of the next one.
+priv const MOST_PAST: u64 = 4 * 1024 * 1024
+
+/// Whether the person can hear the track `t` where the film goes.
+fn Order.hears(o: Order, t: bloodstream.media.Track) -> bool {
+    t.kind == .Audio && (if o.abroad { bloodstream.sound.Source.of(t) is .Some(_) } else { t.is_known() || bloodstream.sound.is_for_mac(t) })
+}
+
+/// Whether the track `t` has to be made anew for where the film goes.
+fn Order.remakes(o: Order, t: bloodstream.media.Track) -> bool { if o.abroad { !bloodstream.sound.is_for_television(t) } else { !t.is_known() } }
+
+/// Makes the first frames of the track `t` anew, from `place` on, and the outlet for the sound that comes out. `Format`
+/// when nothing comes out: then another source has its turn, and nobody gets a silent film.
+fn remade_outlet(e: bloodstream.engine.Engine, o: Order, t: bloodstream.media.Track, place: (u64, Option<bloodstream.media.Mp4>), clock: (u64, u64), keep: () -> bool) -> (bloodstream.media.Outlet, Remake) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } fails { Trouble } {
+    let .Some(source) = bloodstream.sound.Source.of(t) else { fail .Format }
+    let (units, bytes): (Vec<bloodstream.media.Unit>, Vec<u8>) = ([], [])
+    let own: Option<bloodstream.media.Outlet> = .None
+    let look = FIRST_LOOK
+    while look <= LAST_LOOK {
+        let (frames, got, all) = opening_frames(e, o, place, (t.number, look), keep)?
+        bytes = got
+        if t.is_known() && frames.find_index({ f => f.track == t.number }) is .Some(k) {
+            own = .Some(try { bloodstream.media.Outlet.from_track(t, bytes[frames[k].from..frames[k].to])? } catch { _ => fail Trouble.Format })
+        }
+        units = bloodstream.media.track_units(t, own, frames, bytes, clock)
+        if units.len() >= PROOF_UNITS || all { break }
+        look *= 2
+    }
+    // What is decoded has to begin where decoding can begin.
+    let .Some(from) = units.find_index({ u => u.starts }) else { fail .Format }
+    let tried = units[from..]
+    let phase = bloodstream.media.phase_of(tried)
+    if o.abroad {
+        let all = bloodstream.media.Recoding { first: 0, last: tried.len(), trim: 0, skip: 0, keep: 1, begins_ns: 0, samples: bloodstream.media.AAC_BEAT.samples }
+        let made: Option<Vec<(Vec<u8>, i64)>> = try bloodstream.sound.for_television(source, tried, bytes, all, true)
+        if made is .None { fail .Format }
+        let out = try { bloodstream.media.Outlet.from_track(bloodstream.sound.television_track(t), [])? } catch { _ => fail Trouble.Format }
+        return (out, Remake { track: t.clone(), source, own, channels: 2, abroad: true, phase })
+    }
+    let .Some(sound) = bloodstream.sound.mac_track(t, tried, bytes) else { fail .Format }
+    let out = try { bloodstream.media.Outlet.from_track(sound, [])? } catch { _ => fail Trouble.Format }
+    (out, Remake { track: t.clone(), source, own, channels: sound.channels, abroad: false, phase })
+}
+
+/// The sound of a part, made anew: frames with when each begins in ns of the film's clock. `read` is what was read of the part, and
+/// where that begins. When the sound has to hear more of the next part than was read, more is read onto `bytes`. Nothing when it
+/// could not be made.
+fn remade_part(e: bloodstream.engine.Engine, p: Plan, m: Remake, read: (Vec<bloodstream.media.Frame>, u64), mut bytes: Vec<u8>, keep: () -> bool) -> Option<Vec<(Vec<u8>, i64)>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+    let (frames, from) = read
+    let mine = [f for f in frames if f.track == m.track.number]
+    let grown: u64 = 0
+    loop {
+        let units = bloodstream.media.track_units(m.track, m.own, mine, bytes, (p.tick_ns, p.zero))
+        match bloodstream.media.recoding(units, from, p.part.to, m.beat()) {
+            .Silent => return .Some([])
+            .Ready(r) => {
+                let made: Option<Vec<(Vec<u8>, i64)>> = if m.abroad { try bloodstream.sound.for_television(m.source, units, bytes, r, p.part.to is .None) } else { try bloodstream.sound.for_mac(m.source, units, bytes, r, m.channels) }
+                return made
+            }
+            .Short => {
+                // The sound has to hear the beginning of the next part, which was not read with this one. Of an MP4 it was, as far as there is any.
+                if grown >= MOST_PAST || p.frames is .Some(_) { return .None }
+                let more: Option<Vec<u8>> = try piece_while(e, p.order, (from + bytes.len(), from + bytes.len() + LEAD), keep)
+                let .Some(b) = more else { return .None }
+                if b.is_empty() { return .None }
+                grown += b.len()
+                bytes.push_bytes(b)
+                let again: Option<(Vec<bloodstream.media.Frame>, u64)> = try bloodstream.media.read_frames(bytes, from)
+                let .Some((all, _)) = again else { return .None }
+                mine = [f for f in all if f.track == m.track.number]
+            }
+        }
+    }
+}

@@ -1,32 +1,49 @@
-/// Sound that macOS does not play, DTS and TrueHD, made into E-AC-3 by ffmpeg one part of the film at a time.
+/// Sound made into another kind, one part of the film at a time: how the parts are cut so that they meet.
 ///
-/// Every part keeps the frames of one clock that runs from the film's zero in steps of 32 ms, one frame of E-AC-3 at 48 kHz, so
-/// that two parts meet without a gap and without a step. Each part is encoded from a little before its first frame to a little
-/// after its last, from bytes that it has: the frames on both sides of a border are made from the same sound. Both parts find the
-/// border in the same bytes, those where the later part begins. What is decided here is pure: what ffmpeg is given, how it is
-/// asked, and which of the frames that it gives back are kept, and when they play. The child is in `relay/recoder.blood`.
+/// Every part keeps the frames of one clock that runs from the film's zero in even steps, so that two parts meet without a gap. Each part
+/// is made from a little before its first frame to a little after its last, from bytes that it has: the frames on both sides of a border
+/// are made from the same sound. Both parts find the border in the same bytes, those where the later part begins. What is decided here
+/// is pure: what a sound is made from, and which of the frames that come out are kept, and when they play. It is made in `sound`.
 namespace bloodstream.media
 
-/// The sound that comes back: E-AC-3 at 48 kHz, 1536 samples to a frame, so exactly 32 ms.
+/// The sound that comes back is at 48 kHz.
 pub const RECODED_RATE: u32 = 48_000
-pub const RECODED_SAMPLES: u32 = 1536
-priv const STEP_NS: i64 = 32_000_000
-/// What ffmpeg's encoder puts before the first sound, in samples.
-priv const ENCODER_DELAY: i64 = 256
-/// Frames that are made before the first that is kept, so that it begins warm.
-priv const WARM: u64 = 1
-/// How far the sound has to go on past the last frame that is kept: two frames, and the encoder's delay.
-priv const TAIL_NS: i64 = 2 * 32_000_000 + 5_333_334
+
+/// The frames that a sound is made into. Parts begin only where a whole number of them ends on a whole millisecond, since a file says
+/// its times in those: that is a step of the clock.
+@derive(Copy, Eq, Show)
+pub struct Beat {
+    /// How many samples a frame has, and how many frames make a step.
+    pub samples: u32
+    pub frames: u32
+    /// How many samples the encoder puts before the first sound.
+    pub delay: u32
+    /// How many frames are made before the first that is kept, so that it begins warm.
+    pub warm: u32
+    /// When the first unit of the sound begins, when that is known: see `phase_of`. All others begin a whole number of units after it.
+    pub phase: Option<i64> = .None
+}
+
+/// FLAC as Blood makes it, with nothing before the first sound: three frames are exactly 256 ms.
+pub const FLAC_BEAT: Beat = Beat { samples: 4096, frames: 3, delay: 0, warm: 0 }
+/// AAC as macOS makes it: three frames are exactly 64 ms.
+pub const AAC_BEAT: Beat = Beat { samples: 1024, frames: 3, delay: 2112, warm: 3 }
+
+priv fn samples_ns(n: i64) -> i64 { n.saturating_mul(1_000_000_000) / RECODED_RATE.to_i64() }
+priv fn Beat.step_ns(b: Beat) -> i64 { samples_ns(b.samples.to_i64() * b.frames.to_i64()) }
+/// How far the sound has to go on past the last frame that is kept: the encoder's delay, the two frames that it looks ahead, and one
+/// more, since a file rounds its times, and a sample too few would cost a whole frame.
+priv fn Beat.tail_ns(b: Beat) -> i64 { samples_ns(3 * b.samples.to_i64() + b.delay.to_i64()) + 1 }
 /// More than a part ever has. They bound what a damaged file can make of it.
 priv const MOST_UNITS: u64 = 50_000
 priv const MOST_KEPT_NS: i64 = 96_000_000_000
 
-/// A frame of sound as ffmpeg gets it: where its bytes are, the block of the file that they are in, when it begins in ns of the film's
+/// A frame of sound as its decoder gets it: where its bytes are, the block of the file that they are in, when it begins in ns of the film's
 /// clock, how many samples it has at which rate, and whether it can be decoded by itself, so that a recoding may begin with it.
 @derive(Copy, Eq, Show)
 pub struct Unit { pub from: u64, pub to: u64, pub at: u64, pub time_ns: i64, pub samples: u32, pub rate: u32, pub starts: bool }
 
-/// What ffmpeg is given for one part, how, and which of the frames that it makes are kept.
+/// What the sound of one part is made from, and which of the frames that come out are kept.
 @derive(Copy, Eq, Show)
 pub struct Recoding {
     /// It is given `units[first..last]`.
@@ -39,14 +56,15 @@ pub struct Recoding {
     pub keep: u64
     /// When the first frame that is kept begins, in ns of the film's clock.
     pub begins_ns: i64
+    /// How many samples each frame has.
+    pub samples: u32
 }
 
 /// What the sound of a part comes to: a recoding, or more of what comes after the part has to be read first, or there is none.
 @derive(Copy, Eq, Show)
 pub enum Recode { Ready(Recoding), Short, Silent }
 
-/// The name by which ffmpeg knows the sound of a Matroska track that is recoded, or nothing for one that macOS plays or that is not
-/// recoded.
+/// What the sound of a Matroska track is that macOS does not play and that is read here: "dts" or "truehd". Nothing for any other.
 pub fn recoded_kind(codec: str) -> Option<str> {
     if codec.starts_with("A_DTS") { return .Some("dts") }
     if codec == "A_TRUEHD" { .Some("truehd") } else { .None }
@@ -105,15 +123,20 @@ pub fn sound_units(kind: str, frames: [Frame], bytes: [u8], clock: (u64, u64)) -
     let out: Vec<Unit> = []
     // TrueHD says its rate only where decoding can begin, and that goes on for the units after it.
     let rate: u32 = 0
+    let (block, since): (Option<u64>, i64) = (.None, 0)
     for f in frames {
         if f.to > bytes.len() || f.from > f.to || out.len() >= MOST_UNITS { continue }
         let begins = f.time.saturating_sub(zero.to_i64()).saturating_mul(tick_ns.to_i64())
         let body = bytes[f.from..f.to]
+        // Several frames can share a block, which says only when the first of them begins.
+        if block != .Some(f.at) { block = .Some(f.at); since = 0 }
         if kind == "dts" {
-            if dts_head(body) is .Some((samples, r, _)) { out.push(Unit { from: f.from, to: f.to, at: f.at, time_ns: begins, samples, rate: r, starts: true }) }
+            if dts_head(body) is .Some((samples, r, _)) {
+                out.push(Unit { from: f.from, to: f.to, at: f.at, time_ns: begins.saturating_add(since), samples, rate: r, starts: true })
+                since += samples.to_i64() * 1_000_000_000 / r.to_i64()
+            }
             continue
         }
-        let since: i64 = 0
         for (a, b, says) in truehd_units(body) {
             if says is .Some(r) { rate = r }
             if rate == 0 { continue }
@@ -125,20 +148,43 @@ pub fn sound_units(kind: str, frames: [Frame], bytes: [u8], clock: (u64, u64)) -
     out
 }
 
+/// The units of a sound whose frames each can be decoded by themselves, as those of all kinds that macOS plays can. `o` is its outlet,
+/// and `clock` as for `sound_units`.
+pub fn packet_units(o: Outlet, frames: [Frame], bytes: [u8], clock: (u64, u64)) -> Vec<Unit> {
+    let (tick_ns, zero) = clock
+    let out: Vec<Unit> = []
+    let (block, since): (Option<u64>, i64) = (.None, 0)
+    for f in frames {
+        if f.track != o.source || f.to > bytes.len() || f.from >= f.to || out.len() >= MOST_UNITS { continue }
+        // As in `sound_units`: a block says only when its first frame begins.
+        if block != .Some(f.at) { block = .Some(f.at); since = 0 }
+        let begins = f.time.saturating_sub(zero.to_i64()).saturating_mul(tick_ns.to_i64()).saturating_add(since)
+        let samples = o.samples_in(bytes[f.from..f.to])
+        out.push(Unit { from: f.from, to: f.to, at: f.at, time_ns: begins, samples, rate: o.scale, starts: true })
+        since += samples.to_i64() * 1_000_000_000 / std.num.max(o.scale, 1).to_i64()
+    }
+    out
+}
+
+/// The units of the sound `t`, whatever its kind. `o` is its outlet, when it is of a kind that macOS plays.
+pub fn track_units(t: Track, o: Option<Outlet>, frames: [Frame], bytes: [u8], clock: (u64, u64)) -> Vec<Unit> {
+    if recoded_kind(t.codec) is .Some(kind) { return sound_units(kind, [f for f in frames if f.track == t.number], bytes, clock) }
+    if o is .Some(outlet) { packet_units(outlet, frames, bytes, clock) } else { [] }
+}
+
 /// The first step of the clock at `t` or after it.
-priv fn step_from(t: i64) -> i64 {
-    let k = t / STEP_NS
-    let step = k * STEP_NS
-    if step < t { step + STEP_NS } else { step }
+priv fn step_from(t: i64, step_ns: i64) -> i64 {
+    let step = t / step_ns * step_ns
+    if step < t { step.saturating_add(step_ns) } else { step }
 }
 
 priv fn ends(u: Unit) -> i64 { u.time_ns.saturating_add(u.samples.to_i64() * 1_000_000_000 / std.num.max(u.rate, 1).to_i64()) }
 
 /// Where the sound of the part whose bytes begin at `from` begins on the clock: a frame after the first unit in its bytes where
-/// decoding can begin, so that a frame before it is there to warm the encoder.
-priv fn border(units: [Unit], from: u64) -> Option<i64> {
+/// decoding can begin, so that a step before it is there to warm the decoder and the encoder.
+priv fn border(units: [Unit], from: u64, step_ns: i64) -> Option<i64> {
     let i = units.find_index({ u => u.at >= from && u.starts })?
-    .Some(step_from(units[i].time_ns.saturating_add(STEP_NS)))
+    .Some(step_from(units[i].time_ns.saturating_add(step_ns), step_ns))
 }
 
 /// When the first of `units` begins, fitted over all of them: a file says when each begins to the millisecond only, and their samples
@@ -153,67 +199,43 @@ priv fn fitted(units: [Unit]) -> i64 {
     (sum / units.len().to_f64()).to_i64()
 }
 
+/// When the sound begins whose first units these are, in ns of the film's clock. What is less than a millisecond away from the beginning of
+/// the film begins with it: a file says no more than that.
+pub fn phase_of(units: [Unit]) -> i64 {
+    let at = fitted(units)
+    if at.abs() <= 1_000_000 { 0 } else { at }
+}
+
+/// `at`, moved to where a unit like `u` can begin in a sound that began at `phase`. So all parts lie on one grid to the sample, though the
+/// file says its times only to the millisecond.
+priv fn on_grid(at: i64, phase: i64, u: Unit) -> i64 {
+    let long = u.samples.to_f64() * 1_000_000_000.0 / std.num.max(u.rate, 1).to_f64()
+    if long <= 0.0 { return at }
+    phase.saturating_add((((at.saturating_sub(phase)).to_f64() / long).round() * long).round().to_i64())
+}
+
 /// The recoding of the part whose bytes begin at `from`, when the next part begins at `next`, or none for the last part. `units` are
-/// those of what was read from `from` on, with those of the next part that came along.
-pub fn recoding(units: [Unit], from: u64, next: Option<u64>) -> Recode {
+/// those of what was read from `from` on, with those of the next part that came along, and `beat` is what they are made into.
+pub fn recoding(units: [Unit], from: u64, next: Option<u64>, beat: Beat) -> Recode {
+    let step_ns = beat.step_ns()
     let .Some(first) = units.find_index({ u => u.at >= from && u.starts }) else { return .Silent }
-    let .Some(begins) = border(units, from) else { return .Silent }
+    let .Some(begins) = border(units, from, step_ns) else { return .Silent }
     let last_unit = units[units.len() - 1]
     let until: i64 = match next {
-        .Some(at) => match border(units, at) { .Some(b) => b, .None => return .Short }
-        .None => step_from(ends(last_unit))
+        .Some(at) => match border(units, at, step_ns) { .Some(b) => b, .None => return .Short }
+        .None => step_from(ends(last_unit), step_ns)
     }
     // A part is some seconds long. One that says it is longer than a minute and a half was made of damaged times.
     if until <= begins || until.saturating_sub(begins) > MOST_KEPT_NS { return .Silent }
-    let reach = until.saturating_add(TAIL_NS)
+    let reach = until.saturating_add(beat.tail_ns())
     // The encoder has to have heard a little past the last frame that is kept, and only the last part ends without that.
     if next is .Some(_) && ends(last_unit) < reach { return .Short }
     let last = first
     while last < units.len() && units[last].time_ns < reach { last += 1 }
-    let heard = fitted(units[first..last])
-    let trim = (begins.saturating_sub(heard).to_f64() * RECODED_RATE.to_f64() / 1_000_000_000.0).round().to_i64() - (WARM.to_i64() * RECODED_SAMPLES.to_i64() - ENCODER_DELAY)
-    .Ready(Recoding { first, last, trim: std.num.max(trim, 0).to_u64(), skip: WARM, keep: ((until - begins) / STEP_NS).to_u64(), begins_ns: begins })
+    let heard = match beat.phase { .Some(p) => on_grid(fitted(units[first..last]), p, units[first]), .None => fitted(units[first..last]) }
+    let trim = (begins.saturating_sub(heard).to_f64() * RECODED_RATE.to_f64() / 1_000_000_000.0).round().to_i64() - (beat.warm.to_i64() * beat.samples.to_i64() - beat.delay.to_i64())
+    .Ready(Recoding { first, last, trim: std.num.max(trim, 0).to_u64(), skip: beat.warm.to_u64(), keep: ((until - begins) / step_ns).to_u64() * beat.frames.to_u64(), begins_ns: begins, samples: beat.samples })
 }
 
 /// When frame `i` of those kept begins, in ns of the film's clock.
-pub fn Recoding.frame_ns(r: Recoding, i: u64) -> i64 { r.begins_ns.saturating_add(i.to_i64().saturating_mul(STEP_NS)) }
-
-/// The frames of E-AC-3 in what ffmpeg gave back, as each says how long it is. Each has to be of 1536 samples at 48 kHz, and none
-/// past the first that is not counts, as from a damaged or a strange child.
-pub fn eac3_frames(bytes: [u8]) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = []
-    let at: u64 = 0
-    while at + 6 <= bytes.len() && out.len() < MOST_UNITS {
-        let head = bytes[at..]
-        if bits_at(head, 0, 16) != .Some(0x0B77) || bits_at(head, 16, 5) != .Some(0) { break }
-        let size = (bits_at(head, 21, 11) ?? 0).to_u64() * 2 + 2
-        // 48 kHz, six blocks of 256 samples, and the version of E-AC-3.
-        if bits_at(head, 32, 4) != .Some(3) || bits_at(head, 40, 5) != .Some(16) || at + size > bytes.len() { break }
-        out.push((at, at + size))
-        at += size
-    }
-    out
-}
-
-/// How ffmpeg is asked to recode a sound of `kind`, "dts" or "truehd", with `channels`: from its standard input, dropping `trim`
-/// samples at 48 kHz first, to E-AC-3 at 48 kHz on its standard output, with no more than six channels. It may open nothing but
-/// its pipes.
-pub fn recode_args(kind: str, trim: u64, channels: u32) -> Vec<str> {
-    let n = std.num.min(std.num.max(channels, 1), 6)
-    let kbps: u32 = if n >= 5 { 640 } else if n >= 3 { 448 } else if n == 2 { 224 } else { 128 }
-    ["-hide_banner", "-loglevel", "error", "-nostats", "-threads", "1", "-protocol_whitelist", "pipe", "-f", kind.clone(), "-i", "pipe:0", "-map", "0:a:0",
-        "-af", "aresample=48000,asetpts=N/SR/TB,atrim=start_sample=$trim", "-ac", "$n", "-ar", "48000", "-c:a", "eac3", "-b:a", "${kbps}k", "-f", "eac3", "pipe:1"]
-}
-
-/// Whether ffmpeg recodes both kinds, by what `ffmpeg -encoders` and `ffmpeg -decoders` print: it has to make E-AC-3, and to read DTS
-/// and TrueHD.
-pub fn ffmpeg_recodes(encoders: str, decoders: str) -> bool { lists_sound(encoders, "eac3") && lists_sound(decoders, "dca") && lists_sound(decoders, "truehd") }
-
-/// Whether a list of ffmpeg has a sound called `name`: a line whose first word says sound, and whose second is the name.
-priv fn lists_sound(list: str, name: str) -> bool {
-    for line in list.split("\n") {
-        let words = [w.clone() for w in line.trim().split(" ") if !w.is_empty()]
-        if words.len() >= 2 && words[0].starts_with("A") && words[1] == name { return true }
-    }
-    false
-}
+pub fn Recoding.frame_ns(r: Recoding, i: u64) -> i64 { r.begins_ns.saturating_add(samples_ns(i.to_i64().saturating_mul(r.samples.to_i64()))) }

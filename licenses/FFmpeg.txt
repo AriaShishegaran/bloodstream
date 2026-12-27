@@ -1,11 +1,12 @@
-FFmpeg 9.1, as ffmpeg and ffprobe in Bloodstream.app, built by scripts/ffmpeg from FFmpeg's own source:
+Two tables of numbers in Bloodstream come from FFmpeg 9.1, libavcodec/dcadata.c:
 
   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-  SHA-256 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+  Copyright (C) 2004 Gildas Bazin
+  Copyright (c) 2006 Benjamin Larsson
 
-It is configured for the LGPL only, without --enable-gpl and without --enable-nonfree, with this line:
-
-  ./configure --arch=arm64 --target-os=darwin --cc=clang --extra-cflags=-mmacosx-version-min=15.0 --extra-ldflags=-mmacosx-version-min=15.0 --disable-everything --disable-autodetect --disable-doc --disable-debug --disable-ffplay --enable-small --enable-ffmpeg --enable-ffprobe --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-protocol=file,pipe,http,tcp --enable-demuxer=matroska,mov,mpegts,avi,dts,truehd,srt,webvtt --enable-muxer=hls,mpegts,mp4,webvtt,eac3 --enable-decoder=dca,truehd,mlp,ac3,eac3,aac,mp3,mp3float,flac,opus,vorbis,h264,hevc,vp9,av1,mpeg4,subrip,ass,ssa,movtext,webvtt --enable-encoder=aac_at,aac,eac3,h264_videotoolbox,webvtt --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,vp9_videotoolbox,av1_videotoolbox,mpeg4_videotoolbox --enable-parser=h264,hevc,aac,ac3,dca,mlp,mpegaudio,flac,opus,vorbis,vp9,av1,mpeg4video --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe --enable-filter=aresample,asetpts,atrim,aformat,anull,null,format,scale
+They are the tables D.10.1 and D.10.2 of DTS, which its specification leaves out. In Bloodstream they are in sound/dts_tables.blood, written
+in another form, and that file is under FFmpeg's license. Nothing else of FFmpeg is in Bloodstream. All of Bloodstream's source, with which
+the app can be built anew with other tables, is at https://github.com/erik-kroon/bloodstream.
 
 FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later:
 

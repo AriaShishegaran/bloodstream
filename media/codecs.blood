@@ -55,6 +55,43 @@ pub fn Track.is_known(t: Track) -> bool {
         || t.codec == "A_AC3" || t.codec == "A_EAC3" || t.codec == "A_OPUS" || t.codec == "A_FLAC" || t.codec == "A_MPEG/L3")
 }
 
+/// What macOS's decoder has to know of the sound `t` before its first frame, as it wants that written. Empty when the frames say it all.
+pub fn Track.decoder_setup(t: Track) -> Vec<u8> {
+    // The block that says how the sound is made, without its head.
+    if t.codec == "A_FLAC" { if (try flac_info(t)).ok() is .Some(from) { return t.setup.view_of()[from + 4..from + 38].to_vec() } }
+    if !t.codec.starts_with("A_AAC") { return [] }
+    // What an MP4 has in its box, without the head of that.
+    descriptor(0x40, if t.setup.is_empty() { aac_setup(t) } else { t.setup.clone() }).view_of()[12..].to_vec()
+}
+
+/// Whether every television that takes H.264 or H.265 plays this picture. None that is common plays H.264 with more than 8 bits.
+pub fn Track.is_picture_for_television(t: Track) -> bool {
+    if t.packed || t.setup.len() < 13 { return false }
+    if t.codec == "V_MPEG4/ISO/AVC" { t.setup[1] == 66 || t.setup[1] == 77 || t.setup[1] == 88 || t.setup[1] == 100 } else { t.codec == "V_MPEGH/ISO/HEVC" }
+}
+
+/// What the picture is, as a list for a television says it: "avc1.640028" or "hvc1.2.4.L120.B0". "" for another kind.
+pub fn Track.picture_words(t: Track) -> str {
+    if !t.is_picture_for_television() { return "" }
+    let s = t.setup
+    let hex: fn(u8) -> str = { b => std.enc.hex_str([b]) }
+    if t.codec == "V_MPEG4/ISO/AVC" { return "avc1.${hex(s[1])}${hex(s[2])}${hex(s[3])}" }
+    // Which other profiles can play it, with the last bit first, and without the zeros before.
+    let fits: u32 = 0
+    for i in 0..32u64 { if (s[2 + i / 8] >> (7 - i % 8).to_u8()) & 1 == 1 { fits = fits | (1u32 << i.to_u32()) } }
+    let digits: str = ""
+    for i in 0..8u64 {
+        let d = ((fits >> (28 - 4 * i).to_u32()) & 15).to_u64()
+        if d > 0 || !digits.is_empty() || i == 7 { digits.push("0123456789ABCDEF"[d..d + 1]) }
+    }
+    let space = ["", "A", "B", "C"][(s[1] >> 6).to_u64()]
+    let out = "hvc1.$space${s[1] & 31}.$digits.${if s[1] & 32 == 0 { "L" } else { "H" }}${s[12]}"
+    let last: u64 = 6
+    for i in 6..12u64 { if s[i] != 0 { last = i + 1 } }
+    for i in 6..last { out.push(".${std.text.upper(hex(s[i]))}") }
+    out
+}
+
 /// No picture is larger, so a file that says so is damaged.
 priv const LARGEST: u32 = 16_384
 

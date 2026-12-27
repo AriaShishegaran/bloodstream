@@ -1,0 +1,105 @@
+/// The sound of a part of a film as a television takes it: AAC for two ears at 48 kHz.
+namespace bloodstream.sound
+
+/// A sound of a film that is decoded here: by macOS, or by Blood.
+@derive(Eq)
+pub struct Source { pub kind: Kind, pub rate: u32, pub channels: u32, pub cookie: Vec<u8> = [] }
+
+/// So many bits a second are enough that nobody hears a difference.
+priv const BITS: u32 = 256_000
+/// What a decoder has to know of the AAC that is made here: two channels at 48 kHz.
+priv const AAC_SETUP: [u8; 2] = [0x11, 0x90]
+
+/// What the track `t` is. Nothing for a kind that is not decoded here.
+pub fn Source.of(t: bloodstream.media.Track) -> Option<Source> {
+    if t.packed || t.channels == 0 || t.channels > 8 { return .None }
+    let kind: Kind = match t.codec {
+        "A_AC3" => .Ac3
+        "A_EAC3" => .Eac3
+        "A_OPUS" => .Opus
+        "A_MPEG/L3" => .Mp3
+        "A_FLAC" => .Flac
+        "A_TRUEHD" => .TrueHd
+        _ => if t.codec.starts_with("A_AAC") { .Aac } else if t.codec.starts_with("A_DTS") { .Dts } else { return .None }
+    }
+    .Some(Source { kind, rate: t.rate.to_u32(), channels: t.channels, cookie: t.decoder_setup() })
+}
+
+/// Whether a television takes the track `t` as it is.
+pub fn is_for_television(t: bloodstream.media.Track) -> bool { !t.packed && t.codec.starts_with("A_AAC") && t.channels >= 1 && t.channels <= 2 && t.rate == 48_000.0 }
+
+/// The track that comes out: `t`, made into AAC.
+pub fn television_track(t: bloodstream.media.Track) -> bloodstream.media.Track {
+    bloodstream.media.Track { codec: "A_AAC", channels: 2, rate: 48_000.0, setup: AAC_SETUP.to_vec(), prefix: [], ..t.clone() }
+}
+
+/// The frames of AAC for one part, each with when it begins in ns of the film's clock: of what `r` names out of `units`, which lie in
+/// `bytes`, those that it keeps. Fewer than that is a failure, except in the `last` part, where the sound may end before the clock does.
+pub fn for_television(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r: bloodstream.media.Recoding, last: bool) -> Vec<(Vec<u8>, i64)> needs { Codecs } fails { Balk } {
+    let mine = units[r.first..r.last]
+    let (heard, places, rate) = match s.kind {
+        .Flac => unpacked(s, mine, bytes)?
+        .Dts => floating(unpack_dts(mine, bytes))?
+        .TrueHd => floating(unpack_truehd(mine, bytes))?
+        _ => decoded(s, mine, bytes)?
+    }
+    let ready = at_48k(to_stereo(heard, places), 2, rate)
+    let from = std.num.min(r.trim * 2, ready.len())
+    let maker = Codec.to_aac(48_000, 2, BITS)?
+    defer Codec.close(move maker)
+    let packets = maker.encode(ready[from..])?
+    if packets.len() < r.skip + r.keep && !last { fail .Few }
+    let out: Vec<(Vec<u8>, i64)> = []
+    for i in r.skip..std.num.min(r.skip + r.keep, packets.len()) { out.push((packets[i].clone(), r.frame_ns(i - r.skip))) }
+    out
+}
+
+/// What Blood unpacked, as `decoded` gives it.
+priv fn floating(u: Option<Unpacked>) -> (Vec<f32>, Vec<Place>, u32) fails { Balk } {
+    let .Some(x) = u else { fail .Refused(0) }
+    ([s.to_f32() / 8_388_608.0 for s in x.pcm], x.places.clone(), x.rate)
+}
+
+/// The samples of `units`, as macOS decodes them, where their channels stand, and how many a second has.
+priv fn decoded(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> (Vec<f32>, Vec<Place>, u32) needs { Codecs } fails { Balk } {
+    let reader = Codec.from(s.kind, s.rate, s.channels, s.cookie)?
+    defer Codec.close(move reader)
+    let heard: Vec<f32> = []
+    let whole: u64 = 0
+    for u in units {
+        reader.decode(bytes[u.from..u.to], mut heard)?
+        whole += u.samples.to_u64() * s.channels.to_u64()
+    }
+    // A decoder that needs a little before it can begin leaves that out, and everything after it would come too early.
+    if heard.len() < whole {
+        let all: Vec<f32> = Vec.filled(whole - heard.len(), 0.0)
+        all.append_copy(heard)
+        heard = all
+    }
+    let places = (if s.kind == .Aac { places_of_aac(s.channels) } else { reader.places() }) ?? fail .Refused(0)
+    (heard, places, s.rate)
+}
+
+/// The same for FLAC, which Blood unpacks by itself. A frame that is damaged is silent.
+priv fn unpacked(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> (Vec<f32>, Vec<Place>, u32) fails { Balk } {
+    let reader = try { flac.Decoder.from_streaminfo(s.cookie)? } catch { _ => fail Balk.Refused(0) }
+    let shape = reader.info().format
+    let places = places_of_flac(shape.channels.to_u32()) ?? fail .Refused(0)
+    let wide = (shape.bits_per_sample.to_u64() + 7) / 8
+    let loudest = (1u64 << (shape.bits_per_sample.to_u64() - 1)).to_f32()
+    let heard: Vec<f32> = []
+    let pcm: Vec<u8> = []
+    for u in units {
+        pcm.clear()
+        let read: Option<flac.FrameInfo> = try reader.decode_frame_into(bytes[u.from..u.to], mut pcm)
+        if read is .None { for _ in 0..u.samples.to_u64() * places.len() { heard.push(0.0) }; continue }
+        for i in 0..pcm.len() / wide {
+            // The lowest byte first, and the upper half of the numbers are the negative ones.
+            let n: i64 = 0
+            for k in 0..wide { n += (pcm[i * wide + k].to_u64() << (8 * k)).to_i64() }
+            if n >= (1u64 << (8 * wide - 1)).to_i64() { n -= (1u64 << (8 * wide)).to_i64() }
+            heard.push(n.to_f32() / loudest)
+        }
+    }
+    (heard, places, shape.sample_rate)
+}

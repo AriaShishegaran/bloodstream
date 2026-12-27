@@ -1,0 +1,110 @@
+/// Sound made into AAC and back with macOS's codecs. The sandbox hides them, and then they are missing here.
+namespace bloodstream.sound
+
+/// A tone of `hz` in both ears, half as loud as can be, one second at 48 kHz.
+priv fn tone(hz: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..48_000u64 {
+        let s = (0.5 * (2.0 * std.f64.PI * hz * i.to_f64() / 48_000.0).sin()).to_f32()
+        out.push(s)
+        out.push(s)
+    }
+    out
+}
+
+/// How loud `hz` is in the left ear of `pcm`, away from both ends.
+priv fn loudness(pcm: [f32], hz: f64) -> f64 {
+    let (re, im): (f64, f64) = (0.0, 0.0)
+    for i in 9_600..38_400u64 {
+        let turn = 2.0 * std.f64.PI * hz * i.to_f64() / 48_000.0
+        re += pcm[i * 2].to_f64() * turn.cos()
+        im += pcm[i * 2].to_f64() * turn.sin()
+    }
+    2.0 * (re * re + im * im).sqrt() / 28_800.0
+}
+
+test "a tone that is made into AAC and back is the same tone, as loud as before" {
+    provide { Codecs } {
+        let maker = Codec.to_aac(48_000, 2, 256_000)?
+        defer Codec.close(move maker)
+        let packets = maker.encode(tone(1000.0))?
+        let cookie = maker.cookie()?
+        assert packets.len() >= 44 && packets.len() <= 48
+        let reader = Codec.from(.Aac, 48_000, 2, cookie)?
+        defer Codec.close(move reader)
+        let heard: Vec<f32> = []
+        for p in packets { reader.decode(p, mut heard)? }
+        assert heard.len() == packets.len() * 2048
+        let (same, other) = (loudness(heard, 1000.0), loudness(heard, 3000.0))
+        assert same > 0.49 && same < 0.51 && other < 0.01
+    }
+}
+
+/// A tone that climbs, so that it fits over itself at one place only.
+priv fn climbing() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..48_000u64 {
+        let t = i.to_f64() / 48_000.0
+        let s = (0.5 * (2.0 * std.f64.PI * (200.0 * t + 3000.0 * t * t)).sin()).to_f32()
+        out.push(s)
+        out.push(s)
+    }
+    out
+}
+
+/// How many samples later than in `before` the same sound comes in `after`.
+priv fn lateness(before: [f32], after: [f32]) -> u64 {
+    let (best, most): (u64, f64) = (0, 0.0)
+    for late in 0..4_000u64 {
+        let sum: f64 = 0.0
+        for i in 10_000..18_000u64 { sum += before[i * 2].to_f64() * after[(i + late) * 2].to_f64() }
+        if sum > most { most = sum; best = late }
+    }
+    best
+}
+
+test "the encoder is late by as much as is said, which is what lets two parts meet" {
+    provide { Codecs } {
+        let maker = Codec.to_aac(48_000, 2, 256_000)?
+        defer Codec.close(move maker)
+        let before = climbing()
+        let packets = maker.encode(before)?
+        let reader = Codec.from(.Aac, 48_000, 2, maker.cookie()?)?
+        defer Codec.close(move reader)
+        let after: Vec<f32> = []
+        for p in packets { reader.decode(p, mut after)? }
+        assert lateness(before, after) == 2112
+    }
+}
+
+test "six channels are mixed for two ears without breaking, and the low one is left out" {
+    let places: [Place; 6] = [.Left, .Right, .Center, .Low, .LeftBack, .RightBack]
+    let all = to_stereo([1.0, 1.0, 1.0, 1.0, 1.0, 1.0], places)
+    assert all.len() == 2 && (all[0] - 1.0).abs() < 0.0001 && all[0] == all[1]
+    assert to_stereo([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], places) == [0.0, 0.0]
+    let left = to_stereo([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], places)
+    assert left[0] > 0.41 && left[0] < 0.42 && left[1] == 0.0
+    // One and two channels are as loud as they were.
+    assert (to_stereo([0.5], [.Center])[0] - 0.5).abs() < 0.0001 && to_stereo([0.5, 0.25], [.Left, .Right]) == [0.5, 0.25] && to_stereo([0.5], []).is_empty()
+}
+
+test "a tone at 44.1 kHz is the same tone at 48 kHz, as long and as loud" {
+    let pcm: Vec<f32> = []
+    for i in 0..44_100u64 {
+        let s = (0.5 * (2.0 * std.f64.PI * 1000.0 * i.to_f64() / 44_100.0).sin()).to_f32()
+        pcm.push(s)
+        pcm.push(s)
+    }
+    let out = at_48k(pcm, 2, 44_100)
+    assert out.len() == 96_000 && (loudness(out, 1000.0) - 0.5).abs() < 0.001 && loudness(out, 3000.0) < 0.001
+    assert at_48k(pcm, 2, 48_000) == pcm && at_48k([], 2, 44_100).is_empty()
+}
+
+test "a layout that is damaged or not known gives no places" {
+    assert places_in([0, 0], 2) is .None && places_named(0xFFFF_0002) is .None
+    let list: Vec<u8> = Vec.filled(12 + 40, 0)
+    list[8] = 2
+    list[12] = 1
+    list[32] = 2
+    assert places_in(list, 2) == .Some([.Left, .Right]) && places_in(list[..40], 2) is .None && places_in(list, 6) is .None
+}

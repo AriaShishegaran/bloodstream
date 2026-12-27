@@ -61,9 +61,7 @@ pub struct Casting {
 @derive(std.Json) priv struct Torrents { torrents: Vec<Torrent> = [] }
 @derive(std.Json) priv struct Devices { devices: Vec<Device> = [] }
 @derive(std.Json) priv struct NewTorrent { source: str, stream_mode: bool, wait_ms: u64 }
-@derive(std.Json) priv struct CastFilm { torrent_id: str, file_index: u32, device: str, device_ip: str, device_port: u32, start_secs: f64 }
-@derive(std.Json) priv struct TextCaptions { name: str, language: str, text: str }
-@derive(std.Json) priv struct InsideCaptions { name: str, language: str, inside: u64, shift: f64 }
+@derive(std.Json) priv struct CastFilm { device: str, device_ip: str, device_port: u32, list_port: u32, list_path: str, title: str, duration: f64, start_secs: f64, list_words: bool, paused: bool }
 @derive(std.Json) priv struct CastOrder { action: str, value: f64 }
 
 pub fn Engine.is_up(e: Engine) -> bool needs { Sockets, std.sys.Net } { (try e.ask("GET", "/api/v1/health", "")) is .Ok(_) }
@@ -129,42 +127,17 @@ pub fn Engine.devices(e: Engine) -> Vec<Device> needs { Sockets, std.sys.Net } f
     all.devices
 }
 
-/// The subtitles that a television shows: none, those of a file as WebVTT, or those at a place among the subtitles inside the film.
+/// A film on its way to a television: the list that this Mac hands out at `path` of its `port`, what it is called and how long it is,
+/// from where it begins, whether it has subtitles, and whether it waits for somebody to press Play.
 @derive(Eq)
-pub enum Words {
-    None
-    Text { name: str, language: str, text: str }
-    Inside { name: str, language: str, place: u64, shift: f64 }
-}
-
-/// As the engine takes them.
-fn Words.said(w: Words) -> str {
-    match w {
-        .None => "null"
-        .Text { name, language, text } => std.json.encode(TextCaptions { name: name.clone(), language: language.clone(), text: text.clone() })
-        .Inside { name, language, place, shift } => std.json.encode(InsideCaptions { name: name.clone(), language: language.clone(), inside: place, shift })
-    }
-}
-
-/// A film on its way to a television: a file of a torrent, from `start` seconds on, with the sound at a place among those in the file, or
-/// its first.
-@derive(Eq)
-pub struct Sending { pub hash: str, pub file: u32, pub to: Device, pub start: f64 = 0.0, pub sound: Option<u64> = .None, pub words: Words = .None }
+pub struct Sending { pub to: Device, pub port: u16, pub path: str, pub title: str = "", pub length: f64 = 0.0, pub start: f64 = 0.0, pub words: bool = false, pub paused: bool = false }
 
 fn Sending.said(s: Sending) -> str {
-    let film = std.json.encode(CastFilm { torrent_id: s.hash.clone(), file_index: s.file, device: s.to.name.clone(), device_ip: s.to.ip.clone(), device_port: s.to.port, start_secs: s.start })
-    let sound = match s.sound { .Some(n) => ",\"sound\":$n", .None => "" }
-    // Always, also when there are none: else the engine looks for some in the film.
-    "${film[..film.len() - 1]}$sound,\"captions\":${s.words.said()}}"
+    std.json.encode(CastFilm { device: s.to.name.clone(), device_ip: s.to.ip.clone(), device_port: s.to.port, list_port: s.port.to_u32(), list_path: s.path.clone(), title: s.title.clone(), duration: s.length, start_secs: s.start, list_words: s.words, paused: s.paused })
 }
 
 /// Plays a film on a television.
 pub fn Engine.cast(e: Engine, s: Sending) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("POST", "/api/v1/cast/play", s.said())?)? }
-
-/// Shows other subtitles there, or none.
-pub fn Engine.caption_cast(e: Engine, words: Words) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } {
-    decoded(e.ask("POST", "/api/v1/cast/control", "{\"action\":\"captions\",\"captions\":${words.said()}}")?)?
-}
 
 pub fn Engine.casting(e: Engine) -> Casting needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("GET", "/api/v1/cast/status", "")?)? }
 
@@ -415,7 +388,7 @@ priv fn say(fd: std.os.Fd, text: str) needs { std.sys.Net } fails { Trouble } { 
 /// No reason is longer than this.
 priv const LONGEST_REASON: u64 = 300
 
-/// Why the engine said no: {"error":{"code":"cast_error","message":"ffmpeg is required"}}. Nothing when it said something else.
+/// Why the engine said no: {"error":{"code":"cast_error","message":"no Cast device"}}. Nothing when it said something else.
 priv fn reason_in(body: [u8]) -> str {
     let said: Option<NoWith> = try std.json.decode<NoWith>(std.text.from_utf8_lossy(body))
     let .Some(no) = said else { return "" }

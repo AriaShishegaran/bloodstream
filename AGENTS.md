@@ -7,10 +7,11 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | Folder | What it does |
 |---|---|
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
-| `media` | Reads Matroska, writes fragmented MP4 and playlists, reads subtitles. Pure |
+| `media` | Reads Matroska and MP4, writes fragmented MP4 and playlists, reads subtitles. Pure |
+| `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television, with macOS's own encoder |
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
-| `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays |
+| `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there |
 | `player` | AVFoundation, and how a film is sent to another place: see `course.blood`. Hands out pictures, which say when it is there |
 | `window` | What macOS knows of the windows: full screen, the lights, and the layer that the film plays on |
 | `wishes` | Media keys, headsets, Control Center, and the app's menu |
@@ -32,7 +33,6 @@ blood test app                                          # one package, while you
 blood build bloodstream.main --dev -o build/bloodstream
 build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small, --point:X,Y. Needs the graphics card
 scripts/check                                           # everything, at the end
-scripts/ffmpeg                                          # once: the ffmpeg that scripts/bundle puts into the app
 ```
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
@@ -60,4 +60,4 @@ A bare `blood check` also checks the program inside the engine's package, which 
 - A closure that captures goes straight into a call. It cannot be kept in a `let`.
 - A `pub fn` that only its own file uses sends `blood lint` through the whole workspace, where it stumbles over the engine's program. Make it `priv`.
 - `std.sys.Unix` cannot cross threads. `bloodstream.engine.Sockets` can.
-- The sandbox hides the video decoder, the graphics card and sockets, and each looks like a bug: “Cannot Decode”, or a `look` that ends with 1. Run that one command outside it.
+- The sandbox hides the video decoder, macOS's decoders and encoders of sound, the graphics card and sockets, and each looks like a bug: “Cannot Decode”, `Balk`, or a `look` that ends with 1. Run that one command outside it.

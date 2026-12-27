@@ -1,0 +1,21 @@
+/// Sound that a television or a Mac does not take, made into one that it does, with macOS's own decoders and encoders.
+Package {
+    name: "bloodstream.sound"
+    caps: []
+    deps: [
+        Dep { name: "bloodstream.media" }
+        Dep { name: "flac", source: .Blood }
+        // blood-media reads TrueHD and DTS.
+        Dep { name: "media.audio.dts", source: .Git { url: "https://github.com/mweinbach/blood-media.git", rev: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce", path: "pkg/media/audio/dts" } }
+        Dep { name: "media.audio.dolby", source: .Git { url: "https://github.com/mweinbach/blood-media.git", rev: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce", path: "pkg/media/audio/dolby" } }
+        Dep { name: "media.audio", source: .Git { url: "https://github.com/mweinbach/blood-media.git", rev: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce", path: "pkg/media/audio" } }
+        Dep { name: "media.core", source: .Git { url: "https://github.com/mweinbach/blood-media.git", rev: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce", path: "pkg/media/core" } }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "AudioCodecAppendInputData", "AudioCodecGetProperty", "AudioCodecInitialize", "AudioCodecProduceOutputPackets", "AudioCodecSetProperty"
+            "AudioComponentFindNext", "AudioComponentInstanceDispose", "AudioComponentInstanceNew"
+        ]
+        macos: Link { frameworks: ["AudioToolbox"] }
+    }
+}

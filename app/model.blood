@@ -288,8 +288,6 @@ pub struct App {
     pub engine_up: bool = false
     /// Since when it does not answer.
     pub engine_gone_at: u64 = 0
-    /// Whether Bloodstream came with its own ffmpeg, so that DTS and TrueHD play here.
-    pub recodes: bool = false
     pub width: f32 = 1180.0
     pub height: f32 = 760.0
     /// A clock that never goes back, in nanoseconds, and the one on the wall in seconds.
