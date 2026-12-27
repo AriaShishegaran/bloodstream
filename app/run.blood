@@ -539,11 +539,14 @@ priv fn said_now(a: App, relay: bloodstream.relay.Relay) -> str {
 /// Asks for the pictures the page shows, puts those that came on the graphics card, and lets go of those not seen for longest.
 priv fn show_pictures(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
     for url in move a.pictures.want(a.pictures_shown()) { let width = a.picture_width(url); a.jobs.push(.Picture { url, width }) }
+    for url in move a.pictures.stock(a.pictures_ahead()) { a.jobs.push(.Stock { url }) }
     if a.pictures.arrived.is_empty() { return false }
     let came = std.mem.take(mut a.pictures.arrived)
     let _ = r.with_window(Win.Main) { mut w =>
+        // Those that have to go, go first: a window that is full takes no other.
+        for id in move a.pictures.trim(came.len()) { w.release_image(id) }
         for (url, px) in came { a.pictures.keep(url, w.upload_image(px.bytes, px.width.to_u64(), px.height.to_u64()), (px.width, px.height)) }
-        for id in move a.pictures.trim() { w.release_image(id) }
+        for id in move a.pictures.trim(0) { w.release_image(id) }
     }
     true
 }

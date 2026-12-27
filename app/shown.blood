@@ -14,9 +14,9 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
             if a.hero() is .Some(t) { out.push(t.poster.clone()) }
             for r in a.rows { for i in r.from..std.num.min(r.from + step, r.titles.len()) { out.push(r.titles[i].poster.clone()) } }
         }
-        .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { for t in r.titles { out.push(t.poster.clone()) } }
+        .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { let (from, to) = a.near_sight(r); for i in from..to { out.push(r.titles[i].poster.clone()) } }
         .Section(.Search) => for t in a.results().shown(step) { out.push(t.poster.clone()) }
-        .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.library.history() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
+        .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.history_shown() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
         .Section(.Settings) => {}
         .Title(_) => if !a.desk.is_empty() {
             out.push(a.desk[0].title.poster.clone())
@@ -25,6 +25,24 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
         }
     }
     out
+}
+
+/// Every poster of a grid. Those that are not near sight yet only have to be on the disk, from where they are here in no time.
+pub fn App.pictures_ahead(a: App) -> Vec<str> { match a.grid() { .Some(r) if !a.shows_film() => [t.poster.clone() for t in r.titles], _ => [] } }
+
+/// So many posters of a grid are made ready at most, with room left for the few other pictures of the page.
+priv const READY: u64 = 200
+
+/// Which titles of a grid are in sight, or less than two windows away: from the first to the one after the last. Never fewer than are drawn.
+priv fn App.near_sight(a: App, r: Row) -> (u64, u64) {
+    let (step, tall, page) = (a.across(), a.line_height(r), a.page_height())
+    let lines = (r.titles.len() + step - 1) / step
+    // A window that became wider has fewer lines, and shows the last of them until somebody scrolls.
+    let top = std.num.min(r.top, std.num.max(lines.to_f32() * tall - page, 0.0))
+    let first = (std.num.max(top - a.head_most(r), 0.0) / tall).to_u64()
+    let last = ((top + page) / tall).to_u64() + 1
+    let beside = std.num.min((2.0 * page / tall).to_u64() + 1, (READY / step).saturating_sub(last.saturating_sub(first)) / 2)
+    (first.saturating_sub(beside) * step, std.num.min((last + beside) * step, r.titles.len()))
 }
 
 priv fn is_still(d: Option<bloodstream.core.Detail>, url: str) -> bool { match d { .Some(x) => x.episodes.any({ e => e.still == url }), .None => false } }

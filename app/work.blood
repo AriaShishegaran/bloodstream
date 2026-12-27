@@ -74,6 +74,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Captions { base, kind, video } => .Some(.Captions { video: video.clone(), all: (try fetch_captions(shelf, base, kind, video)).ok() ?? [] })
         .CaptionFile { url, try_number } => .Some(.CaptionFile { url: url.clone(), try_number, lines: bloodstream.media.read_subtitles((try shelf.fetch(url, bloodstream.sources.MONTH)).ok() ?? []) })
         .Picture { url, width } => .Some(.Picture { url: url.clone(), pixels: fetch_picture(shelf, url, width) })
+        .Stock { url } => { let _here = stored_picture(shelf, url); .None }
         // Only the engine's lane has the relay, and it opens films itself.
         .Open { try_number, .. } => .Some(.Opened { try_number, file: 0, film: .Err(.Away) })
         .Status { hash, try_number } => match (try e.torrent(hash)) { .Ok(t) => .Some(.Status { try_number, torrent: t }), .Err(_) => .None }
@@ -140,11 +141,18 @@ priv const MOST_PIXELS: u64 = 40_000_000
 
 /// A picture from the web, no larger than it is shown. Nothing when it did not come or is no picture.
 pub fn fetch_picture(shelf: bloodstream.sources.Shelf, url: str, width: u32) -> Option<Pixels> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
-    // The small posters that lists name are 300 pixels wide and squeezed hard. There is a better one beside each.
-    if url.contains("/poster/small/") && (try shelf.fetch(url.replace("/poster/small/", "/poster/medium/"), bloodstream.sources.MONTH)) is .Ok(better) && shrink_picture(better, width) is .Some(p) { return .Some(p) }
+    if better_of(url) != url && (try shelf.fetch(better_of(url), bloodstream.sources.MONTH)) is .Ok(better) && shrink_picture(better, width) is .Some(p) { return .Some(p) }
     let bytes = (try shelf.fetch(url, bloodstream.sources.MONTH)).ok()?
     shrink_picture(bytes, width)
 }
+
+/// Has a picture on the disk, the better one where there are two. Whether it is there now.
+priv fn stored_picture(shelf: bloodstream.sources.Shelf, url: str) -> bool needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    (try shelf.fetch(better_of(url), bloodstream.sources.MONTH)).is_ok() || better_of(url) != url && (try shelf.fetch(url, bloodstream.sources.MONTH)).is_ok()
+}
+
+/// The small posters that lists name are 300 pixels wide and squeezed hard. There is a better one beside each.
+priv fn better_of(url: str) -> str { url.replace("/poster/small/", "/poster/medium/") }
 
 /// Decodes WebP, JPEG or PNG, and makes it no wider than `most` pixels.
 pub fn shrink_picture(bytes: [u8], most: u32) -> Option<Pixels> {

@@ -15,6 +15,8 @@ pub enum Job {
     CaptionFile { url: str, try_number: u64 }
     /// No wider than so many pixels.
     Picture { url: str, width: u32 }
+    /// Only has it on the disk, for later.
+    Stock { url: str }
     /// Has the engine begin with a source, and looks at its file.
     Open { source: bloodstream.core.Source, language: str, sound: Option<u64>, try_number: u64 }
     Status { hash: str, try_number: u64 }
@@ -86,7 +88,7 @@ pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk }
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
-        .Picture { .. } => .Pictures
+        .Picture { .. } | .Stock { .. } => .Pictures
         .Open { .. } | .Ahead { .. } | .Cast(_) | .Beam(_) | .Devices => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
         .CastOrder { .. } => .Remote
