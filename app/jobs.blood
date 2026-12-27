@@ -52,6 +52,8 @@ pub struct Away {
     pub paused: bool = false
     /// It was not there before. Else it is sent again, with other subtitles.
     pub begins: bool = true
+    /// Only in stereo, for a television that did not play the own sound of a film.
+    pub stereo: bool = false
 }
 
 /// The file that plays, and how much of it has played, as a share of it.

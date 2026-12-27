@@ -242,6 +242,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     if follow_pick(mut a, mut r) { changed = true }
     if tend_wishes(mut a, mut screen) { changed = true }
     if tend_float(mut a, r, mut screen) { changed = true }
+    a.tend_surround(relay.surround_taken())
     for d in move lanes.collect() { a.land(d); changed = true }
     for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
     // After the orders: only a window that is there can be told to fill the screen, and one of them is to bring it back.

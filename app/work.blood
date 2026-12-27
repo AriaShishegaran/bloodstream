@@ -225,7 +225,7 @@ priv fn door_job(tools: Tools, relay: bloodstream.relay.Relay, away: Away, keep:
     let known: Option<bloodstream.engine.Torrent> = (try tools.engine.torrent(away.hash)).ok()
     let .Some(t) = known else { return .Err("not buffer in time") }
     let .Some(i) = t.files.find_index({ f => f.index == away.file }) else { return .Err("not buffer in time") }
-    let o = bloodstream.relay.Order { hash: away.hash.clone(), file: away.file, size: t.files[i].size, language: away.language.clone(), sound: away.sound, abroad: true }
+    let o = bloodstream.relay.Order { hash: away.hash.clone(), file: away.file, size: t.files[i].size, language: away.language.clone(), sound: away.sound, abroad: true, stereo: away.stereo }
     let p = match (try relay.prepare_while(o, keep)) {
         .Ok(p) => p
         .Err(.Format) | .Err(.NoCues) => return .Err("not for a television")

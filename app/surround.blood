@@ -1,0 +1,116 @@
+/// The own sound of a film on a television, and the way back from it. A television says itself whether it takes Dolby, and some say so and
+/// then play nothing. So when a film does not play there that was sent with its own sound, it is sent once more in stereo, which every one has
+/// played so far, and that television gets stereo for as long as the app runs. What nobody can see from here is one that shows the picture
+/// without a sound: for that there is a row in the menu.
+namespace bloodstream
+
+/// How the film's own sound does on the television that has the film.
+@derive(Copy)
+pub struct Surround {
+    pub taken: bloodstream.relay.Taken = bloodstream.relay.Taken {}
+    /// When the film went there, and where it was then.
+    priv since: u64 = 0
+    priv from: f64 = 0.0
+    /// With AirPlay this Mac reads the film too until a television has it. So many parts went out by then.
+    priv before: u64 = 0
+    /// Whether it plays there, and else since when it could, by what the television has of it.
+    priv runs: bool = false
+    priv waits: Option<u64> = .None
+    /// It did not play, and was sent once more in stereo.
+    pub again: bool = false
+}
+
+/// A television that has two parts of the sound and does not begin for so long will not begin. With one part it may still wait for the next,
+/// which can be slow to come.
+priv const BEGINS: u64 = 15_000_000_000
+priv const BEGINS_LATER: u64 = 30_000_000_000
+/// Its time went on by this much, so it plays.
+priv const PLAYED: f64 = 1.5
+/// One that stops so soon after the film came was hardly stopped by somebody.
+priv const SOON: u64 = 30_000_000_000
+
+/// What tells the television from others: its address, or "" for one with AirPlay, of which nobody knows which it is.
+priv fn App.place_there(a: App) -> str { if a.is_on_airplay() || a.watch[0].there is .None { "" } else if a.watch[0].there is .Some(d) { d.ip.clone() } else { "" } }
+
+/// Whether the television `d` gets films in stereo only.
+pub fn App.is_plain(a: App, d: bloodstream.engine.Device) -> bool { a.plain.contains(d.ip) }
+
+/// Looks after it, every turn. `taken` is what the relay has seen of it.
+pub fn App.tend_surround(mut a: App, taken: bloodstream.relay.Taken) {
+    if !a.is_watching() { return }
+    let s = a.watch[0].surround
+    if !a.is_casting() { a.watch[0].surround = Surround { taken, before: taken.parts }; return }
+    // Sent once more in stereo: what is still seen is about the time before.
+    if s.again && taken.offered { return }
+    // The film was made ready anew, as it is with other subtitles too.
+    if s.since == 0 || taken.offered != s.taken.offered || taken.parts < s.taken.parts { s = Surround { since: a.now, from: a.watch[0].time, before: std.num.min(s.before, taken.parts), again: s.again } }
+    s.taken = taken
+    let (active, state) = match a.watch[0].casting { .Some(c) => (c.active, c.state.clone()), .None => (false, "") }
+    if state == "PLAYING" && (a.watch[0].time - s.from).abs() >= PLAYED { s.runs = true }
+    let got = taken.parts - s.before
+    s.waits = if s.runs || !active || got == 0 || state == "PAUSED" || a.watch[0].paused { .None } else { .Some(s.waits ?? a.now) }
+    a.watch[0].surround = s
+    // Until a Chromecast has answered it is still being told of the film, and nothing else may be sent there.
+    if active && (taken.broken || s.waits is .Some(at) && a.now >= at + if got > 1 { BEGINS } else { BEGINS_LATER }) { let _sent = a.falls_back() }
+}
+
+/// The film does not play there. If it was sent with its own sound it goes there once more, in stereo, from where it was. Whether it does.
+pub fn App.falls_back(mut a: App) -> bool {
+    if !a.is_casting() { return false }
+    let place = a.place_there()
+    if a.plain.contains(place) || !a.watch[0].surround.taken.offered {
+        // It does not play in stereo either, so the sound was not to blame.
+        if a.watch[0].surround.again { a.plain.retain({ p => p != place }); a.watch[0].surround = Surround {} }
+        return false
+    }
+    a.plain.push(place)
+    a.watch[0].surround = Surround { taken: a.watch[0].surround.taken, again: true }
+    a.send_again()
+    let device = match a.watch[0].there { .Some(d) if !d.name.is_empty() && !a.is_on_airplay() => d.name.clone(), _ => TELEVISION.clone() }
+    a.tell("$device did not play the surround sound. The film goes there in stereo.")
+    true
+}
+
+/// The same, when `why`, in the engine's words, says that the television could not play the film. One that is off is no better with stereo.
+pub fn App.falls_back_from(mut a: App, why: str) -> bool { cast_trouble(why, TELEVISION).contains("cannot play this source") && a.falls_back() }
+
+/// The same for one that has stopped, and does not say why: whoever stops a film themselves lets it play for a while.
+pub fn App.falls_back_soon(mut a: App) -> bool { a.now < a.watch[0].surround.since + SOON && a.watch[0].surround.taken.parts > 0 && a.falls_back() }
+
+/// This Mac's own player could not even begin with it, before any television had it. So the next try is in stereo.
+pub fn App.leave_surround(mut a: App) { if a.is_watching() && a.watch[0].surround.taken.offered && !a.plain.contains("") { a.plain.push("") } }
+
+/// Sends the film there anew, from where it is.
+priv fn App.send_again(mut a: App) {
+    a.watch[0].words_due = .None
+    let before = a.watch[0].casting.clone() ?? bloodstream.engine.Casting { volume: 1.0 }
+    let paused = before.state == "PAUSED"
+    if a.is_on_airplay() {
+        // What is said of the one before means nothing until this one is there.
+        a.watch[0].air = .Readying
+        a.watch[0].casting = .Some(bloodstream.engine.Casting { state: "LOADING", ..before })
+        a.ready_beam()
+        return
+    }
+    let .Some(d) = a.watch[0].there.clone() else { return }
+    a.watch[0].casting = .Some(bloodstream.engine.Casting { device: d.name.clone(), state: "LOADING", current_time: a.watch[0].time, duration: a.watch[0].length })
+    let away = a.away(d)
+    a.jobs.push(.Cast(Away { paused, ..away }))
+}
+
+/// Whether the television has the film in stereo because of all this, for the row in the menu. Nothing when there is no other way.
+pub fn App.in_stereo(a: App) -> Option<bool> {
+    if !a.is_casting() { return .None }
+    if a.plain.contains(a.place_there()) { return .Some(true) }
+    if a.watch[0].surround.taken.offered { .Some(false) } else { .None }
+}
+
+/// Somebody pressed that row: they hear nothing, or want the other sound back.
+pub fn App.play_in_stereo(mut a: App, on: bool) {
+    let .Some(now) = a.in_stereo() else { return }
+    if now == on { return }
+    let place = a.place_there()
+    if on { a.plain.push(place) } else { a.plain.retain({ p => p != place }) }
+    a.watch[0].surround = Surround { taken: a.watch[0].surround.taken, again: on }
+    a.send_again()
+}

@@ -32,7 +32,7 @@ priv fn draw_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
 priv fn menu_width(a: App, w: Watching) -> f32 {
     let sounds = match w.playable { .Some(p) => p.sounds.len(), .None => 0 }
     let inner = match w.menu {
-        .Captions => if sounds > 1 { 2.0 * MENU_W - 24.0 } else { MENU_W }
+        .Captions => if sounds > 1 || a.in_stereo() is .Some(_) { 2.0 * MENU_W - 24.0 } else { MENU_W }
         .Cast => CAST_W
         .Sources => std.num.min(400.0, a.width - 2.0 * SIDE - 20.0)
         .Closed => return 0.0
@@ -61,10 +61,13 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
             if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", MENU_W - 4.0) }
         }
     }
-    if sounds.len() > 1 {
+    let stereo = a.in_stereo()
+    if sounds.len() > 1 || stereo is .Some(_) {
         v.col("sounds", ui.Box { w: .Fixed { pt: MENU_W - 30.0 }, gap: 1.0 }) { mut v =>
             menu_heading(mut v, "heading", "Sound")
             for i in 0..sounds.len() { choice(mut v, i, choice_words(sounds[i]), sounds[i].number == sound, ink, .PickSound(sounds[i].number)) }
+            // A television can show the picture without the sound, and nobody sees that from here.
+            if stereo is .Some(on) { choice(mut v, 500, ("In stereo", "If you hear nothing"), on, ink, .InStereo(!on)) }
         }
     }
 }

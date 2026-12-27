@@ -140,6 +140,8 @@ pub struct Watching {
     /// The same for one with AirPlay: see `airplay.blood`. And where the film was sent there last and when, until it is at that place.
     pub air: Air = .No
     pub sent: Option<(f64, u64)> = .None
+    /// How its own sound does there: see `surround.blood`.
+    pub surround: Surround = Surround {}
     /// So many times in a row nobody answered for the television.
     pub misses: u32 = 0
     /// The television gets other subtitles at this time, since somebody may still be moving them. While the film is on its way there, the
@@ -292,6 +294,8 @@ pub struct App {
     /// A film is being got ready for a television with AirPlay, and once that has come back, it is wanted anew.
     pub beam_out: bool = false
     pub beam_again: bool = false
+    /// The televisions that did not play the own sound of a film, and get stereo since: see `surround.blood`.
+    pub plain: Vec<str> = []
     pub engine_up: bool = false
     /// Since when it does not answer.
     pub engine_gone_at: u64 = 0
