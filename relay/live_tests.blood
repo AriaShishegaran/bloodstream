@@ -1,0 +1,128 @@
+/// A live channel as the player gets it: a list that moves on, and parts that can be asked for while they are in it.
+namespace bloodstream.relay
+
+/// The lists of a picture of 400 by 300 points, as a public test channel has them.
+priv const LISTS: [u8; 32] = [0, 0, 1, 0x67, 0x4D, 0x40, 0x15, 0xA9, 0x18, 0x32, 0x13, 0xFD, 0xE0, 0x0D, 0x41, 0x80, 0x41, 0xAD, 0xB0, 0xAD, 0x7B, 0xDF, 0x01, 0, 0, 0, 1, 0x68, 0xDE, 0x09, 0x88, 0x80]
+
+priv struct Mast { out: Vec<u8> = [], counts: Vec<u8> = [0, 0, 0, 0] }
+
+/// Sends `body` as one parcel, or as one table when `time` is none, on one of four strands: 0, 32, 256 and 257.
+priv fn Mast.send(mut m: Mast, which: u64, time: Option<u64>, body: [u8]) {
+    let pid = [0u32, 32, 256, 257][which]
+    let all: Vec<u8> = [0]
+    if time is .Some(t) {
+        let long = if which == 2 { 0 } else { body.len() + 8 }
+        all = [0, 0, 1, if which == 2 { 0xE0 } else { 0xC0 }, (long >> 8).to_u8(), (long & 0xFF).to_u8(), 0x80, 0x80, 5
+            0x21 | ((t >> 30) << 1).to_u8(), ((t >> 22) & 0xFF).to_u8(), 1 | (((t >> 15) & 0x7F) << 1).to_u8(), ((t >> 7) & 0xFF).to_u8(), 1 | ((t & 0x7F) << 1).to_u8()]
+    }
+    all.push_bytes(body)
+    let at: u64 = 0
+    while at < all.len() {
+        let n = std.num.min(all.len() - at, 184)
+        let room = 184 - n
+        m.out.push_bytes([0x47, (if at == 0 { 0x40u8 } else { 0 }) | (pid >> 8).to_u8(), (pid & 0xFF).to_u8(), (if room > 0 { 0x30u8 } else { 0x10 }) | m.counts[which]])
+        m.counts[which] = (m.counts[which] + 1) % 16
+        if room > 0 { m.out.push((room - 1).to_u8()); if room > 1 { m.out.push(0) }; for _ in 2..std.num.max(room, 2) { m.out.push(0xFF) } }
+        m.out.push_bytes(all.view_of()[at..at + n])
+        at += n
+    }
+}
+
+/// `seconds` of a channel with 25 pictures a second, a whole one every second, and MP2 in stereo at 48 kHz, which is silent.
+priv fn channel(seconds: u64) -> Vec<u8> {
+    let m = Mast {}
+    let silent = Vec.filled(576, 0u8)
+    for (k, b) in [(0u64, 0xFFu8), (1, 0xFD), (2, 0xA4)] { silent[k] = b }
+    let heard: u64 = 0
+    for i in 0..seconds * 25 {
+        if i % 25 == 0 {
+            m.send(0, .None, [0, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0, 32, 0xA2, 0xC3, 0x29, 0x41])
+            m.send(1, .None, table())
+        }
+        let body: Vec<u8> = [0, 0, 1, 9, 0xF0]
+        if i % 25 == 0 { body.push_bytes(LISTS) }
+        body.push_bytes(if i % 25 == 0 { [0u8, 0, 1, 0x65, 0x88, 0x80] } else { [0u8, 0, 1, 0x41, 0x9A, 0x11] })
+        for k in 0..200u64 { body.push((1 + (i + k) % 200).to_u8()) }
+        m.send(2, .Some(90_000 + i * 3600), body)
+        // 1152 samples are 2160 ticks.
+        while heard * 2160 + 9000 < i * 3600 { m.send(3, .Some(90_000 + heard * 2160), silent); heard += 1 }
+    }
+    m.out
+}
+
+/// What the channel is made of: H.264, and MP2.
+priv fn table() -> Vec<u8> { [2, 0xB0, 23, 0, 1, 0xC1, 0, 0, 0xE1, 0, 0xF0, 0, 0x1B, 0xE1, 0, 0xF0, 0, 0x03, 0xE1, 1, 0xF0, 0, 0x4E, 0x59, 0x3D, 0x1E] }
+
+/// A relay that no engine stands behind, for as long as `use_it` runs.
+priv fn with_relay(use_it: (Relay, std.os.Fd) -> ()) needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let (r, listener) = Relay.open(bloodstream.engine.Engine.at("/nowhere"))?
+    use_it(r, listener)
+    std.sys.Net.close_quiet(move listener)
+    r.release()
+}
+
+test "a channel with the sound of European television is made into parts with a sound that macOS plays" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        let all = channel(9)
+        let checked = false
+        with_relay() { r, listener =>
+            let (port, secret) = (r.port, r.secret.clone())
+            r.begin_live("c", "eng")
+            let good = r.serve_while(listener) { =>
+                let get = "GET /$secret/c"
+                // Nothing is there yet, and then the first parts are.
+                let early = r.feed_live("c", all.view_of()[..all.len() / 9])
+                let doing = r.feed_live("c", all.view_of()[all.len() / 9..])
+                let list = ask_relay(port, "$get/channel.m3u8 HTTP/1.1\r\n\r\n", 2_000_000_000)
+                let opening = r.lives.with_mutex { mut all => all[0].openings[0].bytes.clone() }
+                let part = r.lives.with_mutex { mut all => all[0].parts[1].bytes.clone() }
+                assert !early.ready && doing.ready && !doing.refused && doing.ahead >= 6.0
+                assert list.starts_with("HTTP/1.1 200") && list.contains("#EXT-X-MEDIA-SEQUENCE:0") && list.contains("init0.mp4") && list.contains("#EXTINF:1.000000,\nlive1.m4s") && !list.contains("ENDLIST")
+                // It was MP2, and it is FLAC now: 1 second has 12 frames of 4096 samples, or 11 where they begin a little later.
+                assert has(opening, "fLaC") && has(opening, "avc1") && !has(opening, "mp4a") && has(part, "moof")
+                assert ask_relay(port, "$get/live99.m4s HTTP/1.1\r\n\r\n", 2_000_000_000).starts_with("HTTP/1.1 404") && ask_relay(port, "GET /$secret/d/channel.m3u8 HTTP/1.1\r\n\r\n", 2_000_000_000).starts_with("HTTP/1.1 404")
+                r.end_live("c")
+                r.live_doing("c").refused
+            }
+            checked = good
+        }?
+        assert checked
+    }
+}
+
+/// The number of the oldest part that can still be asked for.
+priv fn first_in(r: Relay) -> u64 { r.lives.with_mutex { mut all => all[0].parts[0].aired.number } }
+
+priv fn has(bytes: [u8], word: str) -> bool {
+    let w = std.bytes.of_str(word)
+    for i in 0..bytes.len() - w.len() { if bytes[i..i + w.len()] == w.view_of() { return true } }
+    false
+}
+
+test "what the player has asked for goes after a while, what somebody still wants after a pause stays, and a film ends" {
+    provide { std.sys.Host, bloodstream.sound.Codecs } {
+        with_relay() { r, _ =>
+            r.begin_live("c", "eng")
+            let ahead = r.feed_live("c", channel(70)).ahead
+            assert ahead > 65.0 && first_in(r) == 0
+            // It has asked for all up to number 60, and those that it asked for a while ago can go.
+            let now = std.perf.now_ns()
+            r.lives.with_mutex { mut all =>
+                all[0].asked = .Some(60)
+                for k in 0..all[0].parts.len() { all[0].parts[k].since = now + k * 1_000_000_000 }
+                all[0].tidy(now + 40_000_000_000)
+            }
+            assert first_in(r) == 0
+            r.lives.with_mutex { mut all => all[0].tidy(now + 70_000_000_000) }
+            assert first_in(r) == 21
+            // However long somebody pauses, what was not asked for is still there.
+            r.lives.with_mutex { mut all => all[0].tidy(now + 900_000_000_000) }
+            assert first_in(r) == 60 && r.finish_live("c").ahead < 10.0
+            assert r.lives.with_mutex({ mut all => all[0].over && all[0].longest == 2 })
+            // Nobody sends it any more, and another source has to do.
+            assert !r.gives_up("c")
+            r.lose_live("c")
+            assert r.gives_up("c")
+        }?
+    }
+}

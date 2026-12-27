@@ -22,7 +22,7 @@ priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<
 }
 
 /// The workers of the engine's lane, who also have the relay to look at the beginning of a film.
-priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Random, bloodstream.sound.Codecs, std.sys.Poll, std.tasks.Tasks } {
+priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Process, std.sys.Random, bloodstream.sound.Codecs, std.sys.Poll, std.tasks.Tasks } {
     std.tasks.parallel_for(Lane.Engine.workers()) { _ =>
         let rx = jobs.share()
         let tx = out.share()
@@ -35,6 +35,10 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
         while (try rx.recv()).ok() is .Some(job) {
             let answer = if mine.is_old(job) || mine.is_stopping() { Option<Done>.None } else {
                 match job {
+                    .Open { source, language, try_number, .. } if source.may_be_endless() => {
+                        follow_channel(r, mine, source, (language.clone(), try_number)) { move d => if tx.send(d).is_ok() { let _ = ring_bell(tools.bell) } }
+                        Option<Done>.None
+                    }
                     .Open { source, language, sound, try_number } => Option<Done>.Some(open_job(tools, r, mine, source, (language.clone(), sound), try_number))
                     .Ahead { .. } => { ahead_job(tools, r, mine, job); Option<Done>.None }
                     .Keep(o) => Option<Done>.Some(.Kept { number: o.number, news: keep_job(tools, r, mine, o) })

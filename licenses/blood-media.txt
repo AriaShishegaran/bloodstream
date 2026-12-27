@@ -1,4 +1,4 @@
-blood-media reads Dolby TrueHD and DTS in Bloodstream:
+blood-media reads Dolby TrueHD, DTS and MP2 in Bloodstream:
 
   https://github.com/mweinbach/blood-media
   Commit a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce, of 25 December 2026

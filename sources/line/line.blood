@@ -1,0 +1,246 @@
+/// An address that never ends, such as that of a live channel: what comes is handed on as it comes, for as long as somebody wants it.
+///
+/// Over https the system does it, as with everything else. Over plain http it is done here: only a channel from a list of the person's own can
+/// have such an address, and the system would not ask there without giving up its caution for all the rest.
+namespace bloodstream.sources.line
+
+/// A server that says nothing for so long is given up, in ns.
+priv const SILENT_NS: u64 = 15_000_000_000
+/// And one that does not even answer the door, in seconds.
+priv const KNOCKS: i64 = 6
+/// So often one may be sent on to somewhere else.
+priv const MOST_MOVES: u64 = 6
+priv const LONGEST_HEAD: u64 = 32 * 1024
+/// How long a wait is before it is asked again whether anybody still wants it, in ns.
+priv const LOOK_NS: u64 = 50_000_000
+
+/// Where an address leads.
+@derive(Eq, Show)
+struct Place { host: str, port: u16, path: str, pass: str = "" }
+
+/// Hands everything that comes from `url` to `came`, until that says no, or `keep` does, or it ends. `extra` is what is said to the server
+/// besides, as names and values. `Refused` and `Strange` mean that there is no use in asking again.
+pub fn follow(url: str, extra: [(str, str)], keep: () -> bool, came: ([u8]) -> bool) needs { bloodstream.sources.Web, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let at = url.clone()
+    for _ in 0..MOST_MOVES {
+        if at.starts_with("https://") { follow_safely(at, extra, keep, came)?; return }
+        let .Some(p) = place_of(at) else { fail .Strange }
+        let .Some(next) = follow_plain(p, extra, keep, came)? else { return }
+        at = moved(at, next) ?? fail .Strange
+    }
+    fail .Strange
+}
+
+priv fn follow_safely(url: str, extra: [(str, str)], keep: () -> bool, came: ([u8]) -> bool) needs { bloodstream.sources.Web, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let line = bloodstream.sources.Web.begin(url, extra)?
+    defer bloodstream.sources.Web.hang_up(line)
+    let since = std.sys.Clock.now()
+    while keep() {
+        let .Some(bytes) = bloodstream.sources.Web.more(line)? else { return }
+        if bytes.is_empty() {
+            if std.sys.Clock.now() - since > SILENT_NS { fail .Late }
+            std.time.sleep(std.time.millis(10))
+            continue
+        }
+        since = std.sys.Clock.now()
+        if !came(bytes) { return }
+    }
+}
+
+/// "http://name:pass@host:8080/path?query#part", taken apart.
+fn place_of(url: str) -> Option<Place> {
+    if !std.text.lower(url).starts_with("http://") { return .None }
+    let rest = url[7..].clone()
+    // What stands behind a # is not for the server.
+    if (try rest.find("#")) is .Ok(i) { rest = rest[..i].clone() }
+    let cut = rest.len()
+    for mark in ["/", "?"] { if (try rest.find(mark)) is .Ok(i) && i < cut { cut = i } }
+    let (door, path) = (rest[..cut].clone(), rest[cut..].clone())
+    let pass: str = ""
+    let parts = door.split("@")
+    if parts.len() > 1 { pass = door[..door.len() - parts[parts.len() - 1].len() - 1].clone(); door = parts[parts.len() - 1].clone() }
+    let (host, port): (str, u16) = (door.clone(), 80)
+    // An address of the newer kind has colons of its own, and stands in brackets.
+    let from = match (try door.find("]")) { .Ok(i) => i, .Err(_) => 0 }
+    if (try door.find_from(":", from)) is .Ok(i) {
+        let n: Option<u64> = try std.num.parse_u64(door[i + 1..])
+        let .Some(said) = n else { return .None }
+        if said == 0 || said > 65_535 { return .None }
+        host = door[..i].clone()
+        port = said.to_u16()
+    }
+    if host.starts_with("[") && host.ends_with("]") { host = host[1..host.len() - 1].clone() }
+    // A space or the end of a line in it would say something else to the server.
+    if host.is_empty() || !is_one_word(host) || !is_one_word(path) { return .None }
+    .Some(Place { host, port, path: if path.starts_with("/") { path } else { "/$path" }, pass })
+}
+
+priv fn is_one_word(s: str) -> bool { std.bytes.of_str(s).all({ b => b > 0x20 && b != 0x7F }) }
+
+/// Where `next` leads, which a server at `at` said.
+fn moved(at: str, next: str) -> Option<str> {
+    let low = std.text.lower(next)
+    if low.starts_with("https://") || low.starts_with("http://") { return .Some(next.clone()) }
+    let .Ok(i) = (try at.find("://")) else { return .None }
+    if next.starts_with("//") { return .Some("${at[..i + 1]}$next") }
+    let rest = at[i + 3..].clone()
+    let end = rest.len()
+    for mark in ["/", "?", "#"] { if (try rest.find(mark)) is .Ok(k) && k < end { end = k } }
+    let door = at[..i + 3 + end].clone()
+    if next.starts_with("/") { return .Some("$door$next") }
+    // Beside the page that said so.
+    let tail = rest[end..].clone()
+    let path = tail.split("?")[0].split("#")[0].clone()
+    let last: u64 = 0
+    for k in 0..path.len() { if path.byte(k) == '/' { last = k } }
+    .Some("$door${if last == 0 { "" } else { path[..last].clone() }}/$next")
+}
+
+/// Asks at `p`. Where it is sent on to, if it is.
+priv fn follow_plain(p: Place, extra: [(str, str)], keep: () -> bool, came: ([u8]) -> bool) -> Option<str> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let line = knock(p, keep)?
+    defer std.sys.Net.close_quiet(move line)
+    if (try std.sys.Net.send(line, std.bytes.of_str(question(p, extra)))) is .Err(_) { fail .Offline }
+    let got = std.bytes.Bytes.new()
+    let end = loop {
+        if head_end(got) is .Some(n) { break n }
+        if got.len() > LONGEST_HEAD { fail .Strange }
+        if !listen(line, mut got, keep)? { if keep() { fail .Offline } else { return .None } }
+    }
+    let head = Answer.read(std.text.from_utf8_lossy(got.view_of()[..end]))
+    if head.status >= 300 && head.status < 400 && !head.moved.is_empty() { return .Some(head.moved.clone()) }
+    if head.status < 200 || head.status > 299 { fail .Refused(head.status) }
+    let body = got.view_of()[end..].to_vec()
+    let chunks = Chunks {}
+    let left = head.length
+    loop {
+        if !body.is_empty() {
+            let bytes = if head.chunked { chunks.take(body)? } else { body.clone() }
+            if left is .Some(n) { if bytes.len() >= n { let _ = came(bytes.view_of()[..n]); return .None }; left = .Some(n - bytes.len()) }
+            if !bytes.is_empty() && !came(bytes) { return .None }
+            if chunks.over { return .None }
+        }
+        got.clear()
+        if !listen(line, mut got, keep)? { return .None }
+        body = got.view_of().to_vec()
+    }
+}
+
+/// A connection to the first of the addresses of a host that answers.
+priv fn knock(p: Place, keep: () -> bool) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { bloodstream.sources.Trouble } {
+    let found: Option<Vec<str>> = try std.sys.Dns.resolve(p.host)
+    let .Some(names) = found else { fail .Offline }
+    let all: Option<Vec<std.sys.SocketAddr>> = try std.sys.SocketAddr.from_dns(names, p.port)
+    for a in all ?? [] {
+        if !keep() { break }
+        let open: Option<std.os.Fd> = try std.sys.Net.connect(a, .Some(std.os.Timespec { sec: KNOCKS, nsec: 0 }))
+        if move open is .Some(fd) { return fd }
+    }
+    fail .Offline
+}
+
+/// What is asked. Whatever `extra` says besides comes in the place of what is usually said.
+fn question(p: Place, extra: [(str, str)]) -> str {
+    let host = if p.host.contains(":") { "[${p.host}]" } else { p.host.clone() }
+    let lines: Vec<(str, str)> = [("Host", if p.port == 80 { host } else { "$host:${p.port}" }), ("User-Agent", "Mozilla/5.0"), ("Accept", "*/*"), ("Connection", "close")]
+    if !p.pass.is_empty() { lines.push(("Authorization", "Basic ${std.enc.base64_str(std.bytes.of_str(p.pass), .Standard)}")) }
+    for (name, value) in extra {
+        lines.retain({ l => std.text.lower(l.0) != std.text.lower(name) || l.0 == "Host" })
+        lines.push((name.clone(), value.clone()))
+    }
+    let out = "GET ${p.path} HTTP/1.1\r\n"
+    for (name, value) in lines { out.push("$name: $value\r\n") }
+    out.push("\r\n")
+    out
+}
+
+/// Waits for more, and puts it behind what is there. False when it ended, or when nobody wants it any more.
+priv fn listen(line: std.os.Fd, mut into: std.bytes.Bytes, keep: () -> bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let opened: Option<std.sys.Poller> = try std.sys.Poll.open()
+    let .Some(p) = opened else { fail .Offline }
+    let watched = (try std.sys.Poll.register(mut p, line.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok()
+    let since = std.sys.Clock.now()
+    let seen: Vec<std.sys.PollEvent> = []
+    let (ready, late) = loop {
+        if !watched || !keep() { break (false, false) }
+        seen.clear()
+        if (try std.sys.Poll.wait(mut p, mut seen, .Some(LOOK_NS))).is_err() { break (false, false) }
+        if !seen.is_empty() { break (true, false) }
+        if std.sys.Clock.now() - since > SILENT_NS { break (false, true) }
+    }
+    let _closed = (try std.sys.Poll.close(mut p)).is_ok()
+    if late { fail .Late }
+    ready && (try std.sys.Net.recv_upto(line, mut into, 128 * 1024)) is .Ok(n) && n > 0
+}
+
+priv fn head_end(b: std.bytes.Bytes) -> Option<u64> {
+    let v = b.view_of()
+    for i in 3..v.len() { if v[i] == '\n' && v[i - 1] == '\r' && v[i - 2] == '\n' && v[i - 3] == '\r' { return .Some(i + 1) } }
+    .None
+}
+
+/// What a server says before it sends anything.
+@derive(Eq, Show)
+struct Answer { status: u16 = 0, moved: str = "", chunked: bool = false, length: Option<u64> = .None }
+
+fn Answer.read(head: str) -> Answer {
+    let out = Answer {}
+    let lines = head.lines()
+    if lines.is_empty() { return out }
+    // Old servers of radio say "ICY 200 OK".
+    let first = std.text.split_whitespace(lines[0])
+    if first.len() >= 2 && (first[0].starts_with("HTTP/") || first[0] == "ICY") {
+        let n: Option<u64> = try std.num.parse_u64(first[1])
+        out.status = if n is .Some(x) && x < 1000 { x.to_u16() } else { 0 }
+    }
+    for l in lines[1..] {
+        let .Ok(i) = (try l.find(":")) else { continue }
+        let says = l[i + 1..].trim()
+        match std.text.lower(l[..i].trim()) {
+            "location" => out.moved = says
+            "transfer-encoding" => out.chunked = std.text.lower(says).contains("chunked")
+            "content-length" => { let n: Option<u64> = try std.num.parse_u64(says); out.length = n }
+            _ => {}
+        }
+    }
+    if out.chunked { out.length = .None }
+    out
+}
+
+/// What is sent in chunks says before each how long it is.
+struct Chunks { priv held: Vec<u8> = [], priv left: u64 = 0, over: bool = false }
+
+/// No honest server says more than this before a chunk.
+priv const LONGEST_COUNT: u64 = 1024
+
+fn Chunks.take(mut c: Chunks, bytes: [u8]) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+    c.held.push_bytes(bytes)
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    let b = std.mem.take(mut c.held)
+    while !c.over && at < b.len() {
+        if c.left > 0 {
+            let to = std.num.min(b.len(), at + c.left)
+            out.push_bytes(b.view_of()[at..to])
+            c.left -= to - at
+            at = to
+            continue
+        }
+        // The end of the chunk before, and then the next count, each on a line.
+        let from = at
+        while from < b.len() && (b[from] == '\r' || b[from] == '\n') { from += 1 }
+        let end = from
+        while end < b.len() && b[end] != '\n' { end += 1 }
+        if end >= b.len() { if b.len() - at > LONGEST_COUNT { fail .Strange }; break }
+        let n: u64 = 0
+        let digits: u64 = 0
+        for k in from..end { let .Some(x) = hex(b[k]) else { break }; n = n * 16 + x.to_u64(); digits += 1; if digits > 8 { fail .Strange } }
+        if digits == 0 { fail .Strange }
+        at = end + 1
+        if n == 0 { c.over = true } else { c.left = n }
+    }
+    if at < b.len() && !c.over { c.held = b.view_of()[at..].to_vec() }
+    out
+}
+
+priv fn hex(b: u8) -> Option<u8> { if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None } }

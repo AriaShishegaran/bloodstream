@@ -79,7 +79,7 @@ fn read_in_blood(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> (Ve
                 h.add((move read).ok() ?? [], u.samples.to_u64())
             }
         }
-        .Mp3 => {
+        .Mp2 | .Mp3 => {
             let reader = media.audio.MpegAudioDecoder.new(media.audio.DecodeConfig {})
             for u in units {
                 let read: Option<media.core.AudioFrame> = (try reader.decode_frame(bytes_of(u, bytes))).ok() ?? .None

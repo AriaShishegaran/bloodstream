@@ -1,12 +1,19 @@
-/// The sound of a part of a film as macOS plays it, when it does not play that of the film: DTS and TrueHD, made into FLAC, which loses
-/// nothing. Pure.
+/// The sound of a part of a film as macOS plays it, when it does not play that of the film: DTS, TrueHD and MP2, made into FLAC, which
+/// loses nothing. Pure.
 namespace bloodstream.sound
 
 /// Whether the track `t` is of a kind that macOS does not play and that is read here.
 pub fn is_for_mac(t: bloodstream.media.Track) -> bool { !t.packed && bloodstream.media.recoded_kind(t.codec) is .Some(_) }
 
 priv fn unpack(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<Unpacked> {
-    match s.kind { .Dts => unpack_dts(units, bytes), .TrueHd => unpack_truehd(units, bytes), _ => .None }
+    match s.kind { .Dts => unpack_dts(units, bytes), .TrueHd => unpack_truehd(units, bytes), .Mp2 => unpack_mp2(s, units, bytes), _ => .None }
+}
+
+/// MP2, which most of Europe's television has.
+priv fn unpack_mp2(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<Unpacked> {
+    let read: Option<(Vec<f32>, Vec<Place>, u32)> = try read_in_blood(s, units, bytes)
+    let (heard, places, rate) = read?
+    .Some(Unpacked { pcm: [std.f32.clamp(x * 8_388_608.0, -8_388_608.0, 8_388_607.0).round().to_i32() for x in heard], places, rate })
 }
 
 /// The fewest channels in an order that FLAC has with room for all of `places`, and which of those goes where. A place of the order

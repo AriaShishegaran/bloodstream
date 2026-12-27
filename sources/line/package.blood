@@ -1,0 +1,8 @@
+/// Listens to an address that never ends. Apart from `sources`, because it opens connections of its own, which nothing else that asks
+/// add-ons has to be allowed.
+Package {
+    name: "bloodstream.sources.line"
+    caps: [.Clock, .Fs, .Net]
+    test_caps: [.Clock, .Fs, .Net, .Scheduler]
+    deps: [Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }]
+}

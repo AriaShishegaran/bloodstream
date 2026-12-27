@@ -1,0 +1,212 @@
+/// A live channel that comes as a television's stream, handed to the player in parts: see `media/broadcast.blood`. Whoever listens to the
+/// channel gives here what came, and the player asks for a list that changes all the time, and for the parts that it names. Those that were
+/// there long ago are gone.
+namespace bloodstream.relay
+
+/// What the parts of an age begin with, and how its sound is made when macOS does not take it.
+priv struct Opening { age: u64, bytes: Vec<u8>, outlets: Vec<bloodstream.media.Outlet>, remake: Option<Remake> = .None }
+
+/// A part that can be asked for, and when it was, or since when it is there.
+priv struct Ready { aired: bloodstream.media.Aired, bytes: Vec<u8>, since: u64 }
+
+struct Live {
+    key: str
+    priv cast: bloodstream.media.Broadcast
+    priv openings: Vec<Opening> = []
+    priv parts: Vec<Ready> = []
+    /// The number of the next part, and the last one that was asked for.
+    priv next: u64 = 0
+    priv asked: Option<u64> = .None
+    /// How many seconds the longest part has, and how many ages ended among the parts that are gone.
+    priv longest: u64 = 2
+    priv breaks: u64 = 0
+    /// Its sound could not be made anew, or nobody sends it any more.
+    lost: bool = false
+    /// It was a film, and all of it is here.
+    priv over: bool = false
+}
+
+/// How a channel is doing.
+@derive(Copy, Eq, Show)
+pub struct Doing {
+    /// The player can begin, or it never can.
+    pub ready: bool = false
+    pub refused: bool = false
+    /// How many seconds there are that the player has not asked for yet.
+    pub ahead: f64 = 0.0
+}
+
+/// So long a part stays that was asked for, in ns, and so many parts at least. The player asks up to 40 seconds before it needs one, and one
+/// that is gone from the list is gone for it, even when it has it.
+priv const STAYS_NS: u64 = 50_000_000_000
+priv const FEWEST: u64 = 4
+/// And no more bytes than this, whatever that comes to.
+priv const MOST_AIRED: u64 = 128 * 1024 * 1024
+/// The player begins once this much is there, in microseconds. With less it would stand still again at once.
+priv const BEGINS_WITH: i64 = 2_000_000
+/// A part whose sound cannot be made for so long goes out without it, in microseconds.
+priv const SOUND_WAITS: i64 = 4_000_000
+/// So long the player waits for a list.
+priv const LIST_NS: u64 = 20_000_000_000
+
+/// The languages as television writes them. Some have two codes.
+priv const LANGUAGES: [str; 38] = ["eng", "fre", "fra", "ger", "deu", "spa", "ita", "por", "dut", "nld", "swe", "nor", "nob", "dan", "fin", "ice", "isl", "pol", "rus", "ukr", "cze", "ces", "slo", "slk", "hun", "rum", "ron", "gre", "ell", "tur", "ara", "heb", "hin", "jpn", "kor", "chi", "zho", "pob"]
+
+/// Begins with a channel, for somebody who wants to hear `language`. `key` tells it from every other.
+pub fn Relay.begin_live(r: Relay, key: str, language: str) {
+    r.lives.with_mutex { mut all => all.retain({ l => l.key != key }); all.push(Live { key: key.clone(), cast: bloodstream.media.Broadcast.new([l.clone() for l in LANGUAGES if same_language(l, language)]) }) }
+}
+
+/// Takes what came of the channel.
+pub fn Relay.feed_live(r: Relay, key: str, bytes: [u8]) -> Doing needs { bloodstream.sound.Codecs } {
+    r.lives.with_mutex { mut all =>
+        let .Some(i) = all.find_index({ l => l.key == key }) else { return Doing { refused: true } }
+        all[i].cast.take(bytes)
+        all[i].make()
+        all[i].doing()
+    }
+}
+
+/// The connection broke, and the same channel comes over another one.
+pub fn Relay.rejoin_live(r: Relay, key: str) { r.lives.with_mutex { mut all => for l in mut all { if l.key == key { l.cast.reconnect() } } } }
+
+pub fn Relay.live_doing(r: Relay, key: str) -> Doing { r.lives.with_mutex { mut all => if all.find_index({ l => l.key == key }) is .Some(i) { all[i].doing() } else { Doing { refused: true } } } }
+
+/// It was no channel but a film that has an end, and that came.
+pub fn Relay.finish_live(r: Relay, key: str) -> Doing needs { bloodstream.sound.Codecs } {
+    r.lives.with_mutex { mut all =>
+        let .Some(i) = all.find_index({ l => l.key == key }) else { return Doing { refused: true } }
+        all[i].cast.finish()
+        all[i].make()
+        all[i].over = true
+        all[i].doing()
+    }
+}
+
+/// Nobody sends the channel any more: see `gives_up`.
+pub fn Relay.lose_live(r: Relay, key: str) { r.lives.with_mutex { mut all => for l in mut all { if l.key == key { l.lost = true } } } }
+
+pub fn Relay.end_live(r: Relay, key: str) { r.lives.with_mutex { mut all => all.retain({ l => l.key != key }) } }
+
+/// How the player gets at the channel.
+pub fn Relay.live_film(r: Relay, key: str) -> Playable { Playable { key: key.clone(), url: r.url(key, "channel.m3u8") } }
+
+priv fn Live.doing(l: Live) -> Doing {
+    let (whole, ahead): (i64, i64) = (0, 0)
+    for p in l.parts { whole += p.aired.length; if l.asked is .None || l.asked is .Some(n) && p.aired.number > n { ahead += p.aired.length } }
+    Doing { ready: whole >= BEGINS_WITH || l.over && whole > 0, refused: l.cast.refused is .Some(_), ahead: ahead.to_f64() / 1e6 }
+}
+
+/// Makes all the parts that are complete.
+priv fn Live.make(mut l: Live) needs { bloodstream.sound.Codecs } {
+    while l.cast.slice() is .Some(s) {
+        if !l.openings.any({ o => o.age == s.age }) {
+            let .Some(o) = l.opening(s) else { return }
+            l.openings.push(o)
+        }
+        let k = l.openings.find_index({ o => o.age == s.age }) ?? return
+        let sound: Option<Vec<(Vec<u8>, i64)>> = .None
+        if l.openings[k].remake is .Some(m) {
+            let units = bloodstream.media.track_units(m.track, .None, l.cast.sounds(s), l.cast.held(), (1000, 0))
+            sound = match bloodstream.media.recoding(units, s.from, if s.last { .None } else { .Some(s.to) }, m.beat()) {
+                .Ready(how) => { let made: Option<Vec<(Vec<u8>, i64)>> = try bloodstream.sound.for_mac(m.source, units, l.cast.held(), how, m.channels); .Some(made ?? []) }
+                .Silent => .Some([])
+                // The sound has to hear a little of the part after this one.
+                .Short => if s.waits < SOUND_WAITS { return } else { .Some([]) }
+            }
+        }
+        l.air(s, l.cast.write(s, (l.next & 0xFFFF_FFFF).to_u32(), l.openings[k].outlets, sound))
+        l.cast.drop(s)
+    }
+}
+
+/// What the parts of the age of `s` begin with. None while it cannot be said yet what its sound is.
+priv fn Live.opening(l: Live, s: bloodstream.media.Slice) -> Option<Opening> {
+    let a = l.cast.age(s.age)?
+    let picture: Option<bloodstream.media.Outlet> = try bloodstream.media.Outlet.from_track(a.picture, [])
+    let outlets: Vec<bloodstream.media.Outlet> = [(move picture)?]
+    let remake: Option<Remake> = .None
+    if a.sound is .Some(t) {
+        let frames = l.cast.sounds(s)
+        if t.is_known() {
+            // Some sounds say only in their first frame what they are.
+            let first: [u8] = if frames.is_empty() { l.cast.held()[..0] } else { l.cast.held()[frames[0].from..frames[0].to] }
+            let made: Option<bloodstream.media.Outlet> = try bloodstream.media.Outlet.from_track(t, first)
+            if move made is .Some(o) { outlets.push(o) }
+        } else if bloodstream.sound.Source.of(t) is .Some(source) {
+            let units = bloodstream.media.track_units(t, .None, frames, l.cast.held(), (1000, 0))
+            if bloodstream.sound.mac_track(t, units[..std.num.min(units.len(), PROOF_UNITS)], l.cast.held()) is .Some(sound) {
+                let made: Option<bloodstream.media.Outlet> = try bloodstream.media.Outlet.from_track(sound, [])
+                if move made is .Some(o) {
+                    outlets.push(o)
+                    remake = .Some(Remake { track: t.clone(), source, own: .None, channels: sound.channels, abroad: false, phase: bloodstream.media.phase_of(units) })
+                }
+            }
+        }
+    }
+    .Some(Opening { age: s.age, bytes: bloodstream.media.opening(outlets), outlets, remake })
+}
+
+/// Puts a part into the list.
+priv fn Live.air(mut l: Live, s: bloodstream.media.Slice, move bytes: Vec<u8>) {
+    let length = std.num.max(s.end - s.start, 1)
+    l.longest = std.num.max(l.longest, ((length + 999_999) / 1_000_000).to_u64())
+    l.parts.push(Ready { aired: bloodstream.media.Aired { number: l.next, length, age: s.age }, bytes, since: std.perf.now_ns() })
+    l.next += 1
+    l.tidy(std.perf.now_ns())
+}
+
+/// Lets go of the parts that nobody needs any more, as of `now`.
+fn Live.tidy(mut l: Live, now: u64) {
+    if l.parts.is_empty() { return }
+    let large: u64 = 0
+    for p in l.parts { large += p.bytes.len() }
+    let gone: u64 = 0
+    while l.parts.len() - gone > FEWEST {
+        let p = l.parts[gone].aired
+        // What the player still wants stays, also while somebody paused it: whoever listens to the channel waits then.
+        let done = l.asked is .Some(n) && p.number < n && now.saturating_sub(l.parts[gone].since) >= STAYS_NS
+        if !done && large <= MOST_AIRED { break }
+        large -= l.parts[gone].bytes.len()
+        gone += 1
+        if l.parts[gone].aired.age != p.age { l.breaks += 1 }
+    }
+    if gone > 0 { let first = l.parts[gone].aired.number; l.parts.retain({ p => p.aired.number >= first }) }
+    let oldest = l.parts[0].aired.age
+    l.openings.retain({ o => o.age >= oldest })
+}
+
+/// Whether `name` is a piece of a live channel.
+fn is_of_live(name: str) -> bool { name == "channel.m3u8" || name.starts_with("live") || name.starts_with("init") && name != "init.mp4" }
+
+/// The number in the middle of a name.
+priv fn number_in(name: str, before: str, after: str) -> Option<u64> {
+    if !name.starts_with(before) || !name.ends_with(after) || name.len() <= before.len() + after.len() { return .None }
+    let n: Option<u64> = try std.num.parse_u64(name[before.len()..name.len() - after.len()])
+    n
+}
+
+/// Answers the player: with the list, once there is enough for it to begin, or with a piece of the channel.
+fn Relay.answer_live(r: Relay, caller: std.os.Fd, key: str, name: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if name == "channel.m3u8" {
+        let since = std.perf.now_ns()
+        loop {
+            let list: Option<str> = r.lives.with_mutex { mut all =>
+                let .Some(i) = all.find_index({ l => l.key == key }) else { return .Some("") }
+                if all[i].doing().ready { .Some(bloodstream.media.live_list([p.aired for p in all[i].parts], all[i].longest, all[i].breaks, all[i].over)) } else { .None }
+            }
+            if list is .Some(text) { return if text.is_empty() { say(caller, 404, "", []) } else { say(caller, 200, LIST, std.bytes.of_str(text)) } }
+            if !r.wanted(caller) || std.perf.now_ns() - since > LIST_NS { return say(caller, 503, "", []) }
+            std.time.sleep(std.time.millis(20))
+        }
+    }
+    let body: Option<Vec<u8>> = r.lives.with_mutex { mut all =>
+        let .Some(i) = all.find_index({ l => l.key == key }) else { return .None }
+        if number_in(name, "init", ".mp4") is .Some(n) { return if all[i].openings.find_index({ o => o.age == n }) is .Some(k) { .Some(all[i].openings[k].bytes.clone()) } else { .None } }
+        let n = number_in(name, "live", ".m4s")?
+        let k = all[i].parts.find_index({ p => p.aired.number == n })?
+        if all[i].asked is .None || all[i].asked is .Some(last) && n > last { all[i].asked = .Some(n); all[i].parts[k].since = std.perf.now_ns() }
+        .Some(all[i].parts[k].bytes.clone())
+    }
+    if body is .Some(b) { say(caller, 200, "video/mp4", b) } else { say(caller, 404, "", []) }
+}

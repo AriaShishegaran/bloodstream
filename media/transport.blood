@@ -1,0 +1,262 @@
+/// A television's stream, MPEG-TS, as it goes over the air and through cables, and as many live channels are sent. It has no beginning and
+/// no end, and it is cut into packets of 188 bytes, in which the picture and the sounds take turns. Two small tables come again and again
+/// and say what is in it. Here the packets become pictures and sounds again. Some of them can be missing at any time.
+///
+/// By ISO/IEC 13818-1, and ETSI EN 300 468 for what Europe adds.
+namespace bloodstream.media
+
+priv const SYNC: u8 = 0x47
+priv const PACKET: u64 = 188
+/// How far apart packets begin: alone, with a time before each, or with room for repairs after it.
+priv const STRIDES: [u64; 3] = [188, 192, 204]
+/// No picture is larger, and no table. They bound what a damaged stream can make of the memory.
+priv const MOST_PARCEL: u64 = 8 * 1024 * 1024
+priv const MOST_TABLE: u64 = 4096
+priv const MOST_STRANDS: u64 = 64
+
+/// One of the streams that take turns.
+@derive(Eq)
+pub struct Strand {
+    pub pid: u32
+    pub kind: TrackKind
+    /// What it is, by the names that Matroska has. "" for what is not known here.
+    pub codec: str = ""
+    pub language: str = ""
+    /// A voice that tells what is to be seen, for whoever cannot see it.
+    pub described: bool = false
+}
+
+/// What belongs together of a strand: a picture, or some frames of sound. `time` is when it is due, on a clock of 90 000 ticks a second that
+/// begins anew every 26 hours. Some of it can be missing, when `torn`.
+@derive(Eq)
+pub struct Parcel { pub pid: u32, pub time: Option<u64> = .None, pub bytes: Vec<u8> = [], pub torn: bool = false }
+
+/// A table or a piece of which not all came yet.
+priv struct Open { pid: u32, bytes: Vec<u8> = [], count: Option<u32> = .None, torn: bool = false, begun: bool = false }
+
+pub struct Transport {
+    /// What came last and is no whole packet yet.
+    priv rest: Vec<u8> = []
+    /// How far apart packets begin, or 0 while nobody knows where they do.
+    priv stride: u64 = 0
+    /// Where the table of the channel is. The first of several channels is taken.
+    priv table: Option<u32> = .None
+    priv open: Vec<Open> = []
+    pub strands: Vec<Strand> = []
+    /// How often it was said what the strands are, when that was something new.
+    pub told: u64 = 0
+    /// It is locked, for those who paid. So nothing of it can be shown.
+    pub locked: bool = false
+}
+
+/// Whether these are the first bytes of such a stream, which can begin in the middle of a packet.
+pub fn is_transport(bytes: [u8]) -> bool { found(bytes, 0, 204) is .Some(_) }
+
+/// How many bytes are enough to tell.
+pub const TRANSPORT_LOOK: u64 = 4 * 204
+
+/// Where the next packet begins from `from` on, among the next `most` bytes, and how far apart they are: three in a row say so.
+priv fn found(bytes: [u8], from: u64, most: u64) -> Option<(u64, u64)> {
+    for at in from..std.num.min(bytes.len(), from.saturating_add(most)) {
+        if bytes[at] != SYNC { continue }
+        for s in STRIDES { if at + 2 * s < bytes.len() && bytes[at + s] == SYNC && bytes[at + 2 * s] == SYNC { return .Some((at, s)) } }
+    }
+    .None
+}
+
+/// Takes the next bytes of the stream, however many, and gives the pieces that are whole now.
+pub fn Transport.take(mut t: Transport, bytes: [u8]) -> Vec<Parcel> {
+    let out: Vec<Parcel> = []
+    let all = std.mem.take(mut t.rest)
+    all.push_bytes(bytes)
+    let at: u64 = 0
+    loop {
+        if t.stride == 0 || at < all.len() && all[at] != SYNC {
+            // Bytes were lost, or it only begins.
+            t.stride = 0
+            let .Some((next, s)) = found(all, at, std.u64.MAX) else {
+                // As many are kept as three packets can have.
+                at = std.num.max(at, std.num.max(all.len(), TRANSPORT_LOOK) - TRANSPORT_LOOK)
+                break
+            }
+            at = next
+            t.stride = s
+        }
+        if at + PACKET > all.len() { break }
+        t.packet(all.view_of()[at..at + PACKET], mut out)
+        at += t.stride
+    }
+    t.rest = if at < all.len() { all.view_of()[at..].to_vec() } else { [] }
+    // What lies between two packets can be cut off here, and is stepped over the next time.
+    if at > all.len() { t.stride = 0 }
+    out
+}
+
+/// Nothing comes any more, so what is begun is all there is of it.
+pub fn Transport.finish(mut t: Transport) -> Vec<Parcel> {
+    let out: Vec<Parcel> = []
+    for k in 0..t.open.len() { if t.open[k].begun && t.strands.any({ s => s.pid == t.open[k].pid }) { t.close(k, mut out) } }
+    out
+}
+
+priv fn Transport.packet(mut t: Transport, p: [u8], mut out: Vec<Parcel>) {
+    // The sender says that it is damaged.
+    if p[1] & 0x80 != 0 { return }
+    let pid = ((p[1] & 0x1F).to_u32() << 8) | p[2].to_u32()
+    let is_table = pid == 0 || t.table == .Some(pid)
+    if !is_table && !t.strands.any({ s => s.pid == pid && !s.codec.is_empty() }) { return }
+    if p[3] & 0xC0 != 0 { t.locked = true; return }
+    let (from, jumps) = if p[3] & 0x20 == 0 { (4u64, false) } else { (5 + p[4].to_u64(), p[4] > 0 && p[5] & 0x80 != 0) }
+    if p[3] & 0x10 == 0 || from >= PACKET { return }
+    let k = t.open.find_index({ o => o.pid == pid }) ?? { t.open.push(Open { pid }); t.open.len() - 1 }
+    // Every packet of a strand has the next number, up to 15. One that comes twice counts once.
+    let count = (p[3] & 15).to_u32()
+    if t.open[k].count is .Some(last) && !jumps {
+        if count == last { return }
+        if count != (last + 1) % 16 { t.open[k].torn = true }
+    }
+    t.open[k].count = .Some(count)
+    let begins = p[1] & 0x40 != 0
+    if is_table { t.table_bytes(k, p[from..], begins) } else { t.parcel_bytes(k, p[from..], begins, mut out) }
+}
+
+// ---- parcels
+
+priv fn Transport.parcel_bytes(mut t: Transport, k: u64, bytes: [u8], begins: bool, mut out: Vec<Parcel>) {
+    if begins {
+        t.close(k, mut out)
+        t.open[k].begun = true
+    }
+    if !t.open[k].begun { return }
+    t.open[k].bytes.push_bytes(bytes)
+    if t.open[k].bytes.len() > MOST_PARCEL { t.open[k].bytes = []; t.open[k].begun = false; return }
+    // One that says how long it is need not wait for the next.
+    let b: view Vec<u8> = t.open[k].bytes
+    let whole = b.len() >= 6 && { let long = (b[4].to_u64() << 8) | b[5].to_u64(); long > 0 && b.len() >= 6 + long }
+    if whole { t.close(k, mut out) }
+}
+
+priv fn Transport.close(mut t: Transport, k: u64, mut out: Vec<Parcel>) {
+    let (bytes, torn, pid) = (std.mem.take(mut t.open[k].bytes), t.open[k].torn, t.open[k].pid)
+    t.open[k].begun = false
+    t.open[k].torn = false
+    if read_parcel(pid, bytes, torn) is .Some(p) { out.push(p) }
+}
+
+/// What stands before a piece says when it is due.
+priv fn read_parcel(pid: u32, b: [u8], torn: bool) -> Option<Parcel> {
+    if b.len() < 9 || b[0] != 0 || b[1] != 0 || b[2] != 1 || b[6] & 0xC0 != 0x80 { return .None }
+    let from = 9 + b[8].to_u64()
+    if from > b.len() { return .None }
+    let said = (b[4].to_u64() << 8) | b[5].to_u64()
+    let to = if said > 0 { std.num.clamp(6 + said, from, b.len()) } else { b.len() }
+    let time: Option<u64> = if b[7] & 0x80 == 0 || b[8] < 5 { .None } else {
+        .Some((((b[9] >> 1) & 7).to_u64() << 30) | (b[10].to_u64() << 22) | ((b[11] >> 1).to_u64() << 15) | (b[12].to_u64() << 7) | (b[13] >> 1).to_u64())
+    }
+    .Some(Parcel { pid, time, bytes: b[from..to].to_vec(), torn })
+}
+
+// ---- the two tables
+
+priv fn Transport.table_bytes(mut t: Transport, k: u64, bytes: [u8], begins: bool) {
+    if begins {
+        // The first byte says how many are still of the table before.
+        let from = 1 + bytes[0].to_u64()
+        t.open[k].bytes = if from < bytes.len() { bytes[from..].to_vec() } else { [] }
+        t.open[k].begun = true
+        t.open[k].torn = false
+    } else if t.open[k].begun && !t.open[k].torn { t.open[k].bytes.push_bytes(bytes) }
+    let all = std.mem.take(mut t.open[k].bytes)
+    let at: u64 = 0
+    // Several can follow each other, and 0xFF fills up the packet.
+    while at + 3 <= all.len() && all[at] != 0xFF {
+        let to = at + 3 + (((all[at + 1] & 15).to_u64() << 8) | all[at + 2].to_u64())
+        if to > all.len() { break }
+        if check_sum(all.view_of()[at..to]) == 0 { t.read_table(all.view_of()[at..to]) }
+        at = to
+    }
+    if all.len() - at <= MOST_TABLE && (at + 3 > all.len() || all[at] != 0xFF) { t.open[k].bytes = all.view_of()[at..].to_vec() } else { t.open[k].begun = false }
+}
+
+/// 0 for a table that came as it was sent, since its last four bytes are the sum of the others.
+fn check_sum(bytes: [u8]) -> u32 {
+    let sum: u32 = std.u32.MAX
+    for b in bytes {
+        sum = sum ^ (b.to_u32() << 24)
+        for _ in 0..8u64 { sum = if sum & 0x8000_0000 != 0 { ((sum & 0x7FFF_FFFF) << 1) ^ 0x04C1_1DB7 } else { sum << 1 } }
+    }
+    sum
+}
+
+priv fn pid_at(b: [u8], at: u64) -> u32 { ((b[at] & 0x1F).to_u32() << 8) | b[at + 1].to_u32() }
+
+priv fn Transport.read_table(mut t: Transport, b: [u8]) {
+    // One that only counts later is not for now.
+    if b.len() < 12 || b[5] & 1 == 0 { return }
+    let end = b.len() - 4
+    if b[0] == 0 {
+        let at: u64 = 8
+        while at + 4 <= end {
+            if b[at] != 0 || b[at + 1] != 0 {
+                let now = pid_at(b, at + 2)
+                if t.table != .Some(now) { t.table = .Some(now) }
+                return
+            }
+            at += 4
+        }
+    }
+    if b[0] != 2 { return }
+    let all: Vec<Strand> = []
+    let at = 12 + (((b[10] & 15).to_u64() << 8) | b[11].to_u64())
+    while at + 5 <= end && all.len() < MOST_STRANDS {
+        let to = at + 5 + (((b[at + 3] & 15).to_u64() << 8) | b[at + 4].to_u64())
+        if to > end { break }
+        all.push(strand_of(b[at], pid_at(b, at + 1), b[at + 5..to]))
+        at = to
+    }
+    if all == t.strands { return }
+    // What was begun of a strand that is another one now makes no sense any more.
+    t.open.retain({ o => o.pid == 0 || t.table == .Some(o.pid) || t.strands.any({ s => s.pid == o.pid && all.any({ n => n == s }) }) })
+    t.strands = all
+    t.told += 1
+}
+
+/// What a strand is: by its number, and by what is said of it besides, which `more` has one after the other.
+priv fn strand_of(number: u8, pid: u32, more: [u8]) -> Strand {
+    let s = Strand { pid, kind: .Other }
+    let (kind, codec): (TrackKind, str) = match number {
+        0x1B => (.Video, "V_MPEG4/ISO/AVC")
+        0x24 => (.Video, "V_MPEGH/ISO/HEVC")
+        0x01 | 0x02 => (.Video, "V_MPEG2")
+        0x10 | 0x33 | 0xEA => (.Video, "V_OTHER")
+        0x03 | 0x04 => (.Audio, "A_MPEG/L2")
+        0x0F => (.Audio, "A_AAC")
+        0x11 | 0x1C => (.Audio, "A_OTHER")
+        0x81 => (.Audio, "A_AC3")
+        0x87 => (.Audio, "A_EAC3")
+        _ => (.Other, "")
+    }
+    s.kind = kind
+    s.codec = codec
+    let at: u64 = 0
+    while at + 2 <= more.len() {
+        let to = at + 2 + more[at + 1].to_u64()
+        if to > more.len() { break }
+        let says = more[at + 2..to]
+        // Europe sends Dolby Digital as something private, and says so here.
+        let own: str = match more[at] {
+            0x6A => "A_AC3"
+            0x7A => "A_EAC3"
+            0x7B => "A_OTHER"
+            0x05 => if says.starts_with(b"AC-3") { "A_AC3" } else if says.starts_with(b"EAC3") { "A_EAC3" } else if says.starts_with(b"HEVC") { "V_MPEGH/ISO/HEVC" } else { "" }
+            _ => ""
+        }
+        if number == 0x06 && !own.is_empty() { s.codec = own.clone(); s.kind = if own.starts_with("V") { .Video } else { .Audio } }
+        if more[at] == 0x0A && says.len() >= 4 && says[..3].all({ c => c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }) {
+            s.language = std.text.lower(std.text.from_utf8_lossy(says[..3]))
+            s.described = says[3] == 3
+        }
+        at = to
+    }
+    s
+}

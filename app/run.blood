@@ -6,7 +6,7 @@ namespace bloodstream
 /// with `std.os.target() is .MacOs` is not in the program for Linux at all.
 pub bundle Computer = {
     std.os.Libc, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
-    std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
+    std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks, bloodstream.sound.Codecs
 }
 
