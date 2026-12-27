@@ -4,7 +4,6 @@
 namespace bloodstream.player
 
 /// Every time that is passed in here is of one clock, in nanoseconds. Places are seconds of the film.
-@derive(Copy)
 struct Course {
     /// Where the person wants to be. None when the film is there.
     goal: Option<f64> = .None

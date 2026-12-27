@@ -30,6 +30,16 @@ pub extern service Av {
     @objc("playImmediatelyAtRate:") priv fn play_now(p: mackit.base.Ref, rate: f32)
     @objc("pause") fn pause(p: mackit.base.Ref)
     @objc("setRate:") priv fn set_rate(p: mackit.base.Ref, rate: f32)
+    // Two players on one clock: see `pair.blood`.
+    @objc("setAutomaticallyWaitsToMinimizeStalling:") fn wait_for_more(p: mackit.base.Ref, on: u8)
+    @objc("setRate:time:atHostTime:") fn start_at(p: mackit.base.Ref, rate: f32, move time: Moment, move host: Moment)
+    @objc("prerollAtRate:completionHandler:") fn preroll(p: mackit.base.Ref, rate: f32, done: Option<mackit.base.Ref>)
+    @objc("setDefaultRate:") fn usual_rate(p: mackit.base.Ref, rate: f32)
+    @objc("setAudioTimePitchAlgorithm:") fn set_pitch(item: mackit.base.Ref, how: mackit.base.Ref)
+    @objc("timebase") fn timebase(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    fn host_clock() -> mackit.base.Ref = "CMClockGetHostTimeClock"
+    fn clock_time(clock: mackit.base.Ref) -> Moment = "CMClockGetTime"
+    fn convert(move at: Moment, from: mackit.base.Ref, to: mackit.base.Ref) -> Moment = "CMSyncConvertTime"
     @objc("setVolume:") fn set_volume(p: mackit.base.Ref, volume: f32)
     @objc("setMuted:") fn set_muted(p: mackit.base.Ref, on: u8)
     @objc("timeControlStatus") fn control(p: mackit.base.Ref) -> i64
@@ -107,6 +117,8 @@ struct MacPlayer {
     priv start: f64
     priv started: bool = false
     priv wants_play: bool = true
+    /// How fast it plays: at another speed than 1 only when the release was made for another number of pictures a second.
+    priv rate: f64 = 1.0
     priv shown: Option<mackit.base.Ref> = .None
     /// Keeps the display awake.
     priv awake: Option<mackit.base.Ref> = .None
@@ -190,7 +202,7 @@ priv fn MacPlayer.hurry(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     let runs = Av.control(p.player) == 2
     if p.ran && !runs { p.store.ran_out() }
     p.ran = runs
-    if !runs && p.store.is_enough(p.ahead()) { Av.play_now(p.player, 1.0) }
+    if !runs && p.store.is_enough(p.ahead()) { Av.play_now(p.player, p.rate.to_f32()) }
 }
 
 /// Sends macOS where the person wants to be, if that is due.
@@ -231,12 +243,19 @@ fn MacPlayer.pause(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     p.let_sleep()
 }
 
-priv fn MacPlayer.let_sleep(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
+fn MacPlayer.let_sleep(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     if p.awake is .Some(a) {
         Av.end(Av.process(Av.c_process()), a)
         mackit.base.Cf.release(a)
         p.awake = .None
     }
+}
+
+/// Has it play so fast from the next time on that it is told to play.
+fn MacPlayer.set_speed(mut p: MacPlayer, rate: f64) needs { Av } {
+    if rate == p.rate { return }
+    p.rate = rate
+    Av.usual_rate(p.player, rate.to_f32())
 }
 
 fn MacPlayer.is_wanted(p: MacPlayer) -> bool { p.wants_play }
@@ -303,7 +322,7 @@ fn MacPlayer.picture(mut p: MacPlayer) -> Option<Picture> needs { Av, mackit.bas
 fn MacPlayer.ahead(p: MacPlayer) -> f64 needs { Av, mackit.base.Cf } { p.ahead_of(p.clock()) }
 
 /// The same from `at` on. macOS has a word of its own for whether a film can play on, and says yes when nothing is there yet.
-priv fn MacPlayer.ahead_of(p: MacPlayer, at: f64) -> f64 needs { Av, mackit.base.Cf } {
+fn MacPlayer.ahead_of(p: MacPlayer, at: f64) -> f64 needs { Av, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let all = Av.loaded(p.item)

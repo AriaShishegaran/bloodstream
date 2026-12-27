@@ -17,6 +17,7 @@ Package {
             "sharedApplication", "subviews", "visibleFrame"
             "URL", "instancesRespondToSelector:", "openPanel", "path", "runModal", "savePanel", "setMessage:", "setNameFieldStringValue:", "setPrompt:"
             "isKeyWindow", "name", "postNotificationName:object:", "removeObserver:", "setHiddenUntilMouseMoves:", "standardWindowButton:", "styleMask"
+            "CATransaction", "begin", "commit", "setDisableActions:", "setZPosition:"
         ]
         macos: Link { frameworks: ["AppKit", "AVFoundation", "QuartzCore"] }
     }

@@ -25,6 +25,11 @@ pub shareable extern service Layers {
     @objc("CGColor") priv fn plain(color: mackit.base.Ref) -> mackit.base.Ref
     @objc("setBackgroundColor:") priv fn ground(layer: mackit.base.Ref, color: mackit.base.Ref)
     @objc("setCornerRadius:") priv fn round(layer: mackit.base.Ref, by: f64)
+    @objc_class("CATransaction") priv fn c_step() -> mackit.base.Ref
+    @objc("begin") priv fn begin(c: mackit.base.Ref)
+    @objc("setDisableActions:") priv fn at_once(c: mackit.base.Ref, on: u8)
+    @objc("commit") priv fn commit(c: mackit.base.Ref)
+    @objc("setZPosition:") priv fn depth(layer: mackit.base.Ref, z: f64)
     @objc("setMasksToBounds:") priv fn clip(layer: mackit.base.Ref, on: u8)
 }
 
@@ -34,7 +39,7 @@ priv const BELOW: i64 = -1
 
 /// The film in a window, until `close`.
 @derive(Copy)
-pub struct Plane { priv view: mackit.base.Ref, priv film: mackit.base.Ref, pub host: u64 }
+pub struct Plane { priv view: mackit.base.Ref, priv film: mackit.base.Ref, pub host: u64, pub shows: u64 }
 
 /// Puts what `player`, an `AVPlayer`, plays under what the ui draws in its window `host`. None without a window, or when the ui is not
 /// made as this knows it: then its pictures have to go through the ui.
@@ -53,7 +58,18 @@ fn plane_in(window: mackit.base.Ref, host: u64, player: mackit.base.Ref) -> Opti
     Layers.layered(view, 1)
     Layers.follow(view, FOLLOWS)
     Layers.add(root, view, BELOW, .Some(drawn))
-    .Some(Plane { view, film, host })
+    .Some(Plane { view, film, host, shows: player.address() })
+}
+
+/// Puts it above `other`, another film in the same window, and both stay under what the ui draws there. Both go on playing where they are, and
+/// all of it happens in one step, so there is no moment without a picture.
+pub fn Plane.cover(p: Plane, other: Plane) needs { Layers } {
+    Layers.begin(Layers.c_step())
+    // Without this macOS would take a quarter of a second for it.
+    Layers.at_once(Layers.c_step(), 1)
+    Layers.depth(p.film, -1.0)
+    Layers.depth(other.film, -2.0)
+    Layers.commit(Layers.c_step())
 }
 
 /// The view that the ui draws in.
