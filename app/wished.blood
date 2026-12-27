@@ -21,6 +21,7 @@ pub fn App.grant_wish(mut a: App, w: bloodstream.wishes.Wish) {
         .Next => a.hear(.NextEpisode)
         .Before => a.hear(.EpisodeBefore)
         .Loudness(level) => a.hear(.Volume(std.num.clamp(level, 0.0, 1.0).to_f32()))
+        .Stop => a.hear(.CloseFilm)
         .Settings | .Pages | .Quit => {}
     }
 }

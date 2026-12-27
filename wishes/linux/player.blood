@@ -147,7 +147,8 @@ priv fn Shown.answer_call(s: Shown, m: Message, now: u64) -> (Option<Message>, O
     } else if m.face == PLAYER || m.face.is_empty() {
         match m.member {
             "Play" => .Some(.Play)
-            "Pause" | "Stop" => .Some(.Pause)
+            "Pause" => .Some(.Pause)
+            "Stop" => .Some(.Stop)
             "PlayPause" => .Some(.Toggle)
             "Next" => .Some(.Next)
             "Previous" => .Some(.Before)
