@@ -107,7 +107,7 @@ pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable nee
 /// Keeps `film`, to hand out its parts, and says how to play it.
 priv fn Relay.keep_film(r: Relay, film: Film, o: Order) -> Playable {
     let (sounds, captions) = choices(film.header, o)
-    let p = Playable { key: film.key.clone(), url: if o.whole { r.url("${o.hash}-${o.file}", "film.mp4") } else { r.url(film.key, "film.m3u8") }, length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters() }
+    let p = Playable { key: film.key.clone(), url: if o.whole { r.url("${o.hash}-${o.file}", "film.mp4") } else { r.url(film.key, "film.m3u8") }, length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters(), shape: film.shape() }
     let there = r.door.with_mutex { mut d => d.key.clone() }
     r.films.with_mutex { mut all =>
         all.retain({ f => f.key != film.key })
@@ -225,7 +225,8 @@ fn Relay.answer_film(r: Relay, caller: std.os.Fd, key: str, name: str, abroad: b
             let back: Option<Plan> = r.films.with_mutex { mut all =>
                 let .Some(k) = all.find_index({ f => f.key == key }) else { return .None }
                 let before = all[k].lookback(i)
-                all[k].keep(i, cut.lines)
+                all[k].keep(i, cut.words.lines)
+                all[k].album.keep(i, true, i, cut.words.shots)
                 // A part without its sound goes out all the same, since AVPlayer waits for ever for one that is refused. A second in a row
                 // is the source's fault, which the window hears from `gives_up`.
                 all[k].deaf = if cut.deaf { all[k].deaf + 1 } else { 0 }
@@ -246,7 +247,7 @@ fn Relay.answer_film(r: Relay, caller: std.os.Fd, key: str, name: str, abroad: b
 pub fn Relay.gives_up(r: Relay, key: str) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].deaf >= DEAF_MOST } else { false } } }
 
 /// Whether the person is still at part `i` of the film `key`: see `Film.near`.
-priv fn Relay.near(r: Relay, key: str, i: u64) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].near(i) } else { false } } }
+fn Relay.near(r: Relay, key: str, i: u64) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].near(i) } else { false } } }
 
 /// Whether the caller still waits for its answer, and the relay is still there to give it.
 fn Relay.wanted(r: Relay, caller: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } { !r.is_stopping() && !bloodstream.engine.hung_up(caller) }
@@ -362,7 +363,7 @@ pub fn Relay.hear_rest(r: Relay, which: (str, u32), share: f64, keep: () -> bool
     }
     let .Some((key, todo)) = found else { return .None }
     for (i, p) in todo {
-        let read: Option<Vec<(u64, bloodstream.media.Line)>> = (try p.lines_after(r.engine, -1.0, keep)).ok()
+        let read: Option<Vec<(u64, bloodstream.media.Line)>> = match (try p.words_after(r.engine, -1.0, keep)) { .Ok(w) => .Some(w.lines.clone()), .Err(_) => .None }
         let .Some(lines) = read else { return .Some(false) }
         r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].keep(i, lines) } }
     }

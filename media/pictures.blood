@@ -1,0 +1,152 @@
+/// Subtitles that are pictures, as a Blu-ray (`discs.blood`) and a DVD (`spu.blood`) have them: what both come to, and what is the same for
+/// both. They are read from the bytes of a file, so every size in them is a claim, and nothing is as large as it says before that was checked.
+namespace bloodstream.media
+
+/// One piece of a picture: where it lies on the canvas, and its pixels, `across` by `down` of them, four bytes for each: red, green, blue,
+/// and how solid it is.
+@derive(Eq)
+pub struct Piece { pub x: u32, pub y: u32, pub w: u32, pub h: u32, pub across: u32, pub down: u32, pub pixels: Vec<u8> }
+
+/// What is to be seen from `from` to `to`, in seconds of the film, on a canvas that lies over the whole film as it was on the disc.
+@derive(Eq)
+pub struct Drawing {
+    pub from: f64
+    pub to: f64
+    pub canvas: (u32, u32)
+    pub pieces: Vec<Piece>
+    /// It is for whoever reads no subtitles too: a sign, or a language that nobody in the film's own understands.
+    pub forced: bool = false
+}
+
+/// A frame of such a track as the file has it, packed or not: from when, for how long if the file says so, or else 0, and its bytes.
+@derive(Eq)
+pub struct Shot { pub from: f64, pub length: f64 = 0.0, pub bytes: Vec<u8> }
+
+/// No picture is larger than one of a cinema, and none stays longer than this without being sent again.
+pub const WIDEST: u32 = 4096
+pub const HIGHEST: u32 = 2160
+pub const LONGEST_STAY: f64 = 60.0
+const MOST_PIXELS: u64 = 4096 * 2160
+/// More pieces than any disc shows at once.
+const MOST_PIECES: u64 = 8
+/// A frame is no larger than this once it is unpacked. What says it is, was made to fill the memory.
+priv const LONGEST_FRAME: u64 = 8 * 1024 * 1024
+/// One that is over this soon was a step of one that fades, and the next takes its place. Nobody sees it alone.
+priv const BLINK: f64 = 0.08
+
+/// Whether the subtitles of `t` are pictures that are read here.
+pub fn Track.has_pictures(t: Track) -> bool { t.kind == .Subtitles && t.is_readable() && (t.codec == "S_HDMV/PGS" || t.codec == "S_VOBSUB") }
+
+/// Whether its frames are there as they are, or packed in a way that `unpacked` undoes.
+pub fn Track.is_readable(t: Track) -> bool { !t.packed || t.zipped }
+
+/// A frame of `t` as it was before it was packed for the file. Nothing for one that is damaged.
+pub fn Track.unpacked(t: Track, bytes: [u8]) -> Option<Vec<u8>> {
+    if t.zipped { return (try std.compress.deflate.inflate_zlib(bytes, std.compress.deflate.Options { max_out: LONGEST_FRAME, max_blocks: LONGEST_FRAME, size_hint: std.num.min(bytes.len().saturating_mul(4), LONGEST_FRAME) })).ok() }
+    if t.packed || bytes.len() > LONGEST_FRAME { return .None }
+    let out = t.prefix.clone()
+    out.push_bytes(bytes)
+    .Some(out)
+}
+
+/// A line of the subtitles `t` inside a film, from one frame of it.
+pub fn Track.line(t: Track, bytes: [u8], from: f64, to: f64) -> Option<Line> {
+    if !t.codec.starts_with("S_TEXT/") { return .None }
+    if !t.packed && t.prefix.is_empty() { return line_from_frame(t.codec, bytes, from, to) }
+    line_from_frame(t.codec, t.unpacked(bytes)?, from, to)
+}
+
+/// What the frames `shots` of `t` show between `span.0` and `span.1`, no more than `most` drawings of it, and until when that is all there
+/// is to see. They are in the order of time, and begin early enough: one can need what came before it. `wide` is how many pixels the film
+/// has across where it is shown. When that is much less than the disc had, some of the disc's become one.
+pub fn draw(t: Track, shots: [Shot], span: (f64, f64), most: u64, wide: u32) -> (Vec<Drawing>, f64) {
+    let all: Vec<Drawing> = if t.codec == "S_VOBSUB" { draw_dvd(t, shots, span, wide) } else { draw_disc(t, shots, span, wide) }
+    let out: Vec<Drawing> = []
+    let (until, pixels): (f64, u64) = (span.1, 0)
+    // One that is gone at once is skipped, and the one right after it begins as early.
+    let early: Option<(f64, f64)> = .None
+    for d in move all {
+        if early is .Some((from, to)) && d.from - to < BLINK { d.from = from }
+        early = .None
+        if d.to - d.from < BLINK { early = .Some((d.from, d.to)); continue }
+        for p in d.pieces { pixels += p.across.to_u64() * p.down.to_u64() }
+        if out.len() >= most || pixels > 2 * MOST_PIXELS { until = std.num.min(until, d.from); break }
+        out.push(d)
+    }
+    (out, until)
+}
+
+/// How many pixels of a canvas that is `canvas` across become one where the film has `wide`.
+fn coarse_for(canvas: u32, wide: u32) -> u32 { std.num.clamp(canvas / std.num.max(wide, 1), 1, 8) }
+
+/// Until when something stays that begins at `from`: as long as the file says, or until the next takes its place, or a minute.
+fn end_of_shot(from: f64, length: f64, next: Option<f64>) -> f64 {
+    let own = from + if length > 0.0 { std.num.min(length, LONGEST_STAY) } else { LONGEST_STAY }
+    match next { .Some(n) if n > from => std.num.min(own, n), _ => own }
+}
+
+/// A color as four bytes in one number, red first and how solid it is last.
+fn rgba(r: u32, g: u32, b: u32, a: u32) -> u32 { (r << 24) | (g << 16) | (b << 8) | a }
+
+/// How the numbers of a television become red, green and blue: by ITU-R BT.709 on a Blu-ray in HD, and by BT.601 below that.
+fn color_of(y: u8, cr: u8, cb: u8, a: u8, hd: bool) -> u32 {
+    let light = 1.164383 * (y.to_f64() - 16.0)
+    let (u, v) = (cb.to_f64() - 128.0, cr.to_f64() - 128.0)
+    let (r, g, b) = if hd { (light + 1.792741 * v, light - 0.213249 * u - 0.532909 * v, light + 2.112402 * u) } else { (light + 1.596027 * v, light - 0.391762 * u - 0.812968 * v, light + 2.017232 * u) }
+    rgba(level(r), level(g), level(b), a.to_u32())
+}
+
+priv fn level(x: f64) -> u32 { std.num.clamp(x + 0.5, 0.0, 255.0).to_u32() }
+
+/// A picture whose pixels are numbers of colors, `w` by `h` of them, and where it lies on the canvas.
+struct Plate { x: u32, y: u32, w: u32, h: u32, dots: Vec<u8> }
+
+/// The part of `p` that has any ink, in the colors of `palette`, `coarse` pixels to one. Nothing when all of it is clear.
+fn Plate.inked(p: Plate, palette: [u32], coarse: u32) -> Option<Piece> {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    if w == 0 || h == 0 || p.dots.len() < w * h { return .None }
+    let clear = [k >= palette.len() || palette[k] & 255 == 0 for k in 0..256u64]
+    let (left, right, top, bottom): (u64, u64, u64, u64) = (w, 0, h, 0)
+    for y in 0..h {
+        for x in 0..w {
+            if clear[p.dots[y * w + x].to_u64()] { continue }
+            if x < left { left = x }
+            if x >= right { right = x + 1 }
+            if y < top { top = y }
+            bottom = y + 1
+        }
+    }
+    if right <= left { return .None }
+    // It begins on a multiple of `coarse` of the canvas, so that two pieces side by side still meet.
+    let step = coarse.to_u64()
+    let (px, py) = (p.x.to_u64(), p.y.to_u64())
+    let (x0, y0) = ((px + left) / step, (py + top) / step)
+    let (across, down) = ((px + right - 1) / step - x0 + 1, (py + bottom - 1) / step - y0 + 1)
+    let out: Vec<u8> = Vec.with_capacity(across * down * 4)
+    for r in 0..down {
+        for c in 0..across {
+            let (red, green, blue, solid): (u32, u32, u32, u32) = (0, 0, 0, 0)
+            for y in (y0 + r) * step..(y0 + r + 1) * step {
+                if y < py || y - py >= h { continue }
+                for x in (x0 + c) * step..(x0 + c + 1) * step {
+                    if x < px || x - px >= w { continue }
+                    let k = p.dots[(y - py) * w + (x - px)].to_u64()
+                    if clear[k] { continue }
+                    let (ink, a) = (palette[k], palette[k] & 255)
+                    // What is more solid counts more, or the clear pixels around a letter would darken it.
+                    red += (ink >> 24) * a
+                    green += (ink >> 16 & 255) * a
+                    blue += (ink >> 8 & 255) * a
+                    solid += a
+                }
+            }
+            if solid == 0 { for _ in 0..4u64 { out.push(0) }; continue }
+            for sum in [red, green, blue] { out.push(((sum + solid / 2) / solid).to_u8()) }
+            out.push((solid / (coarse * coarse)).to_u8())
+        }
+    }
+    .Some(Piece { x: (x0 * step).to_u32(), y: (y0 * step).to_u32(), w: (across * step).to_u32(), h: (down * step).to_u32(), across: across.to_u32(), down: down.to_u32(), pixels: out })
+}
+
+/// A number of two bytes at `at`, the larger first, or 0 past the end.
+fn two(bytes: [u8], at: u64) -> u32 { if at + 2 <= bytes.len() { (bytes[at].to_u32() << 8) | bytes[at + 1].to_u32() } else { 0 } }

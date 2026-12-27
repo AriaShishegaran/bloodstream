@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Subtitles, Speech, Screen, Next, Look, Density, Room, News }
+pub enum Setting { Quality, Subtitles, Letters, Speech, Screen, Next, Look, Density, Room, News }
 
 pub enum Msg {
     /// A worker has something.
@@ -472,7 +472,7 @@ priv fn App.open_menu(mut a: App, m: Menu) {
     if !a.is_watching() || m is .Cast && !a.can.cast { return }
     a.watch[0].moved = a.now
     a.watch[0].menu = if a.watch[0].menu == m { .Closed } else { m }
-    if a.watch[0].menu is .Cast { a.watch[0].looking = true; a.jobs.push(.Devices) }
+    if a.watch[0].menu is .Cast { a.watch[0].looking = true; a.jobs.push(.Devices); a.fetch_along() }
 }
 
 priv fn App.pick_sound(mut a: App, n: u64) {
@@ -490,6 +490,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
     match which {
         .Quality => a.settings.quality = match word { "4K" => .P2160, "720p" => .P720, "480p" => .P480, _ => .P1080 }
         .Subtitles => a.settings.subtitles = word.clone()
+        .Letters => a.settings.letters = bloodstream.core.Letters.named(word)
         .Speech => a.settings.speech = word.clone()
         .Screen => a.settings.screen = match word { "IINA" => .Iina, "VLC" => .Vlc, "mpv" => .Mpv, _ => .Here }
         .Next => a.settings.goes_on = word != "When I say so"
@@ -545,6 +546,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
         .Status { try_number, torrent } => a.take_status(try_number, torrent)
+        .Painted { of, at, made } => a.take_painted(of, at, made)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting { begins, now } => a.take_casting(begins, now)
         .Beam(got) => a.take_address(got)
@@ -577,7 +579,7 @@ priv fn App.ask_again(mut a: App) {
 
 /// Lines came for the subtitles at `url`. They are only of use while those are the ones that were picked, or while nobody reads any.
 priv fn App.take_lines(mut a: App, url: str, try_number: u64, lines: Vec<bloodstream.media.Line>) {
-    if !a.watch.any({ w => w.try_number == try_number }) { return }
+    if !a.watch.any({ w => w.try_number == try_number }) || a.take_along(url, lines) { return }
     if a.watch[0].captions is .Outside(i) {
         if i >= a.watch[0].offered.len() || a.watch[0].offered[i].url != url { return }
         if lines.is_empty() { a.tell("Those subtitles did not come.") }

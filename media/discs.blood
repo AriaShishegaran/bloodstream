@@ -1,0 +1,221 @@
+/// Subtitles of a Blu-ray, which Matroska calls `S_HDMV/PGS`: each frame is a list of segments that say which colors there are, which
+/// pictures, and which of those show where. What one frame brings stays for those after it, until one begins anew.
+namespace bloodstream.media
+
+// What a segment is.
+priv const COLORS: u8 = 0x14
+priv const PICTURE: u8 = 0x15
+priv const SHOWS: u8 = 0x16
+priv const WINDOWS: u8 = 0x17
+/// So many pictures, sets of colors and windows are remembered at most: as many as a disc may have.
+priv const MOST_KEPT: u64 = 64
+/// A picture is packed into no more than this, whatever the pieces that it comes in add up to.
+priv const LONGEST_PICTURE: u64 = 8 * 1024 * 1024
+
+/// A picture, packed line by line, as far as it came. It is whole once `wanted` bytes are there.
+priv struct Sheet { id: u32, w: u32, h: u32, wanted: u64, bytes: Vec<u8> }
+
+/// Which picture shows, in which window, where, and which part of it when it is cropped.
+@derive(Copy)
+priv struct Placed { sheet: u32, window: u32, x: u32, y: u32, forced: bool, crop: Option<(u32, u32, u32, u32)> = .None }
+
+/// What a frame has to show: the size of the canvas, the colors by their number, and what lies on it. Nothing on it ends what was there.
+priv struct Scene { canvas: (u32, u32), colors: u32, placed: Vec<Placed> = [] }
+
+/// All that is remembered from frame to frame.
+priv struct Disc {
+    /// The colors of each set as they are written: luma, two of chroma, and how solid.
+    palettes: Vec<(u32, Vec<[u8; 4]>)> = []
+    sheets: Vec<Sheet> = []
+    windows: Vec<(u32, (u32, u32, u32, u32))> = []
+    scene: Option<Scene> = .None
+}
+
+/// The drawings in `shots` that are to be seen between `span.0` and `span.1`.
+fn draw_disc(t: Track, shots: [Shot], span: (f64, f64), wide: u32) -> Vec<Drawing> {
+    // Reading begins at the last frame that needs none before it.
+    let frames: Vec<Option<Vec<u8>>> = [t.unpacked(s.bytes) for s in shots]
+    let first: u64 = 0
+    for i in 0..shots.len() { if shots[i].from <= span.0 && frames[i] is .Some(b) && begins_anew(b) { first = i } }
+    let disc = Disc {}
+    let out: Vec<Drawing> = []
+    for i in first..shots.len() {
+        if shots[i].from >= span.1 { break }
+        if frames[i] is .Some(b) { disc.feed(b) }
+        // Some files have the segments of one frame in several, all with the same time.
+        if i + 1 < shots.len() && shots[i + 1].from - shots[i].from < 0.0005 { continue }
+        let scene = std.mem.take(mut disc.scene)
+        let next: Option<f64> = if i + 1 < shots.len() { .Some(shots[i + 1].from) } else { .None }
+        let to = end_of_shot(shots[i].from, shots[i].length, next)
+        if scene is .Some(s) && to > span.0 && disc.drawn(s, (shots[i].from, to), coarse_for(s.canvas.0, wide)) is .Some(d) { out.push(d) }
+    }
+    out
+}
+
+/// Whether a frame says that it needs none before it: a new beginning, or a place to join in.
+priv fn begins_anew(bytes: [u8]) -> bool {
+    let at: u64 = 0
+    while at + 3 <= bytes.len() {
+        if bytes[at] == SHOWS { return at + 11 <= bytes.len() && (bytes[at + 10] & 0xC0 == 0x80 || bytes[at + 10] & 0xC0 == 0x40) }
+        at += 3 + two(bytes, at + 1).to_u64()
+    }
+    false
+}
+
+/// Takes what a frame says. What is cut off or makes no sense is left out, and the rest counts.
+priv fn Disc.feed(mut d: Disc, bytes: [u8]) {
+    let at: u64 = 0
+    while at + 3 <= bytes.len() {
+        let (from, to) = (at + 3, at + 3 + two(bytes, at + 1).to_u64())
+        if to > bytes.len() { return }
+        let body = bytes[from..to]
+        match bytes[at] {
+            SHOWS => d.take_scene(body)
+            WINDOWS => d.take_windows(body)
+            COLORS => d.take_colors(body)
+            PICTURE => d.take_sheet(body)
+            _ => {}
+        }
+        at = to
+    }
+}
+
+priv fn Disc.take_scene(mut d: Disc, b: [u8]) {
+    d.scene = .None
+    if b.len() < 11 { return }
+    let canvas = (two(b, 0), two(b, 2))
+    // Whatever was there before a new beginning is not meant any more.
+    if b[7] & 0xC0 == 0x80 { d.palettes = []; d.sheets = []; d.windows = [] }
+    if canvas.0 == 0 || canvas.1 == 0 || canvas.0 > WIDEST || canvas.1 > HIGHEST { return }
+    let s = Scene { canvas, colors: b[9].to_u32() }
+    let at: u64 = 11
+    for _ in 0..std.num.min(b[10].to_u64(), MOST_PIECES) {
+        if at + 8 > b.len() { break }
+        let p = Placed { sheet: two(b, at), window: b[at + 2].to_u32(), x: two(b, at + 4), y: two(b, at + 6), forced: b[at + 3] & 0x40 != 0 }
+        let cropped = b[at + 3] & 0x80 != 0
+        at += 8
+        if cropped {
+            if at + 8 > b.len() { break }
+            p.crop = .Some((two(b, at), two(b, at + 2), two(b, at + 4), two(b, at + 6)))
+            at += 8
+        }
+        s.placed.push(p)
+    }
+    d.scene = .Some(s)
+}
+
+priv fn Disc.take_windows(mut d: Disc, b: [u8]) {
+    if b.is_empty() { return }
+    for i in 0..b[0].to_u64() {
+        let at = 1 + i * 9
+        if at + 9 > b.len() { return }
+        let id = b[at].to_u32()
+        d.windows.retain({ w => w.0 != id })
+        if d.windows.len() < MOST_KEPT { d.windows.push((id, (two(b, at + 1), two(b, at + 3), two(b, at + 5), two(b, at + 7)))) }
+    }
+}
+
+/// New colors of a set, which keeps those that are not named.
+priv fn Disc.take_colors(mut d: Disc, b: [u8]) {
+    if b.len() < 2 { return }
+    let id = b[0].to_u32()
+    let i = d.palettes.find_index({ p => p.0 == id }) ?? d.palettes.len()
+    if i == d.palettes.len() {
+        if i >= MOST_KEPT { return }
+        d.palettes.push((id, Vec.filled(256, [16u8, 128, 128, 0])))
+    }
+    let at: u64 = 2
+    while at + 5 <= b.len() {
+        d.palettes[i].1[b[at].to_u64()] = [b[at + 1], b[at + 2], b[at + 3], b[at + 4]]
+        at += 5
+    }
+}
+
+/// A picture, or the next piece of one that is too long for a segment.
+priv fn Disc.take_sheet(mut d: Disc, b: [u8]) {
+    if b.len() < 4 { return }
+    let id = two(b, 0)
+    if b[3] & 0x80 == 0 {
+        if d.sheets.find_index({ s => s.id == id }) is .Some(i) && d.sheets[i].bytes.len() + b.len() <= LONGEST_PICTURE { d.sheets[i].bytes.push_bytes(b[4..]) }
+        return
+    }
+    d.sheets.retain({ s => s.id != id })
+    if b.len() < 11 || d.sheets.len() >= MOST_KEPT { return }
+    // How long it is counts the four bytes of its size too.
+    let wanted = ((b[4].to_u64() << 16) | two(b, 5).to_u64()).saturating_sub(4)
+    let (w, h) = (two(b, 7), two(b, 9))
+    if w == 0 || h == 0 || w > WIDEST || h > HIGHEST || wanted > LONGEST_PICTURE { return }
+    d.sheets.push(Sheet { id, w, h, wanted, bytes: b[11..].to_vec() })
+}
+
+/// The scene as it is seen, or nothing when nothing of it is there.
+priv fn Disc.drawn(d: Disc, s: Scene, when: (f64, f64), coarse: u32) -> Option<Drawing> {
+    let .Some(k) = d.palettes.find_index({ p => p.0 == s.colors }) else { return .None }
+    // A canvas in HD has other colors than one of a television from before that.
+    let hd = s.canvas.1 > 576
+    let palette = [color_of(c[0], c[1], c[2], c[3], hd) for c in d.palettes[k].1]
+    let out = Drawing { from: when.0, to: when.1, canvas: s.canvas, pieces: [], forced: !s.placed.is_empty() && s.placed.all({ p => p.forced }) }
+    let room = MOST_PIXELS
+    for p in s.placed {
+        let .Some(i) = d.sheets.find_index({ x => x.id == p.sheet }) else { continue }
+        let sheet: view Sheet = d.sheets[i]
+        let size = sheet.w.to_u64() * sheet.h.to_u64()
+        if sheet.bytes.len() < sheet.wanted || size > room { continue }
+        room -= size
+        let plate = Plate { x: p.x, y: p.y, w: sheet.w, h: sheet.h, dots: unrolled(sheet.bytes, sheet.w.to_u64(), sheet.h.to_u64()) }
+        if p.crop is .Some((x, y, w, h)) { plate = plate.cut(x, y, w, h) }
+        // Nothing shows outside of its window, and nothing at all outside of the canvas. A window that has no part of it is a mistake.
+        if d.windows.find_index({ w => w.0 == p.window }) is .Some(n) {
+            let inside = plate.within(d.windows[n].1)
+            if inside.w > 0 && inside.h > 0 { plate = inside }
+        }
+        if plate.within((0, 0, s.canvas.0, s.canvas.1)).inked(palette, coarse) is .Some(piece) { out.pieces.push(piece) }
+    }
+    if out.pieces.is_empty() { .None } else { .Some(out) }
+}
+
+/// The part of a picture from `x` and `y` on, `w` by `h`, and where the picture was.
+priv fn Plate.cut(p: Plate, x: u32, y: u32, w: u32, h: u32) -> Plate {
+    let (left, top) = (std.num.min(x, p.w), std.num.min(y, p.h))
+    let (wide, high) = (std.num.min(w, p.w - left), std.num.min(h, p.h - top))
+    let dots: Vec<u8> = Vec.with_capacity(wide.to_u64() * high.to_u64())
+    for r in top..top + high { let at = r.to_u64() * p.w.to_u64() + left.to_u64(); dots.push_bytes(p.dots.view_of()[at..at + wide.to_u64()]) }
+    Plate { x: p.x, y: p.y, w: wide, h: high, dots }
+}
+
+/// The part of it that lies in `room`: from where, and how large.
+priv fn Plate.within(p: Plate, room: (u32, u32, u32, u32)) -> Plate {
+    let (left, top) = (std.num.max(p.x, room.0), std.num.max(p.y, room.1))
+    let (right, bottom) = (std.num.min(p.x + p.w, room.0 + room.2), std.num.min(p.y + p.h, room.1 + room.3))
+    if right <= left || bottom <= top { return Plate { x: left, y: top, w: 0, h: 0, dots: [] } }
+    if left == p.x && top == p.y && right - left == p.w && bottom - top == p.h { return p.clone() }
+    let out = p.cut(left - p.x, top - p.y, right - left, bottom - top)
+    out.x = left
+    out.y = top
+    out
+}
+
+/// The pixels of a picture `w` by `h`, from its lines. A line that is too long ends where the picture does, and one that is too short, or
+/// that did not come, is clear.
+priv fn unrolled(bytes: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(w * h, 255)
+    let (at, x, y): (u64, u64, u64) = (0, 0, 0)
+    while at < bytes.len() && y < h {
+        let (color, many): (u8, u64) = (bytes[at], 1)
+        at += 1
+        if color == 0 {
+            if at >= bytes.len() { break }
+            let how = bytes[at].to_u64()
+            at += 1
+            // Two zeros end the line.
+            if how == 0 { x = 0; y += 1; continue }
+            many = how & 63
+            if how & 64 != 0 { if at >= bytes.len() { break }; many = (many << 8) | bytes[at].to_u64(); at += 1 }
+            if how & 128 != 0 { if at >= bytes.len() { break }; color = bytes[at]; at += 1 }
+        }
+        let end = std.num.min(x + many, w)
+        for i in x..end { out[y * w + i] = color }
+        x = end
+    }
+    out
+}

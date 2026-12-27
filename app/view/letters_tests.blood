@@ -1,0 +1,48 @@
+/// The size of the letters of subtitles: chosen over the film and in Settings, the same in every window, and never wider than the window.
+namespace bloodstream
+
+priv fn letters_node(word: str) -> ui.Id { film_node(["menus", "panel", "subtitles", "letters", word.clone()]) }
+
+test "a size is chosen in the menu over the film, which stays open and shows what it does" {
+    let a = film_at("captions")
+    let w = film_scene(a)
+    let line = film_node(["said"]).index(0)
+    let before = place_of(w, line)
+    assert w.rect_of(letters_node("Medium")) is .Some(_) && a.settings.letters is .Medium
+    a.hear(.Choose { which: .Letters, word: "Largest" })
+    later(mut w, mut a, 1)
+    let after = place_of(w, line)
+    assert a.settings.letters is .Largest && a.watch[0].menu == .Captions && after.h > before.h * 1.4
+    assert a.jobs.any({ j => j is .SaveSettings(text) && text.contains("Largest") })
+    // It is still beside the menu, and ends where nothing covers it.
+    let menu = place_of(w, film_node(["menus", "panel"]))
+    assert after.x + after.w <= menu.x && after.x >= 0.0
+    a.hear(.Choose { which: .Letters, word: "Small" })
+    later(mut w, mut a, 1)
+    assert place_of(w, line).h < before.h
+}
+
+test "sizes are offered where they do something" {
+    let a = film_at("captions")
+    assert has_letters(a, a.watch[0])
+    let there = film_at("disc-there")
+    assert !has_letters(there, there.watch[0])
+    // Pictures follow here, and not where the player draws them.
+    let disc = film_at("disc-menu")
+    assert has_letters(disc, disc.watch[0])
+    disc.can.paint = false
+    assert !has_letters(disc, disc.watch[0])
+}
+
+test "a line that is too long for its size is broken into lines of about the same length" {
+    let v = ui.View.new<Msg>(64, 900.0, 600.0)
+    let f = font(20.0, ui.FACE_SEMIBOLD)
+    let long = "One thing that nobody in the whole of the old town had ever thought to ask the man at the gate"
+    let wide = v.measure_text(long, f)
+    let two_of = folded(mut v, "$long\nYes.", f, wide * 0.6).split("\n")
+    assert two_of.len() == 3 && two_of[2] == "Yes." && std.text.join(two_of[..2].to_vec(), " ") == long
+    let (first, second) = (v.measure_text(two_of[0], f), v.measure_text(two_of[1], f))
+    assert first <= wide * 0.6 && second > first * 0.6
+    // What fits stays as it was, and a word that is too long by itself does not go round for ever.
+    assert folded(mut v, "  - Yes.\n- No. ", f, 900.0) == "  - Yes.\n- No. " && folded(mut v, "Rindfleischetikettierung", f, 5.0) == "Rindfleischetikettierung"
+}

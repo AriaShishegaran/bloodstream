@@ -31,9 +31,9 @@ pub struct Picture {
 }
 
 /// Which of the tracks of a file are wanted, by their places among those of their kind, from 0: the sound, or whichever the player takes,
-/// and the subtitles, with how many seconds later than the file says they come.
+/// and the subtitles, with how many seconds later than the file says they come, and whether they are pictures, which the player draws.
 @derive(Copy, Eq)
-pub struct Tracks { pub sound: Option<u64> = .None, pub words: Option<u64> = .None, pub later: f64 = 0.0 }
+pub struct Tracks { pub sound: Option<u64> = .None, pub words: Option<u64> = .None, pub later: f64 = 0.0, pub drawn: bool = false }
 
 /// One of the two has one, and the other has none: what is in an `Option` cannot be changed where it is.
 pub struct Player { priv mac: Vec<MacPlayer> = [], priv mpv: Vec<MpvPlayer> = [] }

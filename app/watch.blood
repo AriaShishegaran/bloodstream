@@ -219,6 +219,7 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.watch[0].picture = .None
     a.watch[0].stalled = false
     a.watch[0].menu = .Closed
+    a.watch[0].words_due = .None
     // Another file can be cut in another way, so its last words are not known yet.
     a.watch[0].last_lines = []
     // Another file numbers its tracks in its own way, so they are chosen anew.
@@ -294,6 +295,7 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             let there = std.mem.take(mut a.watch[0].there)
             if there is .Some(_) || a.watch[0].air is .There {
                 a.choose_captions()
+                a.fetch_along()
                 // Its subtitles come a moment later, and to begin with them is better than to begin twice.
                 if a.awaits_words() && a.can_be_sent() {
                     a.watch[0].stage = .Opening
@@ -355,6 +357,8 @@ pub fn App.keep_captions(mut a: App, which: Captions) {
     }
     let title = a.watch[0].title.clone()
     a.library.keep_captions(title, language)
+    // Off and on again brings back what they had.
+    if which != .Off { a.library.keep_pictures(title, which is .Inside(n) && a.watch[0].playable is .Some(p) && p.captions.any({ c => c.number == n && c.pictures })) }
     a.save_library()
 }
 
@@ -367,15 +371,10 @@ fn language_of(all: [bloodstream.relay.Choice], number: u64) -> str {
 /// Subtitles in the person's language: from inside the film, or else from an add-on.
 pub fn App.choose_captions(mut a: App) {
     let want = a.wants_captions()
-    if !a.is_watching() || want.is_empty() || a.watch[0].captions != .Off { return }
-    let inside: Option<u64> = .None
-    match a.watch[0].playable {
-        // Until then nobody knows what is inside.
-        .None => return
-        .Some(p) => for c in p.captions { if !c.forced && inside is .None && bloodstream.relay.same_language(c.language, want) { inside = .Some(c.number) } }
-    }
-    if inside is .Some(n) { a.pick_captions(.Inside(n)); return }
-    if a.watch[0].offered.find_index({ o => bloodstream.relay.same_language(o.language, want) }) is .Some(i) { a.pick_captions(.Outside(i)) }
+    // Until the film is open nobody knows what is inside.
+    if !a.is_watching() || a.watch[0].playable is .None { return }
+    let .Some(which) = a.captions_in(want) else { return }
+    if a.watch[0].captions == .Off || a.gives_way(which) { a.pick_captions(which) }
 }
 
 pub fn App.pick_captions(mut a: App, which: Captions) {

@@ -202,6 +202,7 @@ priv fn App.begin_there(mut a: App, now: bloodstream.player.There) {
     a.watch[0].sent = .None
     a.watch[0].casting = .Some(bloodstream.engine.Casting { active: true, state: "LOADING", current_time: a.watch[0].time, duration: a.watch[0].length, volume: 1.0 })
     a.follow_beam(now)
+    a.tell_left_behind()
 }
 
 /// So long the television has to do what it was told, before its own word counts again.

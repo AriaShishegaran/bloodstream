@@ -167,8 +167,8 @@ pub linear struct Lanes {
     priv ringer: std.os.Fd
 }
 
-/// How many workers each lane has. The engine has three, since one can wait long for a swarm.
-pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 3, .Status => 1, .Remote => 1, .Disk => 1 } }
+/// How many workers each lane has. The engine has four, since some can wait long for a swarm, and the pictures of subtitles cannot.
+pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 4, .Status => 1, .Remote => 1, .Disk => 1 } }
 
 pub fn Lanes.open() -> Lanes needs { std.sys.Unix } fails { std.sys.IoError } {
     let (bell, ringer) = std.sys.Unix.pair_nonblocking()?

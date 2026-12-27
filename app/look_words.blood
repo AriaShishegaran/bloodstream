@@ -1,0 +1,52 @@
+/// The pages of `look` for subtitles: those that are pictures, as a disc has them, and every size of letters. The picture is made up, in
+/// letters of dots, and in two pieces of one line each, as most discs have it.
+namespace bloodstream
+
+/// The pages that are here, or nothing for a name that is not.
+priv fn sample_words(name: str) -> Option<App> {
+    let float = name.ends_with("-float")
+    let a = sample(if float { "float" } else if name.ends_with("-menu") { "captions" } else if name.ends_with("-cast") { "cast" } else if name.ends_with("-there") { "casting" } else { "playing" })?
+    a.settings.letters = if name.starts_with("small") { .Small } else if name.starts_with("largest") { .Largest } else if name.starts_with("large") { .Large } else { .Medium }
+    if !name.contains("letters") {
+        let p = a.watch[0].playable.clone() ?? return .None
+        p.captions.push(bloodstream.relay.Choice { number: 6, language: "eng", pictures: true })
+        p.captions.push(bloodstream.relay.Choice { number: 7, language: "swe", pictures: true, name: "SDH" })
+        a.watch[0].playable = .Some(p)
+        a.watch[0].captions = .Inside(6)
+        a.watch[0].said = ""
+        a.drawn = Drawn.made_up("k", 6, bloodstream.media.Drawing { from: 0.0, to: 9999.0, canvas: (1920, 1080), pieces: [dotted("THE NIGHT IS LONG", 880), dotted("TELL NO ONE", 965)] })
+        // On a television, with the menu open, where text went in their place.
+        if name.ends_with("-there") { a.watch[0].menu = .Captions }
+    }
+    .Some(a)
+}
+
+/// The letters that the made-up ones need, each in seven rows of five dots.
+priv const DOTS: [(str, [u8; 7]); 9] = [
+    ("T", [31, 4, 4, 4, 4, 4, 4]), ("H", [17, 17, 17, 31, 17, 17, 17]), ("E", [31, 16, 16, 30, 16, 16, 31]), ("N", [17, 25, 21, 21, 19, 17, 17]), ("I", [14, 4, 4, 4, 4, 4, 14])
+    ("G", [14, 17, 16, 23, 17, 17, 14]), ("S", [15, 16, 16, 14, 1, 1, 30]), ("L", [16, 16, 16, 16, 16, 16, 31]), ("O", [14, 17, 17, 17, 17, 17, 14])
+]
+/// How many pixels of the disc a dot is, and how wide the dark edge around the letters.
+priv const BLOCK: u64 = 8
+priv const RIM_W: u64 = 4
+
+/// A line of light letters with a dark edge, in the middle of the canvas and `y` pixels from its top.
+priv fn dotted(words: str, y: u32) -> bloodstream.media.Piece {
+    let (w, h) = (words.len() * 6 * BLOCK + 2 * RIM_W, 7 * BLOCK + 2 * RIM_W)
+    let at: fn(str, u64, u64) -> bool = { words, x, y =>
+        let (letter, dx, dy) = (x / (6 * BLOCK), x / BLOCK % 6, y / BLOCK)
+        if letter >= words.len() || dx > 4 || dy > 6 { return false }
+        let one: str = words[letter..letter + 1].clone()
+        for (sign, rows) in DOTS { if sign == one { return rows[dy] >> (4 - dx).to_u8() & 1 == 1 } }
+        false
+    }
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for py in 0..h { for px in 0..w {
+        let (light, dark) = (px >= RIM_W && py >= RIM_W && at(words, px - RIM_W, py - RIM_W), false)
+        // Dark where there is a letter within the width of the edge.
+        for dx in [0u64, RIM_W, 2 * RIM_W] { for dy in [0u64, RIM_W, 2 * RIM_W] { if px + dx >= 2 * RIM_W && py + dy >= 2 * RIM_W && at(words, px + dx - 2 * RIM_W, py + dy - 2 * RIM_W) { dark = true } } }
+        for _ in 0..3u64 { pixels.push(if light { 240 } else { 12 }) }
+        pixels.push(if light || dark { 255 } else { 0 })
+    } }
+    bloodstream.media.Piece { x: 960 - (w / 2).to_u32(), y, w: w.to_u32(), h: h.to_u32(), across: w.to_u32(), down: h.to_u32(), pixels }
+}

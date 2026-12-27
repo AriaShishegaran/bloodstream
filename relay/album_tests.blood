@@ -1,0 +1,69 @@
+/// Subtitles that are pictures, in a film whose parts go by: what is kept of them, what is made of it, and what is known after a jump.
+namespace bloodstream.relay
+
+/// A frame of a DVD: one picture of six by four, in one color, for as long as nothing ends it.
+priv const FRAME: [u8; 32] = [0, 32, 0, 10, 0x19, 0x91, 0x00, 0x1A, 0x00, 0x00, 0, 0, 0, 10, 3, 0x51, 0x40, 4, 0xFF, 0xF0, 5, 6, 0x40, 0x69, 0x1F, 0x41, 0xF7, 6, 0, 4, 0, 7]
+priv fn frame_at(from: f64) -> bloodstream.media.Shot {
+    let bytes = FRAME[..].to_vec()
+    bytes.push(1)
+    bytes.push(255)
+    bloodstream.media.Shot { from, length: 1.5, bytes }
+}
+
+/// Four parts of four seconds each, with pictures in track 5.
+priv fn pictured() -> Film {
+    let f = subtitled()
+    let t = bloodstream.media.Track { number: 5, kind: .Subtitles, codec: "S_VOBSUB", language: "eng" }
+    f.header.tracks.push(t.clone())
+    f.pictures = [t]
+    f
+}
+
+priv fn painted(f: Film, track: u64, at: f64) -> Painted { if f.paints(track, at) is .Some(p) { p.made(1920) } else { Painted { until: -1.0 } } }
+
+test "pictures are offered beside text, and say that they are pictures" {
+    let f = pictured()
+    let (_, words) = choices(f.header, Order { hash: "a", file: 0, size: 1 })
+    assert [(c.number, c.pictures, c.place) for c in words] == [(3, false, 0), (5, true, 1)]
+    // One that is packed in a way that nobody undoes is not.
+    f.header.tracks[2].packed = true
+    assert choices(f.header, Order { hash: "a", file: 0, size: 1 }).1.len() == 1
+    // A television has no use for them, so its film keeps none.
+    let plan = f.plan(1)
+    assert plan is .Some(p) && p.pictures.len() == 1 && p.texts.len() == 1 && p.reaching(9).pictures.is_empty()
+}
+
+test "the pictures of the parts that came are made, up to where the film has come" {
+    let f = pictured()
+    f.album.keep(0, true, 0, [(5, frame_at(1.0))])
+    f.album.keep(1, true, 0, [(5, frame_at(5.0)), (6, frame_at(5.5))])
+    let (made, later) = (painted(f, 5, 0.0), painted(f, 5, 9.0))
+    assert [d.from for d in made.drawings] == [1.0, 5.0] && made.until == 8.0 && !made.unsure && made.drawings[0].to == 2.5
+    assert later.drawings.is_empty() && later.until == 9.0 && painted(f, 7, 0.0).until == -1.0
+}
+
+test "after a jump something from before may be missing, until it was looked for or something newer shows" {
+    let f = pictured()
+    f.album.keep(2, true, 2, [(5, frame_at(10.0))])
+    assert f.may_miss(2, 5, 8.5) && !f.may_miss(2, 5, 10.5) && !f.may_miss(1, 5, 5.0) && f.part_at(8.5) == 2 && f.part_at(99.0) == 3
+    // What was read behind the part, and then the part before it when that is played after all.
+    f.album.keep(1, false, 2, [(5, frame_at(7.5))])
+    let _ = f.album.looked.insert(2)
+    assert !f.may_miss(2, 5, 8.5) && f.album.shots(5, 8.5, 9.0).len() == 2
+    f.album.keep(1, true, 2, [(5, frame_at(7.5)), (5, frame_at(4.5))])
+    assert [s.from for s in f.album.shots(5, 4.0, 12.0)] == [4.5, 7.5, 10.0] && !f.may_miss(2, 5, 8.5)
+    let first = pictured()
+    first.album.keep(0, true, 0, [])
+    assert !first.may_miss(0, 5, 1.0)
+}
+
+test "what is kept has its bounds, and what lies farthest from the film goes first" {
+    let b = Album {}
+    let large: fn(f64) -> bloodstream.media.Shot = { at => bloodstream.media.Shot { from: at, bytes: Vec.filled(9 * 1024 * 1024, 0u8) } }
+    for i in 0..5u64 { b.keep(i, true, i, [(5, large(i.to_f64()))]) }
+    assert [k.part for k in b.all] == [2, 3, 4] && !b.parts.contains(1) && b.parts.contains(2)
+    // The part that plays stays, however large.
+    let one = Album {}
+    one.keep(7, true, 7, [(5, large(1.0)), (5, large(2.0)), (5, large(3.0)), (5, large(4.0))])
+    assert one.all.len() == 4
+}

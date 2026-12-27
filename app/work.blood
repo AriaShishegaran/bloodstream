@@ -40,6 +40,10 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
                     .Keep(o) => Option<Done>.Some(.Kept { number: o.number, news: keep_job(tools, r, mine, o) })
                     .Cast(away) => Option<Done>.Some(.Casting { begins: away.begins, now: cast_job(tools, r, mine, away) })
                     .Beam(away) => Option<Done>.Some(.Beam(beam_job(tools, r, mine, away)))
+                    .Paint { key, track, at, wide, behind } => {
+                        if behind { let _ = r.look_behind(key, track, at) }
+                        Option<Done>.Some(.Painted { of: (key.clone(), track, wide), at, made: r.paint(key, track, at, wide) })
+                    }
                     other => do_job(other, tools, mine)
                 }
             }
@@ -82,8 +86,8 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // Only the engine's lane has the relay, and it fetches the next episode itself.
         .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
-        // These too: the relay hands the film to the television, and looks at one that is kept.
-        .Cast(_) | .Beam(_) | .Keep(_) => .None
+        // These too: the relay hands the film to the television, looks at one that is kept, and paints subtitles.
+        .Cast(_) | .Beam(_) | .Keep(_) | .Paint { .. } => .None
         .KeepWords { hash, file, order } => .Some(.KeptWords { video: order.video.clone(), hash: hash.clone(), language: match tools.places.kept_words(hash, file) { .Some(path) => keep_words(shelf, WordsOrder { path, ..order.clone() }), .None => "" } })
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })

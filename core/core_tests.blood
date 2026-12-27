@@ -207,3 +207,15 @@ test "Torrentio is off until somebody turns it on, and stays as they left it" {
     let kept: Settings = std.json.decode<Settings>(std.json.encode(fresh))?
     assert kept == fresh && kept.addons[i].on
 }
+
+test "the size of the letters is kept, and a file from before there was one begins with the usual size" {
+    let s = Settings { letters: .Large }
+    let back: Settings = std.json.decode(std.json.encode(s))?
+    assert back.letters is .Large
+    let old: Settings = std.json.decode("{\"version\":1,\"subtitles\":\"ger\"}")?
+    assert old.letters is .Medium && old.subtitles == "ger" && old.letters.scale() == 1.0
+    for l in LETTERS { assert Letters.named(l.word()) == l }
+    assert Letters.named("Enormous") is .Medium
+    let library: Library = std.json.decode("{\"version\":1,\"entries\":[{\"title\":{\"id\":\"tt1\"},\"captions\":\"eng\"}]}")?
+    assert library.captions("tt1") == "eng" && !library.likes_pictures("tt1")
+}

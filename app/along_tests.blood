@@ -1,0 +1,105 @@
+/// Which subtitles somebody gets, when there is text and there are pictures: here, and on a television.
+namespace bloodstream
+
+priv fn text(number: u64, language: str) -> bloodstream.relay.Choice { bloodstream.relay.Choice { number, language: language.clone() } }
+priv fn prints(number: u64, language: str) -> bloodstream.relay.Choice { bloodstream.relay.Choice { number, language: language.clone(), pictures: true } }
+priv fn from_addon(language: str) -> bloodstream.sources.Caption { bloodstream.sources.Caption { language: language.clone(), url: "https://words/$language" } }
+
+/// A film that plays with these subtitles inside, and these from an add-on.
+priv fn film_with(inside: [bloodstream.relay.Choice], offered: [bloodstream.sources.Caption]) -> App {
+    let a = started()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a")] })
+    a.watch[0].offered = offered.to_vec()
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 2, film: .Ok(bloodstream.relay.Playable { captions: inside.to_vec(), ..playable() }) })
+    a.follow(.Playing, 100.0, 6000.0)
+    a.jobs = []
+    a
+}
+
+test "text goes before pictures of the same language, and forced ones are nobody's whole subtitles" {
+    assert film_with([prints(3, "eng"), text(4, "eng")], []).watch[0].captions == .Inside(4)
+    assert film_with([prints(3, "eng"), text(4, "ger")], [from_addon("eng")]).watch[0].captions == .Outside(0)
+    assert film_with([prints(3, "ger"), prints(5, "eng")], [from_addon("ger")]).watch[0].captions == .Inside(5)
+    let forced = bloodstream.relay.Choice { forced: true, ..prints(3, "eng") }
+    let by_name = bloodstream.relay.Choice { name: "English (Forced)", ..prints(4, "eng") }
+    assert film_with([forced.clone(), by_name, prints(6, "eng")], []).watch[0].captions == .Inside(6)
+    assert film_with([forced], []).watch[0].captions == .Off
+}
+
+test "text that comes in the first seconds takes the place of pictures that nobody chose, and later it does not" {
+    let a = film_with([prints(3, "eng")], [])
+    let late = a.clone()
+    a.now += 2_000_000_000
+    a.land(.Captions { video: FILM, all: [from_addon("eng")] })
+    assert a.watch[0].captions == .Outside(0)
+    late.now += 60_000_000_000
+    late.land(.Captions { video: FILM, all: [from_addon("eng")] })
+    assert late.watch[0].captions == .Inside(3) && late.watch[0].offered.len() == 1
+}
+
+test "whoever chose pictures gets them again with the next episode, and text once they chose that" {
+    let a = film_with([prints(3, "eng"), text(4, "eng")], [])
+    a.hear(.PickCaptions(.Inside(3)))
+    assert a.captions_in("eng") == .Some(.Inside(3)) && a.library.likes_pictures(FILM)
+    // C off and on again keeps to it.
+    for wants in [Captions.Off, .Inside(3)] {
+        let press = captions_switch(a, a.watch[0])
+        a.hear(press)
+        assert a.watch[0].captions == wants
+    }
+    a.hear(.PickCaptions(.Inside(4)))
+    assert a.captions_in("eng") == .Some(.Inside(4)) && a.captions_in("swe") is .None && a.captions_in("") is .None
+}
+
+priv fn sent_words(a: App) -> Option<bloodstream.relay.Caption> { for j in a.jobs { if j is .Cast(s) { return s.caption.clone() } }; .None }
+priv fn den() -> bloodstream.engine.Device { bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" } }
+
+test "a television gets the text in the language of the pictures, and the pictures are on again here" {
+    let a = film_with([prints(3, "eng"), text(4, "eng"), text(5, "ger")], [])
+    a.hear(.PickCaptions(.Inside(3)))
+    a.hear(.OpenMenu(.Cast))
+    assert a.words_on_pictures().ends_with("gets them as text instead.") && !a.jobs.any({ j => j is .CaptionFile { .. } })
+    a.hear(.CastTo(den()))
+    assert sent_words(a) is .Some(c) && c.track == .Some(4) && c.language == "eng" && a.captions_on() == .Inside(4)
+    assert a.notice.is_empty() && a.words_on_pictures().is_empty()
+    a.hear(.StopCast)
+    assert a.watch[0].captions == .Inside(3) && a.has_pictures_on() && a.captions_on() == .Inside(3)
+}
+
+test "text from an add-on is fetched as soon as somebody looks for a television, and follows when it comes late" {
+    let a = film_with([prints(3, "eng")], [from_addon("ger"), from_addon("eng")])
+    a.hear(.PickCaptions(.Inside(3)))
+    let hello: Vec<bloodstream.media.Line> = [bloodstream.media.Line { from: 1.0, to: 2.0, text: "Hello." }]
+    a.hear(.OpenMenu(.Cast))
+    assert a.jobs.any({ j => j is .CaptionFile { url, .. } && url == "https://words/eng" })
+    let slow = a.clone()
+    a.land(.CaptionFile { url: "https://words/eng", try_number: a.watch[0].try_number, lines: hello.clone() })
+    // Here the pictures stay on, and nothing is said twice.
+    assert a.watch[0].captions == .Inside(3) && a.watch[0].lines.is_empty()
+    a.hear(.CastTo(den()))
+    assert sent_words(a) is .Some(c) && c.lines == hello && c.language == "eng"
+    // The film went there first, and is sent once more with them.
+    slow.hear(.CastTo(den()))
+    assert sent_words(slow) is .None && slow.awaits_words()
+    slow.jobs = []
+    slow.land(.CaptionFile { url: "https://words/eng", try_number: slow.watch[0].try_number, lines: hello.clone() })
+    assert sent_words(slow) is .Some(c) && c.lines == hello && slow.jobs.any({ j => j is .Cast(s) && !s.begins })
+}
+
+test "pictures without any text stay behind, and somebody says so" {
+    let a = film_with([prints(3, "eng"), text(4, "ger")], [])
+    a.hear(.OpenMenu(.Cast))
+    assert a.words_on_pictures().ends_with("It gets none.")
+    a.hear(.CastTo(den()))
+    assert sent_words(a) is .None && a.notice.starts_with("A television cannot show the subtitles that were on") && !a.awaits_words()
+    // Forced ones are not replaced by the whole subtitles.
+    let b = film_with([bloodstream.relay.Choice { forced: true, ..prints(3, "eng") }, text(4, "eng")], [])
+    b.watch[0].captions = .Inside(3)
+    assert b.captions_along() == .Off
+    // Text goes as it did, and whatever C finds there is text.
+    let c = film_with([prints(3, "eng"), text(4, "ger")], [])
+    c.watch[0].captions = .Off
+    c.hear(.CastTo(den()))
+    assert captions_switch(c, c.watch[0]) is .PickCaptions(.Inside(4))
+}

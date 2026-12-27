@@ -290,6 +290,8 @@ pub struct App {
     /// The window's three lights. They are not there when it fills the screen.
     pub lights: Option<bloodstream.window.Lights> = .Some(bloodstream.window.Lights { end: 79.0, middle: 26.0 })
     pub pictures: Pictures = Pictures {}
+    /// The subtitles of the film that are pictures, as far as they are here: see `drawn.blood`.
+    pub drawn: Drawn = Drawn {}
     pub notice: str = ""
     pub notice_until: u64 = 0
     pub addon: ui.TextField = ui.TextField {}

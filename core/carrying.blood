@@ -21,6 +21,7 @@ pub struct Manner {
     pub goes_on: bool = true
     pub look: Look = .Dark
     pub density: Density = .Cozy
+    pub letters: Letters = .Medium
     pub room: u32 = 20
     pub addons: Vec<Addon> = []
 }
@@ -47,7 +48,7 @@ priv const LONGEST: u64 = 4000
 
 /// What goes into the file. What is kept for a trip stays, since its films do, and so does how fast the line here is.
 pub fn Carried.of(l: Library, s: Settings) -> Carried {
-    let settings = Manner { quality: s.quality, subtitles: s.subtitles.clone(), speech: s.speech.clone(), screen: s.screen, goes_on: s.goes_on, look: s.look, density: s.density, room: s.room, addons: s.addons.clone() }
+    let settings = Manner { quality: s.quality, subtitles: s.subtitles.clone(), speech: s.speech.clone(), screen: s.screen, goes_on: s.goes_on, look: s.look, density: s.density, letters: s.letters, room: s.room, addons: s.addons.clone() }
     Carried { bloodstream: CARRIED, library: Library { entries: l.entries.clone() }, settings }
 }
 
@@ -100,7 +101,8 @@ priv fn Entry.join(mut e: Entry, move other: Entry) {
     if e.title.name.is_empty() { e.title = other.title.clone() }
     if other.saved && !e.saved { e.saved = true; e.saved_at = other.saved_at }
     if e.credits <= 0.0 { e.credits = other.credits }
-    if e.captions.is_empty() { e.captions = other.captions.clone() }
+    // Whether they are pictures belongs to the language that was chosen.
+    if e.captions.is_empty() { e.captions = other.captions.clone(); e.pictures = other.pictures }
     if e.sound.is_empty() { e.sound = other.sound.clone() }
     let at: Map<str, u64> = Map.new()
     for i in 0..e.watches.len() { at.insert(e.watches[i].video.clone(), i) }
@@ -145,6 +147,7 @@ pub fn Settings.join(mut s: Settings, other: Manner) -> u64 {
     if s.goes_on == first.goes_on { s.goes_on = other.goes_on }
     if s.look == first.look { s.look = other.look }
     if s.density == first.density { s.density = other.density }
+    if s.letters == first.letters { s.letters = other.letters }
     if s.room == first.room && other.room >= 1 && other.room <= 10_000 { s.room = other.room }
     let added: u64 = 0
     for x in other.addons {

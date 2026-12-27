@@ -6,9 +6,9 @@ namespace bloodstream
 priv const NEAR: f32 = 6.0
 priv const NEAR_LIGHTS: f32 = 8.0
 
-priv const PAGES: [str; 29] = [
+priv const PAGES: [str; 32] = [
     "home", "home-waiting", "home-failed", "films", "films-years", "films-all-years", "search", "library", "live", "watching-live", "settings", "film", "sources", "many", "show"
-    "playing", "episode", "intro", "ending", "captions", "cast", "cast-none", "casting", "airplay", "failed", "over", "over-show", "jumped", "beside"
+    "playing", "episode", "intro", "ending", "captions", "cast", "cast-none", "casting", "airplay", "failed", "over", "over-show", "jumped", "beside", "disc-menu", "disc-cast", "disc-there"
 ]
 
 /// How far apart two boxes are, or 0 when they touch or lie over each other.
@@ -50,7 +50,7 @@ priv fn crowded(name: str, size: (f32, f32)) -> Vec<str> {
             // A backdrop lies under everything, and rows of a list may be as near to each other as they like: only one of them is lit.
             let big = at[j].w * at[j].h > size.0 * size.1 / 6.0
             let dots = d.kind[j] is .Stack && at[j].w > 40.0
-            if leaf && !big && !dots && !holds(d, whole, j) && !holds(d, j, i) && at[j].w > 0.0 && at[j].h > 0.0 {
+            if leaf && !big && !dots && !holds(d, whole, j) && !holds(d, j, i) && at[j].w > 0.0 && at[j].h > 0.0 && !is_scrolled_away(d, at.view_of(), j) {
                 let far = between(lit, at[j])
                 if far < NEAR { out.push("$who: ${far.to_i64()} from ${words_in(d, j)} at ${at[j].x.to_i64()},${at[j].y.to_i64()} ${at[j].w.to_i64()}x${at[j].h.to_i64()}") }
             }
@@ -71,6 +71,17 @@ priv fn shows_whole(d: ui.engine.Decl, at: [ui.Rect], i: u64, size: (f32, f32)) 
         up = d.parent[k]
     }
     true
+}
+
+/// Whether all of a box is above or below what it scrolls in, where nobody sees it.
+priv fn is_scrolled_away(d: ui.engine.Decl, at: [ui.Rect], i: u64) -> bool {
+    let up = d.parent[i]
+    while up != ui.NO_NODE {
+        let k = up.to_u64()
+        if d.kind[k] is .Scroll | .List { .. } && (at[i].y >= at[k].y + at[k].h || at[i].y + at[i].h <= at[k].y) { return true }
+        up = d.parent[k]
+    }
+    false
 }
 
 /// The first words in a box.

@@ -163,6 +163,9 @@ test "however small pictures are, a window is never handed more than it takes, a
     }
     let here = [i for i in 0..600u64 if p.image("$i") is .Some(_)]
     assert here.len() < MOST_PICTURES && here[0] > 300 && here.contains(599) && p.image("now") is .Some(_)
+    // Subtitles that are pictures need places in the same window, and the posters make room for them.
+    let gone = p.trim(40)
+    assert !gone.is_empty() && [i for i in 0..600u64 if p.image("$i") is .Some(_)].len() < MOST_PICTURES - 40 && p.image("now") is .Some(_)
 }
 
 test "of many subtitles a few of each language are offered, and the person's own first" {

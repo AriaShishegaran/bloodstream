@@ -73,15 +73,31 @@ test "nothing that is here is lost, whatever comes" {
     }
 }
 
+test "subtitles that were chosen as pictures come along with their language, and never without it" {
+    let night = Title { id: "tt0063350", name: "Night of the Living Dead" }
+    let (mine, theirs) = (Library {}, Library {})
+    mine.note(night, Watch { video: night.id.clone(), position: 60.0, length: 5760.0, at: NOW - 10 })
+    theirs.note(night, Watch { video: night.id.clone(), position: 90.0, length: 5760.0, at: NOW - 5 })
+    theirs.entries[0].captions = "eng"
+    theirs.keep_pictures(night, true)
+    let taught = mine.clone()
+    let _ = taught.join(theirs.clone(), NOW)
+    assert taught.likes_pictures(night.id) && taught.entries[0].captions == "eng"
+    // Whoever chose something here keeps it, and the text it was.
+    mine.entries[0].captions = "swe"
+    let _ = mine.join(theirs, NOW)
+    assert !mine.likes_pictures(night.id) && mine.entries[0].captions == "swe"
+}
+
 test "settings that somebody changed here stay, the others are taken, and add-ons come along as they were" {
     let s = Settings { quality: .P720 }
     s.addons[1].on = true
     let count = s.addons.len()
-    let theirs = Settings { quality: .P2160, look: .Light, subtitles: "swe" }
+    let theirs = Settings { quality: .P2160, look: .Light, subtitles: "swe", letters: .Large }
     theirs.addons.push(Addon { base: "https://more.example/KEY", name: "More", streams: true, on: false })
     let c = Carried.of(Library {}, theirs)
     assert s.join(c.settings) == 1
-    assert s.quality == .P720 && s.look == .Light && s.subtitles == "swe" && s.addons.len() == count + 1 && s.addons[1].on && !s.addons[count].on && s.addons[count].base == "https://more.example/KEY"
+    assert s.quality == .P720 && s.look == .Light && s.subtitles == "swe" && s.letters == .Large && s.addons.len() == count + 1 && s.addons[1].on && !s.addons[count].on && s.addons[count].base == "https://more.example/KEY"
     // What nobody could have typed is no address.
     let bad = Manner { addons: [Addon { base: "file:///etc/passwd" }, Addon { base: "https://a b" }, Addon { base: "" }, Addon { base: "https://x.example/" }], room: 0, speech: "" }
     let before = s.clone()

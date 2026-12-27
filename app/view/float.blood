@@ -24,7 +24,9 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
         if w.stage is .Failed(why) { draw_float_failed(why, wide, ink, mut v) } else {
             if !(w.stage is .Playing) || is_stalled(a, w) { draw_float_waits(w, mut v) }
             if a.float.over || w.paused { draw_float_buttons(w, (wide, high), ink, mut v) }
-            if !w.said.is_empty() { draw_float_said(w, (wide, high), a.float.over || w.paused, mut v) }
+            let foot: f32 = if a.float.over || w.paused { 26.0 } else { 9.0 }
+            draw_prints(a, wide, high, Floor { room: Spread { x: 0.0, y: 0.0, w: wide, h: high - foot } }, mut v)
+            if !w.said.is_empty() { draw_float_said(w, (wide, high), a.settings.letters.scale().to_f32(), foot, mut v) }
         }
         // The corners lie over the edges.
         for y in [bloodstream.window.Side.Neither, .Low, .High] { for x in [bloodstream.window.Side.Neither, .Low, .High] { if x != .Neither || y != .Neither { rim(mut v, (x, y), (wide, high)) } } }
@@ -94,12 +96,12 @@ priv fn draw_float_ways(ink: Ink, mut v: ui.View<Msg>) {
 }
 
 /// As in the large window, and in letters that can still be read here.
-priv fn draw_float_said(w: Watching, size: (f32, f32), over: bool, mut v: ui.View<Msg>) {
-    let letters = std.num.clamp(size.1 * 0.062, 11.0, 26.0)
+priv fn draw_float_said(w: Watching, size: (f32, f32), scale: f32, foot: f32, mut v: ui.View<Msg>) {
+    let letters = std.num.max(std.num.clamp(size.1 * 0.062, 11.0, 26.0) * scale, 10.0)
     let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: letters * 0.2 })
     let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(letters, ui.FACE_SEMIBOLD) })
-    v.col("said", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 1.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: if over { 26.0 } else { 9.0 } } }) { mut v =>
-        let lines = w.said.split("\n")
+    v.col("said", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 1.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: foot } }) { mut v =>
+        let lines = folded(mut v, w.said, font(letters, ui.FACE_SEMIBOLD), size.0 - 16.0 - 2.0 * letters * 0.34).split("\n")
         for i in 0..lines.len() { if !lines[i].trim_view().is_empty() { v.row_ix(i, ui.Box { w: .Hug, pad: ui.Insets.xy(letters * 0.34, 1.0), style: shade }) { mut v => v.text("words", lines[i], words) } } }
     }
 }

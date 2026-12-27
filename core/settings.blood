@@ -11,6 +11,22 @@ pub enum Density { Cozy, Compact }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Screen { Here, Iina, Vlc, Mpv }
 
+/// How large the letters of subtitles are.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Letters { Small, Medium, Large, Largest }
+
+pub const LETTERS: [Letters; 4] = [.Small, .Medium, .Large, .Largest]
+
+/// How large they are for those of `Medium`.
+pub fn Letters.scale(l: Letters) -> f64 { match l { .Small => 0.8, .Medium => 1.0, .Large => 1.25, .Largest => 1.55 } }
+pub fn Letters.word(l: Letters) -> str { match l { .Small => "Small", .Medium => "Medium", .Large => "Large", .Largest => "Largest" } }
+
+/// The size that `word` names. `Medium` for one that nobody knows.
+pub fn Letters.named(word: str) -> Letters {
+    for l in LETTERS { if l.word() == word { return l } }
+    .Medium
+}
+
 /// Where the small window was, from the lower left of the first display, and how wide.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Place { pub x: f64, pub y: f64, pub w: f64 }
@@ -33,6 +49,7 @@ pub struct Settings {
     pub quality: Quality = .P1080
     /// The language of subtitles as three letters, "eng", or nothing for none.
     pub subtitles: str = "eng"
+    pub letters: Letters = .Medium
     /// The language to hear when a release has more than one.
     pub speech: str = "eng"
     pub screen: Screen = .Here

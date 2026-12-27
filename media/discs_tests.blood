@@ -1,0 +1,182 @@
+/// Subtitles of a Blu-ray, made by hand byte by byte: pictures whole and in pieces, colors that change, windows and crops, two at once,
+/// a jump into the middle, and frames that are damaged at every place or made to hurt.
+namespace bloodstream.media
+
+priv fn segment(kind: u8, body: [u8]) -> Vec<u8> { all([[kind, (body.len() >> 8).to_u8(), body.len().to_u8()], body.to_vec()]) }
+priv fn wide(n: u32) -> Vec<u8> { [(n >> 8).to_u8(), n.to_u8()] }
+
+/// What shows: `state` is 0x80 for a new beginning, 0x40 for a place to join in, and 0 for what goes on. `things` are its pictures, each
+/// with the rest of what is said of it.
+priv fn shows(state: u8, colors: u8, things: [Vec<u8>]) -> Vec<u8> { segment(0x16, all([wide(1920), wide(1080), [0x10, 0, 1, state, 0, colors, things.len().to_u8()], all(things)])) }
+priv fn thing(sheet: u8, x: u32, y: u32) -> Vec<u8> { all([[0, sheet, 0, 0], wide(x), wide(y)]) }
+/// Colors: 1 is white and solid, 2 is black and solid, and 3 is half there.
+priv fn colors(set: u8, white: u8) -> Vec<u8> { segment(0x14, [set, 0, 1, white, 128, 128, 255, 2, 16, 128, 128, 255, 3, 235, 128, 128, 128]) }
+priv fn sheet(id: u8, w: u32, h: u32, lines: [u8]) -> Vec<u8> { segment(0x15, all([[0, id, 0, 0xC0, 0, 0, (lines.len() + 4).to_u8()], wide(w), wide(h), lines.to_vec()])) }
+priv fn finish_frame() -> Vec<u8> { segment(0x80, []) }
+
+/// Four by two: white, white, black, half, and under it a clear one and three white ones.
+priv const LINES: [u8; 12] = [1, 1, 2, 3, 0, 0, 0, 1, 0, 0x83, 1, 0]
+priv fn small(id: u8) -> Vec<u8> { sheet(id, 4, 2, all([LINES[..].to_vec(), [0]])) }
+
+priv const DISC: Track = Track { number: 3, kind: .Subtitles, codec: "S_HDMV/PGS" }
+priv fn at(from: f64, parts: [Vec<u8>]) -> Shot { Shot { from, bytes: all(parts) } }
+priv fn drawn_disc(shots: [Shot], from: f64, to: f64) -> Vec<Drawing> { draw(DISC, shots, (from, to), 8, 4096).0 }
+/// The four bytes of the pixel at `x` and `y`.
+priv fn dot(p: Piece, x: u64, y: u64) -> [u8; 4] { let i = (y * p.across.to_u64() + x) * 4; [p.pixels[i], p.pixels[i + 1], p.pixels[i + 2], p.pixels[i + 3]] }
+
+test "one picture shows where it belongs, in its colors, until an empty frame ends it" {
+    let all_of = drawn_disc([at(1.0, [shows(0x80, 0, [thing(1, 900, 950)]), colors(0, 235), small(1), finish_frame()]), at(3.5, [shows(0, 0, []), finish_frame()])], 0.0, 9.0)
+    assert all_of.len() == 1 && all_of[0].from == 1.0 && all_of[0].to == 3.5 && all_of[0].canvas == (1920, 1080) && !all_of[0].forced
+    let p = all_of[0].pieces[0]
+    assert (p.x, p.y, p.w, p.h) == (900, 950, 4, 2) && p.across == 4 && p.down == 2
+    assert dot(p, 0, 0) == [255, 255, 255, 255] && dot(p, 2, 0) == [0, 0, 0, 255] && dot(p, 3, 0) == [255, 255, 255, 128]
+    assert dot(p, 0, 1)[3] == 0 && dot(p, 3, 1) == [255, 255, 255, 255]
+}
+
+test "a picture in pieces is put together, and one whose end never came does not show" {
+    let head = segment(0x15, all([[0, 1, 0, 0x80, 0, 0, 17], wide(4), wide(2), LINES[..5].to_vec()]))
+    let tail = segment(0x15, all([[0, 1, 0, 0x40], LINES[5..].to_vec(), [0]]))
+    let first = [shows(0x80, 0, [thing(1, 10, 20)]), colors(0, 235), head]
+    let whole = drawn_disc([at(1.0, all_with(first, tail))], 0.0, 9.0)
+    let straight = drawn_disc([at(1.0, [shows(0x80, 0, [thing(1, 10, 20)]), colors(0, 235), small(1)])], 0.0, 9.0)
+    assert whole == straight && whole.len() == 1
+    assert drawn_disc([at(1.0, first)], 0.0, 9.0).is_empty()
+}
+
+priv fn all_with(parts: [Vec<u8>], more: [u8]) -> Vec<Vec<u8>> { let out = parts.to_vec(); out.push(more.to_vec()); out }
+
+test "colors that change are taken for the picture that is there, and the others stay" {
+    // The second frame brings only colors: white is gray now, and black is as it was.
+    let shots = [at(1.0, [shows(0x80, 0, [thing(1, 0, 0)]), colors(0, 235), small(1)]), at(2.0, [shows(0, 0, [thing(1, 0, 0)]), segment(0x14, [0, 1, 1, 126, 128, 128, 200])]), at(3.0, [shows(0, 0, [])])]
+    let out = drawn_disc(shots, 0.0, 9.0)
+    assert out.len() == 2 && out[1].from == 2.0 && out[1].to == 3.0
+    assert dot(out[1].pieces[0], 0, 0) == [128, 128, 128, 200] && dot(out[1].pieces[0], 2, 0) == [0, 0, 0, 255]
+}
+
+test "only the part that is asked for shows, and nothing outside of the window" {
+    // From the second column on, two by one.
+    let crop = all([[0, 1, 0, 0x80], wide(100), wide(200), wide(1), wide(0), wide(2), wide(1)])
+    let out = drawn_disc([at(1.0, [shows(0x80, 0, [crop]), colors(0, 235), small(1)])], 0.0, 9.0)
+    let p = out[0].pieces[0]
+    assert (p.x, p.y, p.across, p.down) == (100, 200, 2, 1) && dot(p, 0, 0)[0] == 255 && dot(p, 1, 0)[0] == 0
+    // A window that ends after the first two columns.
+    let window = segment(0x17, all([[1, 0], wide(100), wide(200), wide(2), wide(50)]))
+    let cut = drawn_disc([at(1.0, [shows(0x80, 0, [thing(1, 100, 200)]), window, colors(0, 235), small(1)])], 0.0, 9.0)
+    assert cut[0].pieces[0].across == 2 && cut[0].pieces[0].x == 100
+    // And at the edge of the canvas.
+    let edge = drawn_disc([at(1.0, [shows(0x80, 0, [thing(1, 1917, 1079)]), colors(0, 235), small(1)])], 0.0, 9.0)
+    assert edge[0].pieces[0].across == 3 && edge[0].pieces[0].down == 1
+}
+
+test "two show at once, and one frame ends the other" {
+    let both = [at(1.0, [shows(0x80, 0, [thing(1, 100, 100), thing(2, 700, 900)]), colors(0, 235), small(1), small(2)]), at(2.0, [shows(0x80, 0, [thing(1, 300, 900)]), colors(0, 235), small(1)])]
+    let out = drawn_disc(both, 0.0, 9.0)
+    assert out.len() == 2 && out[0].pieces.len() == 2 && out[0].pieces[1].y == 900 && out[0].to == 2.0 && out[1].pieces.len() == 1 && out[1].pieces[0].x == 300
+}
+
+test "one that is for everybody says so" {
+    let sign = all([[0, 1, 0, 0x40], wide(5), wide(6)])
+    assert drawn_disc([at(1.0, [shows(0x80, 0, [sign]), colors(0, 235), small(1)])], 0.0, 9.0)[0].forced
+}
+
+test "a jump into the middle of one shows it, from the last frame that needs none before it" {
+    let shots = [at(1.0, [shows(0x80, 0, [thing(9, 0, 0)]), colors(0, 235), small(9)]), at(4.0, [shows(0x80, 0, [thing(1, 50, 60)]), colors(0, 235), small(1)]), at(9.0, [shows(0, 0, [thing(1, 50, 70)])]), at(12.0, [shows(0, 0, [])])]
+    let (inside, later) = (drawn_disc(shots, 6.0, 8.0), drawn_disc(shots, 10.0, 20.0))
+    assert inside.len() == 1 && inside[0].from == 4.0 && inside[0].pieces[0].y == 60
+    // This one uses a picture that came with the frame before.
+    assert later.len() == 1 && later[0].pieces[0].y == 70 && later[0].to == 12.0
+    // A new beginning forgets the pictures from before it.
+    let anew = [shots[0].clone(), at(2.0, [shows(0x80, 0, [thing(9, 0, 0)]), colors(0, 235)])]
+    assert drawn_disc(anew, 0.0, 9.0).len() == 1
+}
+
+test "a frame whose segments come one by one is one frame" {
+    let split = [at(1.0, [shows(0x80, 0, [thing(1, 10, 20)])]), at(1.0, [colors(0, 235)]), at(1.0, [small(1), finish_frame()]), at(2.0, [shows(0, 0, [])])]
+    let out = drawn_disc(split, 0.0, 9.0)
+    assert out.len() == 1 && out[0].from == 1.0 && out[0].to == 2.0
+}
+
+test "one that fades shows without its shortest steps, and leaves no gap where they were" {
+    let shots = [at(1.0, [shows(0x80, 0, [thing(1, 0, 0)]), colors(0, 60), small(1)]), at(1.03, [shows(0, 0, [thing(1, 0, 0)]), colors(0, 120)]), at(1.06, [shows(0, 0, [thing(1, 0, 0)]), colors(0, 235)]), at(3.0, [shows(0, 0, [])])]
+    let out = drawn_disc(shots, 0.0, 9.0)
+    assert out.len() == 1 && out[0].from == 1.0 && out[0].to == 3.0 && dot(out[0].pieces[0], 0, 0)[0] == 255
+}
+
+test "no more drawings are made than are asked for, and it says until when they are all" {
+    let shots = [at(i.to_f64(), [shows(0x80, 0, [thing(1, 0, 0)]), colors(0, 235), small(1)]) for i in 1..9u64]
+    let (out, until) = draw(DISC, shots, (0.0, 20.0), 3, 4096)
+    assert out.len() == 3 && until == 4.0 && draw(DISC, shots, (6.0, 7.5), 3, 4096).1 == 7.5
+}
+
+test "for a small film several pixels become one, and what is clear darkens nothing" {
+    let out = draw(DISC, [at(1.0, [shows(0x80, 0, [thing(1, 101, 100)]), colors(0, 235), small(1)])], (0.0, 9.0), 3, 960).0
+    let p = out[0].pieces[0]
+    // It begins on an even pixel of the canvas, one to the left of the letter.
+    assert (p.x, p.y, p.w, p.h) == (100, 100, 6, 2) && p.across == 3 && p.down == 1
+    // Of the four at the left one is white, and it is a quarter there.
+    assert dot(p, 0, 0) == [255, 255, 255, 63] && dot(p, 1, 0)[3] == 255
+}
+
+priv fn packed_with(how: [u8]) -> Track {
+    let packing = el(0x6D80, el(0x6240, all([el(0x5034, how)])))
+    let one = el(0xAE, all([n(0xD7, 3), n(0x83, 17), el(0x86, "S_HDMV/PGS"), packing]))
+    let h: Option<Header> = try Header.read(film_of(el(0x1654AE6B, all([video_track(), one]))))
+    match h { .Some(read) => read.tracks[1].clone(), .None => Track { number: 0 } }
+}
+
+test "frames that are packed with zlib are unpacked, and a bomb is not" {
+    let t = packed_with(n(0x4254, 0))
+    assert t.packed && t.zipped && t.has_pictures() && packed_with([]).zipped && !packed_with(n(0x4254, 1)).has_pictures()
+    let frame = all([shows(0x80, 0, [thing(1, 10, 20)]), colors(0, 235), small(1)])
+    let zipped = Shot { from: 1.0, bytes: std.compress.deflate.deflate_zlib(frame) }
+    assert draw(t, [zipped.clone()], (0.0, 9.0), 3, 4096).0 == drawn_disc([Shot { bytes: frame.clone(), ..zipped.clone() }], 0.0, 9.0)
+    // Sixty-four megabytes of nothing, in a few thousand bytes.
+    let bomb = std.compress.deflate.deflate_zlib(Vec.filled(64 * 1024 * 1024, 0u8))
+    assert bomb.len() < 1_000_000 && t.unpacked(bomb) is .None && t.unpacked(zipped.bytes[..20]) is .None && t.unpacked([]) is .None
+    // What every frame begins with, and the file leaves out.
+    let cut = packed_with(all([n(0x4254, 3), el(0x4255, frame[..4])]))
+    assert !cut.packed && cut.unpacked(frame[4..]) == .Some(frame)
+}
+
+test "text that is packed with zlib shows as well" {
+    let t = Track { codec: "S_TEXT/UTF8", ..packed_with(n(0x4254, 0)) }
+    assert t.line(std.compress.deflate.deflate_zlib("Hello <i>you</i>"), 1.0, 2.0) is .Some(l) && l.text == "Hello you"
+    assert t.line("Hello", 1.0, 2.0) is .None && DISC.line("Hello", 1.0, 2.0) is .None
+}
+
+test "sizes that lie: none, huge, and runs beyond the line" {
+    let with: fn(Vec<u8>) -> Vec<Drawing> = { s => drawn_disc([at(1.0, [shows(0x80, 0, [thing(1, 0, 0)]), colors(0, 235), s.clone()])], 0.0, 9.0) }
+    for (w, h) in [(0u32, 2u32), (4, 0), (65_535, 65_535), (4097, 2), (4, 2161)] { assert with(sheet(1, w, h, LINES)).is_empty() }
+    // A run of sixteen thousand in a line of four, and more lines than there are.
+    let long = with(sheet(1, 4, 2, [0, 0xFF, 0xFF, 1, 1, 1, 1, 0, 0, 0, 0xC0, 9, 1, 0, 0, 0, 0, 1, 1, 0, 0]))
+    assert long.len() == 1 && long[0].pieces[0].across == 4 && long[0].pieces[0].pixels.len() == 32
+    // A picture as large as one may be, and none of it there but one run.
+    assert with(sheet(1, 4096, 2160, [0, 0xC1, 0, 1])).len() == 1
+    // A canvas of nothing, and one without end.
+    for size in [0u32, 65_535] {
+        let strange = segment(0x16, all([wide(size), wide(1080), [0x10, 0, 1, 0x80, 0, 0, 1], thing(1, 0, 0)]))
+        assert drawn_disc([at(1.0, [strange, colors(0, 235), small(1)])], 0.0, 9.0).is_empty()
+    }
+}
+
+test "a frame that is cut off at any byte, or damaged at any byte, does no harm" {
+    let window = segment(0x17, all([[1, 0], wide(100), wide(200), wide(2), wide(50)]))
+    let crop = all([[0, 1, 0, 0x80], wide(100), wide(200), wide(1), wide(0), wide(2), wide(1)])
+    let whole = all([shows(0x80, 0, [crop, thing(2, 400, 400)]), window, colors(0, 235), small(1), small(2), finish_frame()])
+    let (shown, tried): (u64, u64) = (0, 0)
+    for len in 0..whole.len() { shown += drawn_disc([Shot { from: 1.0, bytes: whole[..len].to_vec() }], 0.0, 9.0).len(); tried += 1 }
+    for i in 0..whole.len() {
+        for value in [0u8, 1, 0x7F, 0x80, 0xFF] {
+            let bad = whole.clone()
+            bad[i] = value
+            for d in drawn_disc([Shot { from: 1.0, bytes: bad }], 0.0, 9.0) { for p in d.pieces { shown += 1; assert p.pixels.len() == p.across.to_u64() * p.down.to_u64() * 4 && p.x + p.w <= 4096 + 8 } }
+        }
+    }
+    let r = std.rand.seeded(5)
+    for _ in 0..3000u64 {
+        let bad = whole.clone()
+        for _ in 0..4u64 { bad[r.below(bad.len())] = r.below(256).to_u8() }
+        shown += drawn_disc([Shot { from: 1.0, bytes: bad }, Shot { from: 1.5, bytes: whole.clone() }], 0.0, 9.0).len()
+    }
+    assert tried == whole.len() && shown > 3000
+}
