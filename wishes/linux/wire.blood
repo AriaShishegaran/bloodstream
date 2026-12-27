@@ -1,0 +1,308 @@
+/// Values as D-Bus writes them: each where a multiple of its size begins, in the order of the bytes that the sender chose. Only what a player
+/// and a desktop say to each other has a name here; the rest can be stepped over.
+namespace bloodstream.wishes.linux
+
+/// A value that is said on the bus, of one of the kinds that a player says.
+@derive(Eq, Show)
+pub enum Value {
+    /// `s`
+    Text(str)
+    /// `o`: a name of a thing on the bus, such as "/org/mpris/MediaPlayer2".
+    Path(str)
+    /// `b`
+    Flag(bool)
+    /// `d`
+    Real(f64)
+    /// `x`
+    Long(i64)
+    /// `u`
+    Word(u32)
+    /// `g`: what the values after it are.
+    Signature(str)
+    /// `as`
+    Texts(Vec<str>)
+    /// `a{sv}`: names and what they are.
+    Dict(Vec<(str, Value)>)
+    /// Something of another kind, which was stepped over.
+    Other
+}
+
+/// The signature of a value.
+pub fn Value.signature(v: Value) -> str {
+    match v { .Text(_) => "s", .Path(_) => "o", .Flag(_) => "b", .Real(_) => "d", .Long(_) => "x", .Word(_) => "u", .Signature(_) => "g", .Texts(_) => "as", .Dict(_) => "a{sv}", .Other => "" }
+}
+
+/// Bytes that are being written. They begin where a multiple of 8 does, as a message's body does, so what is aligned here is aligned there.
+pub struct Out { pub bytes: Vec<u8> = [] }
+
+pub fn Out.pad(mut o: Out, to: u64) { while o.bytes.len() % to != 0 { o.bytes.push(0) } }
+pub fn Out.byte(mut o: Out, b: u8) { o.bytes.push(b) }
+pub fn Out.word(mut o: Out, n: u32) { o.pad(4); o.bytes.push_u32_le(n) }
+pub fn Out.long(mut o: Out, n: u64) { o.pad(8); o.bytes.push_u64_le(n) }
+
+/// `s` and `o`: its length, the text, and a zero.
+pub fn Out.text(mut o: Out, s: str) {
+    o.word(s.len().to_u32())
+    o.bytes.push_str(s)
+    o.bytes.push(0)
+}
+
+/// `g`, a signature: the same with a length of one byte.
+pub fn Out.signature(mut o: Out, s: str) {
+    o.bytes.push(s.len().to_u8())
+    o.bytes.push_str(s)
+    o.bytes.push(0)
+}
+
+/// Begins a list whose items are aligned to `align`. Says where its length goes, and where its first item begins, for `close`.
+pub fn Out.open(mut o: Out, align: u64) -> (u64, u64) {
+    o.pad(4)
+    let at = o.bytes.len()
+    o.bytes.push_u32_le(0)
+    o.pad(align)
+    (at, o.bytes.len())
+}
+
+/// Writes the length of the list that `open` began: the bytes of its items, without the padding before the first.
+pub fn Out.close(mut o: Out, opened: (u64, u64)) {
+    let n = (o.bytes.len() - opened.1).to_u32()
+    for i in 0..4u64 { o.bytes[opened.0 + i] = ((n >> (8 * i).to_u32()) & 0xFF).to_u8() }
+}
+
+pub fn Out.value(mut o: Out, v: Value) {
+    match v {
+        .Text(s) | .Path(s) => o.text(s)
+        .Flag(b) => o.word(if b { 1 } else { 0 })
+        .Real(x) => o.long(x.to_bits())
+        .Long(n) => o.long(bits_of(n))
+        .Word(n) => o.word(n)
+        .Signature(s) => o.signature(s)
+        .Texts(all) => {
+            let list = o.open(4)
+            for s in all { o.text(s) }
+            o.close(list)
+        }
+        .Dict(all) => {
+            let list = o.open(8)
+            for (name, inner) in all {
+                o.pad(8)
+                o.text(name)
+                o.variant(inner)
+            }
+            o.close(list)
+        }
+        .Other => {}
+    }
+}
+
+/// `v`: a value with its signature before it.
+pub fn Out.variant(mut o: Out, v: Value) {
+    o.signature(v.signature())
+    o.value(v)
+}
+
+/// A whole number as the bus writes it: with its sign in the bit on top.
+priv fn bits_of(n: i64) -> u64 { if n >= 0 { n.to_u64() } else { std.u64.MAX - (-(n + 1)).to_u64() } }
+
+/// The other way round.
+priv fn long_of(bits: u64) -> i64 { if bits >> 63 == 0 { bits.to_i64() } else { -((std.u64.MAX - bits).to_i64()) - 1 } }
+
+/// Reads what another wrote, from its first byte, which begins where a multiple of 8 does. Nothing at all where the bytes end too soon or
+/// are not what they say.
+pub struct In {
+    priv bytes: Vec<u8>
+    priv at: u64 = 0
+    /// Written with the largest byte first, as some computers do.
+    priv big: bool = false
+}
+
+/// Bytes that are read from `at` on.
+pub fn In.of(move bytes: Vec<u8>, big: bool) -> In { In { bytes, big } }
+
+pub fn In.at(r: In) -> u64 { r.at }
+pub fn In.is_done(r: In) -> bool { r.at >= r.bytes.len() }
+
+pub fn In.align(mut r: In, to: u64) -> Option<()> {
+    let next = (r.at + to - 1) / to * to
+    if next > r.bytes.len() { return .None }
+    // What is between is all zero, or the sender is not to be trusted.
+    for i in r.at..next { if r.bytes[i] != 0 { return .None } }
+    r.at = next
+    .Some(())
+}
+
+pub fn In.byte(mut r: In) -> Option<u8> {
+    if r.at >= r.bytes.len() { return .None }
+    r.at += 1
+    .Some(r.bytes[r.at - 1])
+}
+
+/// A number of `size` bytes, aligned to its size.
+priv fn In.number(mut r: In, size: u64) -> Option<u64> {
+    r.align(size)?
+    if size > r.bytes.len() - r.at { return .None }
+    let out: u64 = 0
+    for i in 0..size {
+        let b = r.bytes[r.at + i].to_u64()
+        out |= if r.big { b << (8 * (size - 1 - i)) } else { b << (8 * i) }
+    }
+    r.at += size
+    .Some(out)
+}
+
+pub fn In.word(mut r: In) -> Option<u32> { .Some(r.number(4)?.to_u32()) }
+pub fn In.long(mut r: In) -> Option<i64> { .Some(long_of(r.number(8)?)) }
+pub fn In.real(mut r: In) -> Option<f64> { .Some(std.f64.from_bits(r.number(8)?)) }
+
+pub fn In.flag(mut r: In) -> Option<bool> {
+    match r.number(4)? { 0 => .Some(false), 1 => .Some(true), _ => .None }
+}
+
+/// `s` and `o`.
+pub fn In.text(mut r: In) -> Option<str> {
+    let n = r.number(4)?
+    r.words(n)
+}
+
+/// `g`.
+pub fn In.signature(mut r: In) -> Option<str> {
+    let n = r.byte()?.to_u64()
+    r.words(n)
+}
+
+/// `n` bytes of UTF-8 and a zero after them.
+priv fn In.words(mut r: In, n: u64) -> Option<str> {
+    if n >= r.bytes.len() - r.at || r.bytes[r.at + n] != 0 { return .None }
+    for i in r.at..r.at + n { if r.bytes[i] == 0 { return .None } }
+    let text: Option<str> = try std.text.from_utf8_slice(r.bytes.view_of()[r.at..r.at + n])
+    r.at += n + 1
+    text
+}
+
+/// `v`: what it is, when it is of a kind that has a name here, and `Other` when not.
+pub fn In.variant(mut r: In) -> Option<Value> { r.variant_in(0) }
+
+/// A value of the type `sig`, without a signature before it.
+pub fn In.value_of(mut r: In, sig: str) -> Option<Value> {
+    if one_type(sig, 0)? != sig.len() { return .None }
+    r.value_in(sig, 0)
+}
+
+priv fn In.variant_in(mut r: In, depth: u64) -> Option<Value> {
+    let sig = r.signature()?
+    if one_type(sig, 0)? != sig.len() { return .None }
+    r.value_in(sig, depth)
+}
+
+priv fn In.value_in(mut r: In, sig: str, depth: u64) -> Option<Value> {
+    if depth > DEEPEST { return .None }
+    match sig {
+        "s" => .Some(.Text(r.text()?))
+        "o" => .Some(.Path(r.text()?))
+        "b" => .Some(.Flag(r.flag()?))
+        "d" => .Some(.Real(r.real()?))
+        "x" => .Some(.Long(r.long()?))
+        "u" => .Some(.Word(r.word()?))
+        "g" => .Some(.Signature(r.signature()?))
+        "i" => {
+            let n = r.number(4)?.to_i64()
+            .Some(.Long(if n >= 2_147_483_648 { n - 4_294_967_296 } else { n }))
+        }
+        "as" => {
+            let end = r.list_end(4)?
+            let all: Vec<str> = []
+            while r.at < end { all.push(r.text()?) }
+            if r.at == end { .Some(.Texts(all)) } else { .None }
+        }
+        "a{sv}" => {
+            let end = r.list_end(8)?
+            let all: Vec<(str, Value)> = []
+            while r.at < end {
+                r.align(8)?
+                let name = r.text()?
+                all.push((name, r.variant_in(depth + 1)?))
+            }
+            if r.at == end { .Some(.Dict(all)) } else { .None }
+        }
+        _ => { r.skip(sig, depth + 1)?; .Some(.Other) }
+    }
+}
+
+/// Reads the length of a list whose items are aligned to `align`, and says where it ends.
+priv fn In.list_end(mut r: In, align: u64) -> Option<u64> {
+    let n = r.number(4)?
+    r.align(align)?
+    if n > LONGEST_LIST || n > r.bytes.len() - r.at { return .None }
+    .Some(r.at + n)
+}
+
+/// How deep values may be inside each other. The bus allows 64, and nothing that a player is told needs more than a few.
+priv const DEEPEST: u64 = 32
+/// The longest list, as the bus has it.
+priv const LONGEST_LIST: u64 = 67_108_864
+
+/// Steps over one value of each type in `sig`.
+pub fn In.skip(mut r: In, sig: str, depth: u64) -> Option<()> {
+    if depth > DEEPEST { return .None }
+    let at: u64 = 0
+    while at < sig.len() {
+        let end = one_type(sig, at)?
+        r.skip_one(sig[at..end], depth)?
+        at = end
+    }
+    .Some(())
+}
+
+priv fn In.skip_one(mut r: In, t: str, depth: u64) -> Option<()> {
+    match t.byte(0) {
+        'y' => { let _ = r.byte()? }
+        'n' | 'q' => { let _ = r.number(2)? }
+        'b' | 'i' | 'u' | 'h' => { let _ = r.number(4)? }
+        'x' | 't' | 'd' => { let _ = r.number(8)? }
+        's' | 'o' => { let _ = r.text()? }
+        'g' => { let _ = r.signature()? }
+        'v' => {
+            let inner = r.signature()?
+            if one_type(inner, 0)? != inner.len() { return .None }
+            r.skip(inner, depth + 1)?
+        }
+        'a' => r.at = r.list_end(alignment(t.byte(1)))?
+        '(' | '{' => {
+            r.align(8)?
+            r.skip(t[1..t.len() - 1], depth + 1)?
+        }
+        _ => return .None
+    }
+    .Some(())
+}
+
+/// Where a value of the type that begins with `c` begins: at a multiple of this.
+priv fn alignment(c: u8) -> u64 {
+    match c { 'n' | 'q' => 2, 'b' | 'i' | 'u' | 'h' | 's' | 'o' | 'a' => 4, 'x' | 't' | 'd' | '(' | '{' => 8, _ => 1 }
+}
+
+/// Where the one complete type that begins at `at` in `sig` ends. Nothing when it is not one.
+pub fn one_type(sig: str, at: u64) -> Option<u64> { type_end(sig, at, 0) }
+
+priv fn type_end(sig: str, at: u64, depth: u64) -> Option<u64> {
+    if at >= sig.len() || depth > DEEPEST { return .None }
+    match sig.byte(at) {
+        'y' | 'b' | 'n' | 'q' | 'i' | 'u' | 'x' | 't' | 'd' | 'h' | 's' | 'o' | 'g' | 'v' => .Some(at + 1)
+        'a' => type_end(sig, at + 1, depth + 1)
+        '(' => {
+            let next = at + 1
+            if next < sig.len() && sig.byte(next) == ')' { return .None }
+            while next < sig.len() && sig.byte(next) != ')' { next = type_end(sig, next, depth + 1)? }
+            if next >= sig.len() { .None } else { .Some(next + 1) }
+        }
+        '{' => {
+            // A key that is a plain value, and one complete type: only in a list.
+            if at == 0 || sig.byte(at - 1) != 'a' { return .None }
+            let key = at + 1
+            if key >= sig.len() || sig.byte(key) is 'a' | 'v' | '(' | '{' | '}' { return .None }
+            let value = type_end(sig, key + 1, depth + 1)?
+            if value < sig.len() && sig.byte(value) == '}' { .Some(value + 1) } else { .None }
+        }
+        _ => .None
+    }
+}

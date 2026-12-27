@@ -7,7 +7,7 @@ namespace bloodstream
 pub bundle Computer = {
     std.os.Libc, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
-    std.sys.Process, std.sys.Stdio, std.tasks.Tasks, bloodstream.sound.Codecs
+    std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks, bloodstream.sound.Codecs
 }
 
 /// The main thread's run loop. A window turns it by itself. Without one it has to be turned now and then, or AVFoundation never
@@ -60,6 +60,11 @@ pub struct Screen {
     priv heard: bool = false
     priv told: Option<bloodstream.wishes.Told> = .None
     priv told_at: u64 = 0
+    /// The same on Linux: the line to the desktop, from the first film on. One at most, and none in a rehearsal, since the media keys are
+    /// the person's. It is asked for once for each film.
+    priv bus: Vec<bloodstream.wishes.linux.Bus> = []
+    priv bus_asked: bool = false
+    priv rehearsal: bool = false
     priv last: Option<bloodstream.player.Picture> = .None
     priv drawn_in: Option<Win> = .None
     /// The Mac stays awake for a television.
@@ -141,13 +146,14 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     let headless = !script.is_empty()
     let r = if headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
-    let screen = Screen {}
+    let screen = Screen { rehearsal: headless }
     let bell = lanes.bell()
     let status: u8 = 0
     loop {
         stamp(mut a)
         let look_at: Option<u64> = if headless { .Some(script[0].wake_at(a.now)) } else { .None }
-        let going = r.next(mut a, { a, mut sh => declare(a, mut sh, bell, look_at) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
+        let desktop = if screen.bus.is_empty() { -1 } else { screen.bus[0].socket() }
+        let going = r.next(mut a, { a, mut sh => declare(a, mut sh, bell, desktop, look_at) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
         if !going { break }
         if headless { turn_main_loop() }
         let changed = after_turn(mut a, mut r, lanes, hands, relay, mut screen)
@@ -165,13 +171,14 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     while !screen.player.is_empty() { close_player(mut screen, mut r) }
     close_beam(mut screen)
     keep_awake(false, mut screen)
-    leave_window(screen)
+    leave_window(mut screen)
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     status
 }
 
-/// Tells macOS that nothing plays any more, and stops listening to it.
-priv fn leave_window(screen: Screen) needs { Computer } {
+/// Tells macOS that nothing plays any more, and stops listening to it. On Linux the desktop forgets the player once the line is gone.
+priv fn leave_window(mut screen: Screen) needs { Computer } {
+    close_bus(mut screen)
     if !(std.os.target() is .MacOs) { return }
     if screen.ear is .Some(ear) { if screen.heard { ear.tell(.None) }; ear.close() }
     if screen.window is .Some(w) { w.close() }
@@ -207,9 +214,9 @@ pub const SEARCH_FIELD: ui.Id = ui.key("root").child("window").child("side").chi
 /// And the one other field there is, for the address of an add-on.
 pub const ADDRESS_FIELD: ui.Id = ui.key("root").child("window").child("page").child("settings").child("page").child("addons").child("rows").child("add").child("field").child("address")
 
-/// The window, and what wakes it: the bell of the workers always, a clock only while a film plays or opens, and a rehearsal
-/// when it wants to look at its steps.
-priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, look_at: Option<u64>) needs { ui.WindowHost } {
+/// The window, and what wakes it: the bell of the workers always, what the desktop says on Linux, a clock only while a film plays or
+/// opens, and a rehearsal when it wants to look at its steps.
+priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, desktop: i32, look_at: Option<u64>) needs { ui.WindowHost } {
     let kind = ui.app.WindowKind.Standard { initial_size: WINDOW, min: .Some(SMALLEST), visible: !a.hides_pages(), toolbar: .Unified { sidebar_w: SIDEBAR } }
     sh.window_with(Win.Main, "Bloodstream", ui.app.WindowSpec { kind, theme: a.ink().theme })
     sh.on_change { info => .Resized { width: info.w, height: info.h } }
@@ -225,6 +232,7 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, look_at: Opti
         sh.on_close(.CloseFilm)
     }
     sh.fd(bell, .Woke)
+    if desktop >= 0 { sh.fd(desktop, .Woke) }
     if a.is_watching() {
         let playing = a.watch[0].stage is .Playing
         if playing && (!a.watch[0].paused || a.watch[0].going) { sh.every("film", std.time.nanos(FRAME_NS.to_u64()), .Frame) }
@@ -343,8 +351,8 @@ priv fn tend_plain_window(mut a: App, handle: u64) -> bool needs { ui.WindowHost
 
 /// Grants what was asked for outside of the windows, and tells macOS what plays, once there is news of it. The media keys are the film's
 /// from the first one that is played here, and other apps' until then.
-priv fn tend_wishes(mut a: App, mut screen: Screen) -> bool needs { bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime } {
-    if !(std.os.target() is .MacOs) { return false }
+priv fn tend_wishes(mut a: App, mut screen: Screen) -> bool needs { bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, std.sys.Net, std.sys.Unix, std.sys.Env } {
+    if !(std.os.target() is .MacOs) { return tend_desktop(mut a, mut screen) }
     let .Some(ear) = screen.ear else { return false }
     let all = ear.take()
     for w in all { a.grant_wish(w) }
@@ -359,6 +367,26 @@ priv fn tend_wishes(mut a: App, mut screen: Screen) -> bool needs { bloodstream.
     }
     !all.is_empty()
 }
+
+/// The same on Linux, where the desktop hears of the film by D-Bus, which also keeps the screen on while it plays here.
+priv fn tend_desktop(mut a: App, mut screen: Screen) -> bool needs { std.sys.Net, std.sys.Unix, std.sys.Env } {
+    let now = a.told()
+    if now is .None { screen.bus_asked = false }
+    if screen.bus.is_empty() {
+        if screen.rehearsal || screen.bus_asked || now is .None { return false }
+        screen.bus_asked = true
+        let opened = bloodstream.wishes.linux.Bus.open(std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "", std.sys.Env.var("XDG_RUNTIME_DIR") ?? "")
+        let .Some(b) = move opened else { return false }
+        screen.bus.push(b)
+    }
+    let awake = a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].paused
+    let all = screen.bus[0].tend(now, awake, a.now)
+    if !screen.bus[0].is_open() { close_bus(mut screen) }
+    for w in all { a.grant_wish(w) }
+    !all.is_empty()
+}
+
+priv fn close_bus(mut screen: Screen) needs { std.sys.Net } { while (try screen.bus.pop()).ok() is .Some(b) { b.close() } }
 
 /// Does what only the main thread can.
 priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: Order) needs { Computer } {

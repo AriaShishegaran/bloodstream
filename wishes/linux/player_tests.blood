@@ -1,0 +1,135 @@
+/// The player as the desktop sees it: what it says of the film, what it hears, and what it answers.
+namespace bloodstream.wishes.linux
+
+priv fn film() -> bloodstream.wishes.Told {
+    bloodstream.wishes.Told { title: "Nosferatu", line: "", length: 5640.0, time: 100.0, playing: true, moves: true, next: false, before: false, poster: "https://images.metahub.space/poster/medium/tt0013442/img", volume: 0.5 }
+}
+
+priv fn call(face: str, member: str, signature: str, move body: Out) -> Message {
+    Message { serial: 9, from: ":1.7", signature: signature.clone(), body: body.bytes, ..Message.call(Callee { to: NAME, path: PATH, face: face.clone() }, member) }
+}
+
+priv fn get(face: str, name: str) -> Message {
+    let body = Out {}
+    body.text(face)
+    body.text(name)
+    call("org.freedesktop.DBus.Properties", "Get", "ss", move body)
+}
+
+/// The value that the answer to a `Get` holds.
+priv fn got(answer: Option<Message>) -> Value {
+    let .Some(m) = answer else { return .Other }
+    if m.kind != ANSWER || m.signature != "v" { return .Other }
+    let r = m.reader()
+    r.variant() ?? .Other
+}
+
+test "a player that has no film says so, and one that has says what it is" {
+    let s = Shown {}
+    assert got(s.answer(get("org.mpris.MediaPlayer2.Player", "PlaybackStatus"), 0).0) == .Text("Stopped")
+    assert got(s.answer(get("org.mpris.MediaPlayer2.Player", "Metadata"), 0).0) == .Dict([("mpris:trackid", .Path("/org/mpris/MediaPlayer2/TrackList/NoTrack"))])
+    assert got(s.answer(get("org.mpris.MediaPlayer2", "DesktopEntry"), 0).0) == .Text("app.bloodstream.Bloodstream")
+    let _ = s.tell(.Some(film()), 1_000_000_000)
+    assert got(s.answer(get("org.mpris.MediaPlayer2.Player", "PlaybackStatus"), 0).0) == .Text("Playing")
+    assert got(s.answer(get("org.mpris.MediaPlayer2.Player", "Volume"), 0).0) == .Real(0.5)
+    assert got(s.answer(get("org.mpris.MediaPlayer2.Player", "Metadata"), 0).0) == .Dict([
+        ("mpris:trackid", .Path("/app/bloodstream/Film/1")), ("xesam:title", .Text("Nosferatu")), ("mpris:length", .Long(5_640_000_000))
+        ("mpris:artUrl", .Text("https://images.metahub.space/poster/medium/tt0013442/img"))
+    ])
+    // It goes on by itself while it plays: three seconds later it is three seconds further.
+    assert got(s.answer(get("org.mpris.MediaPlayer2.Player", "Position"), 4_000_000_000).0) == .Long(103_000_000)
+    let all = s.answer(call("org.freedesktop.DBus.Properties", "GetAll", "s", { let b = Out {}; b.text("org.mpris.MediaPlayer2.Player"); b }), 0).0
+    assert all is .Some(m) && m.signature == "a{sv}"
+    assert got(s.answer(get("org.mpris.MediaPlayer2.Player", "Loudest"), 0).0) == .Other
+    assert s.answer(get("org.mpris.MediaPlayer2.Player", "Loudest"), 0).0 is .Some(m) && m.error == "org.freedesktop.DBus.Error.UnknownProperty"
+}
+
+test "the desktop hears what changed, and of a jump" {
+    let s = Shown {}
+    let first = s.tell(.Some(film()), 1_000_000_000)
+    assert first.len() == 1 && first[0].member == "PropertiesChanged" && first[0].signature == "sa{sv}as"
+    // It plays on as the desktop counts: nothing to say.
+    let on = bloodstream.wishes.Told { time: 160.0, ..film() }
+    assert s.tell(.Some(on.clone()), 61_000_000_000).is_empty()
+    // A pause changes the state, and nothing else.
+    let paused = bloodstream.wishes.Told { playing: false, moves: false, ..on.clone() }
+    let news = s.tell(.Some(paused.clone()), 61_100_000_000)
+    assert news.len() == 1
+    let r = news[0].reader()
+    assert r.text() == .Some("org.mpris.MediaPlayer2.Player")
+    assert r.value_of("a{sv}") == .Some(.Dict([("PlaybackStatus", .Text("Paused"))]))
+    // A jump is a signal of its own.
+    let jumped = s.tell(.Some(bloodstream.wishes.Told { time: 900.0, ..paused.clone() }), 62_000_000_000)
+    assert jumped.len() == 1 && jumped[0].member == "Seeked"
+    let at = jumped[0].reader()
+    assert at.long() == .Some(900_000_000)
+    // Another film is another one for the desktop, and when it ends, nothing plays.
+    let other = s.tell(.Some(bloodstream.wishes.Told { title: "Metropolis", ..paused.clone() }), 63_000_000_000)
+    assert other.len() == 1 && s.film_path() == "/app/bloodstream/Film/2"
+    let _ = s.tell(.None, 64_000_000_000)
+    assert s.film_path() == "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+}
+
+test "the buttons of the desktop are wishes, and each is answered" {
+    let s = Shown {}
+    let _ = s.tell(.Some(film()), 0)
+    let plain: Vec<(str, str, bloodstream.wishes.Wish)> = [
+        ("org.mpris.MediaPlayer2.Player", "PlayPause", .Toggle), ("org.mpris.MediaPlayer2.Player", "Play", .Play), ("org.mpris.MediaPlayer2.Player", "Pause", .Pause)
+        ("org.mpris.MediaPlayer2.Player", "Stop", .Pause), ("org.mpris.MediaPlayer2.Player", "Next", .Next), ("org.mpris.MediaPlayer2.Player", "Previous", .Before)
+        ("org.mpris.MediaPlayer2", "Raise", .Pages), ("org.mpris.MediaPlayer2", "Quit", .Quit)
+    ]
+    for (face, member, wish) in plain {
+        let (answer, w) = s.answer(call(face, member, "", Out {}), 0)
+        assert "$member ${w == .Some(wish)}" == "$member true"
+        assert answer is .Some(m) && m.kind == ANSWER && m.answers == 9 && m.to == ":1.7"
+    }
+    let back = Out {}
+    back.long(bits_of(-10_000_000))
+    assert s.answer(call("org.mpris.MediaPlayer2.Player", "Seek", "x", move back), 0).1 == .Some(.Skip(-10.0))
+    let to = Out {}
+    to.text("/app/bloodstream/Film/1")
+    to.long(754_500_000)
+    assert s.answer(call("org.mpris.MediaPlayer2.Player", "SetPosition", "ox", move to), 0).1 == .Some(.Seek(754.5))
+    // A place in another film, or past the end of this one, is no wish, though it is answered.
+    for (path, at) in [("/app/bloodstream/Film/0", 10_000_000i64), ("/app/bloodstream/Film/1", 9_000_000_000)] {
+        let wrong = Out {}
+        wrong.text(path)
+        wrong.long(bits_of(at))
+        let (answer, w) = s.answer(call("org.mpris.MediaPlayer2.Player", "SetPosition", "ox", move wrong), 0)
+        assert w is .None && answer is .Some(m) && m.kind == ANSWER
+    }
+}
+
+test "only the volume can be set, and nothing is said to whoever wants no answer" {
+    let s = Shown {}
+    let set = Out {}
+    set.text("org.mpris.MediaPlayer2.Player")
+    set.text("Volume")
+    set.variant(.Real(1.7))
+    let (answer, w) = s.answer(call("org.freedesktop.DBus.Properties", "Set", "ssv", move set), 0)
+    assert w == .Some(.Loudness(1.0)) && answer is .Some(m) && m.kind == ANSWER
+    let rate = Out {}
+    rate.text("org.mpris.MediaPlayer2.Player")
+    rate.text("Rate")
+    rate.variant(.Real(2.0))
+    let (no, none) = s.answer(call("org.freedesktop.DBus.Properties", "Set", "ssv", move rate), 0)
+    assert none is .None && no is .Some(m) && m.error == "org.freedesktop.DBus.Error.PropertyReadOnly"
+    let unknown = s.answer(call("org.mpris.MediaPlayer2.Player", "Dance", "", Out {}), 0).0
+    assert unknown is .Some(m) && m.kind == MISTAKE && m.error == "org.freedesktop.DBus.Error.UnknownMethod"
+    let quiet = Message { quiet: true, ..call("org.mpris.MediaPlayer2.Player", "PlayPause", "", Out {}) }
+    assert s.answer(quiet, 0) == (.None, .Some(bloodstream.wishes.Wish.Toggle))
+    // Signals and answers are no calls.
+    assert s.answer(Message { kind: SIGNAL, ..call("org.mpris.MediaPlayer2.Player", "PlayPause", "", Out {}) }, 0) == (.None, .None)
+}
+
+test "whoever looks around on the bus finds the player" {
+    let s = Shown {}
+    for (path, finds) in [("/", "<node name=\"org\"/>"), ("/org/mpris", "<node name=\"MediaPlayer2\"/>"), ("/org/mpris/MediaPlayer2", "<interface name=\"org.mpris.MediaPlayer2.Player\">")] {
+        let (answer, _) = s.answer(Message { path: path.clone(), ..call("org.freedesktop.DBus.Introspectable", "Introspect", "", Out {}) }, 0)
+        let .Some(m) = answer else { assert false; return }
+        let r = m.reader()
+        assert (r.text() ?? "").contains(finds)
+    }
+    let (elsewhere, _) = s.answer(Message { path: "/elsewhere", ..call("org.mpris.MediaPlayer2.Player", "Play", "", Out {}) }, 0)
+    assert elsewhere is .Some(m) && m.error == "org.freedesktop.DBus.Error.UnknownObject"
+}

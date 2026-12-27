@@ -1,0 +1,8 @@
+/// What the person asks for outside of the app's windows on Linux, and what the desktop is told: D-Bus, spoken by Blood itself. Through it
+/// the media keys and the desktop's own controls reach the film (MPRIS), and the screen stays on while one plays.
+Package {
+    name: "bloodstream.wishes.linux"
+    caps: [.Net]
+    test_caps: [.Net]
+    deps: [Dep { name: "bloodstream.wishes", allow_ffi: true }]
+}

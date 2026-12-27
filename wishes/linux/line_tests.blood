@@ -1,0 +1,96 @@
+/// The line to the bus, with a bus that is played here, at the other end of a socket: no desktop hears any of it.
+namespace bloodstream.wishes.linux
+
+test "the bus is found where the session says, or where systemd keeps it" {
+    assert place_of("unix:path=/run/user/1000/bus", "/run/user/1000") == .Some("/run/user/1000/bus")
+    assert place_of("unix:abstract=/tmp/dbus-x,guid=1;unix:path=/tmp/dbus%2dy,guid=2", "") == .Some("/tmp/dbus-y")
+    assert place_of("", "/run/user/1000") == .Some("/run/user/1000/bus")
+    // One that has no path is not reached, and nobody is guessed.
+    assert place_of("unix:abstract=/tmp/dbus-x", "/run/user/1000") is .None
+    assert place_of("tcp:host=localhost,port=1", "") is .None
+    assert place_of("", "") is .None
+}
+
+/// What came at the other end, as messages, once the line has said hello.
+priv fn heard(theirs: std.os.Fd) -> Vec<Message> needs { std.sys.Net } {
+    let came = std.bytes.Bytes.new()
+    loop {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(theirs, mut came, 65_536)
+        if !(got is .Ok(n) && n > 0) { break }
+    }
+    let out: Vec<Message> = []
+    while take_message(mut came) is .One(m) { out.push(m) }
+    out
+}
+
+/// What came at the other end, as it came.
+priv fn heard_bytes(theirs: std.os.Fd) -> Vec<u8> needs { std.sys.Net } {
+    let came = std.bytes.Bytes.new()
+    loop {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(theirs, mut came, 65_536)
+        if !(got is .Ok(n) && n > 0) { break }
+    }
+    std.bytes.Bytes.into_vec(move came)
+}
+
+priv fn say(theirs: std.os.Fd, bytes: [u8]) needs { std.sys.Net } { let _ = try std.sys.Net.send(theirs, bytes) }
+
+test "the bus is greeted, and what is sent before it says yes waits for that" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let (ours, theirs) = std.sys.Unix.pair()?
+        let _ = try std.sys.Net.set_nonblocking(theirs, true)
+        let opened = Line.over(move ours)
+        let .Some(line) = move opened else { std.sys.Net.close_quiet(move theirs); assert false; return }
+        let serial = line.send(Message.call(Callee.named("org.freedesktop.DBus"), "Hello"))
+        assert heard_bytes(theirs) == std.bytes.of_str("\u{0}AUTH EXTERNAL\r\nDATA\r\n")
+        say(theirs, std.bytes.of_str("DATA\r\nOK 0123456789abcdef\r\n"))
+        assert line.take().is_empty() && line.stage == .Open
+        let came = heard_bytes(theirs)
+        assert came[..7] == std.bytes.of_str("BEGIN\r\n").view_of()
+        let rest = std.bytes.Bytes.from_vec(came[7..].to_vec())
+        assert take_message(mut rest) is .One(m) && m.member == "Hello" && m.serial == serial
+        // The bus answers, in two pieces.
+        let body = Out {}
+        body.text(":1.42")
+        let answer = Message { kind: ANSWER, answers: serial, signature: "s", body: body.bytes, from: "org.freedesktop.DBus" }.framed(1)
+        say(theirs, answer[..10])
+        assert line.take().is_empty()
+        say(theirs, answer[10..])
+        let got = line.take()
+        assert got.len() == 1 && got[0].answers == serial
+        let r = got[0].reader()
+        assert r.text() == .Some(":1.42")
+        line.close()
+        std.sys.Net.close_quiet(move theirs)
+    }
+}
+
+test "a bus that says no, that talks nonsense, or that hangs up is gone" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        for said in ["REJECTED EXTERNAL\r\n", "OK 01\r\nnonsense that is no message", ""] {
+            let (ours, theirs) = std.sys.Unix.pair()?
+            let opened = Line.over(move ours)
+            let .Some(line) = move opened else { std.sys.Net.close_quiet(move theirs); assert false; return }
+            if said.is_empty() { std.sys.Net.close_quiet(move theirs) } else { say(theirs, std.bytes.of_str(said)); std.sys.Net.close_quiet(move theirs) }
+            let _ = line.take()
+            assert line.stage == .Gone
+            // Nothing more goes out, and nothing comes.
+            assert line.send(Message.call(Callee.named("a.b"), "C")) == 0
+            assert line.take().is_empty()
+            line.close()
+        }
+    }
+}
+
+/// A line whose bus has said yes, and the other end of it.
+priv fn open_line() -> Option<(Line, std.os.Fd)> needs { std.sys.Unix, std.sys.Net } {
+    let pair: Option<(std.os.Fd, std.os.Fd)> = try std.sys.Unix.pair()
+    let .Some((ours, theirs)) = move pair else { return .None }
+    let _ = try std.sys.Net.set_nonblocking(theirs, true)
+    let opened = Line.over(move ours)
+    let .Some(line) = move opened else { std.sys.Net.close_quiet(move theirs); return .None }
+    say(theirs, std.bytes.of_str("OK 01\r\n"))
+    let _ = line.take()
+    let _ = heard_bytes(theirs)
+    .Some((move line, move theirs))
+}

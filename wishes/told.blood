@@ -15,6 +15,9 @@ pub struct Told {
     /// Whether there is an episode to go on to, and one to go back to.
     pub next: bool = false
     pub before: bool = false
+    /// The address of its poster, and how loud it is, from 0 to 1, for a desktop that shows them. macOS shows neither.
+    pub poster: str = ""
+    pub volume: f64 = 1.0
 }
 
 /// How far the time may be from what macOS counts, in seconds.

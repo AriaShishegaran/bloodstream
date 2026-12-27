@@ -1,0 +1,80 @@
+/// Keeps the screen on while a film plays, as macOS does by itself. A desktop on Linux has it done by the one that keeps its screen: most
+/// by the name of `org.freedesktop.ScreenSaver`, and GNOME by its session. Either lets go by itself when Bloodstream is gone.
+namespace bloodstream.wishes.linux
+
+/// Who keeps the screen on.
+@derive(Copy, Eq, Show)
+pub enum Keeper {
+    /// KDE, Xfce, Hyprland's hypridle, and most others.
+    Saver
+    /// GNOME, and Cinnamon.
+    Session
+}
+
+@derive(Copy)
+pub struct Awake {
+    /// Who keeps the screen on now, and the number by which it lets go.
+    pub held: Option<(Keeper, u32)> = .None
+    /// Who was asked, and the number of that call.
+    priv asked: Option<(Keeper, u32)> = .None
+    /// Whether it is wanted.
+    priv wanted: bool = false
+    /// Nobody here does it, so nobody is asked again.
+    pub nobody: bool = false
+}
+
+/// `INHIBIT_IDLE`: the session is not idle, so the screen stays on and the computer awake.
+priv const IDLE: u32 = 8
+priv const WHY: str = "A film plays"
+
+/// Asks for the screen to stay on, or lets it go.
+pub fn Awake.want(mut w: Awake, mut line: Line, on: bool) needs { std.sys.Net } {
+    w.wanted = on
+    if on && w.held is .None && w.asked is .None && !w.nobody { w.ask(mut line, .Saver) }
+    if !on && std.mem.take(mut w.held) is .Some((who, cookie)) { let _ = line.send(let_go(who, cookie)) }
+}
+
+priv fn Awake.ask(mut w: Awake, mut line: Line, who: Keeper) needs { std.sys.Net } {
+    let body = Out {}
+    let m = match who {
+        .Saver => {
+            body.text("Bloodstream")
+            body.text(WHY)
+            Message { signature: "ss", body: body.bytes, ..Message.call(Callee.named("org.freedesktop.ScreenSaver"), "Inhibit") }
+        }
+        .Session => {
+            body.text("Bloodstream")
+            // The window, which X11 alone would name.
+            body.word(0)
+            body.text(WHY)
+            body.word(IDLE)
+            Message { signature: "susu", body: body.bytes, ..Message.call(Callee.named("org.gnome.SessionManager"), "Inhibit") }
+        }
+    }
+    let serial = line.send(m)
+    if serial != 0 { w.asked = .Some((who, serial)) }
+}
+
+/// Hears whether the one that was asked does it. When it does not, the next one is asked.
+pub fn Awake.hear(mut w: Awake, mut line: Line, m: Message) needs { std.sys.Net } {
+    let .Some((who, serial)) = w.asked else { return }
+    if m.answers != serial || !(m.kind is ANSWER | MISTAKE) { return }
+    w.asked = .None
+    let r = m.reader()
+    let cookie: Option<u32> = if m.kind == ANSWER && m.signature == "u" { r.word() } else { .None }
+    match cookie {
+        .Some(c) => if w.wanted { w.held = .Some((who, c)) } else { let _ = line.send(let_go(who, c)) }
+        .None => if who is .Saver { if w.wanted { w.ask(mut line, .Session) } } else { w.nobody = true }
+    }
+}
+
+/// The call that lets the screen go to sleep again.
+priv fn let_go(who: Keeper, cookie: u32) -> Message {
+    let body = Out {}
+    body.word(cookie)
+    let m = match who {
+        .Saver => Message.call(Callee.named("org.freedesktop.ScreenSaver"), "UnInhibit")
+        .Session => Message.call(Callee.named("org.gnome.SessionManager"), "Uninhibit")
+    }
+    Message { signature: "u", body: body.bytes, quiet: true, ..m }
+}
