@@ -230,3 +230,11 @@ test "the size of the letters is kept, and a file from before there was one begi
     let library: Library = std.json.decode("{\"version\":1,\"entries\":[{\"title\":{\"id\":\"tt1\"},\"captions\":\"eng\"}]}")?
     assert library.captions("tt1") == "eng" && !library.likes_pictures("tt1")
 }
+
+test "an address of a channel that says nothing of itself is looked at, and one that says what it is plays as it is" {
+    let on = std.os.macos()
+    for yes in ["http://tv.example/one.ts", "https://tv.example/ONE.TS?key=1", "http://tv.example:8080/me/secret/123", "http://tv.example/play.php?stream=1&extension=ts", "http://tv.example/x.mpegts"] { assert Source { name: "One", url: yes.clone(), plain: true }.may_be_endless() == on }
+    for no in ["http://tv.example/one.m3u8", "https://tv.example/film.mp4", "http://tv.example/play.php?stream=1", "https://tv.example/one/index.m3u8?x=/a"] { assert !Source { name: "One", url: no.clone(), plain: true }.may_be_endless() }
+    // An add-on's film without an ending is most likely a file.
+    assert !Source { name: "Film", url: "https://files.example/film" }.may_be_endless() && !Source { name: "Film", hash: "a", url: "x.ts" }.may_be_endless()
+}

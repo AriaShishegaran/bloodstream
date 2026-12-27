@@ -138,6 +138,17 @@ pub fn Source.distinct(move sources: Vec<Source>) -> Vec<Source> {
     out
 }
 
+/// Whether an address may be one of a television's stream that comes in one piece, which macOS does not play as it is: its name says so, or it
+/// says nothing, as with many channels of a list. Then the first bytes tell.
+pub fn Source.may_be_endless(s: Source) -> bool {
+    if !std.os.macos() || !s.hash.is_empty() { return false }
+    let low = std.text.lower(s.url)
+    let steps = low.split("#")[0].split("?")[0].split("/")
+    let name = steps[steps.len() - 1].clone()
+    if [".ts", ".mpegts", ".m2ts", ".mts"].any({ e => name.ends_with(e) }) || ["extension=ts", "output=ts", "output=mpegts"].any({ e => low.contains(e) }) { return true }
+    s.plain && !name.contains(".")
+}
+
 /// More than so many headers, or longer ones, no honest server asks for.
 priv const MOST_HEADERS: u64 = 16
 priv const LONGEST_HEADER: u64 = 2048

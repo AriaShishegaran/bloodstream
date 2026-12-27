@@ -1,0 +1,100 @@
+/// Servers as they are met: those that send one on, that send in chunks, that say no, and that say nothing.
+namespace bloodstream.sources.line
+
+test "an address is taken apart, and one that would say something else to the server is none" {
+    assert place_of("http://tv.example/one?a=1#b") == .Some(Place { host: "tv.example", port: 80, path: "/one?a=1" })
+    assert place_of("http://me:pa@ss@tv.example:8080") == .Some(Place { host: "tv.example", port: 8080, path: "/", pass: "me:pa@ss" })
+    assert place_of("HTTP://[::1]:81/x") == .Some(Place { host: "::1", port: 81, path: "/x" })
+    assert place_of("http://tv.example?x=/y") == .Some(Place { host: "tv.example", port: 80, path: "/?x=/y" })
+    for no in ["https://tv.example/", "http://", "http:///x", "http://tv.example:0/", "http://tv.example:99999/", "http://tv.example:x/", "http://tv.example/a b", "http://tv.example/a\r\nHost: b", "rtmp://a/b"] { assert place_of(no) is .None }
+}
+
+test "where a server sends one on to is found from where it was said" {
+    let at = "http://tv.example:8080/a/b/one?k=1"
+    for (next, there) in [("http://b.example/x", "http://b.example/x"), ("https://b.example/x", "https://b.example/x"), ("//c.example/y", "http://c.example/y"), ("/z?t=2", "http://tv.example:8080/z?t=2"), ("two", "http://tv.example:8080/a/b/two")] { assert moved(at, next) == .Some(there.clone()) }
+    assert moved("http://tv.example", "x") == .Some("http://tv.example/x")
+}
+
+test "what is asked names the server, and what a list wants said takes the place of what is usual" {
+    let p = Place { host: "tv.example", port: 8080, path: "/one", pass: "me:secret" }
+    let q = question(p, [("user-agent", "Player"), ("Referer", "https://a.example/")])
+    assert q.starts_with("GET /one HTTP/1.1\r\nHost: tv.example:8080\r\n") && q.ends_with("\r\n\r\n")
+    assert q.contains("user-agent: Player\r\n") && !q.contains("Mozilla") && q.contains("Referer: https://a.example/\r\n") && q.contains("Authorization: Basic bWU6c2VjcmV0\r\n")
+}
+
+test "what a server says before it sends anything" {
+    assert Answer.read("HTTP/1.1 302 Found\r\nLOCATION:  /there \r\nContent-Length: 0") == Answer { status: 302, moved: "/there", length: .Some(0) }
+    assert Answer.read("ICY 200 OK\r\nicy-name: x") == Answer { status: 200 }
+    assert Answer.read("HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\nContent-Length: 5") == Answer { status: 200, chunked: true }
+    for no in ["", "hello", "HTTP/1.1", "HTTP/1.1 99999 x", "SSH-2.0 200"] { assert Answer.read(no).status == 0 }
+}
+
+test "chunks become what was sent, wherever they are cut, and nonsense ends it" {
+    let all = std.bytes.of_str("5\r\nhello\r\n1;x=y\r\n \r\nB\r\nbloodstream\r\n0\r\n\r\n")
+    for size in 1..all.len() + 1 {
+        let c = Chunks {}
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < all.len() { let to = std.num.min(at + size, all.len()); out.append_move(c.take(all.view_of()[at..to])?); at = to }
+        assert out == std.bytes.of_str("hello bloodstream") && c.over
+    }
+    for bad in ["zz\r\n", "\r\nx\r\n", "FFFFFFFFFF\r\n"] {
+        let c = Chunks {}
+        let r: Result<Vec<u8>, bloodstream.sources.Trouble> = try c.take(std.bytes.of_str(bad))
+        assert r is .Err(.Strange)
+    }
+}
+
+/// Nothing is asked over https here.
+priv layer NoWeb: bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fail .Offline }
+    fn stop() {}
+}
+
+/// A server that gives each caller the next of `answers` and hangs up, while `meanwhile` runs.
+priv fn while_served(answers: Vec<str>, meanwhile: (u16) -> bool) -> bool needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let door = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move door)
+    let port = std.sys.Net.local_port(door)?
+    let raw = door.borrow().raw_fd()
+    scope {
+        let server = fork {
+            let mine = std.os.from_raw(raw)
+            for says in answers {
+                let came: Option<std.os.Fd> = try std.sys.Net.accept(mine)
+                let .Some(caller) = move came else { break }
+                let heard = std.bytes.Bytes.new()
+                let _asked = (try std.sys.Net.recv_upto(caller, mut heard, 4096)).is_ok()
+                let _told = (try std.sys.Net.send(caller, std.bytes.of_str(says))).is_ok()
+                std.sys.Net.close_quiet(move caller)
+            }
+            let _ = std.os.into_raw(move mine)
+        }
+        let good = meanwhile(port)
+        std.tasks.Task.join_ok(move server)
+        good
+    }
+}
+
+test "a channel is followed to where it was moved, and ends when nobody wants it any more" {
+    provide { NoWeb, std.sys.Net.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let good = while_served(["HTTP/1.1 302 Found\r\nLocation: /two\r\nContent-Length: 0\r\n\r\n", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n3\r\n yo\r\n0\r\n\r\n"]) { port =>
+            let got: Vec<u8> = []
+            let r: Result<(), bloodstream.sources.Trouble> = try follow("http://127.0.0.1:$port/one", [], { => true }) { b => got.push_bytes(b); true }
+            r.is_ok() && got == std.bytes.of_str("hello yo")
+        }?
+        assert good
+        let no = while_served(["HTTP/1.1 403 Forbidden\r\n\r\n"]) { port =>
+            let r: Result<(), bloodstream.sources.Trouble> = try follow("http://127.0.0.1:$port/one", [], { => true }) { _ => true }
+            r is .Err(.Refused(403))
+        }?
+        assert no
+        // It wants no more after the first bytes.
+        let enough = while_served(["HTTP/1.0 200 OK\r\n\r\nabc"]) { port =>
+            let times: u64 = 0
+            let r: Result<(), bloodstream.sources.Trouble> = try follow("http://127.0.0.1:$port/", [], { => true }) { _ => times += 1; false }
+            r.is_ok() && times == 1
+        }?
+        assert enough
+    }
+}

@@ -1,0 +1,118 @@
+/// Where one picture ends and the next begins. A television's stream need not begin a parcel with a picture: one can end in the parcel of the
+/// next, and what a parcel says is when the first picture is due that begins in it. So the pictures are told apart by their own marks.
+///
+/// By ITU-T H.264, 7.4.1.2.3 and H.265, 7.4.2.4.4.
+namespace bloodstream.media
+
+pub struct Reel {
+    pub hevc: bool = false
+    /// The picture that is not whole yet, from its first byte on, and how far it was looked through.
+    priv held: Vec<u8> = []
+    priv looked: u64 = 0
+    /// From where on in `held` parcels came, and when they said that something is due.
+    priv said: Vec<(u64, u64)> = []
+    priv due: Option<u64> = .None
+    /// There is a part of the picture itself, and not only of what comes before it.
+    priv drawn: bool = false
+    /// Where the first part of the picture is, for one that comes in two halves.
+    priv part: Option<u64> = .None
+    priv rows: Rows = Rows {}
+}
+
+/// What the lists say of pictures in halves: whether there can be any, and how many bits the number of a picture has.
+@derive(Copy)
+priv struct Rows { halves: bool = false, bits: u64 = 4, planes: bool = false }
+
+/// A picture, and when it is due, when that was said.
+pub struct Exposed { pub due: Option<u64>, pub bytes: Vec<u8> }
+
+/// Takes the next bytes, and gives the pictures that are whole now. One is only when the next begins.
+pub fn Reel.take(mut r: Reel, due: Option<u64>, bytes: [u8]) -> Vec<Exposed> {
+    let out: Vec<Exposed> = []
+    if due is .Some(t) { r.said.push((r.held.len(), t)) }
+    r.held.push_bytes(bytes)
+    // Of a mark and what stands after it, this much has to be here.
+    while r.looked + 8 <= r.held.len() {
+        let i = r.looked
+        if r.held[i + 2] > 1 { r.looked += 3; continue }
+        if r.held[i] != 0 || r.held[i + 1] != 0 || r.held[i + 2] != 1 { r.looked += 1; continue }
+        // A zero before the mark belongs to it.
+        let from = if i > 0 && r.held[i - 1] == 0 { i - 1 } else { i }
+        if r.begins_at(i) && from > 0 {
+            out.push(Exposed { due: r.due, bytes: r.held.view_of()[..from].to_vec() })
+            // It is looked at again then, as the first of the new one.
+            r.cut(from)
+            continue
+        }
+        if from == 0 { r.due = r.due_from_here() }
+        r.looked += 3
+    }
+    if r.held.len() > MOST_PARCEL { r.held = []; r.looked = 0; r.said = []; r.drawn = false; r.part = .None }
+    out
+}
+
+/// Nothing comes any more, so what is held is the last picture.
+pub fn Reel.finish(mut r: Reel) -> Option<Exposed> {
+    let bytes = std.mem.take(mut r.held)
+    if bytes.is_empty() { .None } else { .Some(Exposed { due: r.due, bytes }) }
+}
+
+/// Lets go of what lies before `i`, where a picture begins.
+priv fn Reel.cut(mut r: Reel, i: u64) {
+    r.held = r.held.view_of()[i..].to_vec()
+    for s in mut r.said { s.0 = s.0.saturating_sub(i) }
+    r.looked = 0
+    r.drawn = false
+    r.part = .None
+}
+
+/// When the picture is due that begins here: the last parcel up to its first byte says so, unless a picture before it was meant.
+priv fn Reel.due_from_here(mut r: Reel) -> Option<u64> {
+    let out: Option<u64> = .None
+    for s in r.said { if s.0 == 0 { out = .Some(s.1) } }
+    r.said.retain({ s => s.0 > 0 })
+    out
+}
+
+/// Whether a new picture begins with the mark at `i`. What it sees there it keeps in mind.
+priv fn Reel.begins_at(mut r: Reel, i: u64) -> bool {
+    let b: view Vec<u8> = r.held
+    if r.hevc {
+        let kind = (b[i + 3] >> 1) & 63
+        if kind == 35 { return i > 0 }
+        if kind >= 32 { return r.drawn && (kind <= 34 || kind == 39 || kind >= 41 && kind <= 44 || kind >= 48 && kind <= 55) }
+        let anew = r.drawn && b[i + 5] & 0x80 != 0
+        r.drawn = true
+        return anew
+    }
+    let kind = b[i + 3] & 31
+    match kind {
+        9 => i > 0
+        7 => { r.rows = rows_of(b.view_of()[i + 3..std.num.min(i + 3 + 256, b.len())]); r.drawn }
+        6 | 8 | 14 | 15 | 16 | 17 | 18 => r.drawn
+        1 | 5 => {
+            let first = b[i + 4] & 0x80 != 0
+            if !r.drawn { r.drawn = true; r.part = .Some(i); return false }
+            if !first { return false }
+            // The other half of the same picture belongs to it.
+            let half = r.part is .Some(p) && other_half(half_of(r.rows, b.view_of(), p), half_of(r.rows, b.view_of(), i))
+            if half { r.part = .None }
+            !half
+        }
+        _ => false
+    }
+}
+
+/// Of a part of a picture: its number, and which half it is, if it is one.
+priv fn half_of(rows: Rows, b: [u8], i: u64) -> Option<(u32, u32)> {
+    if !rows.halves { return .None }
+    let d = Digits { bytes: plain_bytes(b[i + 3..std.num.min(i + 3 + 24, b.len())]), at: 8 }
+    for _ in 0..3u64 { let _ = d.number() }
+    if rows.planes { let _ = d.bits(2) }
+    let number = d.bits(rows.bits)
+    if d.bits(1) == 0 || d.over { return .None }
+    .Some((number, d.bits(1)))
+}
+
+/// Whether two halves have the same number, and are not the same half.
+priv fn other_half(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> bool { a is .Some(x) && b is .Some(y) && x.0 == y.0 && x.1 != y.1 }

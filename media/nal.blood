@@ -1,0 +1,276 @@
+/// Pictures of H.264 and H.265 as a television's stream has them, made into what an MP4 has: what the decoder has to know first stands
+/// apart there, and before each part of a picture stands how long it is, where the stream only has a mark between them.
+///
+/// By ITU-T H.264 and H.265, and ISO/IEC 14496-15 for how an MP4 wants it.
+namespace bloodstream.media
+
+/// What a decoder has to know before the first picture: the lists that a stream says again before every whole picture.
+@derive(Eq)
+pub struct Sets { pub hevc: bool, priv video: Vec<u8> = [], priv sequence: Vec<u8> = [], priv pictures: Vec<Vec<u8>> = [] }
+
+/// A picture for an MP4.
+pub struct Shown {
+    pub bytes: Vec<u8> = []
+    /// It needs none before it.
+    pub key: bool = false
+    /// The lists that came with it.
+    pub sets: Option<Sets> = .None
+}
+
+/// No stream has more lists for its pictures than this.
+priv const MOST_LISTS: u64 = 31
+
+/// Where the parts of a picture lie between the marks, which are the bytes 0, 0 and 1.
+priv fn units_in(b: [u8]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: Option<u64> = .None
+    let i: u64 = 0
+    while i + 2 < b.len() {
+        // The third byte alone says for most places that no mark begins at any of the three.
+        if b[i + 2] > 1 { i += 3; continue }
+        if b[i] != 0 || b[i + 1] != 0 || b[i + 2] != 1 { i += 1; continue }
+        if from is .Some(f) { out.push((f, without_zeros(b, f, i))) }
+        from = .Some(i + 3)
+        i += 3
+    }
+    if from is .Some(f) { out.push((f, without_zeros(b, f, b.len()))) }
+    [u for u in out if u.1 > u.0]
+}
+
+/// Zeros before a mark belong to the mark.
+priv fn without_zeros(b: [u8], from: u64, to: u64) -> u64 {
+    let end = to
+    while end > from && b[end - 1] == 0 { end -= 1 }
+    end
+}
+
+/// The picture in `b`, as one parcel of the stream has it.
+pub fn picture_in(hevc: bool, b: [u8]) -> Shown {
+    let out = Shown {}
+    let sets = Sets { hevc }
+    let (whole, begins): (bool, bool) = (false, false)
+    let first = true
+    for (from, to) in units_in(b) {
+        let unit = b[from..to]
+        let kind = if hevc { (unit[0] >> 1) & 63 } else { unit[0] & 31 }
+        if hevc {
+            match kind {
+                32 => { sets.video = unit.to_vec(); continue }
+                33 => { sets.sequence = unit.to_vec(); continue }
+                34 => { sets.add(unit); continue }
+                // Marks between pictures, and what only fills up the line.
+                35 | 36 | 37 | 38 => continue
+                _ => if kind >= 16 && kind <= 23 { whole = true }
+            }
+        } else {
+            match kind {
+                7 => { sets.sequence = unit.to_vec(); continue }
+                8 => { sets.add(unit); continue }
+                9 | 10 | 11 | 12 => continue
+                5 => whole = true
+                // Television seldom sends a picture that begins everything anew. One made without others does, when the lists come with it.
+                1 => { if first { begins = is_alone(unit) }; first = false }
+                _ => {}
+            }
+        }
+        for shift in [24u32, 16, 8, 0] { out.bytes.push(((unit.len().to_u32() >> shift) & 0xFF).to_u8()) }
+        out.bytes.push_bytes(unit)
+    }
+    if !sets.sequence.is_empty() && !sets.pictures.is_empty() && !(hevc && sets.video.is_empty()) { out.sets = .Some(sets) }
+    out.key = whole || begins && out.sets is .Some(_)
+    out
+}
+
+priv fn Sets.add(mut s: Sets, unit: [u8]) { if s.pictures.len() < MOST_LISTS && !s.pictures.any({ p => p.view_of() == unit }) { s.pictures.push(unit.to_vec()) } }
+
+/// Whether a part of a picture of H.264 is made without other pictures: the second number in it says so.
+priv fn is_alone(unit: [u8]) -> bool {
+    let r = Digits { bytes: plain_bytes(unit[..std.num.min(unit.len(), 24)]), at: 8 }
+    let _ = r.number()
+    let kind = r.number() % 5
+    !r.over && (kind == 2 || kind == 4)
+}
+
+/// The bytes without the 3 that is put after two zeros, so that no mark can come about inside a part.
+priv fn plain_bytes(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(b.len())
+    let zeros: u64 = 0
+    for x in b {
+        if zeros >= 2 && x == 3 { zeros = 0; continue }
+        zeros = if x == 0 { zeros + 1 } else { 0 }
+        out.push(x)
+    }
+    out
+}
+
+/// Reads numbers bit by bit. Past the end every bit is 0, and `over` says so.
+struct Digits { bytes: Vec<u8>, at: u64 = 0, over: bool = false }
+
+fn Digits.bits(mut d: Digits, n: u64) -> u32 {
+    let out: u32 = 0
+    for _ in 0..n {
+        let k = d.at / 8
+        d.at += 1
+        if k >= d.bytes.len() { d.over = true; return 0 }
+        out = ((out & 0x7FFF_FFFF) << 1) | ((d.bytes[k] >> (7 - (d.at - 1) % 8).to_u8()) & 1).to_u32()
+    }
+    out
+}
+
+/// A number written as long as it is large: as many zeros as it has further bits come first.
+fn Digits.number(mut d: Digits) -> u32 {
+    let zeros: u64 = 0
+    while d.bits(1) == 0 {
+        zeros += 1
+        if zeros > 31 || d.over { d.over = true; return 0 }
+    }
+    let more = d.bits(zeros)
+    ((1u32 << zeros.to_u32()) - 1).saturating_add(more)
+}
+
+/// How large the pictures are, how they are shown, and how exact their colors are.
+@derive(Copy)
+priv struct Size { width: u32 = 0, height: u32 = 0, across: u32 = 1, down: u32 = 1, chroma: u32 = 1, luma_bits: u32 = 8, chroma_bits: u32 = 8, rows: Rows = Rows {} }
+
+/// How much wider than high one point is, by its number.
+priv const POINTS: [(u32, u32); 17] = [(1, 1), (1, 1), (12, 11), (10, 11), (16, 11), (40, 33), (24, 11), (20, 11), (32, 11), (80, 33), (18, 11), (15, 11), (64, 33), (160, 99), (4, 3), (3, 2), (2, 1)]
+
+/// Those of the lists that say more of the colors.
+priv const RICH: [u32; 13] = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135]
+
+fn rows_of(sequence: [u8]) -> Rows { match size_of_avc(sequence) { .Some(s) => s.rows, .None => Rows {} } }
+
+priv fn size_of_avc(sequence: [u8]) -> Option<Size> {
+    let d = Digits { bytes: plain_bytes(sequence), at: 8 }
+    let s = Size {}
+    let profile = d.bits(8)
+    let _ = d.bits(16)
+    let _ = d.number()
+    if RICH.any({ p => p == profile }) {
+        s.chroma = d.number()
+        if s.chroma == 3 { s.rows.planes = d.bits(1) == 1 }
+        s.luma_bits = 8 + d.number()
+        s.chroma_bits = 8 + d.number()
+        let _ = d.bits(1)
+        if d.bits(1) == 1 { for i in 0..(if s.chroma == 3 { 12u64 } else { 8 }) { if d.bits(1) == 1 { d.over_scaling(if i < 6 { 16 } else { 64 }) } } }
+    }
+    s.rows.bits = std.num.min(d.number(), 12).to_u64() + 4
+    let order = d.number()
+    if order == 0 { let _ = d.number() }
+    if order == 1 {
+        let _ = d.bits(1)
+        let _ = d.number()
+        let _ = d.number()
+        for _ in 0..std.num.min(d.number(), 255) { let _ = d.number() }
+    }
+    let _ = d.number()
+    let _ = d.bits(1)
+    let (wide, high) = (d.number(), d.number())
+    // Without this, each row of blocks is two: one for the odd lines and one for the even ones.
+    let rows: u32 = if d.bits(1) == 1 { 1 } else { 2 }
+    s.rows.halves = rows == 2
+    if rows == 2 { let _ = d.bits(1) }
+    let _ = d.bits(1)
+    if wide > 1023 || high > 1023 || s.chroma > 3 || s.luma_bits > 14 || s.chroma_bits > 14 { return .None }
+    let (cut_across, cut_down) = d.cut(s.chroma, rows)
+    s.width = std.num.max((wide + 1) * 16, cut_across) - cut_across
+    s.height = std.num.max((high + 1) * 16 * rows, cut_down) - cut_down
+    if d.bits(1) == 1 && d.bits(1) == 1 {
+        let which = d.bits(8)
+        let (x, y) = if which == 255 { (d.bits(16), d.bits(16)) } else if which.to_u64() < POINTS.len() { POINTS[which.to_u64()] } else { (1u32, 1u32) }
+        if x > 0 && y > 0 && !d.over { s.across = x; s.down = y }
+    }
+    if d.over && s.width == 0 || s.width == 0 || s.height == 0 { .None } else { .Some(s) }
+}
+
+/// What is cut off at the edges, in points, across and down.
+fn Digits.cut(mut d: Digits, chroma: u32, rows: u32) -> (u32, u32) {
+    if d.bits(1) == 0 { return (0, 0) }
+    let sides: Vec<u32> = [std.num.min(d.number(), 8192) for _ in 0..4u64]
+    let across: u32 = if chroma == 1 || chroma == 2 { 2 } else { 1 }
+    let down: u32 = (if chroma == 1 { 2u32 } else { 1 }) * rows
+    ((sides[0] + sides[1]) * across, (sides[2] + sides[3]) * down)
+}
+
+/// Steps over a list of how strongly each detail is kept.
+fn Digits.over_scaling(mut d: Digits, n: u64) {
+    let (last, next): (i64, i64) = (8, 8)
+    for _ in 0..n {
+        if next != 0 {
+            let k = d.number().to_i64()
+            let by = if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) }
+            next = (last + by % 256 + 256) % 256
+        }
+        if next != 0 { last = next }
+    }
+}
+
+/// How many bytes of the list say which decoders can play it.
+priv const PROFILE: u64 = 12
+
+priv fn size_of_hevc(sequence: [u8]) -> Option<(Size, Vec<u8>, u32)> {
+    let plain = plain_bytes(sequence)
+    if plain.len() < 3 + PROFILE { return .None }
+    let profile = plain.view_of()[3..3 + PROFILE].to_vec()
+    // How many layers a second is made of, and whether they are nested.
+    let (layers, nested) = (((plain[2] >> 1) & 7).to_u32(), (plain[2] & 1).to_u32())
+    let d = Digits { bytes: plain, at: (3 + PROFILE) * 8 }
+    if layers > 0 {
+        let said: Vec<(u32, u32)> = [(d.bits(1), d.bits(1)) for _ in 0..layers]
+        for _ in layers..8 { let _ = d.bits(2) }
+        for (a, b) in said { if a == 1 { d.at += 88 }; if b == 1 { d.at += 8 } }
+    }
+    let _ = d.number()
+    let s = Size {}
+    s.chroma = d.number()
+    if s.chroma == 3 { let _ = d.bits(1) }
+    let (wide, high) = (d.number(), d.number())
+    let (cut_across, cut_down) = d.cut(s.chroma, 1)
+    s.luma_bits = 8 + d.number()
+    s.chroma_bits = 8 + d.number()
+    if d.over || wide > LARGEST || high > LARGEST || s.chroma > 3 || s.luma_bits > 16 || s.chroma_bits > 16 { return .None }
+    s.width = std.num.max(wide, cut_across) - cut_across
+    s.height = std.num.max(high, cut_down) - cut_down
+    if s.width == 0 || s.height == 0 { return .None }
+    .Some((s, profile, ((layers + 1) << 3) | (nested << 2)))
+}
+
+/// `unit` with how long it is before it.
+priv fn listed(mut b: Vec<u8>, unit: [u8]) {
+    b.push(((unit.len() >> 8) & 0xFF).to_u8())
+    b.push((unit.len() & 0xFF).to_u8())
+    b.push_bytes(unit)
+}
+
+/// What an MP4 says of these pictures, as the track `number`. Nothing when the lists make no sense.
+pub fn Sets.track(s: Sets, number: u64) -> Option<Track> {
+    let out: Vec<u8> = []
+    let q = s.sequence
+    if q.len() < 4 || q.len() > 0xFFFF || s.video.len() > 0xFFFF || s.pictures.any({ p => p.len() > 0xFFFF }) { return .None }
+    let size = Size {}
+    if s.hevc {
+        let (z, profile, layers) = size_of_hevc(q)?
+        size = z
+        out.push(1)
+        out.push_bytes(profile)
+        for b in [0xF0u8, 0, 0xFC, 0xFC | z.chroma.to_u8(), 0xF8 | (z.luma_bits - 8).to_u8(), 0xF8 | (z.chroma_bits - 8).to_u8(), 0, 0, 3 | layers.to_u8(), 3] { out.push(b) }
+        let lists: Vec<(u8, Vec<Vec<u8>>)> = [(32, [s.video.clone()]), (33, [q.clone()]), (34, s.pictures.clone())]
+        for (kind, units) in lists {
+            out.push(0x80 | kind)
+            out.push(0)
+            out.push(units.len().to_u8())
+            for u in units { listed(mut out, u) }
+        }
+    } else {
+        size = size_of_avc(q)?
+        for b in [1u8, q[1], q[2], q[3], 0xFF, 0xE1] { out.push(b) }
+        listed(mut out, q)
+        out.push(s.pictures.len().to_u8())
+        for u in s.pictures { listed(mut out, u) }
+        if RICH.any({ p => p == q[1].to_u32() }) { for b in [0xFC | size.chroma.to_u8(), 0xF8 | (size.luma_bits - 8).to_u8(), 0xF8 | (size.chroma_bits - 8).to_u8(), 0u8] { out.push(b) } }
+    }
+    // Points that are not square make the picture wider, as on a DVD.
+    let wide = (size.width.to_u64() * size.across.to_u64() / std.num.max(size.down, 1).to_u64())
+    let shown = if wide == 0 || wide > LARGEST.to_u64() { size.width } else { wide.to_u32() }
+    .Some(Track { number, kind: .Video, codec: if s.hevc { "V_MPEGH/ISO/HEVC" } else { "V_MPEG4/ISO/AVC" }, setup: out, width: size.width, height: size.height, shown_width: shown, shown_height: size.height })
+}

@@ -41,11 +41,11 @@ pub enum Balk {
 
 /// A kind of sound.
 @derive(Copy, Eq, Show)
-pub enum Kind { Aac, Ac3, Dts, Eac3, Flac, Mp3, Opus, TrueHd }
+pub enum Kind { Aac, Ac3, Dts, Eac3, Flac, Mp2, Mp3, Opus, TrueHd }
 
 /// The four letters that macOS knows it by, or 0 for one that it does not know.
 priv fn Kind.letters(k: Kind) -> u32 {
-    match k { .Aac => 0x6161_6320, .Ac3 => 0x6163_2D33, .Eac3 => 0x6563_2D33, .Flac => 0x666C_6163, .Mp3 => 0x2E6D_7033, .Opus => 0x6F70_7573, .Dts | .TrueHd => 0 }
+    match k { .Aac => 0x6161_6320, .Ac3 => 0x6163_2D33, .Eac3 => 0x6563_2D33, .Flac => 0x666C_6163, .Mp3 => 0x2E6D_7033, .Opus => 0x6F70_7573, .Dts | .Mp2 | .TrueHd => 0 }
 }
 
 priv const DECODER: u32 = 0x6164_6563

@@ -1,0 +1,71 @@
+/// A channel that comes in one piece without an end, which macOS does not play as it is: a worker listens to it for as long as somebody
+/// watches, and the relay hands it to the player in parts: see `relay/live.blood`. When the connection breaks it is made again, and the
+/// channel goes on where it was.
+namespace bloodstream
+
+/// The worker listens no further while the player has so many seconds before it: what is sent faster than it plays comes to that, and a channel
+/// that somebody paused, which then goes on where it was.
+priv const AHEAD_MOST: f64 = 30.0
+/// An address that ends with so many seconds still to be seen is a film: a channel is never so far ahead.
+priv const AHEAD_OF_A_FILM: f64 = 15.0
+/// How often it is tried to begin, and how long one that played is tried again after it was cut off, in ns.
+priv const BEGINNINGS: u64 = 3
+priv const MISSED_NS: u64 = 60_000_000_000
+/// How long it waits before it tries again, in milliseconds: a little longer each time.
+priv const PAUSE_MS: i64 = 300
+priv const LONGEST_PAUSE_MS: i64 = 5_000
+
+/// What the first bytes of an address said.
+@derive(Copy, Eq)
+priv enum Look { Unknown, Endless, Other }
+
+/// Opens `source` and listens to it, until nobody wants the try `try_number` any more. Whether the player can have it goes to `tell`, once.
+/// An address that turns out to be something else plays as it is.
+fn follow_channel(relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, about: (str, u64), tell: (move Done) -> ()) needs { bloodstream.sources.Web, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, bloodstream.sound.Codecs } {
+    let (language, try_number) = about
+    let key = "live-$try_number"
+    relay.begin_live(key, language)
+    defer relay.end_live(key)
+    let (look, told, refused): (Look, bool, bool) = (.Unknown, false, false)
+    let tries: u64 = 0
+    let heard = std.perf.now_ns()
+    while hands.wants(try_number) {
+        let first: Vec<u8> = []
+        let ended: Result<(), bloodstream.sources.Trouble> = try bloodstream.sources.line.follow(source.url, source.headers, { => hands.wants(try_number) }) { bytes =>
+            heard = std.perf.now_ns()
+            if look == .Endless { first = bytes.to_vec() } else {
+                first.push_bytes(bytes)
+                if first.len() < bloodstream.media.TRANSPORT_LOOK { return true }
+                look = if bloodstream.media.is_transport(first) { .Endless } else { .Other }
+                if look == .Other { return false }
+            }
+            let how = relay.feed_live(key, first)
+            first = []
+            if how.refused { refused = true; return false }
+            if how.ready { tries = 0; if !told { told = true; tell(.Opened { try_number, file: 0, film: .Ok(relay.live_film(key)) }) } }
+            while how.ahead > AHEAD_MOST && hands.wants(try_number) { std.time.sleep(std.time.millis(200)); how = relay.live_doing(key) }
+            true
+        }
+        if !hands.wants(try_number) { return }
+        // What was too short to tell is not one of these either.
+        if look != .Endless && ended.is_ok() { return tell(.Opened { try_number, file: 0, film: .Ok(bloodstream.relay.Playable { key: source.url.clone(), url: source.url.clone(), headers: source.headers.clone() }) }) }
+        if ended.is_ok() && look == .Endless && relay.live_doing(key).ahead > AHEAD_OF_A_FILM {
+            let how = relay.finish_live(key)
+            if !told && how.ready { tell(.Opened { try_number, file: 0, film: .Ok(relay.live_film(key)) }) }
+            return wait_for_end(hands, try_number)
+        }
+        let no = refused || ended is .Err(.Refused(_) | .Strange)
+        tries += 1
+        if !told && (no || tries >= BEGINNINGS) { return tell(.Opened { try_number, file: 0, film: .Err(if refused { .Format } else { .Away }) }) }
+        if told && (refused || std.perf.now_ns() - heard > MISSED_NS) {
+            relay.lose_live(key)
+            // The window hears of it the next time it asks, and what was there plays until then.
+            return wait_for_end(hands, try_number)
+        }
+        std.time.sleep(std.time.millis(std.num.min(PAUSE_MS * tries.to_i64(), LONGEST_PAUSE_MS)))
+        relay.rejoin_live(key)
+    }
+}
+
+/// The relay has what was there only as long as this worker stays.
+priv fn wait_for_end(hands: Hands, try_number: u64) needs { std.sys.Clock } { while hands.wants(try_number) { std.time.sleep(std.time.millis(200)) } }

@@ -37,6 +37,8 @@ This page describes the newest code. The download is version 0.1.6, and this cam
 
 - **Faster jumps,** on a Mac and if you turn them on: a small copy of the film shows a picture at once, wherever you jump, until the good one is there.
 - **Channel lists:** paste one into Settings, and its channels show under Live.
+- **Channels that come as one endless stream,** as television itself sends them, play on a Mac too.
+- **MP2,** the sound of much of Europe’s television, plays on a Mac, also in an MKV.
 - **Channels and films from a web address** that want to be asked in a certain way, as some add-ons say, now play.
 
 ### Linux
@@ -161,9 +163,10 @@ Do you have a channel list, a file that ends with `.m3u` or `.m3u8`? Paste its a
 
 - **An address has to begin with `https://`,** since a list often has your password in it. If yours begins with `http://`, save the list as a file.
 - **A list is asked for again** after six hours at the earliest. One from a file is read anew each time.
-- **Not on a Mac yet:** a channel that is one endless MPEG-TS stream, and not in parts (HLS). It says so when you press it.
+- **Both kinds of channels play:** those that come in parts (HLS), and those that are one endless stream (MPEG-TS), with a picture in H.264 or H.265, and AAC, Dolby Digital or MP2 to hear. When such a stream breaks off, Bloodstream connects again and goes on. Pause it for a moment, and it goes on where it was.
+- **Not on a Mac:** channels in MPEG-2, as older television has them, and those that are locked.
 
-This is new. It was tried with test channels from Apple and Mux, with a server that wants to be asked in a certain way, and with a list of 11,000 channels, of which none was played. On Linux nobody has tried it. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with your list.
+This is new. It was tried with test channels from Apple and Mux, with a server that wants to be asked in a certain way, and with a list of 11,000 channels, of which none was played. The endless kind was tried with a public one from Apple in 1080p, and with streams made for the test, in H.264 and H.265, that broke off, were moved and began anew. MP2 was only tried with silence, and pictures in halves (1080i) only in parts of the program. On Linux nobody has tried it. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with your list.
 
 ### Small comforts
 
@@ -220,16 +223,16 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 | On a Mac | Plays | Does not play |
 |---|---|---|
 | Picture | H.264, H.265 (HEVC), AV1, HDR10 and HLG | VP9, XviD and DivX, Dolby Vision with no picture for other screens |
-| Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3 | Vorbis |
+| Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3, MP2 | Vorbis |
 | Subtitles | SRT and WebVTT files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
 | Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
 - An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.
-- macOS does not play DTS and Dolby TrueHD. Bloodstream reads them itself, and hands them on as FLAC.
+- macOS does not play DTS, Dolby TrueHD and MP2 in a film. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
-**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, AV1 on an M1 or M2, and a film kept from a slow source. Subtitles that it makes were tried with one film, Sintel, whose sound is Dolby Digital in 5.1: as it came in, with jumps, and from the disk. Not yet with the other sounds. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
+**Not tried yet:** MP2 from a real recording, DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, AV1 on an M1 or M2, and a film kept from a slow source. Subtitles that it makes were tried with one film, Sintel, whose sound is Dolby Digital in 5.1: as it came in, with jumps, and from the disk. Not yet with the other sounds. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
 
 ## Where films come from
 
@@ -296,7 +299,7 @@ scripts/pictures                             # the pictures on this page, taken 
 - [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) and those for televisions and Linux are in it, Bloodstream uses [a copy that has them](https://github.com/erik-kroon/bloodtorrent/tree/cast-address).
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, `image` for the posters and the icon, and `flac`. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
-- [blood-media](https://github.com/mweinbach/blood-media), which reads DTS and Dolby TrueHD, and changes how fast a sound goes.
+- [blood-media](https://github.com/mweinbach/blood-media), which reads DTS, Dolby TrueHD and MP2, and changes how fast a sound goes.
 - [Whisper](https://github.com/openai/whisper), by OpenAI, which hears what is said. Bloodstream does what it does in Blood, in `words`, with its weights as [whisper.cpp](https://github.com/ggml-org/whisper.cpp) keeps them, and decodes as whisper.cpp does. Both under the MIT license.
 - Two tables of numbers for DTS from [FFmpeg](https://ffmpeg.org), under the LGPL 2.1 or later: [licenses/FFmpeg.txt](licenses/FFmpeg.txt) says which.
 - On Linux, [mpv](https://mpv.io) and [libcurl](https://curl.se), as your system has them.

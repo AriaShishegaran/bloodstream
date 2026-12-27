@@ -76,7 +76,7 @@ test "keyframes that come every two seconds, whatever the film shows, say nothin
 
 /// The frames that an encoder with a keyframe every `beat` pictures makes of `cuts`: one that draws a new picture is large, and all
 /// others are of some small size.
-priv fn listed(cuts: [f64], seed: u64, beat: u64) -> Vec<Listed> {
+priv fn frames_of(cuts: [f64], seed: u64, beat: u64) -> Vec<Listed> {
     let d = Dice { state: seed }
     let out: Vec<Listed> = []
     let next: u64 = 0
@@ -91,7 +91,7 @@ priv fn listed(cuts: [f64], seed: u64, beat: u64) -> Vec<Listed> {
 
 test "a release with a keyframe every second is found by the sizes of its frames" {
     let cuts = film(11, 5400.0)
-    let frames = listed(cuts, 12, 24)
+    let frames = frames_of(cuts, 12, 24)
     let b = Cuts.from([f.time for f in frames if f.key])
     assert b.times.is_empty() && b.is_silent(5400.0)
     b.add_large(frames, 5400.0)

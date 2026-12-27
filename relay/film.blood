@@ -188,7 +188,7 @@ fn choices(h: bloodstream.media.Header, o: Order) -> (Vec<Choice>, Vec<Choice>) 
 priv fn sound_words(codec: str) -> str {
     if codec.starts_with("A_AAC") { return "AAC" }
     if codec.starts_with("A_DTS") { return "DTS" }
-    match codec { "A_AC3" => "Dolby Digital", "A_EAC3" => "Dolby Digital Plus", "A_TRUEHD" => "TrueHD", "A_OPUS" => "Opus", "A_FLAC" => "FLAC", "A_MPEG/L3" => "MP3", _ => "" }
+    match codec { "A_AC3" => "Dolby Digital", "A_EAC3" => "Dolby Digital Plus", "A_TRUEHD" => "TrueHD", "A_OPUS" => "Opus", "A_FLAC" => "FLAC", "A_MPEG/L3" => "MP3", "A_MPEG/L2" => "MP2", _ => "" }
 }
 
 /// Files say "eng", "en" or "en-US", and "fre" or "fra".

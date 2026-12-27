@@ -1,0 +1,488 @@
+/// A television's stream, made here packet by packet, and what is done with it when it behaves and when it does not.
+namespace bloodstream.media
+
+/// Writes numbers bit by bit, as the lists of a picture have them.
+priv struct Pen { bytes: Vec<u8> = [], n: u64 = 0 }
+priv fn Pen.bits(mut p: Pen, value: u32, n: u64) {
+    for i in 0..n {
+        if p.n % 8 == 0 { p.bytes.push(0) }
+        let k = p.bytes.len() - 1
+        p.bytes[k] = p.bytes[k] | (((value >> (n - 1 - i).to_u32()) & 1).to_u8() << (7 - p.n % 8).to_u8())
+        p.n += 1
+    }
+}
+priv fn Pen.count(mut p: Pen, value: u32) {
+    let wide: u64 = 1
+    while ((value + 1) >> wide.to_u32()) > 0 { wide += 1 }
+    p.bits(0, wide - 1)
+    p.bits(value + 1, wide)
+}
+
+/// The list of a picture of H.264, `wide` by `high` blocks of 16 points, of which `cut` pairs of lines are cut off below, with points of kind `point`.
+priv fn avc_list(wide: u32, high: u32, cut: u32, point: u32) -> Vec<u8> {
+    let p = Pen {}
+    for (v, n) in [(0x67u32, 8u64), (100, 8), (0, 8), (40, 8)] { p.bits(v, n) }
+    for v in [0u32, 1, 0, 0] { p.count(v) }
+    p.bits(0, 2)
+    for v in [0u32, 0, 0, 4] { p.count(v) }
+    p.bits(0, 1)
+    p.count(wide - 1)
+    p.count(high - 1)
+    p.bits(3, 2)
+    p.bits(if cut > 0 { 1 } else { 0 }, 1)
+    if cut > 0 { for v in [0u32, 0, 0, cut] { p.count(v) } }
+    p.bits(3, 2)
+    p.bits(point, 8)
+    p.bits(1, 8)
+    p.bytes
+}
+
+/// A picture as the stream has it: whole ones with their lists. `n` makes each another one.
+priv fn sent_picture(whole: bool, lists: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0, 0, 0, 1, 9, 0xF0]
+    if whole { out.push_bytes([0, 0, 0, 1]); out.push_bytes(lists); out.push_bytes([0, 0, 0, 1, 0x68, 0xEE, 0x3C, 0x80]) }
+    // The first number of a part is where it begins, and the second how it is made: 7 is alone, and 5 with others.
+    out.push_bytes(if whole { [0u8, 0, 1, 0x65, 0x88, 0x80] } else { [0u8, 0, 1, 0x41, 0x9A, 0x00] })
+    for i in 0..300u64 { out.push((1 + (n * 7 + i) % 250).to_u8()) }
+    out
+}
+
+priv fn three_of_aac(n: u64) -> Vec<u8> {
+    let out = aac(100, n)
+    out.append_move(aac(120, n + 1))
+    out.append_move(aac(90, n + 2))
+    out
+}
+
+/// A frame of AAC in stereo at 48 kHz with `size` bytes of sound.
+priv fn aac(size: u64, n: u64) -> Vec<u8> {
+    let long = size + 7
+    let out: Vec<u8> = [0xFF, 0xF1, 0x4C, 0x80 | (long >> 11).to_u8(), ((long >> 3) & 0xFF).to_u8(), (((long & 7) << 5) | 0x1F).to_u8(), 0xFC]
+    for i in 0..size { out.push(((n + i) % 200).to_u8()) }
+    out
+}
+
+/// What sends a stream.
+priv struct Sender { out: Vec<u8> = [], counts: Map<u32, u32> = Map.new<u32, u32>() }
+
+priv fn Sender.packet(mut s: Sender, pid: u32, begins: bool, body: [u8]) {
+    let count = s.counts.lookup(pid) ?? 0
+    s.counts.insert(pid, (count + 1) % 16)
+    let room = 184 - body.len()
+    s.out.push_bytes([0x47, (if begins { 0x40u8 } else { 0 }) | (pid >> 8).to_u8(), (pid & 0xFF).to_u8(), (if room > 0 { 0x30u8 } else { 0x10 }) | count.to_u8()])
+    if room > 0 {
+        s.out.push((room - 1).to_u8())
+        if room > 1 { s.out.push(0) }
+        for _ in 2..std.num.max(room, 2) { s.out.push(0xFF) }
+    }
+    s.out.push_bytes(body)
+}
+
+priv fn Sender.send(mut s: Sender, pid: u32, all: [u8]) {
+    let at: u64 = 0
+    while at < all.len() { let to = std.num.min(at + 184, all.len()); s.packet(pid, at == 0, all[at..to]); at = to }
+}
+
+/// A parcel that is due at `time`. That of a picture does not say how long it is.
+priv fn Sender.parcel(mut s: Sender, pid: u32, time: u64, body: [u8]) {
+    let t = time % 0x2_0000_0000
+    let long = if pid == 256 { 0 } else { body.len() + 8 }
+    let all: Vec<u8> = [0, 0, 1, if pid == 256 { 0xE0 } else { 0xC0 }, (long >> 8).to_u8(), (long & 0xFF).to_u8(), 0x80, 0x80, 5
+        0x21 | ((t >> 30) << 1).to_u8(), ((t >> 22) & 0xFF).to_u8(), 1 | (((t >> 15) & 0x7F) << 1).to_u8(), ((t >> 7) & 0xFF).to_u8(), 1 | ((t & 0x7F) << 1).to_u8()]
+    all.push_bytes(body)
+    s.send(pid, all)
+}
+
+priv fn summed(move b: Vec<u8>) -> Vec<u8> {
+    let sum = check_sum(b)
+    for shift in [24u32, 16, 8, 0] { b.push(((sum >> shift) & 0xFF).to_u8()) }
+    b
+}
+
+/// The two tables: the channel, whose table is number 32, with a strand for each number and what is said of it, from 256 on.
+priv fn Sender.tables(mut s: Sender, strands: [(u8, Vec<u8>)]) {
+    let first: Vec<u8> = [0]
+    first.append_move(summed([0, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0, 32]))
+    s.table(0, first)
+    let body: Vec<u8> = []
+    for i in 0..strands.len() { body.push_bytes([strands[i].0, 0xE1, i.to_u8(), 0xF0, strands[i].1.len().to_u8()]); body.push_bytes(strands[i].1) }
+    let long = body.len() + 13
+    let table: Vec<u8> = [2, 0xB0 | (long >> 8).to_u8(), (long & 0xFF).to_u8(), 0, 1, 0xC1, 0, 0, 0xE1, 0, 0xF0, 0]
+    table.push_bytes(body)
+    let second: Vec<u8> = [0]
+    second.append_move(summed(table))
+    s.table(32, second)
+    // Something that belongs to nobody, as every sender puts in when it has nothing to say.
+    for _ in 0..3u64 { s.packet(8191, false, Vec.filled(184, 0xFFu8)) }
+}
+priv fn Sender.table(mut s: Sender, pid: u32, all: [u8]) {
+    let at: u64 = 0
+    while at < all.len() {
+        let to = std.num.min(at + 184, all.len())
+        let b = all[at..to].to_vec()
+        while b.len() < 184 { b.push(0xFF) }
+        s.packet(pid, at == 0, b)
+        at = to
+    }
+}
+
+/// H.264 with AAC.
+priv const USUAL: [(u8, Vec<u8>); 2] = [(0x1B, []), (0x0F, [])]
+priv const FULL: (u32, u32, u32, u32) = (120, 68, 4, 1)
+
+/// A channel with 25 pictures a second, of which every 50th is whole, and with frames of sound that come half a second after the picture that
+/// they belong to, as many senders have it. `from` and `to` count the pictures, and the first of all is due at `zero`.
+priv fn Sender.play(mut s: Sender, from: u64, to: u64, zero: u64, shape: (u32, u32, u32, u32)) {
+    let lists = avc_list(shape.0, shape.1, shape.2, shape.3)
+    for i in from..to {
+        if i % 50 == 0 { s.tables(USUAL.to_vec()) }
+        s.parcel(256, zero + i * 3600, sent_picture(i % 50 == 0, lists, i))
+        // Three frames of sound to a parcel, 1920 ticks each.
+        let due = i * 3600
+        let k = if due >= 45_000 { (due - 45_000) / 5760 } else { 0 }
+        let before = if due >= 48_600 { (due - 48_600) / 5760 + 1 } else { 0 }
+        if due >= 45_000 { for n in before..k + 1 { s.parcel(257, zero + n * 5760, three_of_aac(n * 3)) } }
+    }
+}
+
+/// All the parts that a stream comes to, given in pieces of `size` bytes.
+priv fn parts_of(bytes: [u8], size: u64) -> (Broadcast, Vec<Slice>, Vec<Vec<u8>>) {
+    let b = Broadcast.new(["eng"])
+    let (slices, parts): (Vec<Slice>, Vec<Vec<u8>>) = ([], [])
+    let at: u64 = 0
+    while at < bytes.len() {
+        let to = std.num.min(at + size, bytes.len())
+        b.take(bytes[at..to])
+        at = to
+        while b.slice() is .Some(s) { parts.push(b.write(s, slices.len().to_u32(), outlets_of(b, s), .None)); slices.push(s); b.drop(s) }
+    }
+    (b, slices, parts)
+}
+priv fn outlets_of(b: Broadcast, s: Slice) -> Vec<Outlet> {
+    let .Some(a) = b.age(s.age) else { return [] }
+    let out: Vec<Outlet> = []
+    if (try Outlet.from_track(a.picture, [])) is .Ok(o) { out.push(o) }
+    if a.sound is .Some(t) && (try Outlet.from_track(t, [])) is .Ok(o) { out.push(o) }
+    out
+}
+
+/// What a part says: for each of its tracks when it begins, how many frames it has, and how long they are together, on the clock of the track.
+priv fn read_part(b: [u8]) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    let read: Option<Atom> = try Atom.read(b, 0)
+    let .Some(moof) = read else { return out }
+    for traf in inside(b, moof) {
+        if traf.kind != kind_of("traf") { continue }
+        let (.Some(d), .Some(r)) = (first(b, traf, "tfdt"), first(b, traf, "trun")) else { continue }
+        let n = be(b, r.from + 4, 4)
+        let long: u64 = 0
+        for i in 0..n { long += be(b, r.from + 12 + i * 16, 4) }
+        out.push((be(b, d.from + 4, 8), n, long))
+    }
+    out
+}
+
+test "a stream is taken apart into its pictures and sounds, however its bytes come" {
+    let s = Sender {}
+    s.play(0, 60, 1000, FULL)
+    let whole = Transport {}
+    let all = whole.take(s.out)
+    assert is_transport(s.out) && !is_transport(b"#EXTM3U\n#EXT-X-VERSION:3\n")
+    assert [(x.pid, x.kind, x.codec.clone()) for x in whole.strands] == [(256, TrackKind.Video, "V_MPEG4/ISO/AVC"), (257, .Audio, "A_AAC")]
+    // The last picture ends when the next one begins, which never came.
+    let pictures: Vec<u64> = [i for i in 0..all.len() if all[i].pid == 256]
+    assert pictures.len() == 59 && all[pictures[7]].time == .Some(1000 + 7 * 3600) && !all.any({ p => p.torn })
+    assert all[pictures[1]].bytes == sent_picture(false, [], 1)
+    for size in [1u64, 100, 188, 5000] {
+        let t = Transport {}
+        let some: Vec<Parcel> = []
+        let at: u64 = 0
+        while at < s.out.len() { let to = std.num.min(at + size, s.out.len()); some.append_move(t.take(s.out.view_of()[at..to])); at = to }
+        assert some == all
+    }
+}
+
+/// How many pictures there are.
+priv fn seen_in(all: [Parcel]) -> u64 { let n: u64 = 0; for p in all { if p.pid == 256 { n += 1 } }; n }
+
+test "what is lost on the way spoils one picture, and nothing after it" {
+    let s = Sender {}
+    s.play(0, 60, 0, FULL)
+    let count = s.out.len() / 188
+    // The third packet of the picture number 20 or so is gone, and at another place there is noise.
+    let bytes: Vec<u8> = []
+    for i in 0..count {
+        if i == count / 3 { continue }
+        if i == count / 2 { for n in 0..97u64 { bytes.push((n * 31 % 251).to_u8()) } }
+        bytes.push_bytes(s.out.view_of()[i * 188..i * 188 + 188])
+    }
+    let t = Transport {}
+    let all = t.take(bytes)
+    let torn: Vec<bool> = [true for p in all if p.torn]
+    assert torn.len() == 1 && seen_in(all) >= 58
+    // Packets with a time before each, or with room for repairs after, are read as well.
+    for (before, after) in [(4u64, 0u64), (0, 16)] {
+        let wide: Vec<u8> = []
+        for i in 0..count { wide.append_move(Vec.filled(before, 9u8)); wide.push_bytes(s.out.view_of()[i * 188..i * 188 + 188]); wide.append_move(Vec.filled(after, 9u8)) }
+        let u = Transport {}
+        assert seen_in(u.take(wide)) == 59
+    }
+}
+
+test "the tables say what a sound is, in the ways of Europe and of America, and a damaged table says nothing" {
+    let s = Sender {}
+    let swedish: Vec<u8> = [0x0A, 4, 's', 'w', 'e', 0]
+    let told: Vec<u8> = [0x0A, 4, 'e', 'n', 'g', 3]
+    s.tables([(0x24, []), (0x06, [0x6A, 1, 0, 0x0A, 4, 'S', 'V', 'E', 0]), (0x81, swedish), (0x03, told), (0x06, [0x59, 0]), (0x06, [0x05, 4, 'E', 'A', 'C', '3'])])
+    let t = Transport {}
+    let _ = t.take(s.out)
+    assert [x.codec.clone() for x in t.strands] == ["V_MPEGH/ISO/HEVC", "A_AC3", "A_AC3", "A_MPEG/L2", "", "A_EAC3"]
+    assert t.strands[1].language == "sve" && t.strands[2].language == "swe" && t.strands[3].described && t.told == 1
+    let bad = s.out.clone()
+    bad[188 + 4 + 20] = bad[188 + 4 + 20] ^ 1
+    let u = Transport {}
+    let _ = u.take(bad)
+    assert u.strands.is_empty()
+    // A table that is longer than a packet goes on in the next one.
+    let many = Sender {}
+    many.tables([(0x0F, Vec.filled(14, 0u8)) for _ in 0..30u64])
+    let v = Transport {}
+    let _ = v.take(many.out)
+    assert v.strands.len() == 30
+}
+
+test "the lists of a picture say how large it is, and how it is shown" {
+    let hd = picture_in(false, sent_picture(true, avc_list(120, 68, 4, 1), 0))
+    assert hd.key && !picture_in(false, sent_picture(false, [], 0)).key
+    let .Some(sets) = hd.sets else { assert false; return }
+    let .Some(t) = sets.track(1) else { assert false; return }
+    assert (t.width, t.height, t.shown_width, t.shown_height) == (1920, 1080, 1920, 1080) && t.codec == "V_MPEG4/ISO/AVC" && t.is_picture_for_television()
+    assert t.setup[0] == 1 && t.setup[1] == 100 && t.setup[3] == 40 && (try Outlet.from_track(t, [])).is_ok()
+    // The lists are not in the picture any more, and each part has how long it is before it.
+    assert hd.bytes[..4].to_vec() == [0, 0, 1, 47] && hd.bytes[4] == 0x65 && hd.bytes.len() == 307
+    // Television with points that are wider than high: 720 by 576 is shown as wide as 1047.
+    let sd = picture_in(false, sent_picture(true, avc_list(45, 36, 0, 4), 0))
+    assert sd.sets is .Some(x) && x.track(1) is .Some(y) && (y.width, y.height, y.shown_width) == (720, 576, 1047)
+}
+
+test "a picture that begins nothing anew is whole when it is made alone, and comes with its lists" {
+    let lists = avc_list(120, 68, 4, 1)
+    let alone: Vec<u8> = [0, 0, 0, 1]
+    alone.push_bytes(lists)
+    alone.push_bytes([0, 0, 0, 1, 0x68, 0xEE, 0x3C, 0x80, 0, 0, 1, 0x41, 0x88, 0x80, 1, 2, 3])
+    assert picture_in(false, alone).key
+    let leans = alone.clone()
+    leans[leans.len() - 5] = 0x9A
+    assert !picture_in(false, leans).key && !picture_in(false, [0, 0, 1, 0x41, 0x88, 0x80, 1]).key
+}
+
+test "a picture can end in the parcel of the next, and what a parcel says is for the first that begins in it" {
+    let lists = avc_list(120, 68, 4, 1)
+    let whole: Vec<u8> = []
+    let begins: Vec<u64> = []
+    for i in 0..12u64 { begins.push(whole.len()); whole.append_move(sent_picture(i % 6 == 0, lists, i)) }
+    // Cut a hundred bytes after each picture has begun, so the end of each comes with the beginning of the next.
+    let r = Reel {}
+    let out: Vec<Exposed> = r.take(.Some(1000), whole.view_of()[..begins[1] + 100])
+    for i in 1..11u64 { out.append_move(r.take(.Some(1000 + (i + 1) * 3600), whole.view_of()[begins[i] + 100..begins[i + 1] + 100])) }
+    // The first two begin in the first parcel, and only one of them can be meant.
+    assert out.len() == 11 && out[0].due == .Some(1000) && out[1].due is .None && out[2].due == .Some(1000 + 2 * 3600)
+    for i in 0..11u64 { assert out[i].bytes == whole.view_of()[begins[i]..begins[i + 1]].to_vec() }
+    assert r.finish() is .Some(last) && last.bytes == whole.view_of()[begins[11]..begins[11] + 100].to_vec()
+    for size in [1u64, 5, 64] {
+        let q = Reel {}
+        let n: u64 = 0
+        let at: u64 = 0
+        while at < whole.len() { let to = std.num.min(at + size, whole.len()); for e in q.take(.None, whole.view_of()[at..to]) { assert e.bytes == whole.view_of()[begins[n]..begins[n + 1]].to_vec(); n += 1 }; at = to }
+        assert n == 11
+    }
+}
+
+/// A part of a picture that comes in two halves: the number of the picture, and which half it is.
+priv fn half(number: u32, lower: u32) -> Vec<u8> {
+    let p = Pen {}
+    p.bits(0x41, 8)
+    for v in [0u32, 5, 0] { p.count(v) }
+    p.bits(number, 4)
+    p.bits(1, 1)
+    p.bits(lower, 1)
+    p.bits(0x5A5A5A, 24)
+    p.bits(0x5A5A5A, 24)
+    let out: Vec<u8> = [0, 0, 1]
+    out.append_move(p.bytes)
+    out
+}
+
+test "a picture that comes in two halves, as in most of Europe, is one picture" {
+    let lists = avc_list(120, 34, 0, 1)
+    // The bit that says that a picture has all its lines at once is taken away, and what follows it put right.
+    let p = Pen {}
+    for (v, n) in [(0x67u32, 8u64), (77, 8), (0, 8), (40, 8)] { p.bits(v, n) }
+    for v in [0u32, 0, 0, 0, 4] { p.count(v) }
+    p.bits(0, 1)
+    p.count(119)
+    p.count(33)
+    for (v, n) in [(0u32, 1u64), (0, 1), (1, 1), (0, 1), (0, 1), (1, 1)] { p.bits(v, n) }
+    assert rows_of(p.bytes).halves && !rows_of(lists).halves && size_of_avc(p.bytes) is .Some(s) && s.height == 1088
+    let r = Reel {}
+    let bytes: Vec<u8> = [0, 0, 1]
+    bytes.push_bytes(p.bytes)
+    let lists_long = bytes.len()
+    for (number, lower) in [(1u32, 0u32), (1, 1), (2, 0), (2, 1), (3, 1), (3, 0), (4, 0)] { bytes.append_move(half(number, lower)) }
+    let out = r.take(.None, bytes)
+    let one = half(1, 0).len() * 2
+    assert [e.bytes.len() for e in out] == [lists_long + one, one, one]
+}
+
+test "a film that is sent as a stream has a last part" {
+    let s = Sender {}
+    s.play(0, 120, 0, FULL)
+    let b = Broadcast.new(["eng"])
+    b.take(s.out)
+    b.finish()
+    let slices: Vec<Slice> = []
+    while b.slice() is .Some(x) { slices.push(x); b.drop(x) }
+    assert slices.len() == 3 && slices[2].last && slices[2].end == 120 * 40_000
+}
+
+test "a channel becomes parts that begin with a whole picture and meet without a gap" {
+    let s = Sender {}
+    // It begins in the middle: the first whole picture is number 50.
+    s.play(20, 420, 5_000_000, FULL)
+    let (_, slices, parts) = parts_of(s.out, 1316)
+    assert slices.len() == 7 && slices[0].fresh && slices[0].start == 0 && !slices.any({ x => x.last })
+    for i in 0..slices.len() { assert slices[i].start == i.to_i64() * 2_000_000 && slices[i].end == slices[i].start + 2_000_000 && slices[i].age == 0 }
+    let (picture_at, sound_at): (u64, u64) = (0, 0)
+    for i in 0..parts.len() {
+        let tracks = read_part(parts[i])
+        assert tracks.len() == 2 && tracks[0].0 == picture_at && tracks[0].1 == 50 && tracks[0].2 == 180_000
+        // The sound goes on to the sample.
+        if i == 0 { sound_at = tracks[1].0 }
+        assert tracks[1].0 == sound_at
+        picture_at += tracks[0].2
+        sound_at += tracks[1].2
+    }
+    // The first sound is the one that is due with the first picture, or right after it.
+    assert read_part(parts[0])[1].0 < 1024
+    assert parts_of(s.out, 100_000).2 == parts
+}
+
+test "pictures that are shown before the whole one that they come after belong to its part" {
+    let lists = avc_list(120, 68, 4, 1)
+    let s = Sender {}
+    for g in 0..6u64 {
+        s.tables([(0x1B, [])])
+        // Each group begins with the picture that is shown third.
+        for k in [2u64, 0, 1, 5, 3, 4, 8, 6, 7, 11, 9, 10, 14, 12, 13, 17, 15, 16, 20, 18, 19, 23, 21, 22, 26, 24, 25, 29, 27, 28] { s.parcel(256, 900_000 + (g * 30 + k) * 3600, sent_picture(k == 2, lists, k)) }
+    }
+    let (_, slices, parts) = parts_of(s.out, 1316)
+    // The two before the very first lean on what nobody has.
+    assert slices.len() == 5 && read_part(parts[0])[0].1 == 28 && slices[0].start == 0 && slices[0].end == 28 * 40_000
+    let at: u64 = 0
+    for i in 0..parts.len() { let t = read_part(parts[i])[0]; assert t.0 == at; at += t.2; assert i == 0 || t.1 == 30 }
+}
+
+test "when the clock leaps, after a commercial or a break, the channel goes on without a gap and says that something else begins" {
+    let s = Sender {}
+    s.play(0, 230, 0, FULL)
+    s.play(0, 230, 700_000_000, FULL)
+    let (_, slices, parts) = parts_of(s.out, 1316)
+    assert [x.age for x in slices] == [0, 0, 0, 0, 0, 1, 1, 1, 1] && slices[4].last && slices[5].fresh
+    for i in 1..slices.len() { assert slices[i].start == slices[i - 1].end }
+    // The part that was cut short has the pictures that came: number 229 was there, though nothing said where it ends.
+    assert slices[4].end - slices[4].start >= 29 * 40_000 && slices[4].end - slices[4].start <= 30 * 40_000
+    assert read_part(parts[5])[0].0 == (slices[5].start * 9 / 100).to_u64()
+}
+
+test "the clock of the stream begins anew every 26 hours, and nobody notices" {
+    let s = Sender {}
+    s.play(0, 420, 0x2_0000_0000 - 500_000, FULL)
+    let (_, slices, _) = parts_of(s.out, 1316)
+    assert slices.len() == 8 && slices.all({ x => x.age == 0 && x.end - x.start == 2_000_000 })
+}
+
+test "another size of picture begins an age with another opening, and the clock goes on" {
+    let s = Sender {}
+    s.play(0, 200, 0, FULL)
+    s.play(200, 420, 0, (80, 45, 0, 1))
+    let (b, slices, _) = parts_of(s.out, 1316)
+    assert [x.age for x in slices] == [0, 0, 0, 0, 1, 1, 1, 1]
+    for i in 1..slices.len() { assert slices[i].start == slices[i - 1].end }
+    assert b.age(1) is .Some(a) && (a.picture.width, a.picture.height) == (1280, 720)
+}
+
+test "a stream that is cut off goes on where it was when it comes back" {
+    let (one, two) = (Sender {}, Sender {})
+    one.play(0, 170, 0, FULL)
+    two.play(1030, 1300, 0, FULL)
+    let b = Broadcast.new(["eng"])
+    b.take(one.out)
+    let ended = b.until
+    b.reconnect()
+    b.take(two.out)
+    let slices: Vec<Slice> = []
+    while b.slice() is .Some(s) { slices.push(s); b.drop(s) }
+    assert slices.len() == 8 && slices[3].last && slices[3].end == ended && slices[4].fresh && slices[4].start == ended
+}
+
+test "a channel without a sound that comes is shown without, and one of a kind that nobody plays is refused" {
+    let lists = avc_list(120, 68, 4, 1)
+    let s = Sender {}
+    s.tables([(0x1B, []), (0x0F, [])])
+    for i in 0..400u64 { s.parcel(256, i * 3600, sent_picture(i % 50 == 0, lists, i)) }
+    let (b, slices, _) = parts_of(s.out, 1316)
+    assert slices.len() >= 4 && b.refused is .None
+    for bad in [[(0x02u8, Vec.new<u8>()), (0x0F, [])], [(0x1B, []), (0x11, [])]] {
+        let x = Sender {}
+        x.tables(bad)
+        let c = Broadcast.new(["eng"])
+        c.take(x.out)
+        assert c.refused == .Some(.Codec)
+    }
+}
+
+test "the sound in the language of the person is taken, and not the one that describes the picture" {
+    let s = Sender {}
+    s.tables([(0x1B, []), (0x0F, [0x0A, 4, 'e', 'n', 'g', 3]), (0x0F, [0x0A, 4, 'g', 'e', 'r', 0]), (0x0F, [0x0A, 4, 'e', 'n', 'g', 0])])
+    let b = Broadcast.new(["eng"])
+    b.take(s.out)
+    assert b.heard is .Some(x) && x.pid == 259
+}
+
+test "frames of sound are found where they begin, also when one is cut in two" {
+    let all: Vec<u8> = [7, 0xFF, 0xF1]
+    for i in 0..3u64 { all.append_move(aac(100, i)) }
+    let (tones, end) = tones_in("A_AAC", all.view_of()[..all.len() - 40])
+    assert tones.len() == 2 && end == 3 + 2 * 107 && tones[0].at == 3 && tones[0].from == 10 && tones[0].setup == [0x11, 0x90] && tones[0].rate == 48_000 && tones[0].channels == 2
+    // MP2 with 192 kbit/s at 48 kHz has 576 bytes to a frame, and Dolby Digital with 384 has 1536.
+    let mp2 = Vec.filled(576 * 2, 0u8)
+    for i in 0..2u64 { mp2[i * 576] = 0xFF; mp2[i * 576 + 1] = 0xFD; mp2[i * 576 + 2] = 0xA4 }
+    let (two, _) = tones_in("A_MPEG/L2", mp2)
+    assert two.len() == 2 && two[0].samples == 1152 && two[0].to == 576 && two[0].codec == "A_MPEG/L2" && two[0].channels == 2
+    let ac3 = Vec.filled(1536 * 2, 0u8)
+    for i in 0..2u64 { for (k, v) in [(0u64, 0x0Bu8), (1, 0x77), (4, 0x1C), (5, 0x40), (6, 0xE1)] { ac3[i * 1536 + k] = v } }
+    let (three, _) = tones_in("A_EAC3", ac3)
+    assert three.len() == 2 && three[1].from == 1536 && three[0].samples == 1536 && three[0].rate == 48_000 && three[0].codec == "A_AC3"
+}
+
+test "the list of a channel names what is there, and where something else begins" {
+    let list = live_list([Aired { number: 7, length: 2_000_000, age: 1 }, Aired { number: 8, length: 1_960_000, age: 1 }, Aired { number: 9, length: 4_000_000, age: 2 }], 4, 1, false)
+    assert list == "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-DISCONTINUITY-SEQUENCE:1\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-START:TIME-OFFSET=0\n#EXT-X-MAP:URI=\"init1.mp4\"\n#EXTINF:2.000000,\nlive7.m4s\n#EXTINF:1.960000,\nlive8.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"init2.mp4\"\n#EXTINF:4.000000,\nlive9.m4s\n"
+}
+
+test "a stream that is damaged everywhere ends nothing and fills no memory" {
+    let s = Sender {}
+    s.play(0, 160, 0, FULL)
+    let state: u64 = 11
+    for round in 0..60u64 {
+        let bytes = s.out.clone()
+        for _ in 0..(if round % 3 == 0 { 2000u64 } else { 60 }) {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+            bytes[(state >> 33) % bytes.len()] = ((state >> 20) & 0xFF).to_u8()
+        }
+        let (b, slices, _) = parts_of(bytes, 1316 + round)
+        for i in 1..slices.len() { assert slices[i].start == slices[i - 1].end && slices[i].end > slices[i].start }
+        assert b.bytes.len() <= MOST_HELD
+    }
+    for n in 0..200u64 { let _ = picture_in(n % 2 == 0, s.out.view_of()[n * 7..n * 7 + 300]); let _ = tones_in(["A_AAC", "A_AC3", "A_MPEG/L2"][n % 3], s.out.view_of()[n * 11..]) }
+}

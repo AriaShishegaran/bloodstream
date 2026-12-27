@@ -30,6 +30,11 @@ pub shareable extern service Net {
     @objc("appendData:") priv fn append(all: mackit.base.Ref, more: mackit.base.Ref)
     @c_symbol("bloodstream_web_came") priv fn came_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
     @c_symbol("bloodstream_web_ended") priv fn ended_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+    // For what never ends: see `line.blood`.
+    @objc("suspend") fn rest(task: mackit.base.Ref)
+    @objc("setValue:forHTTPHeaderField:") fn say(request: mackit.base.Ref, value: mackit.base.Ref, name: mackit.base.Ref)
+    @objc("setLength:") fn cut(all: mackit.base.Ref, to: u64)
+    @c_symbol("bloodstream_web_line_came") fn line_came_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
     priv fn signal(count: i64) -> mackit.base.Ref = "dispatch_semaphore_create"
     priv fn give(s: mackit.base.Ref) -> i64 = "dispatch_semaphore_signal"
     priv fn take(s: mackit.base.Ref, until: u64) -> i64 = "dispatch_semaphore_wait"
@@ -43,13 +48,16 @@ priv const SILENCE: f64 = 15.0
 priv const WHOLE: f64 = 40.0
 /// Something large may take this long in all.
 priv const LARGE: f64 = 1200.0
+/// And what never ends may go on for a week. While nobody takes what came, nothing more is asked for, and macOS would call that a silent server.
+/// So whoever listens looks after that: see `sources/line`.
+priv const ENDLESS: f64 = 604_800.0
 
 /// The session keeps nothing on the disk, takes and sends no cookies, and says nothing of who asks.
-priv fn open_session(whole: f64) -> mackit.base.Ref needs { Net, mackit.base.Cf } {
+priv fn open_session(silence: f64, whole: f64) -> mackit.base.Ref needs { Net, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let s = Net.private_settings(Net.c_settings())
-    Net.set_silence(s, SILENCE)
+    Net.set_silence(s, silence)
     Net.set_whole(s, whole)
     Net.send_cookies(s, 0)
     // `NSHTTPCookieAcceptPolicyNever`
@@ -99,16 +107,25 @@ pub fn on_ended(me: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, _se
 
 pub layer Web.Mac: bloodstream.sources.Web needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let ears: mackit.base.Ref = ear_class()
-    let session: mackit.base.Ref = open_session(WHOLE)
+    let session: mackit.base.Ref = open_session(SILENCE, WHOLE)
     defer close_session(session)
-    let patient: mackit.base.Ref = open_session(LARGE)
+    let patient: mackit.base.Ref = open_session(SILENCE, LARGE)
     defer close_session(patient)
+    let long_ears: mackit.base.Ref = line_class()
+    let endless: mackit.base.Ref = open_session(ENDLESS, ENDLESS)
+    defer close_session(endless)
     // The session itself is closed only when nobody can ask any more: a request on a closed one would end the program.
     let closing: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
 
     fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((session, ears), url, most, closing)? }
 
     fn load(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((patient, ears), url, most, closing)? }
+
+    fn begin(url: str, extra: [(str, str)]) -> u64 fails { bloodstream.sources.Trouble } { begin_line((endless, long_ears), url, extra, closing)? }
+
+    fn more(line: u64) -> Option<Vec<u8>> fails { bloodstream.sources.Trouble } { more_of(line, closing)? }
+
+    fn hang_up(line: u64) { end_line(line) }
 
     fn stop() { closing.with { c => c.store(true, .Release) } }
 }

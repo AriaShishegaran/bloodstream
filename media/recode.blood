@@ -64,10 +64,11 @@ pub struct Recoding {
 @derive(Copy, Eq, Show)
 pub enum Recode { Ready(Recoding), Short, Silent }
 
-/// What the sound of a Matroska track is that macOS does not play and that is read here: "dts" or "truehd". Nothing for any other.
+/// What the sound of a Matroska track is that macOS does not play and that is read here: "dts", "truehd", or "mp2", which television has.
+/// Nothing for any other.
 pub fn recoded_kind(codec: str) -> Option<str> {
     if codec.starts_with("A_DTS") { return .Some("dts") }
-    if codec == "A_TRUEHD" { .Some("truehd") } else { .None }
+    match codec { "A_TRUEHD" => .Some("truehd"), "A_MPEG/L2" => .Some("mp2"), _ => .None }
 }
 
 /// `n` bits from bit `at` on, from the left.
@@ -130,8 +131,9 @@ pub fn sound_units(kind: str, frames: [Frame], bytes: [u8], clock: (u64, u64)) -
         let body = bytes[f.from..f.to]
         // Several frames can share a block, which says only when the first of them begins. Those of an MP4 each say when they do.
         if block != .Some((f.at, f.time)) { block = .Some((f.at, f.time)); since = 0 }
-        if kind == "dts" {
-            if dts_head(body) is .Some((samples, r, _)) {
+        if kind == "dts" || kind == "mp2" {
+            let head: Option<(u32, u32, u32)> = if kind == "dts" { dts_head(body) } else if mpeg_head(body) is .Some((n, r, c, _, _)) { .Some((n, r, c)) } else { .None }
+            if head is .Some((samples, r, _)) {
                 out.push(Unit { from: f.from, to: f.to, at: f.at, time_ns: begins.saturating_add(since), samples, rate: r, starts: true })
                 since += samples.to_i64() * 1_000_000_000 / r.to_i64()
             }

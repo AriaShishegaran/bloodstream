@@ -7,6 +7,8 @@ pub linear struct Relay {
     priv secret: str
     priv port: u16
     priv films: Shared<Mutex<Vec<Film>>>
+    /// The live channels that come as a television's stream: see `live.blood`.
+    priv lives: Shared<Mutex<Vec<Live>>>
     priv stopping: Shared<Atomic<bool>>
     priv notes: Shared<Mutex<Vec<Note>>>
     priv streams: Shared<Mutex<Streams>>
@@ -42,7 +44,7 @@ pub fn Relay.open(engine: bloodstream.engine.Engine) -> (Relay, std.os.Fd) needs
     let words = new_secret()?
     let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
     let port = match (try std.sys.Net.local_port(listener)) { .Ok(p) => p, .Err(why) => { std.sys.Net.close_quiet(move listener); fail why } }
-    (Relay { engine: engine.clone(), secret: words, port, films: Shared.new_mutex<Vec<Film>>([]), stopping: Shared.new_atomic(false), notes: Shared.new_mutex<Vec<Note>>([]), streams: Shared.new_mutex(Streams {}), door: Shared.new_mutex(Door {}), began: std.perf.now_ns() }, listener)
+    (Relay { engine: engine.clone(), secret: words, port, films: Shared.new_mutex<Vec<Film>>([]), lives: Shared.new_mutex<Vec<Live>>([]), stopping: Shared.new_atomic(false), notes: Shared.new_mutex<Vec<Note>>([]), streams: Shared.new_mutex(Streams {}), door: Shared.new_mutex(Door {}), began: std.perf.now_ns() }, listener)
 }
 
 /// 32 letters that nobody can guess.
@@ -54,12 +56,13 @@ fn new_secret() -> str needs { std.sys.Random } fails { std.os.Errno } {
 
 /// The same relay, for another thread.
 pub fn Relay.share(r: Relay) -> Relay {
-    Relay { engine: r.engine.clone(), secret: r.secret.clone(), port: r.port, films: r.films.share(), stopping: r.stopping.share(), notes: r.notes.share(), streams: r.streams.share(), door: r.door.share(), began: r.began }
+    Relay { engine: r.engine.clone(), secret: r.secret.clone(), port: r.port, films: r.films.share(), lives: r.lives.share(), stopping: r.stopping.share(), notes: r.notes.share(), streams: r.streams.share(), door: r.door.share(), began: r.began }
 }
 
 pub fn Relay.release(move r: Relay) {
-    let Relay { films, stopping, notes, streams, door, .. } = move r
+    let Relay { films, lives, stopping, notes, streams, door, .. } = move r
     Shared.release_mutex(move films)
+    Shared.release_mutex(move lives)
     Shared.release_atomic(move stopping)
     Shared.release_mutex(move notes)
     Shared.release_mutex(move streams)
@@ -118,7 +121,7 @@ priv fn Relay.keep_film(r: Relay, film: Film, o: Order) -> Playable {
     p
 }
 
-priv fn Relay.url(r: Relay, key: str, name: str) -> str { "http://127.0.0.1:${r.port}/${r.secret}/$key/$name" }
+fn Relay.url(r: Relay, key: str, name: str) -> str { "http://127.0.0.1:${r.port}/${r.secret}/$key/$name" }
 
 /// What the subtitles of track `track` inside the film say at `time`.
 pub fn Relay.caption(r: Relay, key: str, track: u64, time: f64) -> str {
@@ -154,6 +157,7 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Soc
 pub fn Relay.serve_while<T>(r: Relay, listener: std.os.Fd, meanwhile: () -> T) -> T needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, bloodstream.sound.Codecs } {
     // A relay cannot go to another thread whole, but what it is made of can.
     let films = r.films.share()
+    let lives = r.lives.share()
     let stopping = r.stopping.share()
     let notes = r.notes.share()
     let streams = r.streams.share()
@@ -161,7 +165,7 @@ pub fn Relay.serve_while<T>(r: Relay, listener: std.os.Fd, meanwhile: () -> T) -
     let (engine, secret, port, began) = (r.engine.clone(), r.secret.clone(), r.port, r.began)
     let out = scope {
         let server = fork {
-            let mine = Relay { engine: engine.clone(), secret: secret.clone(), port, films: films.share(), stopping: stopping.share(), notes: notes.share(), streams: streams.share(), door: door.share(), began }
+            let mine = Relay { engine: engine.clone(), secret: secret.clone(), port, films: films.share(), lives: lives.share(), stopping: stopping.share(), notes: notes.share(), streams: streams.share(), door: door.share(), began }
             mine.serve(listener)
             mine.release()
         }
@@ -171,6 +175,7 @@ pub fn Relay.serve_while<T>(r: Relay, listener: std.os.Fd, meanwhile: () -> T) -
         done
     }
     Shared.release_mutex(move films)
+    Shared.release_mutex(move lives)
     Shared.release_atomic(move stopping)
     Shared.release_mutex(move notes)
     Shared.release_mutex(move streams)
@@ -192,7 +197,7 @@ pub fn Relay.stop(r: Relay) needs { std.sys.Net } {
 /// A caller has this long to say what it wants. A player says it at once; whoever says nothing holds no worker.
 const ASKING_NS: u64 = 5_000_000_000
 
-priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Clock, bloodstream.sound.Codecs } {
     let rest = std.bytes.Bytes.new()
     let until = std.perf.now_ns() + ASKING_NS
     let .Some(head) = bloodstream.engine.Head.read_while(caller, mut rest, { => !r.is_stopping() && std.perf.now_ns() < until }) else { return }
@@ -202,6 +207,7 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
     if steps.len() != 4 || !same_secret(steps[1], r.secret) { return say(caller, 404, "", []) }
     if method != "GET" && method != "HEAD" { return say(caller, 405, "", []) }
     if steps[3] == "film.mp4" { return r.answer_direct(caller, steps[2], head.field("range")) }
+    if is_of_live(steps[3]) { return r.answer_live(caller, steps[2], steps[3]) }
     r.answer_film(caller, steps[2], steps[3], false)
 }
 
@@ -246,8 +252,9 @@ fn Relay.answer_film(r: Relay, caller: std.os.Fd, key: str, name: str, abroad: b
     }
 }
 
-/// Whether the sound of the film `key` failed in parts in a row, so that another source has to do: it could not be made anew.
-pub fn Relay.gives_up(r: Relay, key: str) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].deaf >= DEAF_MOST } else { false } } }
+/// Whether the sound of the film `key` failed in parts in a row, so that another source has to do: it could not be made anew. Or whether a
+/// channel is not sent any more.
+pub fn Relay.gives_up(r: Relay, key: str) -> bool { r.lives.with_mutex({ mut all => all.any({ l => l.key == key && l.lost }) }) || r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].deaf >= DEAF_MOST } else { false } } }
 
 /// Whether the person is still at part `i` of the film `key`: see `Film.near`.
 fn Relay.near(r: Relay, key: str, i: u64) -> bool { r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].near(i) } else { false } } }

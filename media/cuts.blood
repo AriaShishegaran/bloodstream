@@ -82,10 +82,10 @@ pub struct Listed { pub time: f64, pub size: u64, pub key: bool }
 /// So many frames on each side of one are its neighbors: half a second.
 priv const NEIGHBORS: u64 = 12
 /// Films cut about this often, in seconds.
-priv const USUAL: f64 = 5.0
+priv const EACH_CUT: f64 = 5.0
 
 /// Whether the keyframes show fewer cuts than any film has: one in twenty seconds.
-pub fn Cuts.is_silent(c: Cuts, length: f64) -> bool { c.times.len().to_f64() * 4.0 * USUAL < length }
+pub fn Cuts.is_silent(c: Cuts, length: f64) -> bool { c.times.len().to_f64() * 4.0 * EACH_CUT < length }
 
 /// Adds the cuts that show in the sizes of the frames of a film of `length` seconds. An encoder that has its keyframes at a fixed
 /// distance still has to draw all of a new picture where the film cuts, and that takes many times the bytes of a frame that only says
@@ -103,7 +103,7 @@ pub fn Cuts.add_large(mut c: Cuts, frames: [Listed], length: f64) {
     }
     // How much larger they get differs from encoder to encoder, so the largest count, as many as a film has cuts.
     tops.sort_by { x, y => by_time(y.0, x.0) }
-    tops.truncate((length / USUAL).to_u64())
+    tops.truncate((length / EACH_CUT).to_u64())
     let more: Vec<f64> = [t.1 for t in tops]
     more.retain({ t => distances(c.times, [t], 0.0).is_empty() })
     c.large = more.len()

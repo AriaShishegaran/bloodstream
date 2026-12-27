@@ -1,0 +1,343 @@
+/// A live channel that is sent as a television's stream, cut into parts that macOS plays: each begins with a whole picture, and all of them
+/// have one clock, whatever the stream does. It can lose bytes, come back after a break with another clock, or go on with another size of
+/// picture or another sound after a commercial. Then a new age begins, which has an opening of its own.
+///
+/// What comes is given to `take`. Whenever `slice` says that a part is complete, `write` makes it, and `drop` lets go of it.
+namespace bloodstream.media
+
+/// The numbers of the two tracks.
+pub const PICTURES: u64 = 1
+pub const SOUNDS: u64 = 2
+
+/// Ticks a second of the stream's clock, and after how many it begins anew.
+priv const TICKS: i64 = 90_000
+priv const ROUND: i64 = 0x2_0000_0000
+/// Times that are further apart than this, in seconds, are not of one clock.
+priv const LEAP: i64 = 5
+/// And a sound this far from the picture belongs to another. A sound comes up to a second or two after its picture.
+priv const ASTRAY: i64 = 10
+/// No part is shorter, in microseconds.
+priv const SHORTEST: i64 = 1_000_000
+/// So long a part waits for its first sound, in microseconds. Then it goes without.
+priv const PATIENCE_US: i64 = 3_000_000
+/// A sound that is this far from where it should follow, in ns, has a gap before it.
+priv const GAP_NS: i64 = 60_000_000
+/// A stream without any whole picture is not kept for longer than this many bytes.
+priv const MOST_HELD: u64 = 96 * 1024 * 1024
+/// What of a sound can wait for its end.
+priv const MOST_LEFT: u64 = 64 * 1024
+
+/// What holds for a while: how the picture is made, and the sound.
+pub struct Age { pub number: u64, pub picture: Track, pub sound: Option<Track> = .None, priv sets: Sets }
+
+/// Where a part begins: with which frame, and when that is shown, in microseconds.
+@derive(Copy)
+priv struct Mark { at: u64, time: i64, age: u64, fresh: bool }
+
+/// A part that is complete: its frames are those from `from` on and before `to`.
+@derive(Copy, Eq, Show)
+pub struct Slice {
+    pub age: u64
+    pub from: u64
+    pub to: u64
+    /// In microseconds of the channel's own clock.
+    pub start: i64
+    pub end: i64
+    /// It is the first of its age, and the last.
+    pub fresh: bool
+    pub last: bool
+    /// How long it is complete already, by what came after it, in microseconds.
+    pub waits: i64
+}
+
+pub struct Broadcast {
+    priv stream: Transport = Transport {}
+    /// The language of the person, in all the ways that it is written.
+    priv languages: Vec<str> = []
+    /// Which strands are taken, as of what the stream said last.
+    priv told: u64 = 0
+    priv seen: Option<Strand> = .None
+    priv heard: Option<Strand> = .None
+    /// The pictures, one after the other.
+    priv reel: Reel = Reel {}
+    /// The beginning of a sound whose end did not come yet.
+    priv left: Vec<u8> = []
+    priv frames: Vec<Frame> = []
+    priv bytes: Vec<u8> = []
+    priv marks: Vec<Mark> = []
+    priv ages: Vec<Age> = []
+    /// The number of the next frame.
+    priv count: u64 = 0
+    /// The time of the last picture on the stream's clock, and which time there is `base` on the channel's.
+    priv clock: Option<i64> = .None
+    priv origin: i64 = 0
+    priv base: i64 = 0
+    /// When the latest picture ends, and how long one is.
+    priv until: i64 = 0
+    priv pace: i64 = 40_000
+    /// When the next sound follows, in ns.
+    priv due: Option<i64> = .None
+    /// The sound changed, so the next whole picture begins an age with it.
+    priv turns: Option<Track> = .None
+    /// Why it cannot be shown at all.
+    pub refused: Option<Refusal> = .None
+}
+
+/// A channel for somebody who wants to hear a language, which is written in one of these ways.
+pub fn Broadcast.new(languages: Vec<str>) -> Broadcast { Broadcast { languages: languages.clone() } }
+
+/// Takes what came.
+pub fn Broadcast.take(mut b: Broadcast, bytes: [u8]) {
+    for p in b.stream.take(bytes) { b.take_parcel(p) }
+    if b.stream.told != b.told { b.choose() }
+    if b.stream.locked && b.ages.is_empty() { b.refused = .Some(.Packed) }
+    if b.bytes.len() > MOST_HELD { b.break_off(); b.frames = []; b.bytes = []; b.marks = [] }
+}
+
+priv fn Broadcast.take_parcel(mut b: Broadcast, p: Parcel) {
+    if b.stream.told != b.told { b.choose() }
+    if b.seen is .Some(s) && s.pid == p.pid { for e in b.reel.take(p.time, p.bytes) { b.take_picture(e) } } else if b.heard is .Some(s) && s.pid == p.pid { b.take_sound(p, s.codec) }
+}
+
+/// The stream was cut off, and another one goes on with the same channel.
+pub fn Broadcast.reconnect(mut b: Broadcast) {
+    b.stream = Transport {}
+    b.reel = Reel { hevc: b.reel.hevc }
+    b.told = 0
+    b.break_off()
+}
+
+/// It was no channel but a film, and that was its end: what is here becomes its last part.
+pub fn Broadcast.finish(mut b: Broadcast) {
+    for p in b.stream.finish() { b.take_parcel(p) }
+    if b.reel.finish() is .Some(e) { b.take_picture(e) }
+    if b.marks.is_empty() || b.ages.is_empty() { return }
+    b.marks.push(Mark { at: b.count, time: b.until, age: b.ages[b.ages.len() - 1].number + 1, fresh: true })
+}
+
+/// Which picture and which sound to take, now that the stream has said what there is.
+priv fn Broadcast.choose(mut b: Broadcast) {
+    b.told = b.stream.told
+    let (picture, sound): (Option<Strand>, Option<Strand>) = (.None, .None)
+    let (most, some_picture, some_sound): (u32, bool, bool) = (0, false, false)
+    for s in b.stream.strands {
+        let plays = is_taken(s.codec)
+        if s.kind == .Video { some_picture = true; if plays && picture is .None { picture = .Some(s.clone()) } }
+        if s.kind == .Audio {
+            some_sound = true
+            let score: u32 = (if b.languages.contains(s.language) { 4 } else { 0 }) + (if s.described { 0 } else { 2 }) + 1
+            if plays && score > most { most = score; sound = .Some(s.clone()) }
+        }
+    }
+    // A picture that nobody can see, or a film that is silent by mistake, is not shown.
+    if b.ages.is_empty() { b.refused = if some_picture && picture is .None || some_sound && sound is .None { .Some(.Codec) } else { .None } }
+    let .Some(now) = picture else { return }
+    if !(b.seen is .Some(x) && x == now) { b.reel = Reel { hevc: now.codec == "V_MPEGH/ISO/HEVC" } }
+    let same = b.heard is .Some(x) && sound is .Some(y) && x == y
+    if !same { b.left = []; b.due = .None }
+    b.seen = .Some(now)
+    b.heard = sound
+}
+
+priv fn is_taken(codec: str) -> bool { codec == "V_MPEG4/ISO/AVC" || codec == "V_MPEGH/ISO/HEVC" || codec == "A_AAC" || codec == "A_AC3" || codec == "A_EAC3" || codec == "A_MPEG/L2" }
+
+/// `raw`, which begins anew every 26 hours, as the time that is nearest to `near`.
+priv fn unrolled_time(near: i64, raw: u64) -> i64 {
+    let by = (raw.to_i64() - near) % ROUND
+    near + (if by >= ROUND / 2 { by - ROUND } else if by < -ROUND / 2 { by + ROUND } else { by })
+}
+
+/// A time of the stream on the channel's clock, in ns.
+priv fn Broadcast.own_ns(b: Broadcast, ticks: i64) -> i64 { b.base * 1000 + (ticks - b.origin).saturating_mul(100_000) / 9 }
+
+/// Nothing goes on from here: the next whole picture begins anew, right after the last one.
+priv fn Broadcast.break_off(mut b: Broadcast) {
+    b.base = b.until
+    b.clock = .None
+    b.due = .None
+    b.left = []
+}
+
+// ---- pictures
+
+priv fn Broadcast.take_picture(mut b: Broadcast, e: Exposed) {
+    let shown = picture_in(b.reel.hevc, e.bytes)
+    if shown.bytes.is_empty() { return }
+    // One of which nobody says when it is due follows the one before.
+    let raw = e.due ?? match b.clock { .Some(c) => ((c + b.pace * 9 / 100) % ROUND + ROUND).to_u64() % ROUND.to_u64(), .None => return }
+    if b.clock is .Some(c) && (unrolled_time(c, raw) - c).abs() > LEAP * TICKS { b.break_off() }
+    let ticks = unrolled_time(b.clock ?? raw.to_i64(), raw)
+    let anew = b.clock is .None
+    if anew {
+        if !shown.key || shown.sets is .None && b.ages.is_empty() { return }
+        b.origin = ticks
+    }
+    let time = b.own_ns(ticks) / 1000
+    if shown.key {
+        let other = shown.sets is .Some(s) && !(b.ages.len() > 0 && b.ages[b.ages.len() - 1].sets == s)
+        if anew || other || b.turns is .Some(_) { if !b.begin_age(shown.sets, time) { return } } else if b.marks.is_empty() || time - b.marks[b.marks.len() - 1].time >= SHORTEST {
+            b.marks.push(Mark { at: b.count, time, age: b.ages[b.ages.len() - 1].number, fresh: false })
+        }
+    } else if b.marks.len() > 0 && b.marks[b.marks.len() - 1].fresh && time < b.marks[b.marks.len() - 1].time {
+        // It is shown before the first picture of the age, and leans on one that nobody has.
+        return
+    }
+    if b.clock is .Some(c) { let step = (ticks - c).abs() * 100 / 9; if step >= 10_000 && step <= 50_000 { b.pace = step } }
+    b.clock = .Some(ticks)
+    b.until = std.num.max(b.until, time + b.pace)
+    b.add(PICTURES, time, shown.key, shown.bytes)
+}
+
+/// Begins an age at `time` with these lists, or with those of the age before. Whether that can be.
+priv fn Broadcast.begin_age(mut b: Broadcast, sets: Option<Sets>, time: i64) -> bool {
+    let n = b.ages.len()
+    let mine = match sets { .Some(s) => s.clone(), .None => if n > 0 { b.ages[n - 1].sets.clone() } else { return false } }
+    let .Some(picture) = mine.track(PICTURES) else { if n == 0 { b.refused = .Some(.Broken) }; return false }
+    // The sound goes on as it was, when only the picture is another one.
+    let sound: Option<Track> = match std.mem.take(mut b.turns) { .Some(t) => .Some(t), .None => if n > 0 { b.ages[n - 1].sound.clone() } else { .None } }
+    let number = if n > 0 { b.ages[n - 1].number + 1 } else { 0 }
+    b.ages.push(Age { number, picture, sound, sets: mine })
+    b.marks.push(Mark { at: b.count, time, age: number, fresh: true })
+    b.refused = .None
+    true
+}
+
+priv fn Broadcast.add(mut b: Broadcast, track: u64, time: i64, key: bool, bytes: [u8]) {
+    let from = b.bytes.len()
+    b.bytes.push_bytes(bytes)
+    b.frames.push(Frame { track, time, length: 0, key, at: b.count, from, to: b.bytes.len() })
+    b.count += 1
+}
+
+// ---- sounds
+
+priv fn Broadcast.take_sound(mut b: Broadcast, p: Parcel, codec: str) {
+    let .Some(clock) = b.clock else { return }
+    let began = b.left.len()
+    let all = std.mem.take(mut b.left)
+    if p.torn { all = []; began = 0; b.due = .None }
+    all.push_bytes(p.bytes)
+    let (tones, end) = tones_in(codec, all)
+    let rest = all.view_of()[end..].to_vec()
+    b.left = if rest.len() > MOST_LEFT { [] } else { rest }
+    // What the parcel says is when the first frame is due that begins in it.
+    let said: Option<i64> = match p.time { .Some(raw) => .Some(unrolled_time(clock, raw)), .None => .None }
+    if said is .Some(t) && (t - clock).abs() > ASTRAY * TICKS { b.due = .None; return }
+    let k = b.ages.len() - 1
+    for t in tones {
+        if t.at >= began && said is .Some(ticks) {
+            let at = b.own_ns(ticks)
+            // Counted from the first on, since the stream rounds. Only a gap is believed.
+            if b.due is .None || b.due is .Some(d) && (d - at).abs() > GAP_NS { b.due = .Some(on_sample(at, t.rate)) }
+            said = .None
+        }
+        let .Some(at) = b.due else { continue }
+        b.due = .Some(at + t.samples.to_i64() * 1_000_000_000 / t.rate.to_i64())
+        let mine = t.track(SOUNDS, "")
+        if b.ages[k].sound is .None { if b.turns is .None && b.age_waits(k) { b.ages[k].sound = .Some(mine) } else { b.turns = .Some(mine); continue } } else if b.ages[k].sound is .Some(s) && !is_like(s, mine) { b.turns = .Some(mine); continue }
+        b.turns = .None
+        // What belongs before the first picture is not heard.
+        if at < 0 || b.marks.len() > 0 && b.marks[0].fresh && at < b.marks[0].time * 1000 { continue }
+        b.add(SOUNDS, at / 1000, true, all[t.from..t.to])
+    }
+}
+
+/// The first part of age `k` was not made yet, so it can still be said what its sound is.
+priv fn Broadcast.age_waits(b: Broadcast, k: u64) -> bool { b.marks.any({ m => m.fresh && m.age == b.ages[k].number }) }
+
+/// Where the nearest sample begins, in ns.
+priv fn on_sample(at: i64, rate: u32) -> i64 { ((at.to_f64() * rate.to_f64() / 1e9).round() * 1e9 / rate.to_f64()).to_i64() }
+
+priv fn is_like(a: Track, b: Track) -> bool { a.codec == b.codec && a.rate == b.rate && a.channels == b.channels && a.setup == b.setup }
+
+// ---- parts
+
+/// The next part, when all of it is here.
+pub fn Broadcast.slice(b: Broadcast) -> Option<Slice> {
+    if b.marks.len() < 2 { return .None }
+    let (m, next) = (b.marks[0], b.marks[1])
+    let k = b.ages.find_index({ a => a.number == m.age })?
+    let end = next.time
+    if next.fresh {
+        // Its pictures say when it ends. Between two ages the clock goes on without a gap.
+        end = m.time
+        for f in b.frames { if f.track == PICTURES && f.at < next.at { end = std.num.max(end, f.time + b.pace) } }
+        end = std.num.min(end, next.time)
+        if end <= m.time { end = next.time }
+    } else {
+        // Pictures that come after the next whole one can be shown before it. They are here once a later one is.
+        if !b.frames.any({ f => f.track == PICTURES && f.at > next.at && f.time > next.time }) { return .None }
+        if next_shown(b.frames, PICTURES, next.time.to_u64()) is .Some(s) && s > m.time { end = s }
+    }
+    let waits = b.until - next.time
+    if b.ages[k].sound is .None && b.heard is .Some(_) && !next.fresh && waits < PATIENCE_US { return .None }
+    .Some(Slice { age: m.age, from: m.at, to: next.at, start: m.time, end, fresh: m.fresh, last: next.fresh, waits })
+}
+
+pub fn Broadcast.age(b: Broadcast, number: u64) -> Option<view Age> { b.ages.get_view(b.ages.find_index({ a => a.number == number })?) }
+
+/// The frames of the sound of the part `s`, and those after it that are of the same age, as far as they are here.
+pub fn Broadcast.sounds(b: Broadcast, s: Slice) -> Vec<Frame> {
+    let end: u64 = std.u64.MAX
+    for m in b.marks { if m.fresh && m.at > s.from { end = std.num.min(end, m.at) } }
+    [f for f in b.frames if f.track == SOUNDS && f.at >= s.from && f.at < end]
+}
+
+/// What all frames lie in.
+pub fn Broadcast.held(b: Broadcast) -> [u8] { b.bytes.view_of() }
+
+/// The part `s` as an MP4 has it, the `number`th of the channel. `outlets` are those of its age. `made` is the sound, when it was made anew:
+/// each frame, and when it begins in ns.
+pub fn Broadcast.write(b: Broadcast, s: Slice, number: u32, outlets: [Outlet], made: Option<Vec<(Vec<u8>, i64)>>) -> Vec<u8> {
+    let clock = Timing { tick_ns: 1000, end: std.num.max(s.end, 0).to_u64() }
+    let rate = match outlets.find_index({ o => o.source == SOUNDS }) { .Some(i) => outlets[i].scale.to_i64(), .None => 0 }
+    let sample: fn(i64, i64) -> i64 = { ns, rate => (ns.to_f64() * rate.to_f64() / 1e9).round().to_i64() }
+    if made is .Some(all) {
+        let mine = [f for f in b.frames if f.at >= s.from && f.at < s.to && f.track == PICTURES]
+        let bytes = b.bytes.clone()
+        for (body, at) in all {
+            let from = bytes.len()
+            bytes.push_bytes(body)
+            mine.push(Frame { track: SOUNDS, time: at / 1000, length: 0, key: true, at: s.from, from, to: bytes.len() })
+        }
+        if all.len() > 0 { clock.sound_at = .Some(sample(all[0].1, rate)) }
+        return write_part(number, bytes, mine, outlets, clock)
+    }
+    let mine = [f for f in b.frames if f.at >= s.from && f.at < s.to]
+    if mine.find_index({ f => f.track == SOUNDS }) is .Some(i) { clock.sound_at = .Some(sample(mine[i].time * 1000, rate)) }
+    write_part(number, b.bytes, mine, outlets, clock)
+}
+
+/// Lets go of the part `s`, which was made.
+pub fn Broadcast.drop(mut b: Broadcast, s: Slice) {
+    if b.marks.len() < 2 || b.marks[0].at != s.from { return }
+    let _ = b.marks.remove(0) ?? return
+    // What is shown before the picture that the next part begins with is a piece of that part.
+    b.marks[0].time = s.end
+    b.frames.retain({ f => f.at >= s.to })
+    let keep = if b.frames.is_empty() { b.bytes.len() } else { b.frames[0].from }
+    b.bytes = b.bytes.view_of()[keep..].to_vec()
+    for f in mut b.frames { f.from -= keep; f.to -= keep }
+    let age = b.marks[0].age
+    b.ages.retain({ a => a.number >= age })
+}
+
+/// A part that can be asked for: its number, how long it is in microseconds, and its age.
+@derive(Copy, Eq, Show)
+pub struct Aired { pub number: u64, pub length: i64, pub age: u64 }
+
+/// The list of the parts that are there now. `longest` is how many seconds the longest of the channel has, `breaks` how many ages ended among
+/// those that are gone, and `over` whether there will be no more. The player begins with the first of them, and not near the end as it does by
+/// itself: what a sender gives at once in the beginning is what it can live on when the line falters.
+pub fn live_list(parts: [Aired], longest: u64, breaks: u64, over: bool) -> str {
+    let out = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:$longest\n#EXT-X-MEDIA-SEQUENCE:${if parts.is_empty() { 0 } else { parts[0].number }}\n#EXT-X-DISCONTINUITY-SEQUENCE:$breaks\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-START:TIME-OFFSET=0\n"
+    for i in 0..parts.len() {
+        let p = parts[i]
+        if i > 0 && parts[i - 1].age != p.age { out.push("#EXT-X-DISCONTINUITY\n") }
+        if i == 0 || parts[i - 1].age != p.age { out.push("#EXT-X-MAP:URI=\"init${p.age}.mp4\"\n") }
+        let us = std.num.max(p.length, 1).to_u64()
+        out.push("#EXTINF:${us / 1_000_000}.${six(us % 1_000_000)},\nlive${p.number}.m4s\n")
+    }
+    if over { out.push("#EXT-X-ENDLIST\n") }
+    out
+}
