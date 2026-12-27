@@ -46,6 +46,11 @@ id=app.bloodstream.Bloodstream
 # the one place that says it; the build number counts itself.
 version=$(sed -n 's|^pub const VERSION: str = "\([0-9]*\.[0-9]*\.[0-9]*\)"$|\1|p' "$root/core/version.blood")
 [ -n "$version" ] || { echo "bundle: core/version.blood says no version" >&2; exit 1; }
+# The README shows the version in a picture, which is drawn by hand. A release is where a forgotten one is found.
+if [ -n "$profile" ] && ! grep -qF ">v$version<" "$root/docs/images/badge-release.svg"; then
+  echo "bundle: docs/images/badge-release.svg does not say v$version yet, and the README shows it" >&2
+  exit 1
+fi
 number=$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)
 
 # NSAllowsLocalNetworking: the player asks the relay, a server on this Mac, over plain http. Everything else stays https.

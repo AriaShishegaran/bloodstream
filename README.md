@@ -11,11 +11,11 @@ The download is 4.7 MB.
 
 <a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="docs/images/download.svg" width="280" height="48" alt="Download for Mac"></a>
 
-<a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="https://img.shields.io/github/v/release/erik-kroon/bloodstream?label=release&amp;labelColor=3a3236&amp;color=9C2139" alt="The latest release"></a>
-<a href="#mac"><img src="https://img.shields.io/badge/macOS-15%2B%2C_Apple_silicon-9C2139?labelColor=3a3236" alt="macOS 15 or later, on Apple silicon"></a>
-<a href="#linux"><img src="https://img.shields.io/badge/Linux-first_version-57111F?labelColor=3a3236" alt="Linux: a first version"></a>
-<a href="https://blood-lang.org"><img src="https://img.shields.io/badge/made_in-Blood-9C2139?labelColor=3a3236" alt="Made in Blood"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-9C2139?labelColor=3a3236" alt="MIT license"></a>
+<a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="docs/images/badge-release.svg" height="20" alt="The latest release"></a>
+<a href="#mac"><img src="docs/images/badge-macos.svg" height="20" alt="macOS 15 or later, on Apple silicon"></a>
+<a href="#linux"><img src="docs/images/badge-linux.svg" height="20" alt="Linux: a first version"></a>
+<a href="https://blood-lang.org"><img src="docs/images/badge-blood.svg" height="20" alt="Made in Blood"></a>
+<a href="LICENSE"><img src="docs/images/badge-license.svg" height="20" alt="MIT license"></a>
 
 [Features](#features) · [Keys](#keys) · [What it plays](#what-it-plays) · [Where films come from](#where-films-come-from) · [Privacy](#what-leaves-your-computer)
 
