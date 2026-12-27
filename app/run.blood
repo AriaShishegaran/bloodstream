@@ -526,10 +526,7 @@ priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
     }
     if screen.plane is .None && wanted != 0 && screen.player[0].raw() is .Some(raw) { screen.plane = bloodstream.window.Plane.open(wanted, raw) }
     if screen.under is .None && screen.plane is .Some(p) && screen.player[0].raw_behind() is .Some(other) {
-        // It comes in on top of the first, and goes under it before anybody sees that.
-        let under = bloodstream.window.Plane.open(wanted, other)
-        if under is .Some(u) { p.cover(u) }
-        screen.under = under
+        screen.under = .Some(p.beneath(other))
     }
     a.on_plane = screen.plane is .Some(p) && p.is_ready()
     a.on_plane != was
