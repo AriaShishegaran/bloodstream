@@ -41,6 +41,8 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them. The pointer goes with them. Full screen belongs to the film: F takes the window there, Escape brings it back before it closes the film, the next episode stays there, and closing the film brings the window back too. A window that was in full screen before the film stays as it was. All that is at the bottom stands on the lines of the bar, with Play in the middle of the window. What a button does, and its key, stands over the bar while it is lit.
 
+**The quality.** Its button is there when the film has another one, and not before. The menu says only what one sees, 4K or 720p, and not whether that is another source or inside the one that plays. The other one goes on from the same place, paused if it was, and comes from the same add-on if it can. When it does not play, two more are tried at most, and then the film is back as it was, with a sentence that says so. Automatic is there only where the player can change by itself. What was chosen counts for the next episode too, until somebody picks a source.
+
 **Subtitles.** Their menu has four sizes, and stays open while one tries them. Those that are pictures lie where the disc had them, but never under the controls. Text comes first in the same language, unless somebody chose the pictures.
 
 **Picture in picture.** The film goes into a small window that floats over all apps and in every space, and the pages are there again. One drags it by the film, and sizes it by its edges and corners, in the film's own shape. The pointer shows that as it does at any window, and a small mark lights up at the edge that it would take, also while another app is in front. It stays wholly on the display, and comes back to the same place, also the next day. Under the pointer it has Play, ten seconds each way, the way back and Close, and the subtitles show in it too. Whoever asks for a page while a film plays, with Command-, or Command-1 to 4, keeps the film like this.
@@ -91,7 +93,7 @@ While a film plays:
 | 0 to 9 | to that tenth of the film |
 | Up and Down, M | louder and quieter, mute |
 | F | full screen |
-| C, S, T | subtitles on and off, sources, television |
+| C, Q, S, T | subtitles on and off, quality, sources, television |
 | W | watch together: copy an invite, or copy it again |
 | N, Shift-N | the next episode, and the one before |
 | Command-Z | back to where a far jump began, and there again |
