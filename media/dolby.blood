@@ -1,0 +1,197 @@
+/// Dolby Digital and Dolby Digital Plus as films have them: what a frame says of itself, read up to its last byte, so that a television can
+/// be handed it as it is and be told beforehand what it is. By ETSI TS 102 366. A frame that does not add up is none.
+namespace bloodstream.media
+
+/// How many samples of each channel a frame has that is handed on. Dolby Digital Plus knows shorter ones, which no MP4 may have.
+pub const DOLBY_SAMPLES: u32 = 1536
+/// And how many a second has of them.
+pub const DOLBY_RATE: u32 = 48_000
+
+/// A frame, with all that belongs to it: Dolby Digital Plus adds more channels in pieces of their own.
+@derive(Copy, Eq, Show)
+pub struct DolbyFrame {
+    /// Dolby Digital Plus, and not Dolby Digital.
+    pub plus: bool
+    /// The channels, with the one for the lows.
+    pub channels: u32
+    /// How many sounds with a place of their own it has at most, which is what Atmos adds, or 0.
+    pub objects: u32 = 0
+    pub kbps: u32
+    priv version: u32
+    priv mode: u32
+    priv layout: u32
+    priv low: u32
+    /// Of Dolby Digital, the number that stands for how large it is.
+    priv size_code: u32 = 0
+    /// How many pieces follow the first, and which places their channels have.
+    priv more: u32 = 0
+    priv places: u32 = 0
+}
+
+/// Whether `codec` is one of the two, as Matroska calls them.
+pub fn is_dolby(codec: str) -> bool { codec == "A_AC3" || codec == "A_EAC3" }
+
+/// The kbit a second of Dolby Digital, two numbers for each.
+priv const KBPS: [u32; 19] = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640]
+/// More pieces than any frame has.
+priv const MOST_PIECES: u32 = 8
+
+/// The places of channels, as Dolby Digital Plus numbers them, from the left of 16 bits: left, center, right, left and right behind, and
+/// further down pairs that count twice.
+priv const LAYOUTS: [u32; 8] = [0xA000, 0x4000, 0xA000, 0xE000, 0xA100, 0xE100, 0xB800, 0xF800]
+priv const LOW: u32 = 0x0001
+priv const PAIRS: u32 = 0x0674
+
+/// Reads on from where it is, some bits at a time.
+@derive(Copy)
+priv struct Steps { at: u64 }
+priv fn Steps.next(mut s: Steps, bytes: [u8], n: u64) -> Option<u32> {
+    let out = bits_at(bytes, s.at, n)?
+    s.at += n
+    .Some(out)
+}
+/// Steps over `n` bits when the next one says that they are there.
+priv fn Steps.leave(mut s: Steps, bytes: [u8], n: u64) -> Option<()> { if s.next(bytes, 1)? == 1 { s.at += n }; .Some(()) }
+
+/// The frame that is all of `bytes`. Nothing when a length in it lies, when it is not at 48 kHz, or when it is of a sort that is not handed on.
+pub fn dolby_frame(plus: bool, bytes: [u8]) -> Option<DolbyFrame> { if plus { plus_frame(bytes) } else { plain_frame(bytes) } }
+
+priv fn plain_frame(b: [u8]) -> Option<DolbyFrame> {
+    let s = Steps { at: 0 }
+    if s.next(b, 16)? != 0x0B77 { return .None }
+    s.at += 16
+    let (rate, size) = (s.next(b, 2)?, s.next(b, 6)?)
+    let (version, mode, layout) = (s.next(b, 5)?, s.next(b, 3)?, s.next(b, 3)?)
+    // Two languages in one sound, one for each ear, are mixed here and not there.
+    if rate != 0 || size >= 38 || version > 8 || layout == 0 { return .None }
+    if layout == 2 { s.at += 2 } else {
+        if layout & 1 == 1 && layout != 1 { s.at += 2 }
+        if layout & 4 == 4 { s.at += 2 }
+    }
+    let low = s.next(b, 1)?
+    let kbps = KBPS[(size / 2).to_u64()]
+    if b.len() != kbps.to_u64() * 4 { return .None }
+    .Some(DolbyFrame { plus: false, channels: count_of(LAYOUTS[layout.to_u64()] | low * LOW), kbps, version, mode, layout, low, size_code: size / 2 })
+}
+
+/// How many channels have these places.
+priv fn count_of(places: u32) -> u32 {
+    let n: u32 = 0
+    for i in 0..16u32 { if (places >> i) & 1 == 1 { n += if (PAIRS >> i) & 1 == 1 { 2 } else { 1 } } }
+    n
+}
+
+/// One piece of a frame of Dolby Digital Plus.
+@derive(Copy)
+priv struct Piece { kind: u32, size: u64, version: u32, mode: u32 = 0, layout: u32, low: u32, map: Option<u32> = .None, objects: u32 = 0 }
+
+priv fn plus_frame(b: [u8]) -> Option<DolbyFrame> {
+    let first = piece_in(b)?
+    if first.kind != 0 { return .None }
+    let out = DolbyFrame { plus: true, channels: 0, objects: first.objects, kbps: 0, version: first.version, mode: first.mode, layout: first.layout, low: first.low }
+    let places = LAYOUTS[first.layout.to_u64()] | first.low * LOW
+    let at = first.size
+    while at < b.len() {
+        // A second sound beside the first, or a piece that belongs to one, is of no use here.
+        let p = piece_in(b[at..])?
+        if p.kind != 1 || out.more >= MOST_PIECES { return .None }
+        out.more += 1
+        if p.objects > 0 { out.objects = p.objects }
+        let map = p.map ?? LAYOUTS[p.layout.to_u64()] | p.low * LOW
+        places = places | map
+        // The box of an MP4 counts them from the other end, from the pair beside the center on, and has the second one for the lows last.
+        for j in 0..8u32 { if (map >> (10 - j)) & 1 == 1 { out.places = out.places | 1u32 << j } }
+        if (map >> 1) & 1 == 1 { out.places = out.places | 0x100 }
+        at += p.size
+    }
+    out.channels = count_of(places)
+    // 1536 samples at 48 kHz are 32 ms.
+    out.kbps = (b.len() / 4).to_u32()
+    .Some(out)
+}
+
+/// The piece that `all` begins with, which has to be there up to its end.
+priv fn piece_in(all: [u8]) -> Option<Piece> {
+    let s = Steps { at: 0 }
+    if s.next(all, 16)? != 0x0B77 { return .None }
+    let (kind, which) = (s.next(all, 2)?, s.next(all, 3)?)
+    let size = (s.next(all, 11)?.to_u64() + 1) * 2
+    let (rate, blocks) = (s.next(all, 2)?, s.next(all, 2)?)
+    let (layout, low, version) = (s.next(all, 3)?, s.next(all, 1)?, s.next(all, 5)?)
+    // At 48 kHz, with all six blocks, of the first sound.
+    if kind > 1 || which != 0 || rate != 0 || blocks != 3 || version < 11 || version > 16 || layout == 0 || size > all.len() { return .None }
+    let b = all[..size]
+    let p = Piece { kind, size, version, layout, low }
+    s.at += 5
+    s.leave(b, 8)?
+    if kind == 1 && s.next(b, 1)? == 1 { p.map = .Some(s.next(b, 16)?) }
+    if s.next(b, 1)? == 1 { s.over_mixing(b, p)? }
+    if s.next(b, 1)? == 1 {
+        p.mode = s.next(b, 3)?
+        s.at += 2
+        if layout == 2 { s.at += 4 }
+        if layout >= 6 { s.at += 2 }
+        s.leave(b, 8)?
+        s.at += 1
+    }
+    // What was added later: the last bit of its first byte says that sounds have places, and the next byte how many do.
+    if s.next(b, 1)? == 1 {
+        let more = s.next(b, 6)?
+        if more >= 1 && s.next(b, 8)? & 1 == 1 { p.objects = s.next(b, 8)? }
+    }
+    .Some(p)
+}
+
+/// Steps over what a piece says of how it is mixed for fewer loudspeakers, and with other sounds.
+priv fn Steps.over_mixing(mut s: Steps, b: [u8], p: Piece) -> Option<()> {
+    if p.layout > 2 {
+        s.at += 2
+        if p.layout & 1 == 1 { s.at += 6 }
+        if p.layout & 4 == 4 { s.at += 6 }
+    }
+    if p.low == 1 { s.leave(b, 5)? }
+    if p.kind != 0 { return .Some(()) }
+    s.leave(b, 6)?
+    s.leave(b, 6)?
+    match s.next(b, 2)? {
+        1 => s.at += 5
+        2 => s.at += 12
+        3 => { let long = s.next(b, 5)?; s.at += (long.to_u64() + 2) * 8 }
+        _ => {}
+    }
+    if p.layout < 2 { s.leave(b, 14)? }
+    if s.next(b, 1)? == 1 { for _ in 0..6u64 { s.leave(b, 5)? } }
+    .Some(())
+}
+
+/// What a list for a television calls it.
+pub fn DolbyFrame.codec_words(f: DolbyFrame) -> str { if f.plus { "ec-3" } else { "ac-3" } }
+/// And its channels: "6", or "16/JOC" for Atmos.
+pub fn DolbyFrame.channel_words(f: DolbyFrame) -> str { if f.objects > 0 { "${f.objects}/JOC" } else { "${f.channels}" } }
+/// Whether `f` and `g` are for the same loudspeakers, so that one can follow the other.
+pub fn DolbyFrame.fits(f: DolbyFrame, g: DolbyFrame) -> bool { f.plus == g.plus && f.layout == g.layout && f.low == g.low && f.more == g.more && f.places == g.places }
+
+/// The box of an MP4 that says all this.
+fn DolbyFrame.box(f: DolbyFrame) -> Vec<u8> {
+    let b = Boxes {}
+    if !f.plus {
+        let bits = (f.version << 17) | (f.mode << 14) | (f.layout << 11) | (f.low << 10) | (f.size_code << 5)
+        b.box("dac3") { mut b => b.u8(bits >> 16); b.u16(bits & 0xFFFF) }
+        return b.into_vec()
+    }
+    b.box("dec3") { mut b =>
+        b.u16((f.kbps & 0x1FFF) << 3)
+        b.u16((f.version << 9) | (f.mode << 4) | (f.layout << 1) | f.low)
+        // How many pieces follow, and the places of their channels, which take a byte more.
+        if f.more == 0 { b.u8(0) } else { b.u16((f.more << 9) | f.places) }
+        if f.objects > 0 { b.u8(1); b.u8(f.objects) }
+    }
+    b.into_vec()
+}
+
+/// The sound `t`, whose frames are like `f`, as a track of an MP4 that has it as it is.
+pub fn Outlet.from_dolby(t: Track, f: DolbyFrame) -> Outlet {
+    let out = Outlet { source: t.number, kind: .Audio, entry: [], scale: DOLBY_RATE, prefix: t.prefix.clone() }
+    out.sound(Track { channels: f.channels, ..t.clone() }, DOLBY_RATE, DOLBY_SAMPLES, f.codec_words(), f.box())
+    out
+}

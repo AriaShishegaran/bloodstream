@@ -1,0 +1,82 @@
+/// Dolby as an encoder makes it, with more channels and with Atmos, and damaged; and what an MP4 and a list say of each.
+namespace bloodstream.media
+
+/// `head` and then nothing, up to `size` bytes.
+priv fn padded(head: [u8], size: u64) -> Vec<u8> {
+    let out = head.to_vec()
+    while out.len() < size { out.push(0) }
+    out
+}
+
+/// The heads of frames that an encoder made: 5.1 and stereo of Dolby Digital, and 5.1 and one channel of Dolby Digital Plus.
+priv fn six_plain() -> Vec<u8> { padded([0x0B, 0x77, 0x37, 0xA9, 0x24, 0x40, 0xEB, 0xF8, 0x40, 0x3E], 2560) }
+priv fn two_plain() -> Vec<u8> { padded([0x0B, 0x77, 0x59, 0xFC, 0x14, 0x40, 0x43, 0xE1, 0x06, 0xF4], 768) }
+priv fn six_plus() -> Vec<u8> { padded([0x0B, 0x77, 0x02, 0xFF, 0x3F, 0x87, 0xC0, 0x00, 0x20, 0xA4], 1536) }
+priv fn one_plus() -> Vec<u8> { padded([0x0B, 0x77, 0x00, 0xBF, 0x32, 0x87, 0xC0, 0x00, 0x21, 0x05], 384) }
+
+/// A piece of Dolby Digital Plus of 5.1 or, when `map` says where its channels are, one that follows such a piece. With Atmos when `objects`.
+priv fn plus_piece(size: u64, map: Option<u64>, objects: u64) -> Vec<u8> {
+    let kind: u64 = if map is .Some(_) { 1 } else { 0 }
+    let fields: Vec<(u64, u64)> = [(0x0B77, 16), (kind, 2), (0, 3), (size / 2 - 1, 11), (0, 2), (3, 2), (if kind == 1 { 6 } else { 7 }, 3), (1 - kind, 1), (16, 5), (27, 5), (1, 1), (0x55, 8)]
+    if map is .Some(m) { fields.push((1, 1)); fields.push((m, 16)) }
+    // How it is mixed, with everything that can stand there for 5.1, and then what sort of sound it is.
+    if kind == 0 { for f in [(1u64, 1u64), (1, 2), (3, 3), (4, 3), (5, 3), (6, 3), (1, 1), (9, 5), (1, 1), (33, 6), (0, 1), (3, 2), (1, 5), (0, 24), (1, 1), (0, 1), (1, 1), (7, 5), (0, 4)] { fields.push(f) } } else { fields.push((0, 1)) }
+    for f in [(1u64, 1u64), (2, 3), (0, 2), (1, 2), (1, 1), (0, 8), (0, 1)] { fields.push(f) }
+    if objects > 0 { for f in [(1u64, 1u64), (1, 6), (1, 8), (objects, 8)] { fields.push(f) } } else { fields.push((0, 1)) }
+    padded(packed(fields), size)
+}
+
+test "a frame of Dolby says what it is, for how many loudspeakers and how large" {
+    let (a, b, c, d) = (dolby_frame(false, six_plain()), dolby_frame(false, two_plain()), dolby_frame(true, six_plus()), dolby_frame(true, one_plus()))
+    assert a is .Some(f) && f.channels == 6 && f.kbps == 640 && f.codec_words() == "ac-3" && f.channel_words() == "6"
+    assert b is .Some(f) && f.channels == 2 && f.kbps == 192
+    assert c is .Some(f) && f.channels == 6 && f.kbps == 384 && f.codec_words() == "ec-3" && f.objects == 0
+    assert d is .Some(f) && f.channels == 1 && f.kbps == 96
+    assert !(a ?? return).fits(b ?? return) && (a ?? return).fits(a ?? return)
+    // One is not taken for the other.
+    assert dolby_frame(true, six_plain()) is .None && dolby_frame(false, six_plus()) is .None
+}
+
+test "the box in an MP4 is the one that others write for the same frame" {
+    assert (dolby_frame(false, six_plain()) ?? return).box() == [0, 0, 0, 11, 0x64, 0x61, 0x63, 0x33, 0x10, 0x3E, 0x40]
+    assert (dolby_frame(false, two_plain()) ?? return).box() == [0, 0, 0, 11, 0x64, 0x61, 0x63, 0x33, 0x10, 0x11, 0x40]
+    assert (dolby_frame(true, six_plus()) ?? return).box() == [0, 0, 0, 13, 0x64, 0x65, 0x63, 0x33, 0x0C, 0x00, 0x20, 0x0F, 0x00]
+    assert (dolby_frame(true, one_plus()) ?? return).box() == [0, 0, 0, 13, 0x64, 0x65, 0x63, 0x33, 0x03, 0x00, 0x20, 0x02, 0x00]
+}
+
+test "Dolby Digital Plus with two more channels behind, and with Atmos, says so in its box and in a list" {
+    // The second piece has the channels at the sides once more, and a pair behind them.
+    let wide = all([plus_piece(1024, .None, 0), plus_piece(512, .Some(0x1A00), 0)])
+    let .Some(f) = dolby_frame(true, wide) else { assert false; return }
+    assert f.channels == 8 && f.kbps == 384 && f.channel_words() == "8"
+    // One piece follows, and its pair is the second place that the box counts.
+    assert f.box().view_of()[8..] == [0x0C, 0x00, 0x20, 0x2F, 0x02, 0x02]
+    let .Some(g) = dolby_frame(true, plus_piece(1536, .None, 16)) else { assert false; return }
+    assert g.channels == 6 && g.objects == 16 && g.channel_words() == "16/JOC" && g.box().view_of()[8..] == [0x0C, 0x00, 0x20, 0x2F, 0x00, 0x01, 0x10]
+    assert !f.fits(g)
+}
+
+test "a frame whose length lies is none, whatever is wrong with it" {
+    for good in [six_plain(), two_plain()] { assert dolby_frame(false, good) is .Some(_) && dolby_frame(false, good[..good.len() - 1]) is .None && dolby_frame(false, all([good.clone(), [0]])) is .None }
+    let wide = all([plus_piece(1024, .None, 0), plus_piece(512, .Some(0x1A00), 0)])
+    for n in [0u64, 1, 5, 12, 1023, 1025, 1100, 1535] { assert "$n ${dolby_frame(true, wide[..n]) is .None}" == "$n true" }
+    // A second sound beside the first, and one that is not at 48 kHz.
+    assert dolby_frame(true, all([plus_piece(1024, .None, 0), plus_piece(512, .None, 0)])) is .None
+    let slow = six_plain()
+    slow[4] = slow[4] | 0x40
+    assert dolby_frame(false, slow) is .None && dolby_frame(false, []) is .None && dolby_frame(true, []) is .None
+}
+
+test "whatever a damaged file has there, reading it ends and the numbers stay within what a frame can be" {
+    let r = std.rand.seeded(77)
+    let goods = [(false, six_plain()), (true, six_plus()), (true, all([plus_piece(1024, .None, 0), plus_piece(512, .Some(0x1A00), 16)]))]
+    let read: u64 = 0
+    for i in 0..6000u64 {
+        let (plus, bad) = (goods[i % 3].0, goods[i % 3].1.clone())
+        for _ in 0..1 + r.below(6) { bad[r.below(40)] = r.below(256).to_u8() }
+        let cut = if r.below(3) == 0 { r.below(bad.len() + 1) } else { bad.len() }
+        if dolby_frame(plus, bad[..cut]) is .Some(f) { assert f.channels >= 1 && f.channels <= 20 && f.objects < 256 && f.kbps <= 6144 && f.box().len() <= 16; read += 1 }
+    }
+    // Some of them are still whole, and most are not.
+    assert read > 100 && read < 4000
+}

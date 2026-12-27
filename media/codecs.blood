@@ -129,7 +129,7 @@ priv fn picture(t: Track, kind: str, setup: str) -> Vec<u8> fails { Refusal } {
     b.into_vec()
 }
 
-priv fn Outlet.sound(mut o: Outlet, t: Track, rate: u32, samples: u32, kind: str, setup: Vec<u8>) {
+fn Outlet.sound(mut o: Outlet, t: Track, rate: u32, samples: u32, kind: str, setup: Vec<u8>) {
     let b = Boxes {}
     b.box(kind) { mut b =>
         b.zeros(6)
