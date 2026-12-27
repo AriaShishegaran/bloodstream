@@ -1,0 +1,195 @@
+/// What a torrent is, as a file. From a link the engine learns that only from other people, and after a restart it has to ask them again.
+/// With the file it needs nobody: it finds what is on the disk, and plays it without a network. The engine hands out no such file, but
+/// tells everybody who asks as people with torrents ask each other, so the app asks its own engine like that, on this computer.
+namespace bloodstream.engine
+
+@derive(Copy, std.Json) priv struct Stats { network: Network = Network {} }
+@derive(Copy, std.Json) priv struct Network { listen_port: u32 = 0 }
+
+/// The pieces that a description is told in, and the largest there is.
+priv const PART: u64 = 16_384
+priv const LARGEST: u64 = 32 * 1024 * 1024
+/// No message of the engine to somebody who only asks for this is longer: which pieces it has, at most.
+priv const LONGEST: u64 = 4 * 1024 * 1024
+/// So long the engine has for all of it. While it checks a film on the disk it answers nobody.
+priv const PATIENCE_NS: u64 = 30_000_000_000
+
+/// The torrent file of `source`, which the engine has, with the addresses that the source names. `keep` says for how long it is wanted.
+pub fn Engine.describe(e: Engine, source: bloodstream.core.Source, keep: () -> bool) -> Vec<u8> needs { Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let stats: Stats = decoded(e.ask("GET", "/api/v1/stats", "")?)?
+    let port = stats.network.listen_port
+    if port == 0 || port > 65_535 { fail .Away }
+    let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port.to_u16()), .None)
+    let .Ok(fd) = move came else { fail .Away }
+    let until = std.perf.now_ns() + PATIENCE_NS
+    let told = try describe_over(fd, source.hash, { => keep() && std.perf.now_ns() < until })
+    std.sys.Net.close_quiet(move fd)
+    torrent_file(told?, source.trackers)
+}
+
+/// The same from whoever is at the other end of `fd`: what the torrent `hash` is, in the very bytes that the hash was made of.
+fn describe_over(fd: std.os.Fd, hash: str, keep: () -> bool) -> Vec<u8> needs { std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let .Some(id) = hash_bytes(hash) else { fail .Refused { status: 0, why: "no torrent" } }
+    let hello = std.bytes.Bytes.new()
+    hello.push_byte(19)
+    hello.push_str("BitTorrent protocol")
+    // The one bit that says that more can be asked for than pieces.
+    hello.push_bytes(b"\x00\x00\x00\x00\x00\x10\x00\x00")
+    hello.push_bytes(id)
+    hello.push_str("-AA0000-000000000000")
+    push_message(mut hello, 0, "d1:md11:ut_metadatai${MINE}eee")
+    if (try std.sys.Net.send(fd, hello)).is_err() { fail .Away }
+    let (inbox, t) = (std.bytes.Bytes.new(), Telling {})
+    loop {
+        let next = t.hear(mut inbox)?
+        match next {
+            .More => {}
+            .Say(words) => if (try std.sys.Net.send(fd, words)).is_err() { fail .Away }
+            .All => break
+        }
+        if next is .Say(_) { continue }
+        if !ready(fd, keep) { fail .Away }
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut inbox, 256 * 1024)
+        if got is .Err(_) | .Ok(0) { fail .Away }
+    }
+    // What does not fit its own name is of no use, wherever it came from.
+    if std.crypto.sha1(t.told) != id { fail .Refused { status: 0, why: "not that torrent" } }
+    t.told
+}
+
+/// The number under which this side wants to be told.
+priv const MINE: u8 = 3
+
+/// How far the telling is.
+struct Telling {
+    priv greeted: bool = false
+    /// The number under which the other side wants to be asked, once it has said so.
+    priv theirs: Option<u8> = .None
+    told: Vec<u8> = []
+    priv missing: u64 = 0
+    priv have: Vec<bool> = []
+}
+
+enum Next { More, Say(std.bytes.Bytes), All }
+
+/// Takes what came, and says what to do. What is only half there yet stays in `inbox`.
+fn Telling.hear(mut t: Telling, mut inbox: std.bytes.Bytes) -> Next fails { Trouble } {
+    if !t.greeted {
+        if inbox.len() < 68 { return .More }
+        inbox.consume(68)
+        t.greeted = true
+    }
+    while inbox.len() >= 4 {
+        let v = inbox.view_of()
+        let long = (v[0].to_u64() << 24) | (v[1].to_u64() << 16) | (v[2].to_u64() << 8) | v[3].to_u64()
+        if long > LONGEST { fail .Refused { status: 0, why: "too long" } }
+        if inbox.len() < 4 + long { return .More }
+        let words = v[4..4 + long].to_vec()
+        inbox.consume(4 + long)
+        // Everything else that people with torrents tell each other is of no interest here.
+        if words.len() < 2 || words[0] != 20 { continue }
+        if words[1] == 0 && t.theirs is .None { return .Say(t.ask_for(words.view_of()[2..])?) }
+        if words[1] == MINE { t.take(words.view_of()[2..])? }
+        if t.theirs is .Some(_) && t.missing == 0 { return .All }
+    }
+    .More
+}
+
+/// The other side said how large the description is. All of its parts are asked for at once.
+priv fn Telling.ask_for(mut t: Telling, said: [u8]) -> std.bytes.Bytes fails { Trouble } {
+    let (.Some(number), .Some(size)) = (number_after(said, "11:ut_metadatai"), number_after(said, "13:metadata_sizei")) else { fail .Refused { status: 0, why: "does not tell" } }
+    if number == 0 || number > 255 || size == 0 || size > LARGEST { fail .Refused { status: 0, why: "does not tell" } }
+    t.theirs = .Some(number.to_u8())
+    t.told = Vec.filled(size, 0u8)
+    let parts = (size + PART - 1) / PART
+    t.have = Vec.filled(parts, false)
+    t.missing = parts
+    let out = std.bytes.Bytes.new()
+    for i in 0..parts { push_message(mut out, number.to_u8(), "d8:msg_typei0e5:piecei${i}ee") }
+    out
+}
+
+/// One part of it: a small dictionary that says which, and then its bytes.
+priv fn Telling.take(mut t: Telling, said: [u8]) fails { Trouble } {
+    let .Some(end) = end_of_value(said) else { fail .Refused { status: 0, why: "damaged" } }
+    let head = said[..end]
+    let (.Some(kind), .Some(part)) = (number_after(head, "8:msg_typei"), number_after(head, "5:piecei")) else { fail .Refused { status: 0, why: "damaged" } }
+    if kind != 1 || part >= t.have.len() { fail .Refused { status: 0, why: "does not tell" } }
+    let (from, bytes) = (part * PART, said[end..])
+    if bytes.len() != std.num.min(PART, t.told.len() - from) { fail .Refused { status: 0, why: "damaged" } }
+    if t.have[part] { return }
+    for i in 0..bytes.len() { t.told[from + i] = bytes[i] }
+    t.have[part] = true
+    t.missing -= 1
+}
+
+/// A message of the kind that says more than pieces, for the number `to`.
+priv fn push_message(mut out: std.bytes.Bytes, to: u8, words: str) {
+    out.push_u32_be((words.len() + 2).to_u32())
+    out.push_byte(20)
+    out.push_byte(to)
+    out.push_str(words)
+}
+
+/// The number that stands right after `mark`: 12 for "i" in "i12e".
+priv fn number_after(said: [u8], mark: str) -> Option<u64> {
+    let want = std.bytes.of_str(mark)
+    if said.len() < want.len() { return .None }
+    for at in 0..said.len() - want.len() + 1 {
+        if said[at..at + want.len()] != want.view_of() { continue }
+        let (n, i): (u64, u64) = (0, at + want.len())
+        while i < said.len() && said[i] >= '0' && said[i] <= '9' && n < 1_000_000_000_000 { n = n * 10 + (said[i] - '0').to_u64(); i += 1 }
+        return if i > at + want.len() && i < said.len() && said[i] == 'e' { .Some(n) } else { .None }
+    }
+    .None
+}
+
+/// Where the first value of the bytes ends, in the way that torrents are written: "i12e", "4:text", "l…e" and "d…e".
+fn end_of_value(b: [u8]) -> Option<u64> {
+    let (at, depth): (u64, u64) = (0, 0)
+    while at < b.len() {
+        let c = b[at]
+        if c == 'd' || c == 'l' { depth += 1; at += 1 } else if c == 'e' {
+            if depth == 0 { return .None }
+            depth -= 1
+            at += 1
+        } else if c == 'i' {
+            while at < b.len() && b[at] != 'e' { at += 1 }
+            at += 1
+        } else if c >= '0' && c <= '9' {
+            let n: u64 = 0
+            while at < b.len() && b[at] >= '0' && b[at] <= '9' && n <= LARGEST { n = n * 10 + (b[at] - '0').to_u64(); at += 1 }
+            if at >= b.len() || b[at] != ':' || n > LARGEST { return .None }
+            at += 1 + n
+        } else { return .None }
+        if depth == 0 { return if at <= b.len() { .Some(at) } else { .None } }
+    }
+    .None
+}
+
+/// The file: the description as it is, and where people who have it can be asked for.
+fn torrent_file(told: [u8], trackers: [str]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("d")
+    if !trackers.is_empty() {
+        out.push_str("13:announce-listl")
+        for t in trackers { out.push_str("l${t.len()}:${t}e") }
+        out.push_str("e")
+    }
+    out.push_str("4:info")
+    out.push_bytes(told)
+    out.push_str("e")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The 20 bytes that 40 letters and digits stand for.
+priv fn hash_bytes(hash: str) -> Option<[u8; 20]> {
+    if hash.len() != 40 { return .None }
+    let out: [u8; 20] = [0; 20]
+    for i in 0..40u64 {
+        let c = hash.byte(i)
+        let n: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        out[i / 2] = out[i / 2] * 16 + n
+    }
+    .Some(out)
+}

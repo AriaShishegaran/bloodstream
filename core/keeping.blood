@@ -1,0 +1,74 @@
+/// The films and episodes that somebody keeps for a trip: from which source, how much of each is here, and what plays without a network.
+namespace bloodstream.core
+
+@derive(Eq, std.Json)
+pub struct Kept {
+    pub title: Title
+    /// The film's id, or the episode's, and "S1 E2" for an episode.
+    pub video: str
+    pub label: str = ""
+    /// When somebody asked for it, in seconds since 1970.
+    pub at: i64 = 0
+    /// The source it comes from: see `Source`. No hash while one is still looked for.
+    pub name: str = ""
+    pub from: str = ""
+    pub hash: str = ""
+    pub file: Option<u32> = .None
+    pub file_name: str = ""
+    pub trackers: Vec<str> = []
+    /// How large its file is, and how much of that is here, in bytes. 0 while nobody knows.
+    pub size: u64 = 0
+    pub here: u64 = 0
+    /// What the torrent is was written down, so that nobody has to be asked for it.
+    pub described: bool = false
+    /// The language of the subtitles that lie beside it, or whether the film has them inside in the language of the person.
+    pub words: str = ""
+    pub words_inside: bool = false
+}
+
+/// All of it is here, and it plays without anybody else.
+pub fn Kept.is_whole(k: Kept) -> bool { k.described && k.size > 0 && k.here >= k.size }
+
+/// How much of it is here, from 0 to 1.
+pub fn Kept.share(k: Kept) -> f64 { if k.size == 0 { 0.0 } else { std.num.min(k.here, k.size).to_f64() / k.size.to_f64() } }
+
+/// "Night of the Living Dead", or "S1 E2 of The General".
+pub fn Kept.full_name(k: Kept) -> str { if k.label.is_empty() { k.title.name.clone() } else { "${k.label} of ${k.title.name}" } }
+
+pub fn Kept.source(k: Kept) -> Source {
+    let facts = Facts.from_name("${k.name} ${k.file_name}")
+    facts.container = Container.from_name(k.name)
+    Source { name: k.name.clone(), from: k.from.clone(), hash: k.hash.clone(), file: k.file, file_name: k.file_name.clone(), trackers: k.trackers.clone(), bytes: k.size, facts }
+}
+
+/// Takes it from `s` from here on. Of another source nothing is here yet.
+pub fn Kept.take_from(mut k: Kept, s: Source) {
+    k.name = s.name.clone()
+    k.from = s.from.clone()
+    k.hash = s.hash.clone()
+    k.file = s.file
+    k.file_name = s.file_name.clone()
+    k.trackers = s.trackers.clone()
+    k.size = 0
+    k.here = 0
+    k.described = false
+    k.words = ""
+    k.words_inside = false
+}
+
+/// Where in `kept` the film or episode `video` is.
+pub fn Library.kept_at(l: Library, video: str) -> Option<u64> { l.kept.find_index({ k => k.video == video }) }
+
+/// How many bytes of the disk they take by now.
+pub fn Library.kept_bytes(l: Library) -> u64 {
+    let out: u64 = 0
+    for k in l.kept { out = out.saturating_add(std.num.min(k.here, k.size)) }
+    out
+}
+
+/// The torrents they come from, each once. Several episodes can come from one.
+pub fn Library.kept_hashes(l: Library) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in l.kept { if !k.hash.is_empty() && !out.contains(k.hash) { out.push(k.hash.clone()) } }
+    out
+}

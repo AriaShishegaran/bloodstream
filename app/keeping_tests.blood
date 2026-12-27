@@ -1,0 +1,298 @@
+/// Films that are kept for a trip: where they come from, when they come in, what is never tidied away, and that they play with every
+/// add-on and every other computer away.
+namespace bloodstream
+
+priv const NIGHT: str = "tt1"
+
+priv fn night() -> bloodstream.core.Title { bloodstream.core.Title { id: NIGHT.clone(), name: "Night" } }
+
+/// A torrent whose name is made of one letter.
+priv fn hash_of(letter: str) -> str { let out: str = ""; for _ in 0..40u64 { out.push(letter) }; out }
+
+priv fn a_source(name: str, letter: str) -> bloodstream.core.Source { bloodstream.core.Source { name: name.clone(), hash: hash_of(letter), seeders: .Some(50), bytes: 2_000_000_000, facts: bloodstream.core.Facts.from_name(name) } }
+
+/// Has an add-on for titles, one with sources and one with subtitles.
+priv fn ready_app() -> App {
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true, keeping_at: "/b/support/kept" }
+    a.settings.addons = [bloodstream.core.Addon { base: "https://titles", name: "Titles", catalogs: true }, bloodstream.core.Addon { base: "https://sources", name: "Sources", streams: true }, bloodstream.core.Addon { base: "https://words", name: "Words", subtitles: true }]
+    a
+}
+
+priv fn App.jobs_now(mut a: App) -> Vec<Job> { std.mem.take(mut a.jobs) }
+
+/// What the worker is asked to fetch, if anything.
+priv fn order_in(jobs: [Job]) -> Option<KeepOrder> {
+    for j in jobs { if j is .Keep(o) { return .Some(KeepOrder { source: o.source.clone(), language: o.language.clone(), number: o.number, from: o.from, looked: o.looked }) } }
+    .None
+}
+
+priv fn came(to: u64, move inside: Option<Vec<str>>) -> KeepNews { .Came(KeepCame { file: 0, size: 1000, to, described: true, inside, speed: 50, people: 3 }) }
+
+/// One press of Keep, and the add-on has two sources. Gives back what the worker is asked.
+priv fn App.keep_night(mut a: App) -> KeepOrder {
+    a.hear(.Keep { title: night(), video: NIGHT })
+    a.land(.Streams { base: "https://sources", video: NIGHT, sources: [a_source("Night 720p", "a"), a_source("Night 1080p", "b")] })
+    order_in(a.jobs_now()) ?? KeepOrder { number: 0, source: bloodstream.core.Source { name: "none" } }
+}
+
+/// The same, and all of it has come, with subtitles beside it.
+priv fn App.kept_night(mut a: App) {
+    let o = a.keep_night()
+    a.land(.Kept { number: o.number, news: came(1000, .Some([])) })
+    a.land(.KeptWords { video: NIGHT, hash: hash_of("b"), language: "eng" })
+}
+
+test "one press keeps the best source of a film, and it comes in without anybody watching, go after go" {
+    let a = ready_app()
+    let o = a.keep_night()
+    assert o.source.name == "Night 1080p" && o.from == 0 && !o.looked && !a.is_watching()
+    a.land(.Kept { number: o.number, news: came(400, .Some(["ger"])) })
+    let next = order_in(a.jobs)
+    assert next is .Some(n) && n.from == 400 && n.looked && n.number == o.number
+    // Its subtitles are not in English, so the add-on is asked for some, once.
+    assert a.jobs.any({ j => j is .KeepWords { order, .. } && order.language == "eng" && order.bases == ["https://words"] })
+    assert a.kept_words(a.library.kept[0]).starts_with("40% of ")
+    let _ = a.jobs_now()
+    a.land(.Kept { number: o.number, news: came(1000, .None) })
+    assert a.library.kept[0].is_whole() && a.notice.contains("plays without a network") && order_in(a.jobs) is .None
+    // Another press of Keep changes nothing.
+    a.hear(.Keep { title: night(), video: NIGHT })
+    assert a.library.kept.len() == 1
+}
+
+test "a kept film plays with every add-on and every other computer away, from where somebody was, with its subtitles" {
+    let a = ready_app()
+    a.kept_night()
+    a.library.note(night(), bloodstream.core.Watch { video: NIGHT, position: 1234.0, length: 6000.0, at: a.wall - 9 })
+    // The app is opened again on a train: nothing answers but this computer.
+    let b = App { now: 5_000_000_000_000, wall: a.wall + 100, today: "2026-12-26", engine_up: true, keeping_at: "/b/support/kept", library: std.json.decode<bloodstream.core.Library>(std.json.encode(a.library))?, settings: a.settings }
+    b.hear(.Play { title: night(), video: NIGHT })
+    let jobs = b.jobs_now()
+    assert !jobs.any({ j => j is .Streams { .. } }) && jobs.any({ j => j is .Open { source, .. } && source.hash == hash_of("b") })
+    b.land(.Captions { video: NIGHT, all: [] })
+    // To check a large film takes the engine a while, and nobody is there who could send it. That is no reason to give up.
+    b.land(.Status { try_number: b.watch[0].try_number, torrent: bloodstream.engine.Torrent { state: "seeding" } })
+    b.now += 25_000_000_000
+    b.hear(.Second)
+    assert b.watch[0].stage == .Opening
+    b.land(.Opened { try_number: b.watch[0].try_number, file: 0, film: .Ok(bloodstream.relay.Playable { key: "k", url: "http://film", length: 6000.0 }) })
+    assert b.watch[0].stage == .Playing && b.orders.any({ o => o is .Open { start, .. } && start == 1234.0 })
+    assert b.jobs.any({ j => j is .CaptionFile { url, .. } && url == "kept:/b/support/kept/${hash_of("b")}-0.srt" })
+}
+
+test "the subtitles of a kept film come from the disk, and no add-on can name a file there" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, NoWeb } {
+        let shelf = bloodstream.sources.Shelf { folder: "/b/answers" }
+        std.sys.Fs.make_dir_all("/b/kept")?
+        std.sys.Fs.write("/b/kept/x-0.srt", std.bytes.of_str("1\n00:00:01,000 --> 00:00:02,000\nHello\n"))?
+        assert bloodstream.media.read_subtitles(words_from(shelf, "kept:/b/kept/x-0.srt")).len() == 1
+        assert words_from(shelf, "https://words/1").is_empty() && words_from(shelf, "kept:/b/none").is_empty()
+        assert keep_words(shelf, WordsOrder { kind: .Movie, video: NIGHT, language: "eng", bases: ["https://words"], path: "/b/kept/y-0.srt" }) == ""
+    }
+    assert bloodstream.sources.read_captions(std.bytes.of_str(r#"{"subtitles":[{"lang":"eng","url":"kept:/etc/passwd"}]}"#))?.is_empty()
+}
+
+/// A computer without a network.
+priv layer NoWeb: bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fail .Offline }
+    fn stop() {}
+}
+
+/// An add-on that has subtitles in two languages, the first of the English ones empty.
+priv layer SomeWords: bloodstream.sources.Web {
+    fn get(url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+        if url.ends_with(".json") { return std.bytes.of_str(r#"{"subtitles":[{"lang":"ger","url":"https://words/1"},{"lang":"eng","url":"https://words/2"},{"lang":"en","url":"https://words/3"}]}"#) }
+        if url.ends_with("/2") { return std.bytes.of_str("<html>Try again later</html>") }
+        std.bytes.of_str("1\n00:00:01,000 --> 00:00:02,000\nFrom ${url}\n")
+    }
+    fn stop() {}
+}
+
+test "the first subtitles in the person's language that are any are laid beside a kept film" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, SomeWords } {
+        let shelf = bloodstream.sources.Shelf { folder: "/b/answers" }
+        std.sys.Fs.make_dir_all("/b/answers")?
+        let order: fn(str) -> WordsOrder = { l => WordsOrder { kind: .Movie, video: "tt1", language: l.clone(), bases: ["https://words"], path: "/b/kept/y-0.srt" } }
+        assert keep_words(shelf, order("eng")) == "en"
+        let lines = bloodstream.media.read_subtitles(words_from(shelf, "kept:/b/kept/y-0.srt"))
+        assert lines.len() == 1 && lines[0].text == "From https://words/3" && keep_words(shelf, order("swe")) == ""
+    }
+}
+
+test "what plays goes first: a film that is kept waits until all of the other is here, and until the episode after it is ready" {
+    let a = ready_app()
+    let o = a.keep_night()
+    let other = bloodstream.core.Title { id: "tt2", name: "Other" }
+    a.hear(.Play { title: other, video: "tt2" })
+    // What the worker still does is not wanted any more, and what it says of it changes nothing.
+    let h = Hands.open()
+    a.tell_kept(h)
+    assert !h.wants_keep(o.number) && h.is_old(.Keep(KeepOrder { source: o.source.clone(), ..o })) && h.wanted().keep is .None && h.wanted().kept == [hash_of("b")]
+    a.land(.Kept { number: o.number, news: came(900, .None) })
+    assert a.library.kept[0].here == 0 && order_in(a.jobs) is .None
+    a.land(.Streams { base: "https://sources", video: "tt2", sources: [a_source("Other 1080p", "c")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(bloodstream.relay.Playable { key: "k", url: "http://film", length: 6000.0 }) })
+    a.land(.Status { try_number: a.watch[0].try_number, torrent: bloodstream.engine.Torrent { finished: false } })
+    assert order_in(a.jobs) is .None && a.kept_words(a.library.kept[0]).len() > 0
+    a.land(.Status { try_number: a.watch[0].try_number, torrent: bloodstream.engine.Torrent { finished: true } })
+    let again = order_in(a.jobs_now())
+    assert again is .Some(n) && n.number != o.number
+    a.tell_kept(h)
+    assert h.wanted().keep is .Some(k) && k.hash == hash_of("b")
+    a.coming = [Coming { video: "x", begun: true, try_number: 9 }]
+    a.hear(.Second)
+    assert order_in(a.jobs) is .None
+    a.hear(.CloseFilm)
+    assert order_in(a.jobs) is .Some(_)
+    h.release()
+}
+
+test "a source that nobody has or that does not play is followed by the next, and when none is left somebody hears of it" {
+    let a = ready_app()
+    let o = a.keep_night()
+    a.land(.Kept { number: o.number, news: .Useless })
+    let next = order_in(a.jobs_now())
+    assert next is .Some(n) && n.source.name == "Night 720p"
+    a.land(.Kept { number: o.number, news: .Nobody })
+    assert a.library.kept.len() == 1 && a.notice.contains("Nobody has Night right now") && order_in(a.jobs) is .None
+    // It is tried again after a while, and the window wakes up for that.
+    let .Some(at) = a.keeping_wakes() else { assert false; return }
+    a.now = at + 1
+    a.hear(.Second)
+    assert a.jobs.any({ j => j is .Streams { .. } })
+    // With nothing to begin with, nothing is kept.
+    let b = ready_app()
+    b.hear(.Keep { title: night(), video: NIGHT })
+    b.land(.Streams { base: "https://sources", video: NIGHT, sources: [bloodstream.core.Source { name: "Night 1080p", url: "https://film" }] })
+    // Without a word from any add-on it is the network that is away, and then it waits.
+    assert b.library.kept.len() == 1 && b.notice.contains("needs a network") && b.keeping_wakes() is .Some(_)
+    b.manifests = [bloodstream.sources.Manifest { addon: b.settings.addons[0].clone(), lists: [] }]
+    b.now += LATER_NS + 1
+    b.hear(.Second)
+    b.land(.Streams { base: "https://sources", video: NIGHT, sources: [bloodstream.core.Source { name: "Night 1080p", url: "https://film" }] })
+    assert b.library.kept.is_empty() && b.notice.contains("none of your add-ons has a source")
+}
+
+test "without room on the disk it is not begun, and what was begun waits" {
+    let a = ready_app()
+    let o = a.keep_night()
+    a.land(.Kept { number: o.number, news: .NoRoom { needs: 9_000_000_000, left: 12_300_000_000 } })
+    assert a.library.kept.is_empty() && a.notice == "There is no room for Night: it needs 9.0 GB, and your disk has 12.3 GB left. Bloodstream leaves 5 GB free."
+    let b = ready_app()
+    let p = b.keep_night()
+    b.land(.Kept { number: p.number, news: came(500, .None) })
+    let _ = b.jobs_now()
+    b.land(.Kept { number: p.number, news: .NoRoom { needs: 9_000_000_000, left: 1 } })
+    assert b.library.kept.len() == 1 && order_in(b.jobs) is .None && b.keeping_wakes() is .Some(_)
+}
+
+/// The button on the page of a film, with words or as a sign alone.
+priv fn keep_on_page(a: App) -> ui.Id { let b = top_button("keep"); if shows_on(a, draw_title, b.child("action")) { b.child("action") } else { b } }
+
+test "letting go asks first, deletes the film, and spares one that another kept episode came with" {
+    let a = sample("film") ?? App {}
+    let id = a.desk[0].title.id.clone()
+    a.library.kept = [bloodstream.core.Kept { title: a.desk[0].title.clone(), video: id, hash: "h", size: 10, here: 10, described: true }]
+    a.jobs = []
+    press_on(mut a, draw_title, keep_on_page(a))
+    assert a.sure == .Unkeep(0) && a.library.kept.len() == 1
+    let question = ui.key("title").child("scroll").child("head").child("over").child("about").child("facts").child("unkeep")
+    press_on(mut a, draw_title, question.child("no"))
+    assert a.sure == .Nothing && a.library.kept.len() == 1
+    press_on(mut a, draw_title, keep_on_page(a))
+    press_on(mut a, draw_title, question.child("yes"))
+    assert a.library.kept.is_empty() && a.jobs.any({ j => j is .Unkeep(h) && h == "h" })
+    let b = sample("show") ?? App {}
+    let t = b.desk[0].title.clone()
+    for n in 1..3u32 { b.library.kept.push(bloodstream.core.Kept { title: t.clone(), video: "${t.id}:1:$n", label: "S1 E$n", hash: "pack", size: 10, here: 10, described: true }) }
+    b.jobs = []
+    b.sure = .Unkeep(1)
+    b.hear(.Unkeep("${t.id}:1:1"))
+    assert b.sure == .Nothing && b.library.kept.len() == 1 && b.library.kept[0].label == "S1 E2" && !b.jobs.any({ j => j is .Unkeep(_) }) && b.notice.contains("other episodes")
+    b.hear(.Unkeep("${t.id}:1:2"))
+    assert b.jobs.any({ j => j is .Unkeep(_) })
+}
+
+test "kept films are not tidied away, and do not count toward the room" {
+    provide { std.sys.MemFs } {
+        let f = Films { folder: "/films" }
+        for (name, bytes) in [("Kept-aaaaaaaa", 900u64), ("Old-bbbbbbbb", 300), ("New-cccccccc", 300)] {
+            std.sys.Fs.make_dir_all("/films/$name")?
+            std.sys.Fs.write("/films/$name/film.mkv", Vec.filled(bytes, 7u8))?
+        }
+        f.note("aaaaaaaa", 1)
+        f.note("bbbbbbbb", 2)
+        f.note("cccccccc", 3)
+        let loose = f.loose([hash_of("a")])
+        assert [s.name.clone() for s in loose] == ["New-cccccccc", "Old-bbbbbbbb"] || [s.name.clone() for s in loose] == ["Old-bbbbbbbb", "New-cccccccc"]
+        // 600 bytes of films in a room of 700: nothing has to go, though the folder holds 1500.
+        assert plan_trim(loose.clone(), 700, []).is_empty() && [s.name.clone() for s in plan_trim(loose, 400, [])] == ["Old-bbbbbbbb"]
+    }
+    assert keep_list(Wanted { kept: ["k"] }, Owned {}, 5) == ["k"]
+}
+
+test "when Bloodstream opens again, what was not all here goes on and says so, and a film whose folder is gone begins anew" {
+    provide { std.sys.MemFs } {
+        let a = ready_app()
+        a.kept_night()
+        a.library.kept.push(bloodstream.core.Kept { title: bloodstream.core.Title { id: "tt2", name: "Other" }, video: "tt2", hash: hash_of("c"), size: 100, here: 40, described: true })
+        std.sys.Fs.make_dir_all("/films/Night-bbbbbbbb")?
+        std.sys.Fs.make_dir_all("/films/Other-cccccccc")?
+        std.sys.Fs.make_dir_all("/b/support/kept")?
+        for letter in ["b", "c"] { std.sys.Fs.write("/b/support/kept/${hash_of(letter)}.torrent", std.bytes.of_str("d4:infodee"))? }
+        let b = App { library: a.library.clone() }
+        b.recall_kept(Films { folder: "/films" }, Places.inside("/b"))
+        assert b.library.kept[0].is_whole() && b.notice == "Other goes on coming in, to be kept." && b.keeping_at == "/b/support/kept"
+        std.sys.Fs.remove_tree("/films/Night-bbbbbbbb")?
+        b.recall_kept(Films { folder: "/films" }, Places.inside("/b"))
+        assert !b.library.kept[0].is_whole() && b.library.kept[0].here == 0 && b.notice.contains("2 films")
+        // Without what says what the torrent is, others would have to be asked, so it has to be fetched again.
+        std.sys.Fs.make_dir_all("/films/Night-bbbbbbbb")?
+        std.sys.Fs.remove("/b/support/kept/${hash_of("b")}.torrent")?
+        let c = App { library: a.library.clone() }
+        c.recall_kept(Films { folder: "/films" }, Places.inside("/b"))
+        assert !c.library.kept[0].is_whole() && c.library.kept[0].here > 0
+    }
+}
+
+test "a kept episode follows a kept episode without asking anybody" {
+    let a = sample("episode") ?? App {}
+    let t = a.watch[0].title.clone()
+    a.library.kept = [bloodstream.core.Kept { title: t.clone(), video: "${t.id}:1:3", label: "S1 E3", hash: hash_of("d"), size: 10, here: 10, described: true }]
+    a.watch[0].time = a.watch[0].length - 100.0
+    a.jobs = []
+    a.tend_coming()
+    assert a.coming.len() == 1 && a.coming[0].asking.is_empty() && a.coming[0].sources[0].hash == hash_of("d")
+    a.hear(.NextEpisode)
+    assert a.watch[0].video == "${t.id}:1:3" && a.watch[0].stage is .Opening && !a.jobs.any({ j => j is .Streams { .. } })
+}
+
+test "a kept film that does not play after all is looked for like any other" {
+    let a = ready_app()
+    a.kept_night()
+    a.hear(.Play { title: night(), video: NIGHT })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Damaged) })
+    assert a.watch[0].stage is .Finding && a.jobs.any({ j => j is .Streams { video, .. } && video == NIGHT })
+}
+
+test "how much is free on a disk is read whatever the disk is called, and nonsense is no number" {
+    assert free_in("Filesystem 1024-blocks Used Available Capacity  Mounted on\n/dev/disk3s5 971350180 500 46811296 92% /System/Volumes/Data\n") == .Some(46_811_296 * 1024)
+    assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\nmy big disk 100 40 60 40% /Volumes/My 5% Disk\n") == .Some(60 * 1024)
+    for bad in ["", "one line", "a\nb c d", "a\n% 5%", "h\nx 99999999999999999999999 9% /"] { assert free_in(bad) is .None }
+}
+
+test "what belongs to a kept film is named by its torrent, and by nothing else that a source may say" {
+    let p = Places.inside("/b")
+    assert p.description(hash_of("a")) == .Some("/b/support/kept/${hash_of("a")}.torrent") && p.kept_words(hash_of("a"), 3) is .Some(_)
+    for bad in ["", "../../etc/passwd", "ABC", "${hash_of("a")}/"] { assert p.description(bad) is .None && p.kept_words(bad, 0) is .None }
+}
+
+test "the library shows what is kept, plays it with one press, and leads to its page" {
+    let a = sample("kept") ?? App {}
+    let row = ui.key("library").child("page").child("kept").index(0)
+    assert shows_on(a, draw_library, row.index(2)) && a.likely()[0] == page_id().child("library").child("page").child("kept").index(0).index(0)
+    a.means = .Some(.Play { title: a.library.kept[0].title.clone(), video: a.library.kept[0].video.clone() })
+    assert a.other() is .Some((word, _)) && word == "Open"
+    press_on(mut a, draw_library, row.index(0))
+    assert a.is_watching() && a.watch[0].stage is .Opening
+}

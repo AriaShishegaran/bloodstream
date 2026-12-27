@@ -43,6 +43,10 @@ pub fn sample(name: str) -> Option<App> {
             a.found = [Row { name: "Films", list: list.clone(), titles: titles(.Movie, 3), load: .Here }, Row { name: "Shows", list, titles: titles(.Series, 1), load: .Here }]
         }
         "library" => a.page = .Section(.Library)
+        "kept" => { a.sample_kept(); a.page = .Section(.Library) }
+        "settings-kept" => { a.sample_kept(); a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("room").child("rows").child("forget").child("row").child("ask"); a.settle = false }
+        "film-kept" | "film-unkeep" => { a.sample_kept(); a.open_sample(film); if name == "film-unkeep" { a.sure = .Unkeep(0) } }
+        "show-kept" => { a.sample_kept(); a.open_sample(show); a.sure = .Unkeep(1); a.want = page_id().child("title").child("scroll").child("body").child("episodes").child("list").index(2).child("line").child("words").child("unkeep").child("no"); a.settle = false }
         // With an add-on for live channels, which nobody has until they add one.
         "live" | "watching-live" => {
             let base = "https://live.example"

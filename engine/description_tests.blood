@@ -1,0 +1,102 @@
+/// The description of a torrent, as somebody tells it who has it, and as somebody who tells nonsense does.
+namespace bloodstream.engine
+
+/// A description with `pieces` bytes of hashes in it, and its name.
+priv fn described(pieces: u64) -> (Vec<u8>, str) {
+    let info = std.bytes.Bytes.new()
+    info.push_str("d6:lengthi9e4:name1:a6:pieces${pieces}:")
+    for i in 0..pieces { info.push_byte((i % 251).to_u8()) }
+    info.push_str("e")
+    let all = std.bytes.Bytes.into_vec(move info)
+    let hash = std.bytes.Bytes.new()
+    for b in std.crypto.sha1(all) { hash.push_hex(b.to_u64(), 2, .Lower) }
+    (all, hash.to_str() ?? "")
+}
+
+priv fn message(to: u8, words: str, more: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be((words.len() + 2 + more.len()).to_u32())
+    out.push_byte(20)
+    out.push_byte(to)
+    out.push_str(words)
+    out.push_bytes(more)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// All that an engine says to somebody who asks: its greeting, which pieces it has, that it can tell, and each part.
+priv fn answer(info: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(68, 7u8)
+    out.push_bytes(b"\x00\x00\x00\x03\x05\xff\x80")
+    out.push_bytes(message(0, "d1:md11:ut_metadatai1e6:ut_pexi2ee13:metadata_sizei${info.len()}e4:reqqi512ee", []))
+    out.push_bytes(b"\x00\x00\x00\x01\x01\x00\x00\x00\x00")
+    let at: u64 = 0
+    while at < info.len() {
+        let end = std.num.min(at + 16_384, info.len())
+        out.push_bytes(message(3, "d8:msg_typei1e5:piecei${at / 16_384}e10:total_sizei${info.len()}ee", info[at..end]))
+        at = end
+    }
+    out
+}
+
+/// Tells all of it, `step` bytes at a time. Gives back what was understood, if all of it was.
+priv fn heard(said: [u8], step: u64) -> Option<Vec<u8>> {
+    let (inbox, t) = (std.bytes.Bytes.new(), Telling {})
+    let at: u64 = 0
+    while at < said.len() {
+        let end = std.num.min(at + step, said.len())
+        inbox.push_bytes(said[at..end])
+        at = end
+        for _ in 0..2u64 {
+            let next: Result<Next, Trouble> = try t.hear(mut inbox)
+            match next { .Ok(.All) => return .Some(t.told), .Err(_) => return .None, _ => {} }
+        }
+    }
+    .None
+}
+
+test "a description is put together from its parts, in whatever pieces it comes" {
+    let (info, _) = described(40_000)
+    for step in [1_000_000u64, 16_384, 77] { assert heard(answer(info), step) is .Some(told) && told == info }
+}
+
+test "damage, lies and half an answer are no description, and stop nothing" {
+    let (info, _) = described(20_000)
+    let good = answer(info)
+    let r = std.rand.seeded(5)
+    for _ in 0..300u64 {
+        let bad = good.clone()
+        // In the greeting nothing is read. After it are the lengths, the numbers and the parts.
+        for _ in 0..1 + r.below(4) { let at = 68 + r.below(200); bad[at] = r.below(256).to_u8() }
+        let _ = heard(bad, 4096)
+        let _ = heard(good[..r.below(good.len())], 999)
+    }
+    assert heard(good[..good.len() - 1], 4096) is .None
+    for words in ["d1:md11:ut_metadatai1ee13:metadata_sizei99999999999eee", "d1:mdee", "d1:md11:ut_metadatai0ee13:metadata_sizei20e", "x"] {
+        let lie: Vec<u8> = Vec.filled(68, 7u8)
+        lie.push_bytes(message(0, words, []))
+        assert heard(lie, 4096) is .None
+    }
+    assert end_of_value(b"d1:ai1ee") == .Some(8) && end_of_value(b"4:abcdxyz") == .Some(6) && end_of_value(b"99999999999999999999:a") is .None && end_of_value(b"e") is .None && end_of_value(b"d1:a") is .None && end_of_value(b"") is .None
+}
+
+test "somebody who has the torrent is asked for it, and what does not fit its name is refused" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live } {
+        let (info, hash) = described(900)
+        for (name, fits) in [(hash.clone(), true), ("00${hash[2..]}", hash.starts_with("00")), ("short", false)] {
+            let (me, other) = std.sys.Unix.pair()?
+            let sent = (try std.sys.Net.send(other, answer(info))).is_ok()
+            let told: Result<Vec<u8>, Trouble> = try describe_over(me, name, { => true })
+            std.sys.Net.close_quiet(move me)
+            std.sys.Net.close_quiet(move other)
+            assert sent && told.is_ok() == fits
+        }
+    }
+}
+
+test "the file names who can be asked, and holds the description as it was" {
+    let (info, _) = described(200)
+    let file = torrent_file(info, ["udp://a.example:1", "https://b.example/x"])
+    let text = std.text.from_utf8_lossy(file[..90])
+    assert text.starts_with("d13:announce-listll17:udp://a.example:1el19:https://b.example/xee4:infod6:lengthi9e") && end_of_value(file) == .Some(file.len())
+    assert torrent_file(info, []).len() == info.len() + 8
+}

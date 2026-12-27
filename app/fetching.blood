@@ -1,0 +1,184 @@
+/// The work behind a film that is kept: a worker has the engine fetch it a few seconds at a time, writes down what the torrent is, so that
+/// nobody has to be asked for it later, and lays subtitles beside it. What is fetched, and when, `keeping.blood` decides.
+namespace bloodstream
+
+/// What a worker is asked: to go on with the film of `source` from its byte `from` on.
+@derive(Eq)
+pub struct KeepOrder {
+    /// Tells this run from those before it.
+    pub number: u64
+    pub source: bloodstream.core.Source
+    pub from: u64 = 0
+    /// It was looked at in this run already: there is room for it, and it plays.
+    pub looked: bool = false
+    /// The language to hear, for the look at it.
+    pub language: str = "eng"
+}
+
+@derive(Eq)
+pub enum KeepNews {
+    /// It is not wanted now, and nothing is wrong.
+    Rests
+    /// The engine did not answer.
+    Away
+    /// Nobody could say what is in it.
+    Nobody
+    /// There is no film in it that plays here.
+    Useless
+    /// The disk is too full: how much the film needs, and how much there is.
+    NoRoom { needs: u64, left: u64 }
+    Came(KeepCame)
+}
+
+/// How far it is now.
+@derive(Eq)
+pub struct KeepCame {
+    pub file: u32
+    pub size: u64
+    /// All bytes before this one are here.
+    pub to: u64
+    pub described: bool
+    /// The languages of the subtitles inside, once it was looked at.
+    pub inside: Option<Vec<str>> = .None
+    /// How many bytes a second come, and from how many people.
+    pub speed: u64 = 0
+    pub people: u32 = 0
+}
+
+/// Whose subtitles are looked for, in which language, at which add-ons, and what the file is called that they go into.
+@derive(Eq)
+pub struct WordsOrder { pub kind: bloodstream.core.Kind, pub video: str, pub language: str, pub bases: Vec<str>, pub path: str }
+
+/// So much stays free on the disk.
+pub const LEAVE_FREE: u64 = 5_000_000_000
+/// One go of the worker, so that the window hears how it goes, and another film gets its turn.
+priv const GO_NS: u64 = 3_000_000_000
+/// So long a go waits for a piece that nobody sends.
+priv const PIECE_NS: u64 = 15_000_000_000
+priv const PIECE: u64 = 4_000_000
+/// So long nobody may be found who says what is in it.
+priv const FOUND_NS: u64 = 60_000_000_000
+/// No file of subtitles is larger.
+priv const MOST_WORDS: u64 = 4 * 1024 * 1024
+
+/// Where what belongs to a kept film lies, besides the film itself, which stays in the folder of films.
+pub fn Places.kept(p: Places) -> str { std.path.join(p.support, "kept") }
+priv fn is_torrent(hash: str) -> bool { hash.len() == 40 && std.bytes.of_str(hash).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) }
+/// What the torrent `hash` is, as a file. Nothing for what is no torrent.
+pub fn Places.description(p: Places, hash: str) -> Option<str> { if is_torrent(hash) { .Some(std.path.join(p.kept(), "$hash.torrent")) } else { .None } }
+/// The subtitles of a file of it.
+pub fn Places.kept_words(p: Places, hash: str, file: u32) -> Option<str> { if is_torrent(hash) { .Some(std.path.join(p.kept(), "$hash-$file.srt")) } else { .None } }
+
+/// Has the engine begin with a source. One whose description is here needs nobody to say what is in it, and plays from the disk alone.
+fn begin_source(tools: Tools, s: bloodstream.core.Source, wait_ms: u64) -> bloodstream.engine.Torrent needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs } fails { bloodstream.engine.Trouble } {
+    if tools.places.description(s.hash) is .Some(path) && (std.sys.Fs.exists(path) ?? false) {
+        let read: Result<bloodstream.engine.Torrent, bloodstream.engine.Trouble> = try tools.engine.add_link(path, wait_ms)
+        if read is .Ok(t) {
+            if t.state == "paused" { tools.engine.resume(s.hash)? }
+            return t
+        }
+        // A damaged one is no worse than none.
+    }
+    tools.engine.add(s, wait_ms)?
+}
+
+/// Goes on with a kept film for some seconds.
+priv fn keep_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, o: KeepOrder) -> KeepNews needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.sys.Process, bloodstream.sound.Codecs } {
+    let e = tools.engine
+    hands.know(o.source)
+    let began: Option<bloodstream.engine.Torrent> = (try begin_source(tools, o.source, RESOLVE_MS)).ok()
+    let .Some(t) = began else { return .Away }
+    let here = t.downloaded_bytes
+    let asked = std.sys.Clock.now()
+    let f = match (try file_of(e, o.source, t, { => hands.wants_keep(o.number) && std.sys.Clock.now() - asked < FOUND_NS })) {
+        .Ok(f) => f
+        .Err(.Format) => return .Useless
+        .Err(_) => return if hands.wants_keep(o.number) { .Nobody } else { .Rests }
+    }
+    if f.size == 0 { return .Useless }
+    let inside: Option<Vec<str>> = .None
+    if !o.looked {
+        let needs = f.size - std.num.min(here, f.size)
+        if room_left(tools.films.folder) is .Some(left) && left < needs.saturating_add(LEAVE_FREE) { return .NoRoom { needs, left } }
+        // Whoever is on a train cannot take another one, so it is looked at closely now.
+        let order = bloodstream.relay.Order { hash: o.source.hash.clone(), file: f.index, size: f.size, language: o.language.clone(), whole: WHOLE }
+        match (try relay.prepare_while(order, { => hands.wants_keep(o.number) })) {
+            .Ok(p) => inside = .Some([c.language.clone() for c in p.captions if !c.forced])
+            .Err(.Away) => return if hands.wants_keep(o.number) { .Nobody } else { .Rests }
+            .Err(_) => return .Useless
+        }
+    }
+    let described = describe_kept(tools, hands, o)
+    let (to, since) = (std.num.min(o.from, f.size), std.sys.Clock.now())
+    while to < f.size && hands.wants_keep(o.number) && std.sys.Clock.now() - since < GO_NS {
+        let end = std.num.min(to + PIECE, f.size)
+        if !e.fetch_while((o.source.hash.clone(), f.index), (to, end), { => hands.wants_keep(o.number) && std.sys.Clock.now() - since < PIECE_NS }) { break }
+        to = end
+    }
+    let now: Option<bloodstream.engine.Torrent> = (try e.torrent(o.source.hash)).ok()
+    let (speed, people) = match now { .Some(n) => (n.download_bps, n.peers.live), .None => (0u64, 0u32) }
+    .Came(KeepCame { file: f.index, size: f.size, to, described, inside, speed, people })
+}
+
+/// Writes down what the torrent is, once. Says whether it is there.
+priv fn describe_kept(tools: Tools, hands: Hands, o: KeepOrder) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    let .Some(path) = tools.places.description(o.source.hash) else { return false }
+    if std.sys.Fs.exists(path) ?? false { return true }
+    let told: Option<Vec<u8>> = (try tools.engine.describe(o.source, { => hands.wants_keep(o.number) })).ok()
+    let .Some(bytes) = told else { return false }
+    (try std.sys.Fs.make_dir_all(tools.places.kept())).is_ok() && (try std.sys.Fs.write_atomic(path, bytes)).is_ok()
+}
+
+/// How many bytes are free on the disk that `folder` is on, or nothing when nobody says.
+priv fn room_left(folder: str) -> Option<u64> needs { std.sys.Process } {
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-Pk", folder.clone()], timeout_ns: 5_000_000_000, ..std.sys.command("/bin/df") })
+    match ran { .Some(o) => free_in(o.stdout), .None => .None }
+}
+
+/// What `df -Pk` says is free, in bytes: the number before the one with a percent sign, in the last line. A disk or a folder can have
+/// spaces in its name.
+fn free_in(said: str) -> Option<u64> {
+    let lines = [l.clone() for l in said.lines() if !l.trim().is_empty()]
+    if lines.len() < 2 { return .None }
+    let words = std.text.split_whitespace(lines[lines.len() - 1])
+    for i in 1..words.len() {
+        if !words[i].ends_with("%") { continue }
+        let n: Option<u64> = try std.num.parse_u64(words[i - 1])
+        return match n { .Some(k) => .Some(k.saturating_mul(1024)), .None => .None }
+    }
+    .None
+}
+
+/// Lays subtitles beside a kept film: the first that an add-on has in the language of the person, and that are any. Says the language, or
+/// nothing when there are none.
+priv fn keep_words(shelf: bloodstream.sources.Shelf, o: WordsOrder) -> str needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    for base in o.bases {
+        let all: Vec<bloodstream.sources.Caption> = (try fetch_captions(shelf, base, o.kind, o.video)).ok() ?? []
+        let tried: u64 = 0
+        for c in all {
+            if tried == 3 || !bloodstream.relay.same_language(c.language, o.language) { continue }
+            tried += 1
+            let bytes: Vec<u8> = (try shelf.fetch(c.url, bloodstream.sources.MONTH)).ok() ?? []
+            if bytes.len() > MOST_WORDS || bloodstream.media.read_subtitles(bytes).is_empty() { continue }
+            let folder = (try std.path.parent(o.path)).ok() ?? ""
+            if (try std.sys.Fs.make_dir_all(folder)).is_ok() && (try std.sys.Fs.write_atomic(o.path, bytes)).is_ok() { return c.language.clone() }
+        }
+    }
+    ""
+}
+
+/// What stands before the path of subtitles that lie on the disk. No add-on can say this: theirs begin with https.
+pub const ON_DISK: str = "kept:"
+
+/// The bytes of subtitles, from the disk or from the web.
+priv fn words_from(shelf: bloodstream.sources.Shelf, url: str) -> Vec<u8> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    if !url.starts_with(ON_DISK) { return (try shelf.fetch(url, bloodstream.sources.MONTH)).ok() ?? [] }
+    let read: Option<std.bytes.Bytes> = (try std.sys.Fs.read_regular_bounded_nofollow(url[ON_DISK.len()..].clone(), MOST_WORDS)).ok()
+    match move read { .Some(b) => std.bytes.Bytes.into_vec(move b), .None => [] }
+}
+
+/// Lets go of what lies beside a film that is kept no more.
+priv fn forget_kept(tools: Tools, hash: str) needs { std.sys.Fs } {
+    if !is_torrent(hash) { return }
+    for e in (try std.sys.Fs.list(tools.places.kept())).ok() ?? [] { if e.name.starts_with(hash) { let _gone = (try std.sys.Fs.remove(std.path.join(tools.places.kept(), e.name))).is_ok() } }
+}

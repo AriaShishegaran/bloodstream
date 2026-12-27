@@ -100,10 +100,13 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
         if a.library.watch(title.id, video) is .Some(before) { w.label = before.label.clone() }
         a.jobs.push(.Detail { base: a.home_of(title), kind: title.kind, id: title.id.clone() })
     }
-    if w.sources.is_empty() && w.asking.is_empty() { w.asking = a.ask_streams(title, video) }
+    // One that is kept plays from the disk, and nobody is asked for others.
+    let kept = a.kept_source(video)
+    w.offered = a.kept_captions(video)
+    if kept is .Some(s) { w.sources = [s.clone()]; w.asking = [] } else if w.sources.is_empty() && w.asking.is_empty() { w.asking = a.ask_streams(title, video) }
     a.watch.push(w)
     if !title.kind.is_live() { for x in a.addons({ x => x.subtitles }) { a.jobs.push(.Captions { base: x.base.clone(), kind: title.kind, video: video.clone() }) } }
-    a.choose()
+    if kept is .Some(s) { a.open_source(s) } else { a.choose() }
 }
 
 /// The episodes of the show that plays came, for a film that began without them.
@@ -238,6 +241,8 @@ pub fn App.give_up(mut a: App, why: str) {
     if key is .Some(k) { a.watch[0].failed.push(k.clone()) }
     // The add-ons had their time.
     a.watch[0].asking = []
+    // One that is kept and does not play after all is looked for like any other.
+    if a.watch[0].failed.len() == 1 && a.watch[0].sources.len() == 1 && a.kept_source(a.watch[0].video) is .Some(_) { a.watch[0].asking = a.ask_streams(a.watch[0].title.clone(), a.watch[0].video.clone()) }
     let tried = a.watch[0].failed.len()
     if tried >= MOST_TRIES { a.watch[0].stage = .Failed("Bloodstream tried $tried sources, and none would play. Pick another one, or try again later."); return }
     a.watch[0].stage = .Finding
@@ -471,7 +476,7 @@ pub fn App.tend_coming(mut a: App) {
     let show = w.title.clone()
     a.tries += 1
     let c = Coming { video: video.clone(), try_number: a.tries }
-    c.asking = a.ask_streams(show, video)
+    if a.kept_source(video) is .Some(s) { c.sources = [s] } else { c.asking = a.ask_streams(show, video) }
     a.coming.push(c)
     // When the last words are said tells when it is over, also for somebody who reads no subtitles.
     if a.watch[0].lines.is_empty() && !a.watch[0].offered.is_empty() { a.jobs.push(.CaptionFile { url: a.watch[0].offered[0].url.clone(), try_number: a.watch[0].try_number }) }
@@ -587,7 +592,7 @@ pub fn App.tick_watch(mut a: App) {
 }
 
 /// The engine looks for people who have it, and has found none who answers.
-priv fn App.has_nobody(a: App) -> bool { a.watch[0].torrent is .Some(t) && t.peers.live == 0 && t.downloaded_bytes == 0 }
+priv fn App.has_nobody(a: App) -> bool { !a.plays_from_disk() && a.watch[0].torrent is .Some(t) && t.peers.live == 0 && t.downloaded_bytes == 0 }
 
 priv fn App.ask_status(mut a: App) {
     let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }

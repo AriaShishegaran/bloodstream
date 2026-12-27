@@ -1,0 +1,293 @@
+/// Films that somebody keeps for a trip: they come in while Bloodstream is open, also when nobody watches, and play without a network.
+/// What plays always goes first. Which one comes in now is decided here, `fetching.blood` does it, and what is kept is in the library.
+namespace bloodstream
+
+/// The one that comes in now. What it has to know when Bloodstream opens again is in `Library.kept`.
+pub struct Keeping {
+    /// Which video it is, or nothing while all rest, and the number of its run.
+    priv video: str = ""
+    priv number: u64 = 0
+    /// A worker is at it.
+    priv out: bool = false
+    /// How far this run has read, whether it was looked at, how fast it comes, and whether anybody sends it.
+    priv from: u64 = 0
+    priv looked: bool = false
+    priv speed: f64 = 0.0
+    priv quiet: bool = false
+    /// Its sources: the add-ons that are still asked, what they have, and what would not do.
+    priv asked: bool = false
+    priv asking: Vec<str> = []
+    priv found: Vec<bloodstream.core.Source> = []
+    priv failed: Vec<str> = []
+    /// What is not tried again before some time, by its video.
+    priv later: Vec<(str, u64)> = []
+    /// Whose subtitles were looked for since Bloodstream opened.
+    priv worded: Vec<str> = []
+}
+
+priv const SOON_NS: u64 = 10_000_000_000
+priv const LATER_NS: u64 = 600_000_000_000
+/// So many sources are tried.
+priv const TRIES: u64 = 5
+
+/// Keeps a film, or an episode. What plays is kept from the source that it plays from.
+pub fn App.keep_this(mut a: App, title: bloodstream.core.Title, video: str) {
+    if title.kind.is_live() { return }
+    if a.library.kept_at(video) is .Some(i) { a.tell("${a.library.kept[i].full_name()}: ${lower_first(a.kept_words(a.library.kept[i]))}."); return }
+    let k = bloodstream.core.Kept { title: title.clone(), video: video.clone(), label: a.label_of(title, video), at: a.wall }
+    if a.watch.any({ w => w.video == video }) && a.watch[0].source is .Some(s) && !s.hash.is_empty() && a.watch[0].stage is .Playing | .Casting {
+        k.take_from(s)
+        k.file = .Some(a.watch[0].file)
+    }
+    let name = k.full_name()
+    a.library.kept.push(k)
+    a.keeping.later.retain({ l => l.0 != video })
+    a.save_library()
+    a.tell("$name is being kept. It comes in while Bloodstream is open.")
+}
+
+/// "S1 E2", as the page or the film knows it.
+priv fn App.label_of(a: App, title: bloodstream.core.Title, video: str) -> str {
+    if a.watch.any({ w => w.video == video }) && !a.watch[0].label.is_empty() { return a.watch[0].label.clone() }
+    if a.desk.any({ d => d.title.id == title.id }) && a.desk[0].detail is .Some(d) && d.episode(video) is .Some(i) { return d.episodes[i].short() }
+    ""
+}
+
+/// Lets go of one: it is deleted, unless another one that is kept comes from the same torrent, or it plays right now.
+pub fn App.unkeep(mut a: App, video: str) {
+    let .Some(i) = a.library.kept_at(video) else { return }
+    let k = a.library.kept[i].clone()
+    a.drop_kept(k.video)
+    if a.keeping.video == k.video { a.keeping.halt() }
+    a.save_library()
+    if a.library.kept.any({ x => x.hash == k.hash && !k.hash.is_empty() }) { a.tell("${k.full_name()} is no longer kept. It came with other episodes that you keep, and is deleted with the last of them."); return }
+    if a.watch.any({ w => w.source is .Some(s) && s.hash == k.hash }) { a.tell("${k.full_name()} is no longer kept, and is tidied away some time after you watched it."); return }
+    if !k.hash.is_empty() { a.jobs.push(.Unkeep(k.hash.clone())) }
+    a.tell("${k.full_name()} is deleted from $HERE.")
+}
+
+/// Takes it off the list. A question about one of them that stands open goes by its place there, and that has changed.
+priv fn App.drop_kept(mut a: App, video: str) {
+    a.library.kept.retain({ k => k.video != video })
+    if a.sure is .Unkeep(_) { a.sure = .Nothing }
+}
+
+// ---- which one comes in now
+
+/// Whether a film may come in that nobody watches: what plays needs the line first, and so does the episode after it.
+priv fn App.may_keep(a: App) -> bool {
+    if !a.engine_up { return false }
+    if !a.is_watching() || a.watch[0].stage is .Failed(_) | .Over { return true }
+    a.watch[0].stage is .Playing | .Casting && a.watch[0].torrent is .Some(t) && t.finished && !a.coming.any({ c => c.begun || !c.asking.is_empty() })
+}
+
+/// The first one that is not all here and is not left alone for a while.
+priv fn App.next_to_keep(a: App) -> Option<u64> { a.library.kept.find_index({ k => !k.is_whole() && !a.keeping.later.any({ l => l.0 == k.video && a.now < l.1 }) }) }
+
+priv fn Keeping.halt(mut k: Keeping) { k.begin("") }
+
+priv fn Keeping.begin(mut k: Keeping, video: str) {
+    k = Keeping { video: video.clone(), number: k.number + 1, later: std.mem.take(mut k.later), worded: std.mem.take(mut k.worded) }
+}
+
+/// Goes on with what is kept. It is called after everything that happens.
+pub fn App.tend_keeping(mut a: App) {
+    let next: Option<u64> = if a.library.kept.is_empty() || !a.may_keep() { .None } else { a.next_to_keep() }
+    let .Some(i) = next else { if !a.keeping.video.is_empty() { a.keeping.halt() }; return }
+    let k = a.library.kept[i].clone()
+    if a.keeping.video != k.video { a.keeping.begin(k.video) }
+    if k.hash.is_empty() { a.find_to_keep(i); return }
+    if a.keeping.out { return }
+    a.keeping.out = true
+    a.jobs.push(.Keep(KeepOrder { number: a.keeping.number, source: k.source(), from: a.keeping.from, looked: a.keeping.looked, language: a.kept_speech(k.title.id) }))
+}
+
+/// When something that is left alone for a while has its turn, for the clock of the window.
+pub fn App.keeping_wakes(a: App) -> Option<u64> {
+    if !a.may_keep() { return .None }
+    let out: Option<u64> = .None
+    for (video, at) in a.keeping.later { if at > a.now && a.library.kept_at(video) is .Some(_) && !(out is .Some(o) && o <= at) { out = .Some(at) } }
+    out
+}
+
+/// What the workers may know: which one is wanted now, and which films nobody tidies away.
+pub fn App.tell_kept(a: App, hands: Hands) {
+    let hash = if a.keeping.video.is_empty() { "" } else { match a.library.kept_at(a.keeping.video) { .Some(i) => a.library.kept[i].hash.clone(), .None => "" } }
+    hands.tell_keep(if hash.is_empty() { 0 } else { a.keeping.number }, hash, a.library.kept_hashes())
+}
+
+priv fn App.kept_speech(a: App, id: str) -> str { let chosen = a.library.sound(id); if chosen.is_empty() { a.settings.speech.clone() } else { chosen } }
+/// The language that somebody reads it in, or nothing.
+priv fn App.kept_reading(a: App, id: str) -> str { let chosen = a.library.captions(id); if chosen.is_empty() { a.settings.subtitles.clone() } else if chosen == "off" { "" } else { chosen } }
+
+// ---- where it comes from
+
+/// Finds a source for number `i`: what the page has asked for already, or else the add-ons are asked. All of them are waited for, since
+/// nobody sits in front of it.
+priv fn App.find_to_keep(mut a: App, i: u64) {
+    let (title, video) = (a.library.kept[i].title.clone(), a.library.kept[i].video.clone())
+    if !a.keeping.asked {
+        a.keeping.asked = true
+        if a.desk.any({ d => d.video == video && d.asking.is_empty() && !d.sources.is_empty() }) { a.keeping.found = a.desk[0].sources.clone() } else { a.keeping.asking = a.ask_streams(title, video) }
+    }
+    if !a.keeping.asking.is_empty() { return }
+    let wants = bloodstream.core.Wants { quality: a.settings.quality, speech: a.kept_speech(title.id), order: [x.name.clone() for x in a.settings.addons], failed: a.keeping.failed.clone(), seconds: if title.kind is .Series { 2700.0 } else { 0.0 }, speed: a.library.speed }
+    let all = [s.clone() for s in a.keeping.found if !s.hash.is_empty() && s.facts.plays_here() && !wants.failed.contains(s.key())]
+    wants.rank(mut all)
+    if !all.is_empty() && a.keeping.failed.len() < TRIES { a.library.kept[i].take_from(all[0]); a.keeping.from = 0; a.keeping.looked = false; a.save_library(); a.tend_keeping(); return }
+    let name = a.library.kept[i].full_name()
+    if a.keeping.failed.is_empty() {
+        // None of the add-ons has said a word since Bloodstream opened, so it is the network that is away.
+        if a.manifests.is_empty() && !a.addons({ x => x.catalogs }).is_empty() { a.leave_for_later(video, LATER_NS); a.tell("$name is not here yet, and needs a network to come in. Bloodstream tries again from time to time."); return }
+        // There was nothing to begin with, so nothing is kept.
+        a.drop_kept(video)
+        a.save_library()
+        a.keeping.halt()
+        a.tell(if a.addons({ x => x.streams }).is_empty() { "$name can’t be kept: no add-on with sources is turned on. You can do that in Settings." } else { "$name can’t be kept: none of your add-ons has a source for it that can be." })
+        return
+    }
+    a.leave_for_later(video, LATER_NS)
+    a.tell("Nobody has $name right now. Bloodstream tries again from time to time.")
+}
+
+/// The sources of an add-on for `video` came.
+pub fn App.take_kept_sources(mut a: App, base: str, video: str, came: Vec<bloodstream.core.Source>) {
+    if a.keeping.video != video || !a.keeping.asking.contains(base) { return }
+    a.keeping.asking.retain({ x => x != base })
+    a.keeping.found.append_cloned(came)
+    a.keeping.found = bloodstream.core.Source.distinct(std.mem.take(mut a.keeping.found))
+}
+
+priv fn App.leave_for_later(mut a: App, video: str, wait: u64) {
+    a.keeping.later.retain({ l => l.0 != video })
+    a.keeping.later.push((video.clone(), a.now + wait))
+    a.keeping.halt()
+}
+
+// ---- how it goes
+
+/// What a worker says of the run `number`.
+pub fn App.take_kept(mut a: App, number: u64, news: KeepNews) {
+    if number != a.keeping.number { return }
+    a.keeping.out = false
+    let .Some(i) = a.library.kept_at(a.keeping.video) else { return }
+    let (video, name, begun) = (a.keeping.video.clone(), a.library.kept[i].full_name(), a.library.kept[i].here > 0)
+    match news {
+        .Rests => {}
+        .Away => a.leave_for_later(video, SOON_NS)
+        // What is partly here waits for its people. Of the rest another source is taken.
+        .Nobody => if begun { a.leave_for_later(video, LATER_NS) } else { a.another_to_keep(i) }
+        .Useless => a.another_to_keep(i)
+        .NoRoom { needs, left } => {
+            let why = "There is no room for $name: it needs ${bloodstream.core.size_words(needs)}, and your disk has ${bloodstream.core.size_words(left)} left. Bloodstream leaves ${LEAVE_FREE / 1_000_000_000} GB free."
+            if begun { a.leave_for_later(video, LATER_NS) } else { a.drop_kept(video); a.keeping.halt(); a.save_library() }
+            a.tell(why)
+        }
+        .Came(c) => a.take_came(i, c)
+    }
+}
+
+/// This source is no good, so the next one is taken.
+priv fn App.another_to_keep(mut a: App, i: u64) {
+    a.keeping.failed.push(a.library.kept[i].source().key())
+    a.library.kept[i].take_from(bloodstream.core.Source { name: "", hash: "" })
+    a.save_library()
+}
+
+priv fn App.take_came(mut a: App, i: u64, c: KeepCame) {
+    let moved = c.to > a.keeping.from
+    a.keeping.looked = true
+    a.keeping.from = c.to
+    a.keeping.quiet = !moved && c.people == 0
+    a.keeping.speed = if a.keeping.speed <= 0.0 { c.speed.to_f64() } else { a.keeping.speed * 0.7 + c.speed.to_f64() * 0.3 }
+    a.library.kept[i].file = .Some(c.file)
+    a.library.kept[i].size = c.size
+    a.library.kept[i].here = std.num.max(a.library.kept[i].here, c.to)
+    a.library.kept[i].described = c.described
+    if c.inside is .Some(all) { a.seek_words(i, all) }
+    a.save_library()
+    if c.to < c.size { return }
+    let k = a.library.kept[i].clone()
+    // All of it came, but what the torrent is could not be written down, as on a full disk. Without that it needs a network.
+    if !k.is_whole() { a.leave_for_later(k.video, SOON_NS); return }
+    a.keeping.halt()
+    if !a.shows_film() { a.tell("${k.full_name()} is all here now, and plays without a network.") }
+}
+
+/// Has subtitles in the person's language laid beside it, if the film has none inside.
+priv fn App.seek_words(mut a: App, i: u64, inside: Vec<str>) {
+    let k = a.library.kept[i].clone()
+    let language = a.kept_reading(k.title.id)
+    a.library.kept[i].words_inside = !language.is_empty() && inside.any({ l => bloodstream.relay.same_language(l, language) })
+    if language.is_empty() || a.library.kept[i].words_inside || !k.words.is_empty() || a.keeping.worded.contains(k.video) { return }
+    a.keeping.worded.push(k.video.clone())
+    a.jobs.push(.KeepWords { hash: k.hash.clone(), file: k.file ?? 0, order: WordsOrder { kind: k.title.kind, video: k.video.clone(), language, bases: [x.base.clone() for x in a.addons({ x => x.subtitles })], path: "" } })
+}
+
+/// Subtitles in `language` lie beside the film now, or there are none.
+pub fn App.take_kept_words(mut a: App, video: str, hash: str, language: str) {
+    if a.library.kept_at(video) is .Some(i) && a.library.kept[i].hash == hash && !language.is_empty() { a.library.kept[i].words = language.clone(); a.save_library() }
+}
+
+// ---- when Bloodstream opens
+
+/// Looks whether the films that are kept are still in their folder, with what they need to play without a network, and says that the rest goes on coming in.
+pub fn App.recall_kept(mut a: App, films: Films, places: Places) needs { std.sys.Fs } {
+    a.keeping_at = places.kept()
+    if a.library.kept.is_empty() { return }
+    let there = [hash8_of(e.name) ?? "" for e in (try std.sys.Fs.list(films.folder)).ok() ?? []]
+    let waiting: Vec<str> = []
+    for k in mut a.library.kept {
+        if !k.hash.is_empty() && !there.any({ h => !h.is_empty() && k.hash.starts_with(h) }) { k.here = 0 }
+        k.described = match places.description(k.hash) { .Some(path) => std.sys.Fs.exists(path) ?? false, .None => false }
+        if !k.is_whole() { waiting.push(k.full_name()) }
+    }
+    if waiting.len() == 1 { a.tell("${waiting[0]} goes on coming in, to be kept.") } else if waiting.len() > 1 { a.tell("${waiting.len()} films that you keep go on coming in.") }
+}
+
+// ---- playing it
+
+/// The source of a film that is kept, once some of it is here: it plays from the disk, and nobody is asked for others.
+pub fn App.kept_source(a: App, video: str) -> Option<bloodstream.core.Source> {
+    let i = a.library.kept_at(video)?
+    let k: view bloodstream.core.Kept = a.library.kept[i]
+    if k.here > 0 && !k.hash.is_empty() { .Some(k.source()) } else { .None }
+}
+
+/// The subtitles that lie beside it.
+pub fn App.kept_captions(a: App, video: str) -> Vec<bloodstream.sources.Caption> {
+    let .Some(i) = a.library.kept_at(video) else { return [] }
+    let k: view bloodstream.core.Kept = a.library.kept[i]
+    if k.words.is_empty() { return [] }
+    [bloodstream.sources.Caption { language: k.words.clone(), url: "$ON_DISK${a.keeping_at}/${k.hash}-${k.file ?? 0}.srt", name: "Kept with it" }]
+}
+
+/// Whether what plays, or is about to, is all here. The engine checks it before it plays, which takes a while for a large one, and nobody
+/// has to be there to send it.
+pub fn App.plays_from_disk(a: App) -> bool {
+    a.is_watching() && a.library.kept_at(a.watch[0].video) is .Some(i) && a.library.kept[i].is_whole() && a.watch[0].source is .Some(s) && s.hash == a.library.kept[i].hash
+}
+
+// ---- in words
+
+/// "Looking for a source", "38% of 4.2 GB  ·  12 min more", or "All here  ·  4.2 GB".
+pub fn App.kept_words(a: App, k: bloodstream.core.Kept) -> str {
+    let size = bloodstream.core.size_words(k.size)
+    if k.is_whole() { return "All here  ·  $size" }
+    let now = a.keeping.video == k.video
+    if k.hash.is_empty() { return if now { "Looking for a source" } else { "Waits for its turn" } }
+    if k.size == 0 { return if now { "Getting ready" } else { "Waits for its turn" } }
+    let done = "${(k.share() * 100.0).to_u64()}% of $size"
+    if now && a.keeping.quiet || a.keeping.later.any({ l => l.0 == k.video && a.now < l.1 }) { return "$done  ·  Nobody sends it right now" }
+    if now && a.keeping.speed > 20_000.0 { return "$done  ·  ${more_words((k.size - std.num.min(k.here, k.size)).to_f64() / a.keeping.speed)}" }
+    if a.is_watching() && !a.may_keep() { "$done  ·  Goes on after the film" } else if now { done } else { "$done  ·  Waits for its turn" }
+}
+
+/// "12 min more".
+priv fn more_words(seconds: f64) -> str {
+    let minutes = (seconds / 60.0).to_u64() + 1
+    if minutes < 60 { return "$minutes min more" }
+    if minutes < 60 * 48 { "${minutes / 60} h ${minutes % 60} min more" } else { "Days more" }
+}
+
+priv fn lower_first(s: str) -> str { if s.is_empty() || s.byte(0) >= 128 { s.clone() } else { "${std.text.lower(s[..1].clone())}${s[1..]}" } }

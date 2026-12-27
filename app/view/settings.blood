@@ -128,9 +128,14 @@ priv fn draw_room(a: App, mut v: ui.View<Msg>, wide: f32) {
     for n in ROOMS { if n == a.settings.room { known = true } }
     if !known { rooms.push("${a.settings.room} GB") }
     group(mut v, "room", "Room on $HERE", ink) { mut v =>
-        choice_row(mut v, "room", ("Room for films", "Films stay on $HERE while you watch them, and a while after. When there is no more room, the oldest go first."), worded(.Room, rooms, "${a.settings.room} GB"), wide, ink)
+        choice_row(mut v, "room", ("Room for films", "Films stay a while after you watched them, and then the oldest go. What you keep for a trip does not count."), worded(.Room, rooms, "${a.settings.room} GB"), wide, ink)
         divider(mut v, "1", ink)
-        draw_deleting(a, mut v, "empty", ("Empty the folder", "Removes every film that is kept now. Your library and history stay."), (.EmptyFolder, "Empty…"), wide)
+        if !a.library.kept.is_empty() {
+            let count = a.library.kept.len()
+            action_row(mut v, "kept", ("Kept for a trip", "${if count == 1 { "One film takes" } else { "$count films take" }} ${bloodstream.core.size_words(std.num.max(a.library.kept_bytes(), 1))}. They stay until you let them go."), (wide, v.measure_text("Show them", NAME) + 32.0), ink) { mut v => button(mut v, "show", .None, "Show them", .Plain, ink, .Go(.Library)) }
+            divider(mut v, "kept line", ink)
+        }
+        draw_deleting(a, mut v, "empty", ("Empty the folder", "Removes every film that is there now${if a.library.kept.is_empty() { "" } else { ", but not those you keep for a trip" }}. Your library and history stay."), (.EmptyFolder, "Empty…"), wide)
         divider(mut v, "2", ink)
         draw_deleting(a, mut v, "forget", ("Forget the history", "Forgets what you watched and where you got to. What you saved stays."), (.ForgetHistory, "Forget…"), wide)
     }
@@ -148,7 +153,7 @@ priv fn draw_deleting(a: App, mut v: ui.View<Msg>, key: str, said: (str, str), w
         if asking {
             v.row("sure", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, bottom: 14.0 } }) { mut v =>
                 match sure {
-                    .EmptyFolder => ask(mut v, "ask", "Remove every film that is kept?", "Empty", ink, .EmptyFolder)
+                    .EmptyFolder => ask(mut v, "ask", if a.library.kept.is_empty() { "Remove every film that is there?" } else { "Remove every film but those you keep?" }, "Empty", ink, .EmptyFolder)
                     _ => ask(mut v, "ask", "Forget everything you watched?", "Forget", ink, .ForgetHistory)
                 }
             }

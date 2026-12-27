@@ -76,10 +76,11 @@ priv fn draw_episode(a: App, mut v: ui.View<Msg>, d: bloodstream.core.Detail, i:
             v.col("words", ui.Box { w: .Fixed { pt: words }, gap: 4.0 }) { mut v =>
                 line(mut v, "name", if e.name.is_empty() { e.short() } else { "${e.number}.  ${e.name}" }, (NAME, ink.text), words)
                 line(mut v, "about", if out { episode_about(a, e, next) } else { "${e.short()}  ·  ${out_words(e, "Comes out", a.today)}" }, (SMALL, if lit == .Bright { ink.soft } else { ink.faint }), words)
-                if !e.synopsis.is_empty() { paragraph(mut v, "synopsis", e.synopsis, (SMALL, ink.soft), (words, 2)) }
+                if a.library.kept_at(e.id) is .Some(k) && a.sure == .Unkeep(k) { ask_unkeep(a, mut v, k) } else if !e.synopsis.is_empty() { paragraph(mut v, "synopsis", e.synopsis, (SMALL, ink.soft), (words, 2)) }
             }
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             if out {
+                keep_button(a, mut v, t, (e.id.clone(), e.short()))
                 let mark: Msg = .Seen { title: t.clone(), video: e.id.clone(), label: e.short(), seen: !seen }
                 icon_button(mut v, "seen", if seen { .SeenOn } else { .Seen }, if seen { "${e.short()} is seen. Press to mark it as not seen" } else { "Mark ${e.short()} as seen" }, .Quiet, ink, mark)
             }
@@ -97,6 +98,7 @@ priv fn episode_about(a: App, e: bloodstream.core.Episode, next: bool) -> str {
         .Some(w) => if w.finished { parts.push("Seen") } else if a.library.resume_at(t.id, e.id) > 0.0 { parts.push(remaining_words(w.position, w.length)) }
         .None => {}
     }
+    if !a.kept_mark(e.id).is_empty() { parts.push(a.kept_mark(e.id)) }
     if next { parts.push("Up next") }
     std.text.join(parts, "  ·  ")
 }

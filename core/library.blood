@@ -44,6 +44,8 @@ pub struct Library {
     pub entries: Vec<Entry> = []
     /// How many bytes a second come here when a film needs them, over the last films.
     pub speed: f64 = 0.0
+    /// What is kept for a trip: see `keeping.blood`.
+    pub kept: Vec<Kept> = []
 }
 
 /// One poster under Continue Watching.

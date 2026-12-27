@@ -28,6 +28,11 @@ priv struct Now {
     /// What was asked of the folder: to keep it within so many bytes, or to empty it.
     room: Option<u64> = .None
     empty: bool = false
+    /// The run of a film that is kept and may come in now, or 0, and its torrent. All torrents that are kept, and those to be deleted.
+    keep: u64 = 0
+    keep_hash: str = ""
+    kept: Vec<str> = []
+    forget: Vec<str> = []
 }
 
 /// So many sources are remembered: what plays, what comes next, and some that were closed.
@@ -85,6 +90,16 @@ pub fn Hands.spared(h: Hands) -> Vec<str> { h.wanted().hashes() }
 
 pub fn Hands.spares(h: Hands, hash: str) -> bool { h.spared().contains(hash) }
 
+/// Says which run of a kept film may come in now, or 0, and from which torrent, and which torrents nobody tidies away.
+pub fn Hands.tell_keep(h: Hands, number: u64, hash: str, kept: Vec<str>) { h.now.with_mutex { mut n => n.keep = number; n.keep_hash = hash.clone(); n.kept = kept.clone() } }
+
+/// Whether the run `number` may go on.
+pub fn Hands.wants_keep(h: Hands, number: u64) -> bool { number > 0 && !h.is_stopping() && h.now.with_mutex { mut n => n.keep == number } }
+
+/// Asks the owner of the torrents to delete one, and hands over what was asked since the last time.
+pub fn Hands.ask_forget(h: Hands, hash: str) { h.now.with_mutex { mut n => n.forget.push(hash.clone()) } }
+pub fn Hands.take_forgotten(h: Hands) -> Vec<str> { h.now.with_mutex { mut n => std.mem.take(mut n.forget) } }
+
 /// Remembers a source that somebody begins with, or that is fetched ahead.
 pub fn Hands.know(h: Hands, s: bloodstream.core.Source) {
     h.now.with_mutex { mut n =>
@@ -96,7 +111,7 @@ pub fn Hands.know(h: Hands, s: bloodstream.core.Source) {
 
 /// What is wanted of the engine now. A torrent whose source was never seen here is added by its name alone.
 pub fn Hands.wanted(h: Hands) -> Wanted {
-    h.now.with_mutex { mut n => Wanted { playing: source_of(n.sources, n.hash), next: source_of(n.sources, n.ahead) } }
+    h.now.with_mutex { mut n => Wanted { playing: source_of(n.sources, n.hash), next: source_of(n.sources, n.ahead), keep: source_of(n.sources, n.keep_hash), kept: n.kept.clone() } }
 }
 
 /// The source of the torrent `hash` among those that are `known`, or one by its name alone, or none for no torrent.
@@ -115,8 +130,8 @@ pub fn Hands.take_asks(h: Hands) -> (Option<u64>, bool) { h.now.with_mutex { mut
 
 /// An `Open`, a `Status` or an `Ahead` for a try that nobody waits for any more.
 pub fn Hands.is_old(h: Hands, job: Job) -> bool {
-    let (current, coming) = h.now.with_mutex { mut n => (n.try_number, n.coming) }
-    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, _ => false }
+    let (current, coming, keep) = h.now.with_mutex { mut n => (n.try_number, n.coming, n.keep) }
+    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, _ => false }
 }
 
 pub fn Hands.stop(h: Hands) { h.stopping.with { s => s.store(true, .Release) } }

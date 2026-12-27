@@ -101,7 +101,7 @@ priv fn tend_torrents(tools: Tools, hands: Hands, out: std.sync.Sink<Done>, mut 
     // What the engine did not do is seen at the next look, and asked again.
     for step in plan(hands.wanted(), have, std.sys.Clock.now(), mut owned) {
         match step {
-            .Add(s) => { let _added = (try e.add(s, 0)).is_ok() }
+            .Add(s) => { let _added = (try begin_source(tools, s, 0)).is_ok() }
             .Resume(h) => { let _resumed = (try e.resume(h)).is_ok() }
             // Somebody can begin with it just while it is being paused, and then it goes on.
             .Pause(h) => if !hands.spares(h) && (try e.pause(h)).is_ok() && hands.spares(h) { let _resumed = (try e.resume(h)).is_ok() }
@@ -109,6 +109,7 @@ priv fn tend_torrents(tools: Tools, hands: Hands, out: std.sync.Sink<Done>, mut 
             .Say(words) => tell(out, tools.bell, .Trouble(words.clone()))
         }
     }
+    for h in move hands.take_forgotten() { forget_kept(tools, h); for s in move tools.films.list() { if h.starts_with(s.hash8) && !hands.spares(h) { let _ = forget_film(tools, have, s) } } }
     let (asked, empty) = hands.take_asks()
     if empty { tell(out, tools.bell, .Trouble(empty_folder(tools, hands, owned))); return }
     // Kept within its room when somebody closed a film, and again from time to time: what was just closed may go later.
@@ -124,10 +125,13 @@ priv fn may_go(hands: Hands, owned: Owned, s: Shelved) -> bool needs { std.sys.C
     !keep_list(hands.wanted(), owned, std.sys.Clock.now()).any({ k => k.starts_with(s.hash8) })
 }
 
+/// The films that are not kept for a trip. Only those count toward the room, and only those are tidied away.
+fn Films.loose(f: Films, kept: [str]) -> Vec<Shelved> needs { std.sys.Fs } { [s.clone() for s in f.list() if !kept.any({ k => k.starts_with(s.hash8) })] }
+
 /// Keeps the folder within `room` bytes, letting go of what was watched longest ago first.
 priv fn trim_folder(tools: Tools, hands: Hands, owned: Owned, room: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     let known = (try tools.engine.torrents()).ok() ?? []
-    for s in move plan_trim(tools.films.list(), room, keep_list(hands.wanted(), owned, std.sys.Clock.now())) {
+    for s in move plan_trim(tools.films.loose(hands.wanted().kept), room, keep_list(hands.wanted(), owned, std.sys.Clock.now())) {
         if may_go(hands, owned, s) { let _ = forget_film(tools, known, s) }
     }
 }
@@ -136,7 +140,7 @@ priv fn trim_folder(tools: Tools, hands: Hands, owned: Owned, room: u64) needs {
 priv fn empty_folder(tools: Tools, hands: Hands, owned: Owned) -> str needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     let known = (try tools.engine.torrents()).ok() ?? []
     let (count, bytes, stayed): (u64, u64, u64) = (0, 0, 0)
-    for s in move tools.films.list() {
+    for s in move tools.films.loose(hands.wanted().kept) {
         if !may_go(hands, owned, s) { stayed += 1; continue }
         let size = s.bytes
         if forget_film(tools, known, s) { bytes += size; count += 1 }
@@ -144,7 +148,7 @@ priv fn empty_folder(tools: Tools, hands: Hands, owned: Owned) -> str needs { bl
     // Torrents that have nothing on the disk yet.
     let kept = keep_list(hands.wanted(), owned, std.sys.Clock.now())
     for t in known { if !kept.contains(t.info_hash) { let _dropped = (try tools.engine.drop(t.info_hash)).is_ok() } }
-    let stays = if stayed > 0 { " What plays and what was watched in the last minutes stays." } else { "" }
+    let stays = "${if stayed > 0 { " What plays and what was watched in the last minutes stays." } else { "" }}${if hands.wanted().kept.is_empty() { "" } else { " The films you keep stay." }}"
     if count == 0 { return "There were no films to remove.$stays" }
     "${count} ${if count == 1 { "film" } else { "films" }} removed, ${gigabytes(bytes)} GB made free.$stays"
 }

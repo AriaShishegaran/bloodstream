@@ -38,6 +38,9 @@ pub enum Msg {
     Save(bloodstream.core.Title)
     /// Lets a show be, so that it is no longer under Continue Watching, or follows it again.
     Follow(bloodstream.core.Title)
+    /// Keeps a film or an episode for a trip, or lets go of that video.
+    Keep { title: bloodstream.core.Title, video: str }
+    Unkeep(str)
     Seen { title: bloodstream.core.Title, video: str, label: str, seen: bool }
     // While a film plays
     Moved
@@ -164,6 +167,8 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PlaySource(s) => { if !a.shows_film() { a.float.on = false }; a.play_source(s) }
         .Save(t) => { let on = a.library.toggle_saved(t, a.wall); a.save_library(); a.tell(if on { "Saved to your library." } else { "Removed from your library." }) }
         .Follow(t) => a.let_be(t)
+        .Keep { title, video } => a.keep_this(title, video)
+        .Unkeep(video) => a.unkeep(video)
         .Seen { title, video, label, seen } => {
             if seen { a.library.tick_seen(title, bloodstream.core.Watch { video: video.clone(), label: label.clone(), at: a.wall }) } else { a.library.mark_unseen(title.id, video) }
             a.save_library()
@@ -215,7 +220,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .RaiseAddon(i) => if i > 0 && i < a.settings.addons.len() { let x = a.settings.addons[i].clone(); a.settings.addons[i] = a.settings.addons[i - 1].clone(); a.settings.addons[i - 1] = x; a.addons_changed() }
         .RemoveAddon(i) => if i < a.settings.addons.len() { let base = a.settings.addons[i].base.clone(); a.settings.addons.retain({ x => x.base != base }); a.addons_changed() }
         .ForgetHistory => { a.library.forget_history(); a.save_library(); a.tell("Your history is empty.") }
-        .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films that were kept are being removed.") }
+        .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films are being removed.") }
         .Sure(s) => a.sure = s
         .Shelve(s) => a.shelf = s
         .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }
@@ -225,6 +230,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
     }
     a.settle_airplay()
     a.tend_following()
+    a.tend_keeping()
 }
 
 // ---- finding titles
@@ -526,7 +532,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Manifest { base, all } => a.take_manifest(base, all)
         .List { spot, list, asked, titles } => a.take_list(spot, (list.clone(), asked.clone()), titles)
         .Detail { id, detail } => a.take_detail(id, detail)
-        .Streams { base, video, sources } => a.take_sources(base, video, sources)
+        .Streams { base, video, sources } => { a.take_sources(base, video, sources); a.take_kept_sources(base, video, sources) }
         .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(a.few_captions(all)); a.choose_captions() }
         .CaptionFile { url, try_number, lines } => a.take_lines(url, try_number, lines)
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
@@ -537,10 +543,13 @@ pub fn App.land(mut a: App, done: Done) {
         .Beam(got) => a.take_address(got)
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on $HERE. You can choose another player in Settings.") }
         .Engine { up } => a.take_engine(up)
+        .Kept { number, news } => a.take_kept(number, news)
+        .KeptWords { video, hash, language } => a.take_kept_words(video, hash, language)
         .Trouble(why) => a.tell(why)
     }
     a.settle_airplay()
     a.tend_following()
+    a.tend_keeping()
 }
 
 /// How long nothing is asked for again after it was.

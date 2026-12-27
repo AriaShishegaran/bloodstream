@@ -84,7 +84,7 @@ pub fn App.likely(a: App) -> Vec<ui.Id> {
         .Section(.Home) => { let b = p.child("home").child("hero").child("words").child("buttons"); [b.child("play"), b.child("details"), row_posters(0).index(0)] }
         .Section(.Films) | .Section(.Shows) | .Section(.Live) => [p.child("grid").index(0).index(0)]
         .Section(.Search) => [p.child("search").child("found").child("top"), p.child("search").child("found").child("films").index(0).index(0), p.child("search").child("found").child("shows").index(0).index(0)]
-        .Section(.Library) => { let l = p.child("library").child("page"); [l.child("saved").index(0).index(0), l.child("history").child("list").index(0)] }
+        .Section(.Library) => { let l = p.child("library").child("page"); [l.child("kept").index(0).index(0), l.child("saved").index(0).index(0), l.child("history").child("list").index(0)] }
         .Section(.Settings) => [p.child("settings").child("page").child("watching").child("rows").child("quality").child("choices").child("0")]
         .Title(_) => {
             if a.desk.any({ d => d.listing }) { return match best_source(a) { .Some(i) => [sheet_id().child("list").child("rows").index(i)], .None => [] } }
@@ -130,6 +130,7 @@ pub fn App.other(a: App) -> Option<(str, Msg)> {
         .Some(.Open(t)) => if a.has_seen_all(t) { .None } else { .Some(("Play", a.play_soon(t))) }
         .Some(.PlayOn(t)) => .Some(("Open", .Open(t.clone())))
         .Some(.Play { title, .. }) if title.kind.is_live() && !(a.page is .Title(_)) => .Some(("Open", .Open(title.clone())))
+        .Some(.Play { title, .. }) if a.page == .Section(.Library) => .Some(("Open", .Open(title.clone())))
         .Some(.Play { title, video }) if a.page == .Title(title.clone()) => .Some(("Choose a source", .Sources { video: video.clone() }))
         _ => .None
     }
