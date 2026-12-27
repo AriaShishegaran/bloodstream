@@ -218,7 +218,9 @@ fn Relay.answer_film(r: Relay, caller: std.os.Fd, key: str, name: str, abroad: b
     }
     if body is .Some(b) { return tell(caller, 200, (kind, abroad), b) }
     let .Some((what, i)) = named else { return tell(caller, 404, ("", abroad), []) }
-    if what == SOUND && abroad { return r.answer_sound(caller, key, i) }
+    // The picture and the sound go apart only to a television.
+    if !what.is_empty() && !abroad { return say(caller, 404, "", []) }
+    if what == SOUND { return r.answer_sound(caller, key, i) }
     let plan: Option<Plan> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].asked = i; if what == PICTURE { all[k].picture_plan(i) } else { all[k].plan(i) } } else { .None } }
     let .Some(p) = plan else { return tell(caller, 404, ("", abroad), []) }
     match (try p.cut(r.engine, i.to_u32(), { => r.wanted(caller) })) {

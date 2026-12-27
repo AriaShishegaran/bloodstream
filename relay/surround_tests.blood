@@ -141,3 +141,40 @@ test "a part made of nonsense is none, and nothing ends the program" {
     }
     assert whole <= 60
 }
+
+test "the door hands the sound and the picture to a television apart, and to this Mac's own player never" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let engine = silent_engine(dir.path())?
+        defer std.sys.Net.close_quiet(move engine)
+        let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+        defer r.release()
+        defer std.sys.Net.close_quiet(move listener)
+        r.films.with_mutex { mut all => all.push(film(surround(0, []))) }
+        let (port, secret) = (r.port, r.secret.clone())
+        let (there, here, taken, before) = r.serve_while(listener) { =>
+            let before = r.surround_taken()
+            let .Some(at) = r.open_door("k", .None, Guest { ip: "127.0.0.1" }) else { return (Vec.new<str>(), Vec.new<str>(), Taken {}, before) }
+            let way = at.path[..at.path.len() - "/tv.m3u8".len()].clone()
+            let names = ["tv.m3u8", "picture.m3u8", "surround.m3u8", "picture.mp4", "surround.mp4", "s99.m4s", "p99.m4s", "other.m3u8"]
+            // The first line of each answer. An opening has bytes that are no text, and only the line counts.
+            let there = [first_line(at.port, "$way/$n") for n in names]
+            let here = [first_line(port, "/$secret/k/$n") for n in names]
+            (there, here, r.surround_taken(), before)
+        }
+        assert there.len() == 8 && here.len() == 8
+        for i in 0..8u64 { assert "$i ${there[i]}" == "$i HTTP/1.1 ${if i < 5 { "200 OK" } else { "404 Not Found" }}" && "$i ${here[i]}" == "$i HTTP/1.1 404 Not Found" }
+        assert before == Taken {} && taken == Taken { offered: true }
+    }
+}
+
+/// The first line that the relay answers to somebody who wants `path`.
+priv fn first_line(port: u16, path: str) -> str needs { std.sys.Net, std.sys.Poll } {
+    let .Ok(fd) = (try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)) else { return "" }
+    let until = std.perf.now_ns() + 2_000_000_000
+    let answer = std.bytes.Bytes.new()
+    if (try std.sys.Net.send(fd, std.bytes.of_str("GET $path HTTP/1.1\r\n\r\n"))).is_ok() && bloodstream.engine.ready(fd, { => std.perf.now_ns() < until }) { let _ = (try std.sys.Net.recv_upto(fd, mut answer, 4096)).ok() }
+    std.sys.Net.close_quiet(move fd)
+    std.text.from_utf8_lossy(answer.view_of()).split("\r\n")[0].clone()
+}

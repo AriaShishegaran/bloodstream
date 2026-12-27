@@ -247,3 +247,10 @@ test "it fetches the parts of a list that still grows, from where the film begin
         Shared.release_atomic(move whole)
     }
 }
+
+test "of two lists it has the one with Dolby when it takes that, with the list of its sound, and else the other" {
+    let list = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"words\",URI=\"words.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"surround\",CHANNELS=\"6\",URI=\"surround.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=9,CODECS=\"avc1.640029,ac-3\",AUDIO=\"surround\",SUBTITLES=\"words\"\npicture.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=8,CODECS=\"avc1.640029,mp4a.40.2\",SUBTITLES=\"words\"\nfilm.m3u8\n"
+    let (yes, no) = (List.read_for(list, "http://1.2.3.4/a/tv.m3u8", true), List.read(list, "http://1.2.3.4/a/tv.m3u8"))
+    assert yes is .Some(l) && l.instead == "http://1.2.3.4/a/picture.m3u8" && l.sound == "http://1.2.3.4/a/surround.m3u8" && l.words == "http://1.2.3.4/a/words.m3u8"
+    assert no is .Some(l) && l.instead == "http://1.2.3.4/a/film.m3u8" && l.sound.is_empty() && l.words == "http://1.2.3.4/a/words.m3u8"
+}

@@ -159,7 +159,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     if name == "cast" { w.menu = .Cast }
     if name == "cast-none" { w.menu = .Cast; w.devices = []; w.air = .Waiting(a.now) }
     // Its own sound goes there, and the menu offers the other way.
-    if name == "surround" { w.menu = .Captions; w.surround = Surround { taken: bloodstream.relay.Taken { offered: true, parts: 9 } } }
+    if name == "surround" { w.menu = .Captions; if w.playable is .Some(p) { w.playable = .Some(bloodstream.relay.Playable { sound: 5, ..p.clone() }) }; w.surround = Surround { taken: bloodstream.relay.Taken { offered: true, parts: 9 } } }
     if name == "casting" || name == "surround" { w.casting = .Some(bloodstream.engine.Casting { active: true, device: "Living Room TV", state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 0.35 }) }
     // On a television whose name nobody knows, with the menu open, where one takes another one or gives the film back.
     if name == "airplay" { w.air = .There; w.menu = .Cast; w.casting = .Some(bloodstream.engine.Casting { active: true, state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 1.0 }) }
