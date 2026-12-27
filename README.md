@@ -7,7 +7,7 @@
 **Find a film or a show, press Play, and watch it while it comes in.**
 
 A native Mac app that looks like the services you know, with no browser inside and no account to make.<br>
-The download is 3.8 MB.
+The download is 4.7 MB.
 
 <a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="docs/images/download.svg" width="280" height="48" alt="Download for Mac"></a>
 
@@ -30,14 +30,6 @@ The download is 3.8 MB.
 **[Download Bloodstream](https://github.com/erik-kroon/bloodstream/releases/latest)**, open the disk image, and drag Bloodstream to Applications. You need a Mac with Apple silicon and macOS 15 or later. It is signed by Drastic AB and checked by Apple, so it opens like any other app.
 
 The first time it looks for televisions, macOS may ask whether Bloodstream may find devices on your network. Say yes if you want to send films to one. You can change your mind in **System Settings › Privacy & Security › Local Network**.
-
-### Not in the download yet
-
-This page describes the newest code. The download is version 0.1.4, and this came after it. To have it now, build it yourself.
-
-- **Intros, recaps and credits are skipped by themselves,** if you want that. And they are found in files that do not say where they are.
-- **Watch with a friend:** both films play, stop and jump together, without a server.
-- **Subtitles it makes itself,** for a film that has none in your language: it listens to the film a little ahead of you, and writes down what is said, in that language or in English.
 
 ### Linux
 
