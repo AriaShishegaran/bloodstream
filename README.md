@@ -35,7 +35,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 
 This page describes the newest code. The download is version 0.1.3, and these came after it. To have them now, build it yourself.
 
-- **Every poster of a long list shows.** After about 250 of them, the rest stayed empty.
+- **Every poster shows,** in a long list and in a large library. After about 250 of them, the rest stayed empty.
 - **It takes less memory:** what a download needed is given back once the film is here, and posters far out of sight are put away.
 
 ### Linux

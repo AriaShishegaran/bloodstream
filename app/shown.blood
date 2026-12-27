@@ -16,7 +16,13 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
         }
         .Section(.Films) | .Section(.Shows) | .Section(.Live) => if a.grid() is .Some(r) { let (from, to) = a.near_sight(r); for i in from..to { out.push(r.titles[i].poster.clone()) } }
         .Section(.Search) => for t in a.results().shown(step) { out.push(t.poster.clone()) }
-        .Section(.Library) => { for t in a.library.saved() { out.push(t.poster.clone()) }; for g in a.history_shown() { if !out.contains(g.title.poster) { out.push(g.title.poster.clone()) } } }
+        .Section(.Library) => {
+            let (saved, history) = (shelved(a), a.history_shown())
+            let (from, to) = around(a.saved_lines, saved.len(), step, READY)
+            for i in from..to { out.push(saved[i].poster.clone()) }
+            let (first, end) = around(a.history_lines, history.len(), 1, READY_HISTORY)
+            for i in first..end { if !out.contains(history[i].title.poster) { out.push(history[i].title.poster.clone()) } }
+        }
         .Section(.Settings) => {}
         .Title(_) => if !a.desk.is_empty() {
             out.push(a.desk[0].title.poster.clone())
@@ -27,22 +33,35 @@ pub fn App.pictures_shown(a: App) -> Vec<str> {
     out
 }
 
-/// Every poster of a grid. Those that are not near sight yet only have to be on the disk, from where they are here in no time.
-pub fn App.pictures_ahead(a: App) -> Vec<str> { match a.grid() { .Some(r) if !a.shows_film() => [t.poster.clone() for t in r.titles], _ => [] } }
+/// Every poster of a grid or of the library. Those that are not near sight yet only have to be on the disk, from where they are here in no
+/// time.
+pub fn App.pictures_ahead(a: App) -> Vec<str> {
+    if a.shows_film() { return [] }
+    if a.page == .Section(.Library) { return [t.poster.clone() for t in a.library.saved()] }
+    match a.grid() { .Some(r) => [t.poster.clone() for t in r.titles], .None => [] }
+}
 
-/// So many posters of a grid are made ready at most, with room left for the few other pictures of the page.
+/// So many posters of a grid or of the library are made ready at most, with room left for the few other pictures of the page.
 priv const READY: u64 = 200
+/// And so many of the history beside them.
+priv const READY_HISTORY: u64 = 36
 
-/// Which titles of a grid are in sight, or less than two windows away: from the first to the one after the last. Never fewer than are drawn.
+/// Which of `count` things, `step` of them on a line, are on the `lines` in sight or about a window away: from the first to the one after
+/// the last. No more than `most`, unless more show.
+priv fn around(lines: Lines, count: u64, step: u64, most: u64) -> (u64, u64) {
+    let shown = std.num.max(lines.to.saturating_sub(lines.from), 1)
+    let beside = std.num.min(shown + 1, (most / step).saturating_sub(shown) / 2)
+    (std.num.min(lines.from.saturating_sub(beside) * step, count), std.num.min((lines.to + beside) * step, count))
+}
+
+/// Which titles of a grid are in sight, or about a window away: from the first to the one after the last. Never fewer than are drawn.
 priv fn App.near_sight(a: App, r: Row) -> (u64, u64) {
     let (step, tall, page) = (a.across(), a.line_height(r), a.page_height())
     let lines = (r.titles.len() + step - 1) / step
     // A window that became wider has fewer lines, and shows the last of them until somebody scrolls.
     let top = std.num.min(r.top, std.num.max(lines.to_f32() * tall - page, 0.0))
-    let first = (std.num.max(top - a.head_most(r), 0.0) / tall).to_u64()
-    let last = ((top + page) / tall).to_u64() + 1
-    let beside = std.num.min((2.0 * page / tall).to_u64() + 1, (READY / step).saturating_sub(last.saturating_sub(first)) / 2)
-    (first.saturating_sub(beside) * step, std.num.min((last + beside) * step, r.titles.len()))
+    let seen = Lines { from: (std.num.max(top - a.head_most(r), 0.0) / tall).to_u64(), to: ((top + page) / tall).to_u64() + 1 }
+    around(seen, r.titles.len(), step, READY)
 }
 
 priv fn is_still(d: Option<bloodstream.core.Detail>, url: str) -> bool { match d { .Some(x) => x.episodes.any({ e => e.still == url }), .None => false } }

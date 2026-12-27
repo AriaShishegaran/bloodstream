@@ -69,6 +69,10 @@ pub struct Shelf {
     pub sort: Sort = .Saved
 }
 
+/// Lines of a list, from the first to the one after the last.
+@derive(Copy, Eq)
+pub struct Lines { pub from: u64 = 0, pub to: u64 = 0 }
+
 /// What deletes something and was pressed once. It asks in place, and the next press answers.
 @derive(Copy, Eq, Show)
 pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64) }
@@ -288,6 +292,9 @@ pub struct App {
     pub notice_until: u64 = 0
     pub addon: ui.TextField = ui.TextField {}
     pub shelf: Shelf = Shelf {}
+    /// The lines of saved posters and of the history that the window showed last.
+    pub saved_lines: Lines = Lines {}
+    pub history_lines: Lines = Lines {}
     pub sure: Sure = .Nothing
     /// A film is being got ready for a television with AirPlay, and once that has come back, it is wanted anew.
     pub beam_out: bool = false

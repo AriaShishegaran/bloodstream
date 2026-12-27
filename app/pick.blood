@@ -190,6 +190,25 @@ priv fn is_inside(w: ui.Scene<Msg>, id: ui.Id, room: ui.Id) -> bool {
     match (d.find(id), d.find(room)) { (.Some(i), .Some(at)) => i > at && i.to_u64() < d.end[at.to_u64()].to_u64(), _ => false }
 }
 
+/// Which lines of the library are in sight. Only the ui knows how far it is scrolled, and what is above them.
+priv fn App.see_library(mut a: App, w: ui.Scene<Msg>) {
+    if a.page != .Section(.Library) { return }
+    let .Some(view) = w.rect_of(page_id().child("library")) else { return }
+    let page = page_id().child("library").child("page")
+    a.saved_lines = lines_seen(w, page.child("saved"), view)
+    a.history_lines = lines_seen(w, page.child("history").child("list"), view)
+}
+
+/// The lines of `list` that can be seen in `view`. Out of sight there are none, at the end that is nearer.
+priv fn lines_seen(w: ui.Scene<Msg>, list: ui.Id, view: ui.Rect) -> Lines {
+    let (from, to): (u64, u64) = (0, 0)
+    while w.rect_of(list.index(to)) is .Some(r) && r.y < view.y + view.h {
+        to += 1
+        if r.y + r.h <= view.y { from = to }
+    }
+    Lines { from, to }
+}
+
 /// What pressing `id` says, in the frame that is shown.
 priv fn said_by(w: ui.Scene<Msg>, id: ui.Id) -> Option<Msg> {
     let .Some(b) = w.routing.displayed.block else { return .None }
@@ -242,6 +261,7 @@ pub enum Errand {
 
 /// After every turn: takes the pick where an arrow, the pointer or a new page wants it, and says what pressing it would.
 pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
+    a.see_library(w)
     let (was, room) = (a.pick, a.pick_room())
     // The pointer says so only by moving. A page that scrolls under it changes nothing.
     let moved = w.eph.pointer_x != a.pointer_x || w.eph.pointer_y != a.pointer_y
