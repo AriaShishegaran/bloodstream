@@ -1,0 +1,48 @@
+/// macOS's own panels, where somebody says where a file goes, or which one they mean. They stay open until somebody answers, and the app
+/// waits meanwhile. Everything here is for the main thread, and only for an app that has a window.
+namespace bloodstream.window
+
+@target(os: "macos")
+pub shareable extern service Panels {
+    @objc_class("NSSavePanel") fn c_save() -> mackit.base.Ref
+    @objc("savePanel") priv fn save(c: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc_class("NSOpenPanel") fn c_open() -> mackit.base.Ref
+    @objc("openPanel") priv fn open(c: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setNameFieldStringValue:") priv fn call_it(panel: mackit.base.Ref, name: mackit.base.Ref)
+    @objc("setMessage:") priv fn say(panel: mackit.base.Ref, words: mackit.base.Ref)
+    @objc("setPrompt:") priv fn button(panel: mackit.base.Ref, words: mackit.base.Ref)
+    @objc("runModal") priv fn run(panel: mackit.base.Ref) -> i64
+    @objc("URL") priv fn chosen(panel: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("path") priv fn path(url: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("instancesRespondToSelector:") fn knows(c: mackit.base.Ref, what: mackit.base.Ref) -> u8
+}
+
+/// `NSModalResponseOK`: somebody chose, and did not close the panel.
+priv const CHOSEN: i64 = 1
+
+/// Asks where a file goes that is called `name` at first. Its whole path, or nothing when nobody chose. macOS asks by itself before
+/// another file is replaced.
+pub fn ask_where_to_save(name: str, message: str) -> Option<str> needs { mackit.base.Cf, Panels } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let panel = Panels.save(Panels.c_save())?
+    Panels.call_it(panel, mackit.base.pooled(name))
+    Panels.say(panel, mackit.base.pooled(message))
+    answer_of(panel)
+}
+
+/// Asks for a file that is there. `button` is what the button says that takes it.
+pub fn ask_which_file(message: str, button: str) -> Option<str> needs { mackit.base.Cf, Panels } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    // From the start such a panel takes one file, and no folder.
+    let panel = Panels.open(Panels.c_open())?
+    Panels.say(panel, mackit.base.pooled(message))
+    Panels.button(panel, mackit.base.pooled(button))
+    answer_of(panel)
+}
+
+priv fn answer_of(panel: mackit.base.Ref) -> Option<str> needs { mackit.base.Cf, Panels } {
+    if Panels.run(panel) != CHOSEN { return .None }
+    Panels.path(Panels.chosen(panel)?)?.text()
+}

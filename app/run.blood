@@ -5,7 +5,7 @@ namespace bloodstream
 /// Everything that Bloodstream asks of the computer. The program provides it. What only a Mac has is asked for only there: what begins
 /// with `std.os.target() is .MacOs` is not in the program for Linux at all.
 pub bundle Computer = {
-    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.tasks.Tasks, bloodstream.sound.Codecs
 }
@@ -78,9 +78,10 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
     let .Some(held) = move lock else { std.sys.Stdio.eprintln("Bloodstream is open already."); return 1 }
     defer std.sys.Fs.Lock.release(move held)
     let a = begin_app(places)
-    if rehearsal is .Some(s) { a.muted = !s.sound }
+    if rehearsal is .Some(s) { a.muted = !s.sound; a.carry_place = places.support.clone() }
     let films = Films { folder: places.films(a.settings.folder) }
     if (try std.sys.Fs.make_dir_all(films.folder)).is_err() { a.tell("Bloodstream cannot make its folder of films in ${films.folder}, so films will not play.") }
+    a.recall_kept(films, places)
     let engine = bloodstream.engine.Engine.at(places.engine())
     let opened: Option<(bloodstream.relay.Relay, std.os.Fd)> = try bloodstream.relay.Relay.open(engine)
     let .Some((relay, listener)) = move opened else { std.sys.Stdio.eprintln("Bloodstream cannot listen on $HERE."); return 1 }
@@ -106,11 +107,13 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
 /// The app as it was left: its settings and its library from the disk, and the first questions to the add-ons.
 priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let a = App { can: Can.here(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "") }
+    a.carry_place = carry_folder()
     stamp(mut a)
     let (settings, settings_aside) = load_json(places.settings(), bloodstream.core.Settings {}, a.wall)
     let (library, library_aside) = load_json(places.library(), bloodstream.core.Library {}, a.wall)
     a.settings = settings
     a.library = library
+    a.following.airings = load_json(places.airings(), Airings {}, a.wall).0.shows
     if library_aside { a.tell("Your library could not be read. It was kept beside the new one, as library.json.unreadable.") }
     a.recall()
     if settings_aside { a.tell("Your settings could not be read, so Bloodstream starts as it did the first time.") }
@@ -226,6 +229,7 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, look_at: Opti
         // Only for as long as they are there: a time that has passed would wake the loop again and again.
         if a.controls() is .Until(at) { sh.at("controls", host_time(a, at), .Frame) }
     }
+    if a.keeping_wakes() is .Some(at) { sh.at("keeping", host_time(a, at), .Second) }
     if !a.notice.is_empty() { sh.at("notice", host_time(a, a.notice_until), .Second) }
     if look_at is .Some(at) { sh.at("rehearsal", host_time(a, at), .Woke) }
 }
@@ -256,6 +260,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
     hands.tell_beam(a.wants_beam())
+    a.tell_kept(hands)
     hands.tell_coming(if a.is_watching() && a.goes_on() && !a.coming.is_empty() { a.coming[0].try_number } else { 0 })
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     changed
@@ -357,6 +362,7 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
         .BeamPause => if !screen.beam.is_empty() { screen.beam[0].pause() }
         .BeamSeek(to) => if !screen.beam.is_empty() { screen.beam[0].seek(to) }
         .BeamVolume => if !screen.beam.is_empty() && a.is_on_airplay() { let (level, muted) = a.loudness(); screen.beam[0].set_volume(level, muted) }
+        .AskPlace(what) => a.carry_at(what, ask_place(a, what))
         .Forward => bring_forward(screen)
         .Quit => r.request_quit()
     }

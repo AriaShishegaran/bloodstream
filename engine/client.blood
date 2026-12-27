@@ -396,7 +396,7 @@ priv fn reason_in(body: [u8]) -> str {
     if why.len() <= LONGEST_REASON { why } else { why[..why.floor_char_boundary(LONGEST_REASON)].clone() }
 }
 
-priv fn Engine.ask(e: Engine, method: str, path: str, body: str) -> Vec<u8> needs { Sockets, std.sys.Net } fails { Trouble } {
+fn Engine.ask(e: Engine, method: str, path: str, body: str) -> Vec<u8> needs { Sockets, std.sys.Net } fails { Trouble } {
     let rest = std.bytes.Bytes.new()
     let fd = e.connect()?
     defer std.sys.Net.close_quiet(move fd)

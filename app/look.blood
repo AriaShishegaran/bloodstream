@@ -23,6 +23,7 @@ pub fn sample(name: str) -> Option<App> {
     let _ = a.library.toggle_saved(titles(.Movie, 0)[4], a.wall)
     match name {
         "home" => {}
+        "home-new" => a.sample_following()
         // The first seconds: no add-on answered, and the engine is not up yet.
         "home-waiting" => { a.engine_up = false; for r in mut a.rows { r.titles = []; r.load = .Waiting } }
         "home-failed" => for r in mut a.rows { r.titles = []; r.load = .Failed }
@@ -42,6 +43,11 @@ pub fn sample(name: str) -> Option<App> {
             a.found = [Row { name: "Films", list: list.clone(), titles: titles(.Movie, 3), load: .Here }, Row { name: "Shows", list, titles: titles(.Series, 1), load: .Here }]
         }
         "library" => a.page = .Section(.Library)
+        "kept" => { a.sample_kept(); a.page = .Section(.Library) }
+        "settings-kept" => { a.sample_kept(); a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("room").child("rows").child("forget").child("row").child("ask"); a.settle = false }
+        "settings-carry" => { a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("carry").child("rows").child("bring").child("do"); a.settle = false }
+        "film-kept" | "film-unkeep" => { a.sample_kept(); a.open_sample(film); if name == "film-unkeep" { a.sure = .Unkeep(0) } }
+        "show-kept" => { a.sample_kept(); a.open_sample(show); a.sure = .Unkeep(1); a.want = page_id().child("title").child("scroll").child("body").child("episodes").child("list").index(2).child("line").child("words").child("unkeep").child("no"); a.settle = false }
         // With an add-on for live channels, which nobody has until they add one.
         "live" | "watching-live" => {
             let base = "https://live.example"
@@ -70,6 +76,7 @@ pub fn sample(name: str) -> Option<App> {
             a.desk[0].listing = true
         }
         "show" => a.open_sample(show)
+        "show-waiting" => { a.open_sample(show); a.sample_waiting() }
         "finding" | "opening" | "playing" | "captions" | "cast" | "cast-none" | "casting" | "airplay" | "failed" => a.watch_sample(film, name)
         // After it: a film, and an episode that another one could follow.
         "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }

@@ -96,18 +96,7 @@ pub fn Detail.episode(d: Detail, id: str) -> Option<u64> { d.episodes.find_index
 /// The one after `id`, into the next season if need be. `today` is "2026-12-26": what is not out yet is not next.
 pub fn Detail.after(d: Detail, id: str, today: str) -> Option<u64> {
     let .Some(at) = d.episode(id) else { return .None }
-    let (season, number) = (d.episodes[at].season, d.episodes[at].number)
-    let best: Option<u64> = .None
-    for i in 0..d.episodes.len() {
-        let e = d.episodes[i]
-        // The specials are nobody's next episode, except after another special.
-        if e.season == 0 && season != 0 { continue }
-        if season == 0 && e.season != 0 { continue }
-        if (e.season, e.number) <= (season, number) || !e.is_out(today) { continue }
-        if best is .Some(b) && (d.episodes[b].season, d.episodes[b].number) <= (e.season, e.number) { continue }
-        best = .Some(i)
-    }
-    best
+    match next_of(d.episodes.len(), (d.episodes[at].season, d.episodes[at].number), { i => .Some((d.episodes[i].season, d.episodes[i].number, when(d.episodes[i].released, today))) }) { .Some((i, true)) => .Some(i), _ => .None }
 }
 
 /// The one before `id`, out of the season before if need be.
@@ -126,7 +115,7 @@ pub fn Detail.before(d: Detail, id: str) -> Option<u64> {
 }
 
 /// Whether it has been shown by `today`. An episode without a date is taken to be out.
-pub fn Episode.is_out(e: Episode, today: str) -> bool { e.released.is_empty() || e.released <= today }
+pub fn Episode.is_out(e: Episode, today: str) -> bool { when(e.released, today) != .Coming }
 
 /// "S1 E2".
-pub fn Episode.short(e: Episode) -> str { if e.season == 0 { "Special ${e.number}" } else { "S${e.season} E${e.number}" } }
+pub fn Episode.short(e: Episode) -> str { episode_words(e.season, e.number) }

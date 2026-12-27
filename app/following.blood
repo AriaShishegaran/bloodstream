@@ -1,0 +1,181 @@
+/// The shows that somebody follows: when their add-on is asked about them, and what Home makes of the answers. A new episode comes to
+/// the front, one that is not out yet says when it comes, and what somebody is in the middle of keeps the first place.
+namespace bloodstream
+
+/// What is known of the shows that are followed.
+pub struct Following {
+    pub airings: Vec<bloodstream.core.Airing> = []
+    /// What came while somebody was choosing on Home. Nothing there moves under their fingers, so it waits until they come back to it.
+    priv held: Vec<bloodstream.core.Airing> = []
+    /// The show that is asked about now, and until when nothing more is asked.
+    priv asking: str = ""
+    priv rest: u64 = 0
+}
+
+/// What `Following` keeps on the disk, so that Home knows it from the first moment, also without a network.
+@derive(Eq, std.Json)
+pub struct Airings { pub version: u32 = 1, pub shows: Vec<bloodstream.core.Airing> = [] }
+
+/// One poster under Continue Watching, and what is next there.
+pub struct Onward {
+    pub title: bloodstream.core.Title
+    pub watch: bloodstream.core.Watch
+    pub ahead: bloodstream.core.Ahead
+    /// The episode that `ahead` speaks of.
+    pub episode: Option<bloodstream.core.Slot> = .None
+}
+
+/// Nothing is asked for so long when there was nothing to ask, and after the network was away.
+priv const IDLE_NS: u64 = 60_000_000_000
+priv const AWAY_NS: u64 = 600_000_000_000
+
+/// Asks about the next show whose turn it is: one after the other, each at most twice a day, and only once everything on the page has come.
+/// It is called after everything that happens.
+pub fn App.tend_following(mut a: App) {
+    if !a.following.held.is_empty() && a.may_move_home() { for x in move std.mem.take(mut a.following.held) { a.following.put(x) } }
+    if !a.following.asking.is_empty() || a.now < a.following.rest || a.shows_film() || !a.is_page_here() { return }
+    for t in move a.library.followed() {
+        if match a.following.known(t.id) { .Some(x) => !x.is_due(a.wall), .None => false } { continue }
+        a.following.asking = t.id.clone()
+        a.jobs.push(.Detail { base: a.home_of(t), kind: t.kind, id: t.id.clone() })
+        return
+    }
+    a.following.rest = a.now + IDLE_NS
+}
+
+/// Whether all that the page shows is there, or will not come.
+priv fn App.is_page_here(a: App) -> bool {
+    !a.rows.is_empty() && !a.rows.any({ r => r.load == .Waiting }) && !a.found.any({ r => r.load == .Waiting }) && !a.desk.any({ d => d.load == .Waiting })
+}
+
+/// Whether Home may show something else in place of what it shows: nobody is there, or nobody has gone anywhere on it.
+priv fn App.may_move_home(a: App) -> bool {
+    if a.page != .Section(.Home) || a.pick.is_none() { return true }
+    // The two buttons of the title at the top, where the pick is from the start.
+    let likely = a.likely()
+    likely.len() >= 2 && (a.pick == likely[0] || a.pick == likely[1])
+}
+
+/// An add-on told of a title, or could not. What it says of a show that is followed is kept.
+pub fn App.learn_airing(mut a: App, id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble>) {
+    let asked = a.following.asking == id
+    if asked { a.following.asking = "" }
+    match detail {
+        .Ok(d) => {
+            if !(d.title.kind is .Series) || !a.library.followed().any({ t => t.id == id }) { return }
+            let told = d.airing(a.wall)
+            told.id = id.clone()
+            if a.may_move_home() { a.following.put(told) } else { a.following.held.push(told) }
+        }
+        .Err(why) => {
+            if !asked { return }
+            // What was said before still counts. Whoever said no is not asked again today, and without a network nobody is asked for a while.
+            if why is .Offline | .Late { a.following.rest = a.now + AWAY_NS; return }
+            let before = a.following.known(id) ?? bloodstream.core.Airing { id: id.clone() }
+            before.asked = a.wall
+            a.following.put(before)
+        }
+    }
+    // Only what is still followed, or the file would grow for ever.
+    let mine = [e.title.id.clone() for e in a.library.entries if e.is_followed()]
+    a.following.airings.retain({ x => mine.contains(x.id) })
+    let all = a.following.airings.clone()
+    for x in a.following.held { all.push(x.clone()) }
+    a.jobs.push(.SaveAirings(std.json.encode(Airings { shows: all })))
+}
+
+priv fn Following.known(f: Following, id: str) -> Option<bloodstream.core.Airing> {
+    for x in f.held { if x.id == id { return .Some(x.clone()) } }
+    if f.airings.find_index({ x => x.id == id }) is .Some(i) { .Some(f.airings[i].clone()) } else { .None }
+}
+
+priv fn Following.put(mut f: Following, move told: bloodstream.core.Airing) {
+    if f.airings.find_index({ x => x.id == told.id }) is .Some(i) { f.airings[i] = told } else { f.airings.push(told) }
+}
+
+/// What is before somebody in the show `e`.
+priv fn App.onward_in(a: App, e: bloodstream.core.Entry, move watch: bloodstream.core.Watch) -> Onward {
+    let .Some(i) = a.following.airings.find_index({ x => x.id == e.title.id }) else { return Onward { title: e.title.clone(), watch, ahead: .Unknown } }
+    let ahead = e.ahead(a.following.airings[i].episodes, a.today)
+    let episode: Option<bloodstream.core.Slot> = match ahead { .Out { at, .. } | .Later(at) => .Some(a.following.airings[i].episodes[at].clone()), _ => .None }
+    Onward { title: e.title.clone(), watch, ahead, episode }
+}
+
+/// What somebody goes on with, in the order of Home: what they are in the middle of, then the shows with a new episode, then the rest of
+/// what they are in the middle of, and last the shows that wait for their next episode. A show that they have seen all of is not there.
+pub fn App.onward(a: App) -> Vec<Onward> {
+    let (middle, fresh, later): (Vec<Onward>, Vec<Onward>, Vec<Onward>) = ([], [], [])
+    for g in move a.library.going() {
+        let .Some(i) = a.library.entry(g.title.id) else { continue }
+        let o = if g.watch.finished { a.onward_in(a.library.entries[i], g.watch) } else { Onward { title: g.title, watch: g.watch, ahead: .Unknown } }
+        match o.ahead { .Out { new: true, .. } => fresh.push(o), .Later(_) => later.push(o), .Nothing => {}, _ => middle.push(o) }
+    }
+    let out: Vec<Onward> = []
+    let rest: Vec<Onward> = []
+    for o in move middle { if out.is_empty() { out.push(o) } else { rest.push(o) } }
+    out.append_move(fresh)
+    out.append_move(rest)
+    out.append_move(later)
+    out
+}
+
+/// Whether there is something to play in it now.
+pub fn Onward.plays(o: Onward) -> bool { !(o.ahead is .Later(_) | .Nothing) }
+pub fn Onward.is_new(o: Onward) -> bool { o.ahead is .Out { new: true, .. } }
+
+/// What pressing it does: it goes on where somebody was, or with the next episode. One that is not out yet only has its page.
+pub fn Onward.press(o: Onward) -> Msg {
+    if !o.watch.finished { return .Play { title: o.title.clone(), video: o.watch.video.clone() } }
+    if !o.plays() { return .Open(o.title.clone()) }
+    // Without the list of episodes, the page of the show finds the next one.
+    match o.episode { .Some(s) => .Play { title: o.title.clone(), video: s.id.clone() }, .None => .PlayOn(o.title.clone()) }
+}
+
+/// What Return does right after opening the app, if there is anything to go on with.
+pub fn App.going_first(a: App) -> Option<Onward> {
+    for o in move a.onward() { return if o.plays() { .Some(o) } else { .None } }
+    .None
+}
+
+/// Whether somebody has seen all of the show `t` that is out, so that there is nothing to play right away.
+pub fn App.has_seen_all(a: App, t: bloodstream.core.Title) -> bool {
+    if !(t.kind is .Series) || a.library.entry(t.id) is .None { return false }
+    let .Some(i) = a.library.entry(t.id) else { return false }
+    let .Some(w) = a.library.entries[i].latest() else { return false }
+    w.finished && !a.onward_in(a.library.entries[i], w).plays()
+}
+
+// ---- the same on the page of a show, which knows all of its episodes
+
+priv fn App.ahead_on_page(a: App, d: bloodstream.core.Detail) -> bloodstream.core.Ahead {
+    let .Some(i) = a.library.entry(d.title.id) else { return .Unknown }
+    a.library.entries[i].ahead([bloodstream.core.Slot { id: e.id.clone(), season: e.season, number: e.number, released: e.released.clone() } for e in d.episodes], a.today)
+}
+
+/// The episode that somebody is in, or the first after it that they have not seen, if there is one and it is out.
+pub fn App.after_seen(a: App, d: bloodstream.core.Detail) -> Option<u64> { match a.ahead_on_page(d) { .Out { at, .. } => .Some(at), _ => .None } }
+
+/// The episode to go on with: the one somebody is in, or the one after the last they finished, also when that is not out yet, or the first.
+pub fn App.next_up(a: App, d: bloodstream.core.Detail) -> Option<u64> {
+    if a.ahead_on_page(d) is .Out { at, .. } | .Later(at) { return .Some(at) }
+    let seasons = d.seasons()
+    if seasons.is_empty() { return .None }
+    let first = d.season(seasons[0])
+    if first.is_empty() { .None } else { .Some(first[0]) }
+}
+
+/// Why there is nothing to go on with in a show: when the next episode comes, or that nobody knows of one.
+pub fn App.nothing_new(a: App, d: bloodstream.core.Detail) -> str {
+    match a.ahead_on_page(d) {
+        .Later(i) => "${out_words(d.episodes[i], "${d.episodes[i].short()} comes out", a.today)}."
+        _ => "You have seen all of ${d.title.name} that is out."
+    }
+}
+
+/// Lets the show be, or follows it again.
+pub fn App.let_be(mut a: App, t: bloodstream.core.Title) {
+    let on = a.library.toggle_followed(t.id)
+    a.save_library()
+    a.following.rest = 0
+    a.tell(if on { "${t.name} is back under Continue Watching." } else { "${t.name} is no longer under Continue Watching. Play an episode, and it is there again." })
+}

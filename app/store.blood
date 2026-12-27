@@ -29,6 +29,9 @@ pub fn Places.settings(p: Places) -> str { std.path.join(p.support, "settings.js
 pub fn Places.engine(p: Places) -> str { std.path.join(p.support, "engine") }
 pub fn Places.answers(p: Places) -> str { std.path.join(p.caches, "answers") }
 
+/// What is known of the shows that are followed.
+pub fn Places.airings(p: Places) -> str { std.path.join(p.caches, "shows.json") }
+
 /// Held while Bloodstream is open, so that a second one leaves the first alone.
 pub fn Places.lock(p: Places) -> str { std.path.join(p.support, "open.lock") }
 

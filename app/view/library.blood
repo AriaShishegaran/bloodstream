@@ -10,7 +10,7 @@ priv const HISTORY_W: f32 = 780.0
 pub fn draw_library(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
     let room = a.content_width()
-    if a.library.entries.is_empty() {
+    if a.library.entries.is_empty() && a.library.kept.is_empty() {
         empty(mut v, a, "Nothing here yet", "Press Save on a film or a show to keep it here. What you watch shows up here too, so that you can go on with it.")
         return
     }
@@ -23,6 +23,7 @@ pub fn draw_library(a: App, mut v: ui.View<Msg>) {
                 v.describe_heading()
                 draw_shelf(a, mut v, room)
             }
+            draw_kept(a, mut v)
             v.col("saved", ui.Box { gap: 14.0 }) { mut v =>
                 heading_counted(mut v, "heading", "Saved", saved.len(), ink)
                 if saved.is_empty() { draw_none(a, mut v, a.library.saved().is_empty(), "Press Save on a film or a show to keep it here.") }

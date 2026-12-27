@@ -37,6 +37,7 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
                 match job {
                     .Open { source, language, sound, try_number } => Option<Done>.Some(open_job(tools, r, mine, source, (language.clone(), sound), try_number))
                     .Ahead { .. } => { ahead_job(tools, r, mine, job); Option<Done>.None }
+                    .Keep(o) => Option<Done>.Some(.Kept { number: o.number, news: keep_job(tools, r, mine, o) })
                     .Cast(away) => Option<Done>.Some(.Casting { begins: away.begins, now: cast_job(tools, r, mine, away) })
                     .Beam(away) => Option<Done>.Some(.Beam(beam_job(tools, r, mine, away)))
                     other => do_job(other, tools, mine)
@@ -72,7 +73,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // An add-on that does not answer has nothing, and the others are not waited for because of it.
         .Streams { base, name, kind, video } => .Some(.Streams { base: base.clone(), video: video.clone(), sources: (try fetch_streams(shelf, (base.clone(), name.clone()), kind, video)).ok() ?? [] })
         .Captions { base, kind, video } => .Some(.Captions { video: video.clone(), all: (try fetch_captions(shelf, base, kind, video)).ok() ?? [] })
-        .CaptionFile { url, try_number } => .Some(.CaptionFile { url: url.clone(), try_number, lines: bloodstream.media.read_subtitles((try shelf.fetch(url, bloodstream.sources.MONTH)).ok() ?? []) })
+        .CaptionFile { url, try_number } => .Some(.CaptionFile { url: url.clone(), try_number, lines: bloodstream.media.read_subtitles(words_from(shelf, url)) })
         .Picture { url, width } => .Some(.Picture { url: url.clone(), pixels: fetch_picture(shelf, url, width) })
         // Only the engine's lane has the relay, and it opens films itself.
         .Open { try_number, .. } => .Some(.Opened { try_number, file: 0, film: .Err(.Away) })
@@ -80,8 +81,9 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // Only the engine's lane has the relay, and it fetches the next episode itself.
         .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
-        // This too: the relay hands the film to the television.
-        .Cast(_) | .Beam(_) => .None
+        // These too: the relay hands the film to the television, and looks at one that is kept.
+        .Cast(_) | .Beam(_) | .Keep(_) => .None
+        .KeepWords { hash, file, order } => .Some(.KeptWords { video: order.video.clone(), hash: hash.clone(), language: match tools.places.kept_words(hash, file) { .Some(path) => keep_words(shelf, WordsOrder { path, ..order.clone() }), .None => "" } })
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })
         .Outside { url, app } => {
@@ -92,8 +94,13 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // The owner of the torrents, in `keeper.blood`, is the only one that lets go of films: it is asked, and says what it did.
         .Rest { room } => { hands.ask_room(room); .None }
         .Empty => { hands.ask_empty(); .None }
+        .Unkeep(hash) => { hands.ask_forget(hash); .None }
         .SaveLibrary(_) => write_unsaved(tools, hands, .Library)
         .SaveSettings(_) => write_unsaved(tools, hands, .Settings)
+        .SaveCopy { path, text } => .Some(.CopySaved { path: path.clone(), worked: save_whole(path, text) })
+        .BringCopy { path, now } => .Some(.Copy(bring_copy(tools.places, path, now, std.time.wall_ns() / 1_000_000_000)))
+        // It can be asked for again, so nobody has to hear when it could not be written.
+        .SaveAirings(text) => { let _ = save_whole(tools.places.airings(), text); .None }
     }
 }
 
@@ -165,14 +172,14 @@ priv const RESOLVE_MOST_NS: u64 = 120_000_000_000
 
 /// Begins with a source: has the engine fetch it, finds the film in it, and has the relay look at its beginning.
 /// `voice` is the language and the sound that were asked for.
-priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } {
+priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } {
     match (try opening_job(tools, relay, hands, source, voice, try_number)) {
         .Ok((file, p)) => .Opened { try_number, file, film: .Ok(p) }
         .Err(why) => .Opened { try_number, file: 0, film: .Err(why) }
     }
 }
 
-priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } fails { bloodstream.relay.Trouble } {
+priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } fails { bloodstream.relay.Trouble } {
     // An address plays as it is.
     if source.hash.is_empty() {
         if !source.url.starts_with("https://") { fail .Away }
@@ -181,7 +188,7 @@ priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, 
     let e = tools.engine
     // What else is fetched, the owner of the torrents pauses once the window says that this one plays.
     hands.know(source)
-    let added: Option<bloodstream.engine.Torrent> = try e.add(source, RESOLVE_MS)
+    let added: Option<bloodstream.engine.Torrent> = try begin_source(tools, source, RESOLVE_MS)
     let .Some(t) = move added else { fail .Away }
     let f = file_of(e, source, t, { => hands.wants(try_number) })?
     // The engine can wait a minute for each piece that nobody has. Somebody who tries another source meanwhile does not wait for it.

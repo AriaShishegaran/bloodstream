@@ -1,6 +1,6 @@
 # Bloodstream
 
-A native Mac app in Blood: find a film or a show, press Play, and watch it while it downloads. It also builds and plays on Linux, which is new and not released.
+A native Mac app in Blood: find a film or a show, press Play, and watch it while it downloads. It also builds and plays on Linux, which is new, and released since 0.1.3 for whoever builds it there.
 
 ## How it fits together
 
@@ -13,7 +13,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there |
 | `player` | AVFoundation on a Mac (`mac.blood`), libmpv on Linux (`mpv.blood`), and how a film is sent to another place in it: see `course.blood`. `airplay.blood` hands it to an Apple TV. Hands out pictures, which say when it is there |
-| `window` | What macOS knows of the windows: full screen, the lights, and the layer that the film plays on |
+| `window` | What macOS knows of the windows: full screen, the lights, the layer that the film plays on, and its panels to save and choose a file |
 | `wishes` | Media keys, headsets, Control Center, and the app's menu |
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
@@ -42,7 +42,7 @@ scripts/linux --install                                 # on Linux: builds it, a
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast cast-none casting airplay failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
+`look` knows: `home home-new home-waiting home-failed films films-years films-all-years search library kept settings settings-kept settings-carry film film-kept film-unkeep sources many show show-kept show-waiting finding opening playing captions cast cast-none casting airplay failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
 
 ## Rules
 

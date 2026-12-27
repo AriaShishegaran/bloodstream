@@ -1,0 +1,35 @@
+/// What is kept for a trip, as the library remembers it.
+namespace bloodstream.core
+
+test "what is kept is all here only once all of it came and nobody has to be asked what it is" {
+    let k = Kept { title: Title { id: "f", name: "Film" }, video: "f" }
+    assert !k.is_whole() && k.share() == 0.0
+    k.size = 1000
+    k.here = 1000
+    assert !k.is_whole()
+    k.described = true
+    assert k.is_whole() && k.share() == 1.0
+    k.here = 250
+    assert !k.is_whole() && k.share() == 0.25
+}
+
+test "its source is the one it was begun with, also after the app was closed, and another one begins anew" {
+    let s = Source { name: "Film.1968.1080p.BluRay.x264.mkv", from: "A", hash: "h", file: .Some(3), file_name: "film.mkv", trackers: ["udp://t"], seeders: .Some(4) }
+    let l = Library { kept: [Kept { title: Title { id: "f", name: "Film" }, video: "f" }] }
+    l.kept[0].take_from(s)
+    l.kept[0].size = 5
+    l.kept[0].here = 4
+    let again: Library = std.json.decode<Library>(std.json.encode(l))?
+    let back = again.kept[0].source()
+    assert again == l && back.key() == s.key() && back.trackers == s.trackers && back.facts.plays_here() && back.facts.quality == .P1080
+    l.kept[0].take_from(Source { name: "Other", hash: "g" })
+    assert l.kept[0].here == 0 && l.kept[0].source().key() == "g"
+    // A library from before there was anything to keep.
+    assert std.json.decode<Library>("{\"version\":1,\"entries\":[]}")?.kept.is_empty()
+}
+
+test "the room they take is what came of them, and episodes of one torrent name it once" {
+    let one = Kept { title: Title { id: "s", kind: .Series }, video: "a", hash: "h", size: 100, here: 60 }
+    let l = Library { kept: [one.clone(), Kept { video: "b", here: 900, ..one.clone() }, Kept { video: "c", hash: "", size: 0, here: 0, ..one }] }
+    assert l.kept_bytes() == 160 && l.kept_hashes() == ["h"] && l.kept_at("b") == .Some(1) && l.kept_at("x") is .None
+}

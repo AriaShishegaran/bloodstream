@@ -71,7 +71,7 @@ pub struct Shelf {
 
 /// What deletes something and was pressed once. It asks in place, and the next press answers.
 @derive(Copy, Eq, Show)
-pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64) }
+pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64), Unkeep(u64) }
 
 @derive(Eq)
 pub enum Stage {
@@ -288,6 +288,13 @@ pub struct App {
     pub notice_until: u64 = 0
     pub addon: ui.TextField = ui.TextField {}
     pub shelf: Shelf = Shelf {}
+    /// The shows that somebody follows, and what comes next in them.
+    pub following: Following = Following {}
+    /// The film that comes in to be kept, and the folder with what lies beside those that are: see `keeping.blood`.
+    pub keeping: Keeping = Keeping {}
+    pub keeping_at: str = ""
+    /// The folder with the library to take along, where nobody is asked: see `carrying.blood`.
+    pub carry_place: str = ""
     pub sure: Sure = .Nothing
     /// A film is being got ready for a television with AirPlay, and once that has come back, it is wanted anew.
     pub beam_out: bool = false
@@ -328,6 +335,8 @@ pub enum Order {
     BeamPause
     BeamSeek(f64)
     BeamVolume
+    /// Asks where the library to take along goes, or where it is.
+    AskPlace(Carry)
     /// Bring the window with the pages to the front.
     Forward
     Quit

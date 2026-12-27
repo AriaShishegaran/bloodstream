@@ -127,6 +127,15 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             .Happened("")
         }
         "until" => rehearse_until(a, rest)
+        // The library to take along: saved into the home of the rehearsal, or brought in from there.
+        "carry" => { if first { a.hear(.Carry(if rest == "save" { .Save } else { .Bring })) }; if waited < 500_000_000 { .Waiting } else { .Happened(a.notice.clone()) } }
+        // Plays one of the films that are kept, as a press in the library does.
+        "kept" => {
+            let n = ((try std.num.parse_u64(rest)).ok() ?? 0)
+            if n >= a.library.kept.len() { return .Failed("nothing is kept under $n.") }
+            a.hear(.Play { title: a.library.kept[n].title.clone(), video: a.library.kept[n].video.clone() })
+            .Happened(a.library.kept[n].full_name())
+        }
         // The film that plays counts as the first of two episodes from the same source, to try the change between them with one that many have.
         "twice" => {
             if !a.is_watching() { return .Failed("nothing plays.") }
@@ -206,7 +215,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|failed twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
     }
 }
 
@@ -233,6 +242,10 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
             if a.is_watching() && a.watch[0].stage is .Failed(why) { return .Failed(why.clone()) }
             if a.is_watching() && a.watch[0].stage is .Playing && a.watch[0].picture is .Some(_) { .Happened(describe_watch(a)) } else { .Waiting }
         }
+        "kept" => {
+            if a.library.kept.is_empty() { return .Failed("nothing is kept.") }
+            if a.library.kept.all({ k => k.is_whole() }) { .Happened(a.kept_words(a.library.kept[0])) } else { .Waiting }
+        }
         "failed" => if a.is_watching() && a.watch[0].stage is .Failed(why) { .Happened(why.clone()) } else { .Waiting }
         // On the television, or here again after it was there, with what the app said about that.
         "cast" => {
@@ -241,7 +254,7 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
         }
         "back" => if a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].stalled && a.watch[0].ahead > 0.0 { .Happened("${a.notice} ${describe_watch(a)}") } else { .Waiting }
         "there" => if a.is_watching() && !a.watch[0].going && !a.watch[0].stalled { .Happened(describe_watch(a)) } else { .Waiting }
-        _ => .Failed("one can wait until home, playing, there, cast, back or failed.")
+        _ => .Failed("one can wait until home, playing, there, cast, back, kept or failed.")
     }
 }
 

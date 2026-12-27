@@ -34,6 +34,8 @@ pub struct Entry {
     /// file has its own. Nothing until they chose: then it is as Settings say.
     pub captions: str = ""
     pub sound: str = ""
+    /// Of a show: somebody let it be. To watch it again, or to save it, takes that back.
+    pub given_up: bool = false
 }
 
 @derive(Eq, std.Json)
@@ -42,6 +44,8 @@ pub struct Library {
     pub entries: Vec<Entry> = []
     /// How many bytes a second come here when a film needs them, over the last films.
     pub speed: f64 = 0.0
+    /// What is kept for a trip: see `keeping.blood`.
+    pub kept: Vec<Kept> = []
 }
 
 /// One poster under Continue Watching.
@@ -53,6 +57,10 @@ pub struct Going {
 
 /// Less than this is a look, and nobody wants to be asked to go on with it.
 priv const LOOK_SECONDS: f64 = 60.0
+
+/// Whether it was watched for longer than a look.
+fn Watch.is_begun(w: Watch) -> bool { w.finished || w.position >= LOOK_SECONDS }
+pub fn Entry.is_begun(e: Entry) -> bool { e.watches.any({ w => w.is_begun() }) }
 
 /// Whether what is left is only the credits.
 pub fn is_finished(position: f64, length: f64) -> bool { length > 0.0 && (position >= length * 0.95 || (length > 1200.0 && length - position < 120.0)) }
@@ -81,6 +89,7 @@ pub fn Library.note(mut l: Library, title: Title, now: Watch) {
     let k = l.entries[i].watch_for(now.video, now.label)
     let seen = l.entries[i].watches[k].finished
     l.entries[i].watches[k] = Watch { finished: now.finished || is_finished(now.position, now.length) || (seen && now.position < LOOK_SECONDS), ..now.clone() }
+    if l.entries[i].watches[k].is_begun() { l.entries[i].given_up = false }
 }
 
 /// Marks a film or an episode as seen. `video` says which, and when that was.
@@ -127,6 +136,7 @@ pub fn Library.toggle_saved(mut l: Library, title: Title, at: i64) -> bool {
     let on = !l.entries[i].saved
     l.entries[i].saved = on
     l.entries[i].saved_at = if on { at } else { 0 }
+    if on { l.entries[i].given_up = false }
     l.sweep()
     on
 }
@@ -154,8 +164,7 @@ pub fn Library.going(l: Library) -> Vec<Going> {
     for e in l.entries {
         let .Some(w) = e.latest() else { continue }
         // A finished episode stays, because the next one follows it. A finished film is done.
-        if w.finished && !(e.title.kind is .Series) { continue }
-        if !w.finished && w.position < LOOK_SECONDS { continue }
+        if w.finished && !(e.title.kind is .Series) || e.given_up || !w.is_begun() { continue }
         out.push(Going { title: e.title.clone(), watch: w })
     }
     out.sort_by { a, b => b.watch.at.cmp(a.watch.at) }
@@ -165,7 +174,7 @@ pub fn Library.going(l: Library) -> Vec<Going> {
 /// Where somebody is: what they watched last. What was only looked at counts when there is nothing else, and so does what was marked by
 /// hand.
 pub fn Entry.latest(e: Entry) -> Option<Watch> {
-    let weight: fn(Watch) -> i64 = { w => (if w.finished || w.position >= LOOK_SECONDS { 2 } else { 0 }) + (if w.ticked { 0 } else { 1 }) }
+    let weight: fn(Watch) -> i64 = { w => (if w.is_begun() { 2 } else { 0 }) + (if w.ticked { 0 } else { 1 }) }
     let best: Option<u64> = .None
     for i in 0..e.watches.len() {
         if best is .Some(b) {

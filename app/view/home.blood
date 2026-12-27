@@ -76,7 +76,7 @@ priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
         v.col("words", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 26.0 } }) { mut v =>
             let width = a.hero_words()
             let going = a.going_first()
-            let from = if going is .Some(_) { "Where you left off" } else if a.rows.find_index({ r => !r.titles.is_empty() }) is .Some(i) { a.rows[i].name.clone() } else { "" }
+            let from = if going is .Some(g) { if g.is_new() { "New episode" } else { "Where you left off" } } else if a.rows.find_index({ r => !r.titles.is_empty() }) is .Some(i) { a.rows[i].name.clone() } else { "" }
             line(mut v, "from", from, (NAME, ink.soft), width)
             v.spacer("above", .Fill, .Fixed { pt: 4.0 })
             paragraph(mut v, "name", t.name, (HUGE, ink.text), (width, 2))
@@ -84,7 +84,7 @@ priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
             match going {
                 .Some(g) => v.row("going", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                     if !g.watch.finished { progress(mut v, "done", 160.0, g.watch.position / std.num.max(g.watch.length, 1.0), (ink.bright, ink.faint.with_alpha(0.5))) }
-                    line(mut v, "words", going_words(g.watch), (BODY, ink.soft), width - 172.0)
+                    line(mut v, "words", going_words(g, a.today), (BODY, ink.soft), width - 172.0)
                 }
                 .None => line(mut v, "about", about(t), (BODY, ink.soft), width)
             }
@@ -131,7 +131,7 @@ priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     let ink = a.ink()
     let saved = a.library.is_saved(t.id)
     let play: Option<(str, Msg)> = match a.going_first() {
-        .Some(g) => if g.watch.finished { .Some(("Next episode", .PlayOn(t.clone()))) } else { .Some(("Go on", .Play { title: t.clone(), video: g.watch.video.clone() })) }
+        .Some(g) => .Some((if !g.watch.finished { "Go on" } else if g.is_new() && g.episode is .Some(s) { "Play ${s.short()}" } else { "Next episode" }, g.press()))
         .None => if t.kind is .Movie { .Some(("Play", .Play { title: t.clone(), video: t.id.clone() })) } else { .None }
     }
     v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
@@ -194,10 +194,10 @@ priv fn say(mut v: ui.View<Msg>, a: App, title: str, about: str) {
 
 /// What somebody is in the middle of. Pressing one goes on where they left it.
 priv fn draw_going(mut v: ui.View<Msg>, a: App) {
-    // The first of them is at the top of the page.
-    let all = a.library.going()
-    if all.len() < 2 { return }
-    let going = all[1..].to_vec()
+    let going = a.onward()
+    // The first of them is at the top of the page, if there is something to play in it.
+    if !going.is_empty() && going[0].plays() { let _ = going.remove(0) ?? return }
+    if going.is_empty() { return }
     let ink = a.ink()
     v.col("going", ui.Box { gap: 12.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: ROW_HEAD }, align: .Center }) { mut v => heading(mut v, "name", "Continue Watching", ink) }
@@ -207,25 +207,35 @@ priv fn draw_going(mut v: ui.View<Msg>, a: App) {
     }
 }
 
-/// A poster with how far somebody got under it.
-priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: bloodstream.core.Going) {
+/// A poster with how far somebody got under it, or which episode is new, or when the next one comes.
+priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: Onward) {
     let (ink, w) = (a.ink(), a.poster_width())
     let w8 = g.watch.clone()
-    let press: Msg = if w8.finished { .PlayOn(g.title.clone()) } else { .Play { title: g.title.clone(), video: w8.video.clone() } }
-    let done = if w8.finished || w8.length <= 0.0 { 1.0 } else { std.num.clamp(w8.position / w8.length, 0.0, 1.0) }
+    let press = g.press()
+    let done = if g.is_new() { 0.0 } else if w8.finished || w8.length <= 0.0 { 1.0 } else { std.num.clamp(w8.position / w8.length, 0.0, 1.0) }
     let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(move press)
         poster_picture(mut v, a, g.title.poster, (w, lit))
         v.col("bar", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { mut v => progress(mut v, "done", w, done, (ink.bright, ink.faint.with_alpha(0.5))) }
         paragraph(mut v, "name", g.title.name, (NAME, ink.text), (w, 2))
-        line(mut v, "about", going_words(w8), (SMALL, ink.faint), w)
+        if g.is_new() {
+            v.row("new", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(ink.bright), radius: 1.0 }) })
+                line(mut v, "about", going_words(g, a.today), (SMALL, ink.text), w - 12.0)
+            }
+        } else { line(mut v, "about", going_words(g, a.today), (SMALL, ink.faint), w) }
     }
 }
 
-/// "48 min left", "S1 E2 · 13 min left", or "Next after S1 E2".
-priv fn going_words(w: bloodstream.core.Watch) -> str {
-    if w.finished { return "Next after ${w.label}" }
+/// "48 min left", "S1 E2 · 13 min left", "Next after S1 E2", "New episode · S1 E3", or "S1 E3 on Friday".
+priv fn going_words(g: Onward, today: str) -> str {
+    let w = g.watch
+    if w.finished {
+        let .Some(s) = g.episode else { return "Next after ${w.label}" }
+        if !g.plays() { let day = coming_words(s.released, today); return if day.starts_with("on ") || day == "tomorrow" { "${s.short()} $day" } else { "${s.short()}  ·  $day" } }
+        return if g.is_new() { "New episode  ·  ${s.short()}" } else { "Next is ${s.short()}" }
+    }
     let left = left_words(w.length - w.position)
     if w.label.is_empty() { left } else { "${w.label}  ·  $left" }
 }

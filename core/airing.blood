@@ -1,0 +1,128 @@
+/// What comes next in a show that somebody follows: an episode to go on with, one that came out since they were here, or one whose day
+/// is known. It goes by what their add-on told of the show last, so it knows this without a network too.
+namespace bloodstream.core
+
+/// The episodes of a show, as far as it takes to say which is next and when.
+@derive(Eq, std.Json)
+pub struct Airing {
+    /// The show's id.
+    pub id: str
+    /// When the add-on was asked last, in seconds since 1970.
+    pub asked: i64 = 0
+    pub episodes: Vec<Slot> = []
+}
+
+/// An episode without its name, its story and its picture.
+@derive(Eq, std.Json)
+pub struct Slot {
+    pub id: str
+    pub season: u32 = 0
+    pub number: u32 = 0
+    /// The day it was first shown, "1959-10-02", or nothing.
+    pub released: str = ""
+}
+
+/// What is before somebody in a show.
+@derive(Copy, Eq, Show)
+pub enum Ahead {
+    /// Nobody told of the episode they saw last.
+    Unknown
+    /// An episode to watch, by its place in the list. It is new when it was not out yet when they saw the last one.
+    Out { at: u64, new: bool }
+    /// The next one is not out yet, and its day is known.
+    Later(u64)
+    /// They have seen all there is.
+    Nothing
+}
+
+/// No show has more. A list that is longer is cut, so that what is kept stays small.
+priv const MOST_EPISODES: u64 = 5000
+
+/// Of so many shows at most the add-ons are asked by themselves, and of each again after half a day.
+pub const FOLLOWED_MOST: u64 = 30
+pub const ASK_AFTER: i64 = 43_200
+
+/// What to keep of what an add-on told. The specials stay out: they are nobody's next episode.
+pub fn Detail.airing(d: Detail, asked: i64) -> Airing {
+    let out: Vec<Slot> = []
+    for e in d.episodes { if e.season > 0 && out.len() < MOST_EPISODES { out.push(Slot { id: e.id.clone(), season: e.season, number: e.number, released: e.released.clone() }) } }
+    Airing { id: d.title.id.clone(), asked, episodes: out }
+}
+
+/// Whether it is time to ask for it again. A clock that was put back counts as time too.
+pub fn Airing.is_due(a: Airing, now: i64) -> bool { now - a.asked >= ASK_AFTER || a.asked > now }
+
+/// "S1 E2".
+pub fn Slot.short(s: Slot) -> str { episode_words(s.season, s.number) }
+fn episode_words(season: u32, number: u32) -> str { if season == 0 { "Special $number" } else { "S$season E$number" } }
+
+/// How it stands with an episode on a day: it was shown by then, or it will be, or nobody says when. The last is taken to be out.
+@derive(Copy, Eq)
+enum When { Shown, Coming, Undated }
+
+fn when(released: str, today: str) -> When { if released.is_empty() { .Undated } else if released <= today { .Shown } else { .Coming } }
+
+/// The first of `count` episodes after `last`, a season and a number, and whether it is out. `look` says of each its season, its number and
+/// how it stands with it, or nothing for one that does not count. The specials are nobody's next episode, except after another special.
+fn next_of(count: u64, last: (u32, u32), look: u64 -> Option<(u32, u32, When)>) -> Option<(u64, bool)> {
+    let out: Option<(u32, u32, u64, bool)> = .None
+    let later: Option<(u32, u32, u64)> = .None
+    for i in 0..count {
+        let .Some((season, number, when)) = look(i) else { continue }
+        if (season == 0) != (last.0 == 0) || (season, number) <= last { continue }
+        if when == .Coming {
+            if !(later is .Some(l) && (l.0, l.1) <= (season, number)) { later = .Some((season, number, i)) }
+        } else if !(out is .Some(o) && (o.0, o.1) <= (season, number)) { out = .Some((season, number, i, when == .Undated)) }
+    }
+    let .Some(o) = out else { return match later { .Some(l) => .Some((l.2, false)), .None => .None } }
+    // One without a day that comes after one that is not out is not out either, only nobody knows yet when it will be.
+    if later is .Some(l) && o.3 && (l.0, l.1) < (o.0, o.1) { return .Some((l.2, false)) }
+    .Some((o.2, true))
+}
+
+/// The day of a time in seconds since 1970, "2026-12-26".
+priv fn day_of(at: i64) -> str { std.time.format_date(std.time.civil_from_days(std.num.clamp(at, 0, LATEST) / 86_400)) }
+/// The year 9999. A file can say anything.
+priv const LATEST: i64 = 253_402_300_799
+
+/// What is before somebody in this show, whose episodes are `all`.
+pub fn Entry.ahead(e: Entry, all: [Slot], today: str) -> Ahead {
+    let .Some(last) = e.latest() else { return .Unknown }
+    let .Some(at) = all.find_index({ s => s.id == last.video }) else { return .Unknown }
+    if !last.finished { return .Out { at, new: false } }
+    let from = (all[at].season, all[at].number)
+    let after = next_of(all.len(), from) { i =>
+        let s = all[i]
+        // What was seen before is passed over: somebody may have seen it elsewhere.
+        if (s.season, s.number) <= from || e.watches.any({ w => w.finished && w.video == s.id }) { .None } else { .Some((s.season, s.number, when(s.released, today))) }
+    }
+    match after {
+        .Some((i, true)) => .Out { at: i, new: all[i].season > 0 && !all[i].released.is_empty() && all[i].released > day_of(last.at) }
+        .Some((i, false)) => .Later(i)
+        .None => .Nothing
+    }
+}
+
+/// Whether somebody wants to know of new episodes: they watched something of it, or saved it and began, and did not let it be since.
+pub fn Entry.is_followed(e: Entry) -> bool { e.title.kind is .Series && !e.given_up && (e.is_begun() || e.saved && !e.watches.is_empty()) }
+
+/// The shows that somebody follows, the one they watched last first, and no more than are asked for.
+pub fn Library.followed(l: Library) -> Vec<Title> {
+    let all: Vec<(i64, u64)> = []
+    for i in 0..l.entries.len() {
+        if !l.entries[i].is_followed() { continue }
+        let at: i64 = 0
+        for w in l.entries[i].watches { at = std.num.max(at, w.at) }
+        all.push((at, i))
+    }
+    all.sort_by { a, b => b.0.cmp(a.0) }
+    [l.entries[all[k].1].title.clone() for k in 0..std.num.min(all.len(), FOLLOWED_MOST)]
+}
+
+/// Lets a show be: it leaves what somebody goes on with, and nothing is asked about it any more. Once more follows it again. Says whether
+/// it is followed now.
+pub fn Library.toggle_followed(mut l: Library, id: str) -> bool {
+    let .Some(i) = l.entry(id) else { return false }
+    l.entries[i].given_up = !l.entries[i].given_up
+    !l.entries[i].given_up
+}

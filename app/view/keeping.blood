@@ -1,0 +1,70 @@
+/// What is kept for a trip, wherever it shows: how far it is on the page of a film, the sign at an episode, and its place in the library.
+namespace bloodstream
+
+/// How far a film is that is kept, on its page, or the question before it is deleted.
+priv fn draw_kept_line(a: App, mut v: ui.View<Msg>, video: str, room: f32) {
+    let .Some(i) = a.library.kept_at(video) else { return }
+    let ink = a.ink()
+    if a.sure == .Unkeep(i) { ask_unkeep(a, mut v, i); return }
+    v.row("kept", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        progress(mut v, "done", 160.0, a.library.kept[i].share(), (ink.text, ink.faint.with_alpha(0.5)))
+        line(mut v, "words", "Kept for a trip  ·  ${a.kept_words(a.library.kept[i])}", (BODY, ink.soft), room - 172.0)
+    }
+}
+
+/// How high that line is, with what is between it and the next.
+pub fn App.kept_line_height(a: App, video: str) -> f32 { match a.library.kept_at(video) { .Some(i) => if a.sure == .Unkeep(i) { BUTTON + 10.0 } else { 30.0 }, .None => 0.0 } }
+
+priv fn ask_unkeep(a: App, mut v: ui.View<Msg>, i: u64) { ask(mut v, "unkeep", "Delete it from $HERE?", "Let it go", a.ink(), .Unkeep(a.library.kept[i].video.clone())) }
+
+/// What the button for it says and does: it keeps the film, or asks before it lets go.
+priv fn keep_tool(a: App, t: bloodstream.core.Title, video: str) -> (Mark, str, Msg) {
+    match a.library.kept_at(video) { .Some(i) => (.Kept, "Let it go", .Sure(.Unkeep(i))), .None => (.Keep, "Keep", .Keep { title: t.clone(), video: video.clone() }) }
+}
+
+/// The same at an episode, as a sign alone. `short` is "S1 E2".
+priv fn keep_button(a: App, mut v: ui.View<Msg>, t: bloodstream.core.Title, episode: (str, str)) {
+    let (video, short) = episode
+    let (mark, _, press) = keep_tool(a, t, video)
+    icon_button(mut v, "keep", mark, if mark == .Kept { "$short is kept. Press to let it go" } else { "Keep $short for a trip" }, .Quiet, a.ink(), press)
+}
+
+/// "Kept", or "38% here", for the line about an episode.
+pub fn App.kept_mark(a: App, video: str) -> str {
+    match a.library.kept_at(video) { .Some(i) => if a.library.kept[i].is_whole() { "Kept" } else { "${(a.library.kept[i].share() * 100.0).to_u64()}% here" }, .None => "" }
+}
+
+/// The part of the library with all that is kept. Pressing one plays it.
+priv fn draw_kept(a: App, mut v: ui.View<Msg>) {
+    let kept: view Vec<bloodstream.core.Kept> = a.library.kept
+    if kept.is_empty() { return }
+    v.col("kept", ui.Box { gap: 14.0 }) { mut v =>
+        heading_counted(mut v, "heading", "Kept for a trip", kept.len(), a.ink())
+        let across = a.across()
+        for r in 0..(kept.len() + across - 1) / across {
+            v.row_ix(r, ui.Box { gap: GAP }) { mut v => for i in r * across..std.num.min(r * across + across, kept.len()) { kept_card(mut v, i, a, kept[i]) } }
+        }
+    }
+}
+
+priv fn kept_card(mut v: ui.View<Msg>, ix: u64, a: App, k: bloodstream.core.Kept) {
+    let (ink, w) = (a.ink(), a.poster_width())
+    let lit = ink.lights_ix(v, ix)
+    v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
+        v.on_click(.Play { title: k.title.clone(), video: k.video.clone() })
+        v.stack("poster", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w * 1.5 } }) { mut v =>
+            poster_picture(mut v, a, k.title.poster, (w, lit))
+            v.row("sign", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => tile(mut v, "tile", if k.is_whole() { .Kept } else { .Keep }, ink) }
+        }
+        v.col("bar", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { mut v => progress(mut v, "done", w, k.share(), (ink.soft, ink.faint.with_alpha(0.5))) }
+        paragraph(mut v, "name", k.title.name, (NAME, ink.text), (w, 2))
+        line(mut v, "about", kept_short(k), (SMALL, ink.faint), w)
+    }
+}
+
+/// "All here  ·  4.2 GB" and "38% of 4.2 GB", or "S1 E2  ·  38%" where the number of an episode needs the room.
+priv fn kept_short(k: bloodstream.core.Kept) -> str {
+    let (size, part) = (bloodstream.core.size_words(k.size), "${(k.share() * 100.0).to_u64()}%")
+    if !k.label.is_empty() { return "${k.label}  ·  ${if k.is_whole() { "All here" } else { part }}" }
+    if k.is_whole() { "All here  ·  $size" } else if size.is_empty() { "Not begun yet" } else { "$part of $size" }
+}
