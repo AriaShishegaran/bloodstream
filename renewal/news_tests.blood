@@ -1,0 +1,59 @@
+/// Versions as numbers, and what GitHub can answer: the truth, something old, half of it, and nonsense.
+namespace bloodstream.renewal
+
+const SUM: str = "823805edefba170b2fb82111e277c095a2376c657ce83bb19185fa2a256afd03"
+
+priv fn v(text: str) -> Version { Version.from(text) ?? Version { major: 0, minor: 0, patch: 0 } }
+
+/// GitHub's answer for a release of `tag`, with one file.
+priv fn answer(tag: str, name: str, file: str) -> Vec<u8> {
+    std.bytes.of_str("{\"url\":\"https://api.github.com/x\",\"tag_name\":\"$tag\",\"draft\":false,\"assets\":[{\"name\":\"notes.txt\",\"size\":3},{\"name\":\"$name\",$file}],\"body\":\"New: …\"}")
+}
+
+priv fn whole(size: u64, sum: str, url: str) -> str { "\"size\":$size,\"digest\":\"$sum\",\"browser_download_url\":\"$url\"" }
+
+priv const GOOD: str = "https://github.com/erik-kroon/bloodstream/releases/download/v0.1.4/Bloodstream-0.1.4.dmg"
+
+test "versions are compared as numbers" {
+    assert v("0.1.10") > v("0.1.9") && v("0.2.0") > v("0.1.99") && v("1.0.0") > v("0.99.99") && v("0.1.3") == v("0.1.3")
+    assert Version.from_tag("v0.1.10") is .Some(x) && x.words() == "0.1.10"
+}
+
+test "a tag that is no version is nothing" {
+    for bad in ["", "v", "0.1.4", "v0.1", "v0.1.4.1", "v0.1.4-beta", "v0.1.x", "v 0.1.4", "v0..4", "v-1.0.0", "v0.1.+4", "v99999999999999999999.0.0", "latest", "../../v0.1.4"] { assert Version.from_tag(bad) is .None }
+}
+
+test "a newer version is news, with its image and its page" {
+    let n = read_news(answer("v0.1.4", "Bloodstream-0.1.4.dmg", whole(3_577_331, "sha256:$SUM", GOOD)), v("0.1.3"), Origin.github())
+    assert n is .Some(x) && x.version == v("0.1.4") && x.page == "https://github.com/erik-kroon/bloodstream/releases/tag/v0.1.4"
+    assert n is .Some(x) && x.image == .Some(Image { url: GOOD, size: 3_577_331, sum: SUM })
+}
+
+test "the same version and an older one are no news" {
+    for mine in ["0.1.4", "0.1.5", "0.2.0"] { assert read_news(answer("v0.1.4", "Bloodstream-0.1.4.dmg", whole(9, "sha256:$SUM", GOOD)), v(mine), Origin.github()) is .None }
+}
+
+test "an image that cannot be trusted is news without a button" {
+    let bad = [
+        whole(9, "", GOOD), whole(9, "md5:$SUM", GOOD), whole(9, "sha256:abc", GOOD), whole(9, "sha256:${SUM[..63]}g", GOOD), "\"size\":9,\"digest\":null,\"browser_download_url\":\"$GOOD\""
+        whole(0, "sha256:$SUM", GOOD), whole(MOST_IMAGE + 1, "sha256:$SUM", GOOD), "\"size\":-4,\"digest\":\"sha256:$SUM\",\"browser_download_url\":\"$GOOD\""
+        whole(9, "sha256:$SUM", "http://github.com/a.dmg"), whole(9, "sha256:$SUM", "https://github.com.evil.example/a.dmg"), whole(9, "sha256:$SUM", "https://github.com@evil.example/a.dmg")
+        whole(9, "sha256:$SUM", "https://github.com/a b.dmg"), whole(9, "sha256:$SUM", "https://github.com/../x.dmg"), whole(9, "sha256:$SUM", "file:///etc/passwd"), whole(9, "sha256:$SUM", "")
+    ]
+    for file in bad { assert read_news(answer("v0.1.4", "Bloodstream-0.1.4.dmg", file), v("0.1.3"), Origin.github()) is .Some(n) && n.image is .None }
+    // The name of the file is only compared. Another one is not the image.
+    for name in ["Bloodstream-0.1.5.dmg", "../Bloodstream-0.1.4.dmg", "bloodstream.zip"] { assert read_news(answer("v0.1.4", name, whole(9, "sha256:$SUM", GOOD)), v("0.1.3"), Origin.github()) is .Some(n) && n.image is .None }
+}
+
+test "an answer that is no answer is no news" {
+    for bad in ["", "[]", "null", "<html>", "{", "{\"tag_name\":7}", "{\"message\":\"Not Found\"}", "\"v0.1.4\"", "{\"tag_name\":\"v0.1.4\"", "\u{0}\u{0}"] { assert read_news(std.bytes.of_str(bad), v("0.1.3"), Origin.github()) is .None }
+    // Cut off anywhere, it is no answer.
+    let all = answer("v0.1.4", "Bloodstream-0.1.4.dmg", whole(9, "sha256:$SUM", GOOD))
+    for n in 0..all.len() { assert read_news(all[..n], v("0.1.3"), Origin.github()) is .None }
+    // As deep as somebody likes.
+    let deep: Vec<u8> = Vec.filled(200_000, '[')
+    assert read_news(deep, v("0.1.3"), Origin.github()) is .None
+    assert read_news(std.bytes.of_str("{\"assets\":${std.text.join(["[" for _ in 0..100_000u64], "")}"), v("0.1.3"), Origin.github()) is .None
+}
+
+test "a sum is written as GitHub writes it" { assert sum_of(b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" }

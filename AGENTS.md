@@ -10,6 +10,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `media` | Reads Matroska and MP4, writes fragmented MP4 and playlists, reads subtitles. Pure |
 | `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television, with macOS's own encoder. On Linux nothing needs it |
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession, and `sources/linux` with libcurl |
+| `renewal` | A newer Bloodstream: asks GitHub once a day, fetches it, checks that it is ours, and puts it in the place of this one in one step. What only reads and compares is in `news.blood` |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there |
 | `player` | AVFoundation on a Mac (`mac.blood`), libmpv on Linux (`mpv.blood`), and how a film is sent to another place in it: see `course.blood`. `airplay.blood` hands it to an Apple TV. Hands out pictures, which say when it is there |
@@ -18,7 +19,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
 | `icon` | What is drawn when Bloodstream is packed: the icon, and how the disk image opens. `scripts/bundle` runs it |
-| `tools` | Programs for whoever works on this. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is |
+| `tools` | Programs for whoever works on this. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is. `tools/renewal` tries a disk image as the next version, in a temporary folder: run it before a release |
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
 

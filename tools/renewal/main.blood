@@ -1,0 +1,139 @@
+/// Tries with a real disk image how a newer Bloodstream takes the place of an older one:
+///
+///     renewal IMAGE VERSION
+///
+/// IMAGE is what `scripts/bundle --dmg` packed, signed and checked by Apple, and VERSION is what it says it is. A server on 127.0.0.1 plays GitHub. All of it happens in
+/// a temporary folder: no window opens, no Bloodstream starts, and the one in Applications and what it keeps are not touched. It asks, fetches, checks and puts in place, then
+/// has the check look at copies that were tampered with, and at last kills itself in the middle, at one moment after the other. It ends with 0 when all of that went as it should.
+namespace bloodstream.tools.renewal
+
+/// What has to be true, one line for each.
+@derive(Copy)
+priv struct Trial { failed: u64 = 0 }
+
+priv fn Trial.expect(mut t: Trial, what: str, good: bool) needs { std.sys.Stdio } {
+    if !good { t.failed += 1 }
+    std.sys.Stdio.eprintln("${if good { "  yes " } else { "  NO  " }} $what")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    provide { std.tasks.PoolTasks, std.os.Libc, Web.Near } {
+        try {
+            // Itself once more, to be killed.
+            if args.len() == 4 && args[0] == "once" { return once(args[1], version_of(args[2]), args[3]) }
+            if args.len() != 2 || bloodstream.renewal.Version.from(args[1]) is .None { std.sys.Stdio.eprintln("usage: renewal IMAGE VERSION, such as: renewal build/Bloodstream-0.1.3.dmg 0.1.3"); return 2 }
+            whole_way(args[0], version_of(args[1]))?
+        } catch { std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("It stopped at $path: ${kind.message()}"); 1 } }
+    }
+}
+
+const NONE: bloodstream.renewal.Version = bloodstream.renewal.Version { major: 0, minor: 0, patch: 0 }
+
+priv fn version_of(text: str) -> bloodstream.renewal.Version { bloodstream.renewal.Version.from(text) ?? NONE }
+
+/// Whether a program of macOS's ended well.
+priv fn runs(program: str, args: [str]) -> bool needs { std.sys.Process } { let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: args.to_vec(), ..std.sys.command(program) }); ran is .Some(_) }
+
+/// An app that somebody built: it says what it is, and nobody signed it.
+priv fn old_app(app: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(app, "Contents/MacOS"))?
+    std.sys.Fs.write_atomic(program_in(app), b"old")?
+}
+
+priv fn program_in(app: str) -> str { std.path.join(app, "Contents/MacOS/bloodstream") }
+priv fn is_old(app: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.read(program_in(app))) is .Ok(b) && b == b"old" }
+
+/// Gets the new one ready, and puts it in place: all that the app does, but for opening it.
+priv fn renew(image: str, app: str, to: bloodstream.renewal.Version, folder: str) -> str needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    match (try bloodstream.renewal.prepare(image, app, (to, NONE), folder, { => true })) { .Ok(_) => if bloodstream.renewal.swap(app) { "in place" } else { "not swapped" }, .Err(why) => "$why" }
+}
+
+priv fn once(image: str, to: bloodstream.renewal.Version, home: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    if renew(image, std.path.join(home, "Applications/Bloodstream.app"), to, std.path.join(home, "caches")) == "in place" { 0 } else { 1 }
+}
+
+priv fn whole_way(image: str, to: bloodstream.renewal.Version) -> u8 needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, bloodstream.sources.Web } fails { std.sys.IoError } {
+    let t = Trial {}
+    let dir = std.test.TempDir.with_prefix("renewal")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let (app, folder) = (std.path.join(dir.path(), "Applications/Bloodstream.app"), std.path.join(dir.path(), "caches"))
+    old_app(app)?
+    std.sys.Stdio.eprintln("The whole way, with ${to.words()}:")
+    t.expect("one that somebody built is not replaced by a button", !bloodstream.renewal.can_replace(app))
+    let shop = Shop { tag: "v${to.words()}", name: "Bloodstream-${to.words()}.dmg", file: std.sys.Fs.read(image)? }
+    let fetched = shop.serve_while({ port =>
+        let asked = bloodstream.renewal.ask(origin_at(port), folder, NONE)
+        if asked is .News(n) && n.version == to && n.image is .Some(i) { (try bloodstream.renewal.fetch_image(i, folder)).ok() ?? "" } else { "" }
+    })?
+    t.expect("it is found and fetched", !fetched.is_empty())
+    t.expect("it is copied, checked, and put in place", renew(fetched, app, to, folder) == "in place" && !is_old(app) && is_old(bloodstream.renewal.beside(app)))
+    t.expect("the image is gone", !std.sys.Fs.exists(fetched)? && !std.sys.Fs.exists(std.path.join(folder, "disk"))?)
+    bloodstream.renewal.tidy(app, folder)
+    t.expect("the old one is gone after that", !std.sys.Fs.exists(bloodstream.renewal.beside(app))?)
+    t.expect("the new one can be replaced by a button", bloodstream.renewal.can_replace(app))
+    look_closely(mut t, app, to, dir.path())?
+    cut_short(mut t, image, to, dir.path())?
+    std.sys.Stdio.eprintln(if t.failed == 0 { "All of it went as it should." } else { "${t.failed} of it did not." })
+    if t.failed == 0 { 0 } else { 1 }
+}
+
+priv fn judged(app: str, promised: bloodstream.renewal.Version, mine: bloodstream.renewal.Version) -> str needs { std.sys.Process } { match (try bloodstream.renewal.check(app, promised, mine)) { .Ok(_) => "good", .Err(why) => "$why" } }
+
+/// The check of `app`, which is good, and of copies of it that are not.
+priv fn look_closely(mut t: Trial, app: str, to: bloodstream.renewal.Version, home: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("The check:")
+    t.expect("takes it as it was published", judged(app, to, NONE) == "good")
+    t.expect("not when this one is as new", judged(app, to, to) == "Trouble.NotOurs")
+    t.expect("not when another version was promised", judged(app, bloodstream.renewal.Version { patch: to.patch + 1, ..to }, NONE) == "Trouble.NotOurs")
+    let copy = std.path.join(home, "copy.app")
+    for (what, file) in [("its program", "Contents/MacOS/bloodstream"), ("a license in it", "Contents/Resources/Licenses/Bloodstream.txt"), ("what it says of itself", "Contents/Info.plist")] {
+        if !runs("/usr/bin/ditto", [app.clone(), copy.clone()]) { fail std.sys.io(.NotFound, copy) }
+        let place = std.path.join(copy, file)
+        let bytes = std.sys.Fs.read(place)?
+        let at = bytes.len() / 2
+        bytes[at] = bytes[at] ^ 1
+        let changed: std.os.Fd = std.sys.Fs.open(place, .Truncate)?
+        let wrote = try std.sys.Fs.write_all(changed, bytes)
+        std.sys.Fs.close_quiet(move changed)
+        t.expect("not when one byte of $what was changed", wrote.is_ok() && judged(copy, to, NONE) == "Trouble.NotOurs")
+        std.sys.Fs.remove_tree(copy)?
+    }
+    let signed = runs("/usr/bin/ditto", [app.clone(), copy.clone()]) && runs("/usr/bin/codesign", ["--force", "--sign", "-", "--options", "runtime", "--identifier", "app.bloodstream.Bloodstream", copy.clone()])
+    t.expect("not when somebody signed it anew without a name", signed && runs("/usr/bin/codesign", ["--verify", "--strict", "--deep", copy.clone()]) && judged(copy, to, NONE) == "Trouble.NotOurs")
+    std.sys.Fs.remove_tree(copy)?
+}
+
+/// Kills a renewal a little later each time, until one is through. Every time there is a whole app at its place, and the next start leaves nothing else.
+priv fn cut_short(mut t: Trial, image: str, to: bloodstream.renewal.Version, home: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("Killed in between:")
+    let me = std.sys.Process.self_path()?
+    let place = std.path.join(home, "cut")
+    let (app, folder) = (std.path.join(place, "Applications/Bloodstream.app"), std.path.join(place, "caches"))
+    let (kills, mounted, half, whole, tidied): (u64, u64, u64, bool, bool) = (0, 0, 0, true, true)
+    loop (after: u64 = 100) {
+        old_app(app)?
+        std.sys.Fs.make_dir_all(folder)?
+        let own = std.path.join(folder, "Bloodstream.dmg")
+        std.sys.Fs.write_atomic(own, std.sys.Fs.read(image)?)?
+        let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+        let child = std.sys.spawn_io(std.sys.Command { args: ["once", own.clone(), to.words(), place.clone()], ..std.sys.command(me) }, quiet)?
+        std.time.sleep(std.time.millis(after.to_i64()))
+        let ended = (try child.try_wait()) is .Ok(.Some(_))
+        child.abort()
+        // What it had started of macOS's own programs comes to its end by itself, and somebody who opens the app again takes longer than that.
+        for _ in 0..200u64 { if !runs("/usr/bin/pgrep", ["-f", place.clone()]) { break }; std.time.sleep(std.time.millis(50)) }
+        whole = whole && (is_old(app) || judged(app, to, NONE) == "good")
+        if std.sys.Fs.exists(std.path.join(folder, "disk/Bloodstream.app"))? { mounted += 1 }
+        if std.sys.Fs.exists(bloodstream.renewal.beside(app))? { half += 1 }
+        bloodstream.renewal.tidy(app, folder)
+        tidied = tidied && !std.sys.Fs.exists(bloodstream.renewal.beside(app))? && !std.sys.Fs.exists(std.path.join(folder, "disk"))? && !std.sys.Fs.exists(own)?
+        std.sys.Fs.remove_tree(place)?
+        if ended { break }
+        kills += 1
+        if kills > 60 { break }
+        continue(after + 250)
+    }
+    t.expect("$kills times, and there was a whole app at its place each time", whole && kills > 0 && kills <= 60)
+    t.expect("the next start removed what was left: $mounted times the open image, $half times an app beside it", tidied && mounted > 0 && half > 0)
+}

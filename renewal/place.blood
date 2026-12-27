@@ -1,0 +1,140 @@
+/// Puts a newer Bloodstream in the place of the one that runs. The new one is copied out of its disk image to a hidden name beside the old one, that copy is checked,
+/// and then the two change names in one step, so that there is a whole app at its place at any moment, wherever this is cut short.
+namespace bloodstream.renewal
+
+/// Who signed it: Apple vouches for the certificate, it is a Developer ID, it is Drastic AB's, and the app is this one.
+priv const OURS: str = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"Q8Y27KYGDJ\" and identifier \"app.bloodstream.Bloodstream\""
+
+/// The new one until it is in place, and the old one after that.
+priv const BESIDE: str = ".Bloodstream-next.app"
+/// Bloodstream has some 14 megabytes, in some 20 files.
+priv const MOST_APP: u64 = 512 * 1024 * 1024
+priv const MOST_FILES: u64 = 5000
+/// None of macOS's programs that are asked here may take longer.
+priv const PATIENCE_NS: u64 = 180_000_000_000
+
+/// The app that `program` is in, or nothing when it is a program by itself, such as one that was only built.
+pub fn app_of(program: str) -> str {
+    let end = ".app/Contents/MacOS/bloodstream"
+    if program.starts_with("/") && program.ends_with(end) { program[..program.len() - end.len() + 4].clone() } else { "" }
+}
+
+/// The hidden name beside `app`.
+pub fn beside(app: str) -> str { std.path.join((try std.path.parent(app)).ok() ?? "/", BESIDE) }
+
+/// Runs one of macOS's own programs. What it said, when it ended well.
+priv fn told_by(program: str, args: [str]) -> Option<str> needs { std.sys.Process } {
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: args.to_vec(), timeout_ns: PATIENCE_NS, ..std.sys.command(program) })
+    match ran { .Some(o) => .Some(o.stdout), .None => .None }
+}
+
+priv fn went_well(program: str, args: [str]) -> bool needs { std.sys.Process } { told_by(program, args) is .Some(_) }
+
+/// Whether `app` can be replaced by its own button: it is at a place of its own where this person may write, and it is one of ours. macOS runs an app that was never
+/// moved out of its download from a place that is gone afterwards, and on its disk image nobody can write. Somebody who built it themselves keeps what they built.
+pub fn can_replace(app: str) -> bool needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) || !app.starts_with("/") || !app.ends_with(".app") || app.contains("/AppTranslocation/") { return false }
+    let folder = (try std.path.parent(app)).ok() ?? ""
+    !folder.is_empty() && went_well("/bin/test", ["-w", folder.clone()]) && went_well("/bin/test", ["-w", app.clone()]) && is_ours(app)
+}
+
+/// Whether nothing in it was changed since we signed it.
+priv fn is_ours(app: str) -> bool needs { std.sys.Process } { went_well("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R=$OURS", app.clone()]) }
+
+/// Whether macOS would open it: Apple has checked it.
+priv fn is_accepted(app: str) -> bool needs { std.sys.Process } { went_well("/usr/sbin/spctl", ["--assess", "--type", "execute", app.clone()]) }
+
+/// What its `Info.plist` says under `key`.
+priv fn fact_of(app: str, key: str) -> str needs { std.sys.Process } { (told_by("/usr/bin/plutil", ["-extract", key.clone(), "raw", "-o", "-", std.path.join(app, "Contents/Info.plist")]) ?? "").trim() }
+
+/// Whether a macOS `has` is at least the one it `needs`: "15.0" for "15.2.1".
+pub fn is_enough(has: str, needs: str) -> bool {
+    let (a, b) = (has.split("."), needs.split("."))
+    for i in 0..b.len() {
+        let want: Option<u64> = try std.num.parse_u64(b[i])
+        let .Some(least) = want else { return false }
+        let here: u64 = if i < a.len() { std.num.parse_u64(a[i]) ?? 0 } else { 0 }
+        if here != least { return here > least }
+    }
+    true
+}
+
+/// Says whether `next` may take the place of the version `mine`: signed by us, checked by Apple, the version that was `promised`, and one that opens on this Mac.
+pub fn check(next: str, promised: Version, mine: Version) needs { std.sys.Process } fails { Trouble } {
+    if !is_ours(next) || !is_accepted(next) { fail .NotOurs }
+    if promised <= mine || Version.from(fact_of(next, "CFBundleShortVersionString")) != .Some(promised) { fail .NotOurs }
+    if !is_enough((told_by("/usr/bin/sw_vers", ["-productVersion"]) ?? "").trim(), fact_of(next, "LSMinimumSystemVersion")) { fail .TooNew }
+}
+
+/// Copies the app out of `image` to its hidden name beside `app`, and checks the copy. `folder` is the renewal's own. It gives up between two steps once `keep`
+/// says no. The image is let go of and removed in every case, and the copy is there only when it is good.
+pub fn prepare(image: str, app: str, versions: (Version, Version), folder: str, keep: () -> bool) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let (promised, mine) = versions
+    let (disk, next) = (std.path.join(folder, "disk"), beside(app))
+    let_go(folder)
+    remove(next)
+    defer { let_go(folder); remove(image) }
+    // Nothing is mounted over what could not be let go of.
+    if (try std.sys.Fs.make_dir_all(disk)).is_err() || is_mounted(disk, folder) { fail .NoRoom }
+    // Nothing of it shows in the Finder.
+    if !went_well("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-noautoopen", "-readonly", "-mountpoint", disk.clone(), image.clone()]) { fail .Damaged }
+    if !keep() { fail .Stopped }
+    let inside = std.path.join(disk, "Bloodstream.app")
+    if !((try std.sys.Fs.stat(inside)) is .Ok(about) && about.kind == .Dir) || weigh(inside, 0) is .None { fail .Damaged }
+    errdefer remove(next)
+    if !went_well("/usr/bin/ditto", [inside.clone(), next.clone()]) { fail .NoRoom }
+    if !keep() { fail .Stopped }
+    check(next, promised, mine)?
+    if !keep() { fail .Stopped }
+}
+
+/// How many bytes and files are in `dir`, or nothing when that is more than any Bloodstream has. Links are not followed.
+priv fn weigh(dir: str, depth: u64) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    if depth > 16 { return .None }
+    let (bytes, files): (u64, u64) = (0, 0)
+    for e in (try std.sys.Fs.list(dir)).ok()? {
+        let path = std.path.join(dir, e.name)
+        let .Ok(about) = (try std.sys.Fs.stat(path)) else { return .None }
+        files += 1
+        if about.kind == .Dir { let (b, f) = weigh(path, depth + 1)?; bytes += b; files += f } else { bytes = bytes.saturating_add(about.len) }
+        if bytes > MOST_APP || files > MOST_FILES { return .None }
+    }
+    .Some((bytes, files))
+}
+
+/// Lets go of the disk image, if it is there. What is still mounted after that is not ours to remove.
+priv fn let_go(folder: str) needs { std.sys.Fs, std.sys.Process } {
+    let (disk, image) = (std.path.join(folder, "disk"), image_in_folder((try std.sys.Fs.resolve(folder)).ok() ?? folder.clone()))
+    if !(std.sys.Fs.exists(disk) ?? true) && !(std.sys.Fs.exists(image) ?? true) { return }
+    for how in ["-quiet", "-force"] { if is_mounted(disk, folder) { let _gone = went_well("/usr/bin/hdiutil", ["detach", how.clone(), disk.clone()]) } }
+    // One that was cut short can be open without being mounted anywhere.
+    for d in disks_of(told_by("/usr/bin/hdiutil", ["info"]) ?? "", image) { let _gone = went_well("/usr/bin/hdiutil", ["detach", "-force", d.clone()]) }
+    if !is_mounted(disk, folder) { remove(disk) }
+}
+
+/// The disks that macOS made of `image`, "/dev/disk4", out of what `hdiutil info` says of all that are open.
+pub fn disks_of(info: str, image: str) -> Vec<str> {
+    let (out, mine): (Vec<str>, bool) = ([], false)
+    for line in info.lines() {
+        if line.starts_with("====") { mine = false }
+        if line.starts_with("image-path") { mine = line.ends_with(": $image") }
+        let words = std.text.split_whitespace(line)
+        // The whole disk, and not one of its parts.
+        if mine && !words.is_empty() && words[0].starts_with("/dev/disk") && std.bytes.of_str(words[0][9..].clone()).all({ b => b >= '0' && b <= '9' }) { out.push(words[0].clone()) }
+    }
+    out
+}
+
+/// Nothing there is as good as removed, and what stays is removed the next time.
+priv fn remove(path: str) needs { std.sys.Fs } { let _gone = (try std.sys.Fs.remove_tree(path)).is_ok() }
+
+/// Whether another volume than that of `folder` is at `disk`.
+priv fn is_mounted(disk: str, folder: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(disk)) is .Ok(d) && (try std.sys.Fs.stat(folder)) is .Ok(f) && d.dev != f.dev }
+
+/// Removes what an earlier renewal left, well ended or not: the old app, half a new one, or a disk image. For when no other renewal is under way.
+pub fn tidy(app: str, folder: str) needs { std.sys.Fs, std.sys.Process } {
+    if app.is_empty() { return }
+    let_go(folder)
+    remove(image_in_folder(folder))
+    remove(beside(app))
+}

@@ -1,0 +1,98 @@
+/// What GitHub says of the newest version, and whether that is newer than this one. Nothing here touches the disk or the network.
+namespace bloodstream.renewal
+
+/// "0.1.10": three numbers, compared as numbers.
+@derive(Copy, Eq, Ord, Show)
+pub struct Version { pub major: u32, pub minor: u32, pub patch: u32 }
+
+/// Reads three numbers with points between them, and nothing else.
+pub fn Version.from(text: str) -> Option<Version> {
+    let words = text.split(".")
+    if words.len() != 3 { return .None }
+    let n: Vec<u32> = []
+    for w in words {
+        // No version has a number this long, and one that has does not fit.
+        if w.is_empty() || w.len() > 6 || !std.bytes.of_str(w).all({ b => b >= '0' && b <= '9' }) { return .None }
+        n.push(((try std.num.parse_u64(w)).ok() ?? 0).to_u32())
+    }
+    .Some(Version { major: n[0], minor: n[1], patch: n[2] })
+}
+
+/// The version of a release from the name of its tag, "v0.1.10".
+pub fn Version.from_tag(tag: str) -> Option<Version> { if tag.starts_with("v") { Version.from(tag[1..].clone()) } else { .None } }
+
+pub fn Version.words(v: Version) -> str { "${v.major}.${v.minor}.${v.patch}" }
+
+/// Where new versions come from. A released program knows only `Origin.github()`. Another one is for a trial on this computer.
+@derive(Eq)
+pub struct Origin {
+    /// Answers which version is the newest.
+    pub asks: str
+    /// Everything that is fetched begins with this, and nothing else is.
+    pub files: str
+    /// The page of a version is here, under the name of its tag.
+    pub pages: str
+}
+
+pub fn Origin.github() -> Origin {
+    Origin { asks: "https://api.github.com/repos/erik-kroon/bloodstream/releases/latest", files: "https://github.com/", pages: "https://github.com/erik-kroon/bloodstream/releases/tag/" }
+}
+
+/// The disk image of a version: where it is, how many bytes it has, and their SHA-256 in small letters.
+@derive(Eq)
+pub struct Image { pub url: str, pub size: u64, pub sum: str }
+
+/// A version that is newer than this one.
+@derive(Eq)
+pub struct News {
+    pub version: Version
+    /// Its page, for somebody who fetches it by hand. It is made here out of the version, and not taken from what GitHub says.
+    pub page: str
+    /// Nothing when it cannot be put in place by a button.
+    pub image: Option<Image> = .None
+}
+
+/// Bloodstream is a few megabytes. Nothing that is this large is it.
+pub const MOST_IMAGE: u64 = 128 * 1024 * 1024
+
+/// What `answer` tells of a version that is newer than `mine`. Whatever is missing, or of another kind than it should be, is as if it
+/// had not been said.
+pub fn read_news(answer: [u8], mine: Version, from: Origin) -> Option<News> {
+    let c = std.json.Cursor.new(answer)
+    // All of it has to be there, and not only as much as is read below.
+    let whole = std.json.Cursor.new(answer)
+    if !((try c.kind()) is .Ok(.Object)) || (try whole.skip_value()).is_err() { return .None }
+    let tag = (try c.str_or("tag_name", "")).ok() ?? ""
+    let version = Version.from_tag(tag)?
+    if version <= mine { return .None }
+    .Some(News { version, page: "${from.pages}$tag", image: image_in(c, version, from) })
+}
+
+/// The disk image of `version`, if the answer names it with all that is needed to trust it.
+priv fn image_in(c: std.json.Cursor, version: Version, from: Origin) -> Option<Image> {
+    let .Ok(.Some(all)) = (try c.opt_field("assets")) else { return .None }
+    while (try all.next_elem()) is .Ok(.Some(one)) {
+        if (try one.str_or("name", "")).ok() != .Some("Bloodstream-${version.words()}.dmg") { continue }
+        let url = (try one.str_or("browser_download_url", "")).ok() ?? ""
+        let size = (try one.u64_or("size", 0)).ok() ?? 0
+        let digest = (try one.str_or("digest", "")).ok() ?? ""
+        if !is_address(url, from.files) || size == 0 || size > MOST_IMAGE || !digest.starts_with("sha256:") { return .None }
+        let sum = std.text.lower(digest[7..].clone())
+        return if is_sum(sum) { .Some(Image { url, size, sum }) } else { .None }
+    }
+    .None
+}
+
+/// Whether `url` is under `start`, in letters that every program reads the same way.
+priv fn is_address(url: str, start: str) -> bool {
+    url.starts_with(start) && url.len() < 1000 && !url.contains("..") && std.bytes.of_str(url).all({ b => b > ' ' && b < 127 && b != '\\' && b != '@' })
+}
+
+priv fn is_sum(text: str) -> bool { text.len() == 64 && std.bytes.of_str(text).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) }
+
+/// The SHA-256 of `bytes`, as GitHub writes it.
+pub fn sum_of(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(64)
+    for b in std.crypto.sha256(bytes) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}

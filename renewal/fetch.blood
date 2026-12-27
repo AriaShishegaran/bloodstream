@@ -1,0 +1,80 @@
+/// Asks for the newest version, once a day at most, and fetches its disk image.
+namespace bloodstream.renewal
+
+/// Why a newer version is not in place. The one that runs is as it was.
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// It did not come.
+    Away
+    /// What came is not what was named.
+    Damaged
+    /// It could not be written, or not be put beside the one that runs.
+    NoRoom
+    /// It is not signed by us, not checked by Apple, or not the version that was promised.
+    NotOurs
+    /// It needs a newer macOS than this one.
+    TooNew
+    /// It could not be put in place.
+    Stuck
+    /// Nobody waits for it any more.
+    Stopped
+}
+
+/// How the question went.
+pub enum Asked {
+    News(News)
+    Nothing
+    /// Nobody was reached, so it was not asked at all.
+    Away
+}
+
+/// It is not asked again before so many seconds went by, whatever the answer was.
+pub const DAY: i64 = 86_400
+/// No answer is longer, with everything that is said about a version.
+priv const MOST_ANSWER: u64 = 2 * 1024 * 1024
+
+/// What a renewal keeps is in `folder`: the last answer, and the disk image while it is needed.
+priv fn answer_in(folder: str) -> str { std.path.join(folder, "newest.json") }
+priv fn image_in_folder(folder: str) -> str { std.path.join(folder, "Bloodstream.dmg") }
+
+/// Whether there is a version newer than `mine`. The answer is kept, and so is when it was asked, so that opening the app often does not ask often.
+pub fn ask(from: Origin, folder: str, mine: Version) -> Asked needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    let place = answer_in(folder)
+    let kept: std.bytes.Bytes = (try std.sys.Fs.read_regular_bounded_nofollow(place, MOST_ANSWER)).ok() ?? std.bytes.Bytes.new()
+    let known = match read_news(kept.view_of(), mine, from) { .Some(n) => Asked.News(n), .None => Asked.Nothing }
+    if seconds_since(place) is .Some(age) && age >= 0 && age < DAY { return known }
+    let said: Result<Vec<u8>, bloodstream.sources.Trouble> = try bloodstream.sources.Web.get(from.asks, MOST_ANSWER)
+    match said {
+        .Ok(body) => { keep_answer(folder, body); if read_news(body, mine, from) is .Some(n) { .News(n) } else { .Nothing } }
+        .Err(.Offline) => if known is .News(_) { known } else { .Away }
+        // It was asked, and that counts for today.
+        .Err(_) => { keep_answer(folder, kept.view_of()); known }
+    }
+}
+
+/// On a disk that is full it is asked again the next time.
+priv fn keep_answer(folder: str, body: [u8]) needs { std.sys.Fs } {
+    let _made = (try std.sys.Fs.make_dir_all(folder)).is_ok()
+    let _kept = (try std.sys.Fs.write_atomic(answer_in(folder), body)).is_ok()
+}
+
+priv fn seconds_since(place: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(about) = (try std.sys.Fs.stat(place)) else { return .None }
+    .Some((std.time.wall_ns() - about.modified.ns) / 1_000_000_000)
+}
+
+/// Fetches the disk image into `folder`, under a name of our own, and says where it is. It is there only when it has the size and the sum that were named.
+pub fn fetch_image(image: Image, folder: str) -> str needs { bloodstream.sources.Web, std.sys.Fs } fails { Trouble } {
+    let place = image_in_folder(folder)
+    let got: Result<Vec<u8>, bloodstream.sources.Trouble> = try bloodstream.sources.Web.load(image.url, image.size)
+    match got {
+        .Ok(bytes) => {
+            if bytes.len() != image.size || sum_of(bytes) != image.sum { fail .Damaged }
+            if (try std.sys.Fs.make_dir_all(folder)).is_err() || (try std.sys.Fs.write_atomic(place, bytes)).is_err() { fail .NoRoom }
+            place
+        }
+        // Longer than was said.
+        .Err(.Strange) => fail .Damaged
+        .Err(_) => fail .Away
+    }
+}
