@@ -33,6 +33,7 @@ pub fn App.undo_leap(mut a: App) {
     let .Some(back) = a.watch[0].leap.back else { return }
     // A jump of its own, however soon it comes.
     a.watch[0].leap.last = 0
+    a.doubt_marks(back)
     a.hear(.SeekTo(back.to_f32()))
 }
 

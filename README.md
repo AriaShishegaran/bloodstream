@@ -31,6 +31,12 @@ The download is 3.8 MB.
 
 The first time it looks for televisions, macOS may ask whether Bloodstream may find devices on your network. Say yes if you want to send films to one. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
+### Not in the download yet
+
+This page describes the newest code. The download is version 0.1.4, and this came after it. To have it now, build it yourself.
+
+- **Intros, recaps and credits are skipped by themselves,** if you want that. And they are found in files that do not say where they are.
+
 ### Linux
 
 This is a first version, and you build it yourself. You need [Blood](https://blood-lang.org) 0.0.25. The script names whatever else is missing, and puts Bloodstream into the menu of your desktop.
@@ -87,7 +93,8 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 
 - **Jump anywhere.** The picture follows while you hold the bar. A part that is not here yet begins once two seconds of it are.
 - **Undo a jump.** Command-Z goes back to where a far one began.
-- **Chapters** show on the bar with their names. Skip the intro or the recap with Return, when the file says where it is.
+- **Chapters** show on the bar with their names.
+- **Skip the intro or the recap** of an episode with Return. Where the file does not say where it is, a list that people make together does, for some 3,900 shows. Or have intros, recaps and credits skipped **by themselves:** choose that in **Settings**. Command-Z goes back when it was wrong.
 - **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Those of a Blu-ray or a DVD, which are pictures, show too. Early or late? `[` and `]` move them by a quarter of a second.
 - **Subtitles as large as you like:** four sizes, in their menu and in **Settings**.
 - **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD.
@@ -221,6 +228,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 - **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
+- **To IntroDB,** when you watch a show, and no more than once a week: the whole list of where intros and credits are is fetched, so nobody hears which show it is for. **Never** under “Skip intros and credits” in **Settings** turns that off.
 - **To GitHub,** once a day: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.
 
 The add-ons are asked over an encrypted connection, without cookies, and are not told who you are, which languages you use, or which app asks.
@@ -230,6 +238,7 @@ The add-ons are asked over an encrypted connection, without cookies, and are not
 - **Films** that are being watched, and those you keep: `~/Library/Caches/Bloodstream/films`. A program that empties the caches deletes them too.
 - **What the kept films need to play without a network:** `~/Library/Application Support/Bloodstream/kept`
 - **What the add-ons answered:** `~/Library/Caches/Bloodstream/answers`
+- **The list of intros and credits:** `~/Library/Caches/Bloodstream/intros.csv.gz`
 - **The last answer about new versions:** `~/Library/Caches/Bloodstream/renewal`
 - **Your library and settings:** `~/Library/Application Support/Bloodstream`
 
@@ -258,6 +267,7 @@ scripts/pictures                             # the pictures on this page, taken 
 - [blood-media](https://github.com/mweinbach/blood-media), which reads DTS and Dolby TrueHD.
 - Two tables of numbers for DTS from [FFmpeg](https://ffmpeg.org), under the LGPL 2.1 or later: [licenses/FFmpeg.txt](licenses/FFmpeg.txt) says which.
 - On Linux, [mpv](https://mpv.io) and [libcurl](https://curl.se), as your system has them.
+- The list of intros and credits that people make together at [IntroDB](https://introdb.app). Contains data from IntroDB (introdb.app), available under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
 - The add-ons above, which are services of their own, with their own terms.
 
 Bloodstream is not made by, or connected with, Stremio, OpenSubtitles or any film studio.

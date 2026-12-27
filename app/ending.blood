@@ -1,6 +1,6 @@
 /// When an episode is over for whoever watches it. That is before its file ends, and every show has its own length of credits. So the
-/// card of the next episode goes by the best sign there is: a chapter that says so, where the person went on in this show before, a
-/// short last chapter, or the end of the last words anybody says. Only without any of them it is a matter of time.
+/// card of the next episode goes by the best sign there is: a chapter that says so, where the person went on in this show before, the list
+/// of `skipping.blood`, a short last chapter, or the end of the last words anybody says. Only without any of them it is a matter of time.
 namespace bloodstream
 
 /// The part of an episode that can be its end, in seconds before the file is over: a tenth of it, and no more than eight minutes.
@@ -16,11 +16,18 @@ pub fn App.over_at(a: App) -> f64 {
     let after = if known { said + 2.0 } else { 0.0 }
     let before = a.library.credits(w.title.id)
     if before > 0.0 && before < end_part(w.length) { return std.f64.max(w.length - before, after) }
+    if a.marked_credits() is .Some(at) { return std.f64.max(at, after) }
     if w.last_chapter() is .Some(at) { return std.f64.max(at, after) }
     // The last words are followed by a last look at things more often than not.
     if known { return std.f64.min(said + 15.0, w.length - 8.0) }
     // A film shows no card, and it is worse to lose one's place in it than to be offered its credits.
     w.length - if w.title.kind is .Movie { w.length * 0.05 } else { std.f64.clamp(w.length * 0.025, 15.0, 90.0) }
+}
+
+/// Whether that is known, and not only likely.
+pub fn App.knows_credits(a: App) -> bool {
+    let (w, before) = (a.watch[0].clone(), a.library.credits(a.watch[0].title.id))
+    w.credits_at() is .Some(_) || before > 0.0 && before < end_part(w.length) || a.marked_credits() is .Some(_)
 }
 
 /// The last chapter, when it is as short as credits are. Many files have chapters and no names for them.

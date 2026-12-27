@@ -27,6 +27,10 @@ pub fn Letters.named(word: str) -> Letters {
     .Medium
 }
 
+/// What happens at the intro, the recap and the credits of an episode: they are offered to be skipped, or skipped, or left alone.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Skips { Ask, ByItself, Never }
+
 /// Where the small window was, from the lower left of the first display, and how wide.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Place { pub x: f64, pub y: f64, pub w: f64 }
@@ -55,6 +59,7 @@ pub struct Settings {
     pub screen: Screen = .Here
     /// The next episode plays by itself when one ends.
     pub goes_on: bool = true
+    pub skips: Skips = .Ask
     /// How loud, from 0 to 1, and where the film floated. They stay as they were left.
     pub volume: f64 = 1.0
     pub small_window: Option<Place> = .None

@@ -173,6 +173,8 @@ pub struct Watching {
     pub ahead: f64 = 0.0
     pub picture: Option<(u64, u64)> = .None
     pub noted: f64 = 0.0
+    /// What was skipped of it: see `skipping.blood`.
+    pub passed: Passed = Passed {}
 }
 
 /// Skipping ahead near the end: from where, how many times by now, and when last.
@@ -277,6 +279,8 @@ pub struct App {
     pub watch: Vec<Watching> = []
     /// What plays after it: one at most, as with the two before.
     pub coming: Vec<Coming> = []
+    /// Where the intros and the credits of its show are: see `skipping.blood`.
+    pub marked: Marked = Marked {}
     pub volume: f64 = 1.0
     pub muted: bool = false
     pub can: Can = Can {}

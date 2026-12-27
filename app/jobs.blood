@@ -48,6 +48,8 @@ pub enum Job {
     /// A library to take along: written, or read and the one that is here, as `now`, kept as it was.
     SaveCopy { path: str, text: str }
     BringCopy { path: str, now: str }
+    /// Where the intros and the credits of a show are: see `skipping.blood`.
+    Marks(str)
     Renewal(RenewalJob)
 }
 
@@ -99,6 +101,7 @@ pub enum Done {
     KeptWords { video: str, hash: str, language: str }
     CopySaved { path: str, worked: bool }
     Copy(Result<bloodstream.core.Carried, BringTrouble>)
+    Marks { show: str, marks: Option<Vec<bloodstream.core.Mark>> }
     Renewal(RenewalDone)
     Trouble(str)
 }

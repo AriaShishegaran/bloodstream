@@ -31,7 +31,7 @@ priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
                 if shown { draw_shade(mut v) }
                 if w.stage is .Playing { draw_said(a, w, mut v) }
                 if shown { draw_controls(a, w, next, mut v) }
-                if a.up_next() is .Some(what) { draw_up_next(a, w, what, shown, mut v) } else if a.offers_skip() && a.skippable() is .Some((kind, _)) { draw_skip(a, kind, shown, mut v) }
+                if a.up_next() is .Some(what) { draw_up_next(a, w, what, shown, mut v) } else if a.offers_skip() && a.skippable() is .Some(p) { draw_skip(a, p.kind, shown, mut v) }
             }
         }
         if w.menu != .Closed { draw_menu(a, w, mut v) }
@@ -299,7 +299,7 @@ priv fn draw_up_next(a: App, w: Watching, what: (u64, f64), shown: bool, mut v: 
 priv fn card_foot(shown: bool) -> f32 { if shown { BELOW + ROW + 2.0 + BAR_H + TIP_H + 4.0 } else { SIDE } }
 
 /// In the same corner, while there is something that hardly anybody wants to see twice: past it with one press, or with Return.
-priv fn draw_skip(a: App, kind: Stretch, shown: bool, mut v: ui.View<Msg>) {
+priv fn draw_skip(a: App, kind: bloodstream.core.Stretch, shown: bool, mut v: ui.View<Msg>) {
     let ink = a.cinema()
     let words = match kind { .Intro => "Skip intro", .Recap => "Skip recap", .Credits => "Skip credits" }
     v.col("skip", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: SIDE, top: 0.0, right: SIDE, bottom: card_foot(shown) } }) { mut v =>

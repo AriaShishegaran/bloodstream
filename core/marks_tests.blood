@@ -1,0 +1,38 @@
+/// The list of intros and credits: what is taken from it, and that nothing in it can do harm.
+namespace bloodstream.core
+
+priv const HEAD: str = "imdb_id,is_movie,season,episode,segment,start_ms,end_ms,confidence,submission_count,updated_at"
+
+priv fn read(lines: [str], id: str) -> Option<Vec<Mark>> { marks_of(std.bytes.of_str("$HEAD\n${std.text.join(lines.to_vec(), "\n")}\n"), id) }
+
+test "a show gets the marks of its own episodes, in seconds" {
+    let all = ["tt0052520,f,1,1,intro,2500,58000,1.000,1,x", "tt0052520,f,1,1,outro,1380250,1440000,1.000,3,x", "tt0052520,f,1,2,recap,0,42000,1.000,1,x", "tt00525201,f,1,1,intro,1000,30000,1.000,1,x", "tt0052521,f,1,1,intro,1000,30000,1.000,1,x"]
+    let .Some(marks) = read(all, "tt0052520") else { assert false; return }
+    assert marks == [Mark { season: 1, episode: 1, kind: .Intro, from: 2.5, to: 58.0 }, Mark { season: 1, episode: 1, kind: .Credits, from: 1380.25, to: 1440.0 }, Mark { season: 1, episode: 2, kind: .Recap, from: 0.0, to: 42.0 }]
+    assert read(all, "tt9") == .Some([]) && read(all, "") == .Some([])
+}
+
+test "what cannot be is left out: a film, an end before its beginning, numbers that are none, and kinds that nobody knows" {
+    for line in ["tt1,t,0,0,outro,1,2,1,1,x", "tt1,f,1,1,intro,58000,2500,1,1,x", "tt1,f,1,1,intro,5,5,1,1,x", "tt1,f,1,1,intro,-5,9000,1,1,x", "tt1,f,1,1,intro,,9000,1,1,x", "tt1,f,1,1,intro,1,99999999999999999999999,1,1,x"
+        "tt1,f,1,1,post-credits,1,9000,1,1,x", "tt1,f,1", "tt1,", "tt1,f,99999999999,1,intro,1,9000,1,1,x", "tt1,f,1,1,intro,1,43200001,1,1,x"] {
+        assert "$line ${read([line.clone()], "tt1") == .Some([])}" == "$line true"
+    }
+}
+
+test "the columns may stand elsewhere, and a table without them is none" {
+    let moved = "imdb_id,updated_at,segment,end_ms,start_ms,episode,season,is_movie\r\ntt1,x,intro,60000,1000,4,2,f\r\n"
+    assert marks_of(std.bytes.of_str(moved), "tt1") == .Some([Mark { season: 2, episode: 4, kind: .Intro, from: 1.0, to: 60.0 }])
+    for text in ["", "\n", "<!DOCTYPE html>\n<p>Not here</p>\n", "is_movie,imdb_id,season,episode,segment,start_ms,end_ms\nf,tt1,1,1,intro,1,2\n", "tt1,f,1,1,intro,1,9000,1,1,x\n"] { assert marks_of(std.bytes.of_str(text), "tt1") is .None }
+}
+
+test "a list that was cut short or damaged anywhere gives less, and never more than that" {
+    let whole = std.bytes.of_str("$HEAD\ntt1,f,1,1,intro,2500,58000,1.000,1,x\ntt1,f,1,2,outro,1300000,1400000,1.000,1,x\n")
+    for n in 0..whole.len() { assert (marks_of(whole.view_of()[..n], "tt1") ?? []).len() <= 2 }
+    for i in 0..whole.len() {
+        for b in [0u8, 10, 44, 255] {
+            let hurt = whole.clone()
+            hurt[i] = b
+            for m in marks_of(hurt, "tt1") ?? [] { assert m.to > m.from && m.to <= 43_200.0 }
+        }
+    }
+}

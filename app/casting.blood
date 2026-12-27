@@ -175,6 +175,7 @@ pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine
             }
             a.keep_place()
             a.tend_coming()
+            a.tend_skips()
         }
         .Err(t) => {
             if begins && t is .Refused { why, .. } && a.falls_back_from(why) { return }

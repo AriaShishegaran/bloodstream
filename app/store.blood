@@ -34,6 +34,9 @@ pub fn Places.answers(p: Places) -> str { std.path.join(p.caches, "answers") }
 /// What is known of the shows that are followed.
 pub fn Places.airings(p: Places) -> str { std.path.join(p.caches, "shows.json") }
 
+/// The list of where intros and credits are.
+pub fn Places.marks(p: Places) -> str { std.path.join(p.caches, "intros.csv.gz") }
+
 /// Held while Bloodstream is open, so that a second one leaves the first alone.
 pub fn Places.lock(p: Places) -> str { std.path.join(p.support, "open.lock") }
 

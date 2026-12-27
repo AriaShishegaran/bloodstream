@@ -230,6 +230,7 @@ priv fn App.follow_beam(mut a: App, now: bloodstream.player.There) {
     a.say_there(if a.watch[0].paused { "PAUSED" } else if now.state is .Waiting { "BUFFERING" } else { "PLAYING" })
     a.keep_place()
     a.tend_coming()
+    a.tend_skips()
 }
 
 /// What the page says of the television, in the engine's words for it.

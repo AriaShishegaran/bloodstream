@@ -34,7 +34,7 @@ test "the intro is offered to be skipped in its first seconds, and with the cont
     a.watch[0].time = 61.0
     // The controls went long ago.
     a.now += 60_000_000_000
-    assert a.skippable() == .Some((Stretch.Intro, 150.0)) && a.offers_skip()
+    assert a.skippable() is .Some(p) && p.kind is .Intro && p.to == 150.0 && a.offers_skip()
     a.watch[0].time = 75.0
     assert a.skippable() is .Some(_) && !a.offers_skip()
     a.watch[0].moved = a.now
@@ -72,7 +72,7 @@ test "the credits of an episode bring the next one, and those of a film can be s
         film.watch[0].playable = .Some(p)
     }
     film.watch[0].time = 5010.0
-    assert film.skippable() == .Some((Stretch.Credits, 5600.0))
+    assert film.skippable() is .Some(p) && p.kind is .Credits && p.to == 5600.0
 }
 
 test "from chapter to chapter: on to the next, back to where this one began, and from there to the one before" {

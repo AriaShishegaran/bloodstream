@@ -1,0 +1,167 @@
+/// Intros and credits that are skipped by themselves, for whoever wants that, and where they are when the file does not say: see
+/// `core/marks.blood`. A list that people make can be wrong, or go by another release. So its marks have to fit the film, whoever goes
+/// to an intro sees it, and one that was gone back to is only offered from then on.
+namespace bloodstream
+
+/// What the list says of the show that plays.
+pub struct Marked {
+    pub show: str = ""
+    pub marks: Vec<bloodstream.core.Mark> = []
+    /// The list was read, and for which episode it was asked for last.
+    pub known: bool = false
+    priv asked: str = ""
+    /// Somebody went back to what was skipped because of it.
+    priv doubted: bool = false
+}
+
+/// What was skipped, or gone to, begins here, in seconds: it is not skipped by itself again. And where the card of the next episode came
+/// up, for whoever does not watch the credits.
+pub struct Passed { pub parts: Vec<f64> = [], pub card: Option<f64> = .None }
+
+/// A stretch is skipped by itself when the film came to it by playing, which is so near its beginning.
+priv const JUST_BEGUN: f64 = 5.0
+/// The next episode begins so long after its card came, when the credits are skipped.
+priv const CARD_LASTS: f64 = 10.0
+/// What comes after the credits and lasts so long is worth staying for.
+priv const WORTH_IT: f64 = 15.0
+/// Marks may reach so far past the end of the film, which nobody measures to the second.
+priv const PAST_END: f64 = 5.0
+
+// ---- what the list says
+
+/// Asks for the marks of the show that plays, once for each episode until they are known.
+priv fn App.ask_marks(mut a: App) {
+    let (show, video) = (a.watch[0].title.id.clone(), a.watch[0].video.clone())
+    if !show.starts_with("tt") || !(a.watch[0].stage is .Playing | .Casting) { return }
+    if a.marked.show != show { a.marked = Marked { show: show.clone() } }
+    if a.marked.known || a.marked.asked == video { return }
+    a.marked.asked = video
+    a.jobs.push(.Marks(show))
+}
+
+/// The marks of `show`, or nothing when the list could not be had.
+pub fn App.take_marks(mut a: App, show: str, marks: Option<Vec<bloodstream.core.Mark>>) {
+    if a.marked.show != show { return }
+    if marks is .Some(all) { a.marked.marks = all.clone(); a.marked.known = true }
+}
+
+/// The marks of the episode that plays. When one of them lies past its end they are of another cut, and none counts.
+priv fn App.marks_here(a: App) -> Vec<bloodstream.core.Mark> {
+    let w: view Watching = a.watch[0]
+    if a.marked.show != w.title.id || w.length <= 0.0 { return [] }
+    let .Some(d) = w.detail else { return [] }
+    let .Some(i) = d.episode(w.video) else { return [] }
+    let (season, number) = (d.episodes[i].season, d.episodes[i].number)
+    let mine = [m for m in a.marked.marks if m.season == season && m.episode == number]
+    if mine.any({ m => m.to > w.length + PAST_END }) { [] } else { mine }
+}
+
+/// The stretch at `time` by the list, of a kind that the file itself says nothing of.
+pub fn App.marked_at(a: App, time: f64) -> Option<Part> {
+    for m in a.marks_here() {
+        if time < m.from - 0.05 || time >= m.to || a.watch[0].names(m.kind) { continue }
+        let p = Part { kind: m.kind, from: m.from, to: std.f64.min(m.to, a.watch[0].length) }
+        if p.is_one(a.watch[0].length) { return .Some(p) }
+    }
+    .None
+}
+
+/// Where the credits of the episode are, by the file or else by the list.
+priv fn App.credits_part(a: App) -> Option<Part> {
+    let w: view Watching = a.watch[0]
+    if w.credits_at() is .Some(at) { return a.part_at(at + 0.1) }
+    for m in a.marks_here() { if m.kind is .Credits { return a.marked_at(m.from).filter({ p => p.from > w.length * 0.7 && w.length - p.from < 900.0 }) } }
+    .None
+}
+
+/// Where the credits begin by the list, for the card of the next episode.
+pub fn App.marked_credits(a: App) -> Option<f64> { if a.credits_part() is .Some(p) && !p.by_file { .Some(p.from) } else { .None } }
+
+// ---- skipping
+
+/// Turn after turn while an episode plays.
+pub fn App.tend_skips(mut a: App) {
+    if !a.is_watching() || !(a.watch[0].title.kind is .Series) || a.settings.skips == .Never { return }
+    a.ask_marks()
+    let w: view Watching = a.watch[0]
+    if a.settings.skips != .ByItself || w.length <= 0.0 || w.paused || w.stalled || w.going || w.held || w.menu != .Closed { return }
+    a.skip_part()
+    a.pass_credits()
+}
+
+/// The film goes on after what it just came to, and says so.
+priv fn App.skip_part(mut a: App) {
+    let time = a.watch[0].time
+    let .Some(p) = a.part_at(time) else { return }
+    if time - p.from > JUST_BEGUN || p.to - time < 1.5 || a.has_passed(p.from) || !p.by_file && a.marked.doubted { return }
+    // The credits at the very end bring the next episode instead.
+    if p.kind is .Credits && !a.has_more(p) { return }
+    a.watch[0].passed.parts.push(p.from)
+    let (to, what) = (p.to, match p.kind { .Intro => "the intro", .Recap => "the recap", .Credits => "the credits" })
+    // What happened before, and the intro right after it, are one jump.
+    if p.kind is .Recap && a.part_at(p.to + 0.5) is .Some(n) && n.kind is .Intro && (n.by_file || !a.marked.doubted) {
+        a.watch[0].passed.parts.push(n.from)
+        to = n.to
+        what = "the recap and the intro"
+    }
+    a.seek(to)
+    // However short it was, the way back is there.
+    a.watch[0].leap.back = .Some(p.from)
+    a.watch[0].leap.at = a.now
+    a.tell("Skipped $what. ${with_command("Z")} goes back.")
+}
+
+/// Whoever skips the credits gets the next episode soon after its card. On a television they run, since the card is not there.
+priv fn App.pass_credits(mut a: App) {
+    let more = a.credits_part() is .Some(p) && a.has_more(p)
+    if !(a.watch[0].stage is .Playing) || a.up_next() is .None || !a.goes_on() || more || !a.knows_credits() { a.watch[0].passed.card = .None; return }
+    let time = a.watch[0].time
+    let since = std.f64.min(a.watch[0].passed.card ?? time, time)
+    a.watch[0].passed.card = .Some(since)
+    if time >= since + CARD_LASTS { a.finish() }
+}
+
+/// In how many seconds the next episode begins, when the one that plays has `left`.
+pub fn App.until_next(a: App, left: f64) -> f64 { match a.watch[0].passed.card { .Some(c) => std.f64.min(left, c + CARD_LASTS - a.watch[0].time), .None => left } }
+
+/// Whether something comes after the credits that is more than a look at the next episode.
+priv fn App.has_more(a: App, p: Part) -> bool { a.watch[0].length - p.to >= WORTH_IT && !(p.by_file && is_preview(a.watch[0].chapter_name(p.to + 0.1))) }
+
+priv fn App.has_passed(a: App, from: f64) -> bool { a.watch[0].passed.parts.any({ x => (x - from).abs() < 1.0 }) }
+
+/// The film goes to `place`, because somebody wants it there. An intro that is there is one that they want to see.
+pub fn App.note_wish_to_see(mut a: App, place: f64) { if a.part_at(place) is .Some(p) { a.watch[0].passed.parts.push(p.from) } }
+
+/// Somebody goes back to `place`, from where the film had skipped by itself: the list may be wrong about this show.
+pub fn App.doubt_marks(mut a: App, place: f64) { if a.has_passed(place) && a.part_at(place) is .Some(p) && !p.by_file { a.marked.doubted = true } }
+
+// ---- the list, for a worker
+
+/// All that IntroDB has, as it is once a day. Which show it is for, it does not hear.
+priv const LIST: str = "https://data.introdb.app/latest/segments.csv.gz"
+/// It is fetched anew when it is a week old, in seconds. On 27 December 2026 it had 1.7 MB, and 11 unpacked.
+priv const WEEK: i64 = 604_800
+priv const MOST_PACKED: u64 = 32 * 1024 * 1024
+priv const MOST_UNPACKED: u64 = 256 * 1024 * 1024
+
+/// The marks of `show`, from the list on the disk, or from a new one when that is old. An old one is better than none.
+pub fn find_marks(places: Places, show: str) -> Option<Vec<bloodstream.core.Mark>> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    let path = places.marks()
+    let fresh = (try std.sys.Fs.stat(path)) is .Ok(about) && std.time.wall_ns() - about.modified.ns < WEEK * 1_000_000_000
+    if !fresh {
+        let got: Option<Vec<u8>> = (try bloodstream.sources.Web.load(LIST, MOST_PACKED)).ok()
+        if move got is .Some(came) && marks_in(came, show) is .Some(marks) {
+            // When it cannot be kept, it is fetched again the next time.
+            let _kept = (try std.sys.Fs.write_atomic(path, came)).is_ok()
+            return .Some(marks)
+        }
+    }
+    let kept: Option<std.bytes.Bytes> = (try std.sys.Fs.read_regular_bounded_nofollow(path, MOST_PACKED)).ok()
+    if move kept is .Some(b) { marks_in(b.view_of(), show) } else { .None }
+}
+
+/// What a list says of `show`. Nothing when it cannot be unpacked, or is no list.
+priv fn marks_in(packed: [u8], show: str) -> Option<Vec<bloodstream.core.Mark>> {
+    let list: Option<Vec<u8>> = (try std.compress.gzip.decompress(packed, MOST_UNPACKED)).ok()
+    if move list is .Some(l) { bloodstream.core.marks_of(l, show) } else { .None }
+}

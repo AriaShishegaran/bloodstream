@@ -408,7 +408,7 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     // What the person wants counts. macOS pauses a film by itself too, as when headphones are taken off.
     if a.now >= a.watch[0].paused_at + FOLLOWS { match state { .Paused => a.watch[0].paused = true, .Playing | .Waiting => a.watch[0].paused = false, _ => {} } }
     a.keep_place()
-    if state is .Ended { a.finish() } else { a.tend_coming() }
+    if state is .Ended { a.finish() } else { a.tend_coming(); a.tend_skips() }
 }
 
 /// Keeps the place every now and then, so that not much is lost if the app does not come to an orderly end.
@@ -496,7 +496,7 @@ pub fn App.may_fetch_next(a: App) -> Option<(bloodstream.core.Source, u64)> {
     .Some((all[i].clone(), a.coming[0].try_number))
 }
 
-/// What the card at the end of an episode says: which episode comes, and in how many seconds the one that plays is over.
+/// What the card at the end of an episode says: which episode comes, and in how many seconds.
 pub fn App.up_next(a: App) -> Option<(u64, f64)> {
     if !a.is_watching() || a.coming.any({ c => c.refused }) { return .None }
     let w = a.watch[0]
@@ -505,7 +505,7 @@ pub fn App.up_next(a: App) -> Option<(u64, f64)> {
     if w.time < a.over_at() && !a.is_after_next() { return .None }
     let video = a.next_episode()?
     let d = w.detail.clone()?
-    .Some((d.episode(video)?, std.f64.max(left, 0.0)))
+    .Some((d.episode(video)?, std.f64.max(a.until_next(left), 0.0)))
 }
 
 /// The episode before the one that plays.

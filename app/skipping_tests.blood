@@ -1,0 +1,188 @@
+/// Intros and credits that are skipped by themselves: when that happens, when it does not, and what the list may say.
+namespace bloodstream
+
+/// An episode of 24 minutes that plays at `time`, with these chapters, for somebody who wants to skip by itself.
+priv fn skips_at(time: f64, all: [(f64, str)]) -> App {
+    let a = sample("episode") ?? App {}
+    a.settings.skips = .ByItself
+    a.watch[0].length = 1440.0
+    a.watch[0].time = time
+    if a.watch[0].playable.clone() is .Some(p) {
+        p.chapters = [bloodstream.relay.Chapter { start: x.0, name: x.1.clone() } for x in all]
+        a.watch[0].playable = .Some(p)
+    }
+    a.jobs = []
+    a
+}
+
+/// The film plays on to `time`.
+priv fn plays_to(mut a: App, time: f64) {
+    a.now += 5_000_000_000
+    a.watch[0].going = false
+    a.follow(.Playing, time, 1440.0)
+}
+
+priv fn mark(a: App, kind: bloodstream.core.Stretch, span: (f64, f64)) -> bloodstream.core.Mark {
+    let d = a.watch[0].detail.clone() ?? bloodstream.core.Detail { title: a.watch[0].title.clone() }
+    let i = d.episode(a.watch[0].video) ?? 0
+    bloodstream.core.Mark { season: d.episodes[i].season, episode: d.episodes[i].number, kind, from: span.0, to: span.1 }
+}
+
+/// The same without chapters, and with what the list says.
+priv fn listed(time: f64, all: [(bloodstream.core.Stretch, (f64, f64))]) -> App {
+    let a = skips_at(time, [])
+    plays_to(mut a, time)
+    let show = a.watch[0].title.id.clone()
+    a.land(.Marks { show, marks: .Some([mark(a, m.0, m.1) for m in all]) })
+    a
+}
+
+test "an intro is skipped once the film gets to it, which it says, and going back shows it" {
+    let a = skips_at(58.0, [(0.0, "Prologue"), (60.0, "Opening"), (150.0, "Part A"), (1290.0, "Ending"), (1410.0, "Preview")])
+    plays_to(mut a, 59.0)
+    assert a.watch[0].time == 59.0
+    plays_to(mut a, 60.2)
+    assert a.watch[0].time == 150.0 && a.orders.contains(.Seek(150.0)) && a.notice.starts_with("Skipped the intro.")
+    a.hear(.Undo)
+    assert a.watch[0].time == 60.0
+    plays_to(mut a, 61.0)
+    plays_to(mut a, 63.0)
+    assert a.watch[0].time == 63.0 && a.skippable() is .Some(_)
+}
+
+test "it is only offered to whoever did not ask for more, and not even that to whoever wants to be left alone" {
+    let all = [(0.0f64, "Opening"), (90.0, "Part A")]
+    let a = skips_at(0.0, all)
+    a.settings.skips = .Ask
+    plays_to(mut a, 1.0)
+    assert a.watch[0].time == 1.0 && a.offers_skip()
+    a.hear(.Choose { which: .Skips, word: "Never" })
+    assert a.settings.skips == .Never && a.skippable() is .None && !a.offers_skip()
+    plays_to(mut a, 2.0)
+    assert a.watch[0].time == 2.0
+    a.hear(.Choose { which: .Skips, word: "By itself" })
+    plays_to(mut a, 3.0)
+    assert a.watch[0].time == 90.0
+}
+
+test "whoever goes to an intro, or comes back into the middle of one, sees it" {
+    let all = [(0.0f64, "Prologue"), (60.0, "Opening"), (150.0, "Part A")]
+    let a = skips_at(10.0, all)
+    a.hear(.Chapter(true))
+    plays_to(mut a, 61.0)
+    assert a.watch[0].time == 61.0
+    let b = skips_at(90.0, all)
+    plays_to(mut b, 91.0)
+    assert b.watch[0].time == 91.0
+}
+
+test "a recap and the intro after it are one jump" {
+    let a = skips_at(0.0, [(0.0, "Recap"), (42.0, "Intro"), (132.0, "The Town")])
+    plays_to(mut a, 0.5)
+    assert a.watch[0].time == 132.0 && a.notice.starts_with("Skipped the recap and the intro.")
+}
+
+test "a film skips nothing by itself" {
+    let a = sample("playing") ?? App {}
+    a.settings.skips = .ByItself
+    if a.watch[0].playable.clone() is .Some(p) { p.chapters = [bloodstream.relay.Chapter { start: 0.0, name: "Intro" }, bloodstream.relay.Chapter { start: 90.0, name: "One" }]; a.watch[0].playable = .Some(p) }
+    a.follow(.Playing, 1.0, 5760.0)
+    assert a.watch[0].time == 1.0 && !a.jobs.any({ j => j is .Marks(_) })
+}
+
+test "the next episode begins ten seconds after its card, and not when somebody says no" {
+    let all = [(0.0f64, "Part A"), (1290.0, "Ending"), (1410.0, "Preview")]
+    let a = skips_at(1280.0, all)
+    let before = a.watch[0].video.clone()
+    plays_to(mut a, 1290.5)
+    assert a.up_next() is .Some((_, left)) && left == 10.0
+    plays_to(mut a, 1296.5)
+    assert a.up_next() is .Some((_, left)) && left == 4.0 && a.watch[0].video == before
+    plays_to(mut a, 1300.6)
+    assert a.is_watching() && a.watch[0].video != before
+    let b = skips_at(1280.0, all)
+    plays_to(mut b, 1290.5)
+    b.hear(.RefuseNext)
+    plays_to(mut b, 1320.0)
+    assert b.watch[0].video == before && b.watch[0].time == 1320.0
+}
+
+test "a scene after the credits is not missed" {
+    let a = skips_at(1100.0, [(0.0, "Part A"), (1200.0, "Ending"), (1290.0, "Epilogue")])
+    let before = a.watch[0].video.clone()
+    plays_to(mut a, 1201.0)
+    assert a.watch[0].time == 1290.0 && a.notice.starts_with("Skipped the credits.")
+    plays_to(mut a, 1330.0)
+    assert a.watch[0].video == before
+}
+
+test "credits that are only guessed do not bring the next episode sooner" {
+    let a = skips_at(1300.0, [])
+    let before = a.watch[0].video.clone()
+    plays_to(mut a, 1415.0)
+    plays_to(mut a, 1430.0)
+    assert a.up_next() is .Some((_, left)) && left == 10.0 && a.watch[0].video == before
+}
+
+test "without chapters the list says where they are, and it is asked for once in a show" {
+    let a = listed(20.0, [(.Intro, (30.0, 90.0)), (.Credits, (1350.0, 1436.0))])
+    assert a.jobs.any({ j => j is .Marks(show) && show == a.watch[0].title.id })
+    a.jobs = []
+    plays_to(mut a, 31.0)
+    assert a.watch[0].time == 90.0 && !a.jobs.any({ j => j is .Marks(_) })
+    plays_to(mut a, 1351.0)
+    assert a.up_next() is .Some((_, left)) && left == 10.0
+    // It could not be had: the next episode asks again, and this one does not.
+    let b = skips_at(20.0, [])
+    plays_to(mut b, 21.0)
+    b.land(.Marks { show: b.watch[0].title.id.clone(), marks: .None })
+    b.jobs = []
+    plays_to(mut b, 22.0)
+    assert !b.jobs.any({ j => j is .Marks(_) })
+}
+
+test "the list counts for nothing when the file knows better, or when it is about another cut" {
+    let a = listed(20.0, [(.Intro, (30.0, 90.0))])
+    if a.watch[0].playable.clone() is .Some(p) { p.chapters = [bloodstream.relay.Chapter { start: 0.0, name: "One" }, bloodstream.relay.Chapter { start: 200.0, name: "Intro" }, bloodstream.relay.Chapter { start: 260.0, name: "Two" }]; a.watch[0].playable = .Some(p) }
+    plays_to(mut a, 31.0)
+    assert a.watch[0].time == 31.0
+    let b = listed(20.0, [(.Intro, (30.0, 90.0)), (.Credits, (1500.0, 1590.0))])
+    plays_to(mut b, 31.0)
+    assert b.watch[0].time == 31.0 && b.skippable() is .None
+    // Six minutes are no intro, whoever says so.
+    let c = listed(20.0, [(.Intro, (30.0, 400.0))])
+    plays_to(mut c, 31.0)
+    assert c.watch[0].time == 31.0
+}
+
+test "a list that was wrong once is only offered for that show" {
+    let a = listed(20.0, [(.Intro, (30.0, 90.0))])
+    plays_to(mut a, 31.0)
+    a.hear(.Undo)
+    assert a.watch[0].time == 30.0
+    // The next episode, with an intro at the same place.
+    a.watch[0].passed = Passed {}
+    plays_to(mut a, 29.0)
+    plays_to(mut a, 31.0)
+    assert a.watch[0].time == 31.0 && a.offers_skip()
+}
+
+/// A web that has a list, or nothing.
+layer Lists(list: Vec<u8>): bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { if list.is_empty() { fail bloodstream.sources.Trouble.Offline } else { list.clone() } }
+    fn stop() {}
+}
+
+test "the list is kept, and an old or missing one does no harm" {
+    let packed = std.compress.gzip.compress(std.bytes.of_str("imdb_id,is_movie,season,episode,segment,start_ms,end_ms\ntt1,f,1,1,intro,1000,61000\n"))
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let places = Places.inside("/home")
+        let _ = try std.sys.Fs.make_dir_all(places.caches)
+        assert provide { Lists([]) } { find_marks(places, "tt1") } is .None
+        assert provide { Lists(std.bytes.of_str("<html>")) } { find_marks(places, "tt1") } is .None
+        assert provide { Lists(packed) } { find_marks(places, "tt1") } is .Some(m) && m.len() == 1 && m[0].to == 61.0
+        // From the disk now, also without a network.
+        assert provide { Lists([]) } { find_marks(places, "tt1") } is .Some(m) && m.len() == 1
+        assert provide { Lists([]) } { find_marks(places, "tt2") } is .Some(m) && m.is_empty()
+    }
+}

@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Subtitles, Letters, Speech, Screen, Next, Look, Density, Room, News }
+pub enum Setting { Quality, Subtitles, Letters, Speech, Screen, Next, Skips, Look, Density, Room, News }
 
 pub enum Msg {
     /// A worker has something.
@@ -186,7 +186,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Chapter(on) => if a.is_watching() && a.watch[0].chapter_beside(on) is .Some(to) { a.seek(to) }
         .Undo => a.undo_leap()
         .ShiftWords(by) => a.shift_words(by)
-        .SkipPart => if a.skippable() is .Some((_, to)) { a.seek(to) }
+        .SkipPart => if a.skippable() is .Some(p) { a.seek(p.to) }
         .SeekTo(to) => a.seek(to.to_f64())
         .Aim { at, held } => a.aim(at, held)
         .Volume(v) => if a.is_casting() { a.turn_television(v.to_f64(), false, true) } else { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume) }
@@ -444,13 +444,14 @@ priv fn App.play_pause(mut a: App) {
     if !paused { a.note_place() }
 }
 
-priv fn App.seek(mut a: App, to: f64) {
+pub fn App.seek(mut a: App, to: f64) {
     // What is live has no other place to go to.
     if !a.is_watching() || a.watch[0].is_live() { return }
     let end = if a.watch[0].length > 0.0 { a.watch[0].length - 1.0 } else { to }
     let place = std.num.max(std.num.min(to, end), 0.0)
     a.note_skip(place)
     a.note_leap(place)
+    a.note_wish_to_see(place)
     a.watch[0].time = place
     a.watch[0].moved = a.now
     if a.watch[0].stage is .Casting { a.cast_order("seek", place) } else if a.watch[0].stage is .Playing { a.watch[0].going = true; a.orders.push(.Seek(place)) }
@@ -497,6 +498,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
         .Speech => a.settings.speech = word.clone()
         .Screen => a.settings.screen = match word { "IINA" => .Iina, "VLC" => .Vlc, "mpv" => .Mpv, _ => .Here }
         .Next => a.settings.goes_on = word != "When I say so"
+        .Skips => { a.settings.skips = match word { "By itself" => .ByItself, "Never" => .Never, _ => .Ask } }
         .Look => a.settings.look = if word == "Light" { .Light } else { .Dark }
         .Density => a.settings.density = if word == "Compact" { .Compact } else { .Cozy }
         .News => a.settings.looks_for_new = word == "On"
@@ -560,6 +562,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Copy(read) => a.take_copy(read)
         .KeptWords { video, hash, language } => a.take_kept_words(video, hash, language)
         .Renewal(d) => a.take_renewal(d)
+        .Marks { show, marks } => a.take_marks(show, marks)
         .Trouble(why) => a.tell(why)
     }
     a.settle_airplay()
