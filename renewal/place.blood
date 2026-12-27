@@ -66,11 +66,11 @@ pub fn check(next: str, promised: Version, mine: Version) needs { std.sys.Proces
     if !is_enough((told_by("/usr/bin/sw_vers", ["-productVersion"]) ?? "").trim(), fact_of(next, "LSMinimumSystemVersion")) { fail .TooNew }
 }
 
-/// Copies the app out of `image` to its hidden name beside `app`, and checks the copy. `folder` is the renewal's own. It gives up between two steps once `keep`
+/// Copies the app out of the image that `fetch_image` left in `folder` to its hidden name beside `app`, and checks the copy. It gives up between two steps once `keep`
 /// says no. The image is let go of and removed in every case, and the copy is there only when it is good.
-pub fn prepare(image: str, app: str, versions: (Version, Version), folder: str, keep: () -> bool) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+pub fn prepare(app: str, versions: (Version, Version), folder: str, keep: () -> bool) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     let (promised, mine) = versions
-    let (disk, next) = (std.path.join(folder, "disk"), beside(app))
+    let (image, disk, next) = (image_in_folder(folder), std.path.join(folder, "disk"), beside(app))
     let_go(folder)
     remove(next)
     defer { let_go(folder); remove(image) }

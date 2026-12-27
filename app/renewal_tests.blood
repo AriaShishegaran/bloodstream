@@ -1,0 +1,186 @@
+/// A newer Bloodstream as somebody meets it: a line and a button, a press, what it says meanwhile, and the page they come back to.
+namespace bloodstream
+
+const NEWEST: bloodstream.renewal.Version = bloodstream.renewal.Version { major: 9, minor: 9, patch: 9 }
+
+priv fn news(button: bool) -> bloodstream.renewal.News {
+    let image = bloodstream.renewal.Image { url: "https://github.com/a.dmg", size: 9, sum: "ab" }
+    bloodstream.renewal.News { version: NEWEST, page: "https://github.com/erik-kroon/bloodstream/releases/tag/v9.9.9", image: if button { .Some(image) } else { .None } }
+}
+
+/// An app that was told of a newer one, with nothing left to do.
+priv fn told_of(button: bool) -> App {
+    let a = sample("home") ?? App {}
+    a.land(.Renewal(.Asked(.News(news(button)))))
+    a.jobs = []
+    a
+}
+
+priv fn button_of(a: App) -> str { if a.newer() is .Some(n) { a.renew_word(n) } else { "" } }
+
+priv fn renewal_jobs(mut a: App) -> Vec<RenewalJob> {
+    let out: Vec<RenewalJob> = []
+    for j in move std.mem.take(mut a.jobs) { if move j is .Renewal(r) { out.push(r) } }
+    out
+}
+
+/// What it asks for after a turn at `wall`, on `page`.
+priv fn after_turn_at(mut a: App, wall: i64, page: Section) -> Vec<RenewalJob> {
+    a.page = .Section(page)
+    a.wall = wall
+    a.tend_renewal()
+    renewal_jobs(mut a)
+}
+
+test "one press gets it, checks it and puts it in place, and the button says how far it is" {
+    let a = told_of(true)
+    assert button_of(a) == "Update"
+    a.hear(.Renew)
+    assert button_of(a) == "Getting it…" && renewal_jobs(mut a) == [RenewalJob.Fetch(bloodstream.renewal.Image { url: "https://github.com/a.dmg", size: 9, sum: "ab" })]
+    // Pressing it again meanwhile does nothing.
+    a.hear(.Renew)
+    assert renewal_jobs(mut a).is_empty()
+    a.land(.Renewal(.Fetched(.None)))
+    assert button_of(a) == "Checking it…" && renewal_jobs(mut a) == [RenewalJob.Check(NEWEST)]
+    a.land(.Renewal(.Checked(.None)))
+    assert a.orders.contains(.Renew)
+}
+
+test "nothing happens while a film is open, and one that was opened meanwhile is not closed for it" {
+    let a = told_of(true)
+    a.hear(.Play { title: bloodstream.core.Title { id: "tt1", name: "Nosferatu" }, video: "tt1" })
+    let _ = renewal_jobs(mut a)
+    assert button_of(a) == "Waits for the film"
+    a.hear(.Renew)
+    assert renewal_jobs(mut a).is_empty() && a.renewal.step == .Offered
+    a.hear(.CloseFilm)
+    a.hear(.Renew)
+    a.land(.Renewal(.Fetched(.None)))
+    // Now they open one, and the new version is ready while it is there.
+    a.hear(.Play { title: bloodstream.core.Title { id: "tt1", name: "Nosferatu" }, video: "tt1" })
+    a.land(.Renewal(.Checked(.None)))
+    assert !a.orders.contains(.Renew) && button_of(a) == "Waits for the film"
+    a.hear(.Renew)
+    assert !a.orders.contains(.Renew)
+    // After the film nothing goes on by itself, and one press is enough.
+    a.hear(.CloseFilm)
+    assert !a.orders.contains(.Renew) && button_of(a) == "Update"
+    a.hear(.Renew)
+    assert a.orders.contains(.Renew)
+}
+
+test "when it fails a sentence says so, and the button leads to its page" {
+    for why in [bloodstream.renewal.Trouble.Away, .Damaged, .NoRoom, .NotOurs, .TooNew, .Stuck] {
+        let a = told_of(true)
+        a.hear(.Renew)
+        let _ = renewal_jobs(mut a)
+        a.land(.Renewal(if why == .Away { .Fetched(.Some(why)) } else { .Checked(.Some(why)) }))
+        assert a.notice == renewal_trouble(why) && !a.notice.is_empty() && button_of(a) == "Download"
+        a.hear(.Renew)
+        assert renewal_jobs(mut a) == [RenewalJob.Page(news(true).page)] && !a.orders.contains(.Renew)
+    }
+}
+
+test "a copy that cannot replace itself leads to the page at once" {
+    let a = told_of(false)
+    assert button_of(a) == "Download"
+    a.hear(.Renew)
+    assert renewal_jobs(mut a) == [RenewalJob.Page(news(false).page)] && a.renewal.step == .Offered
+}
+
+test "it is asked for once a day, never on the first page after the first time, and not at all when it is off" {
+    let a = sample("home") ?? App {}
+    a.renewal.tidied = true
+    let day: i64 = 86_400
+    assert after_turn_at(mut a, 1000, .Home) == [RenewalJob.Ask] && after_turn_at(mut a, 1001, .Films).is_empty()
+    assert after_turn_at(mut a, 1000 + day, .Films).is_empty()
+    assert after_turn_at(mut a, 2000 + day, .Home).is_empty() && after_turn_at(mut a, 2001 + day, .Films) == [RenewalJob.Ask]
+    // Nobody was reached, and nobody is told. An hour later it is tried again.
+    a.land(.Renewal(.Asked(.Away)))
+    assert a.notice.is_empty() && after_turn_at(mut a, 2100 + day, .Films).is_empty() && after_turn_at(mut a, 6000 + day, .Films) == [RenewalJob.Ask]
+    a.hear(.Choose { which: .News, word: "Off" })
+    let _ = renewal_jobs(mut a)
+    assert !a.settings.looks_for_new && after_turn_at(mut a, 9 * day, .Films).is_empty()
+}
+
+test "a program that is in no app never asks, and has no line" {
+    let a = App { engine_up: true }
+    assert after_turn_at(mut a, 1000, .Home).is_empty() && after_turn_at(mut a, 900_000, .Films).is_empty() && button_of(a) == ""
+    assert Places.inside("/tmp/x").app == "" && renewable("/Users/x/bloodstream/build/bloodstream", "/Users/x") == ""
+}
+
+test "what is left of the one before goes once this one runs, engine and all" {
+    let a = sample("home") ?? App {}
+    a.engine_up = false
+    assert !after_turn_at(mut a, 1000, .Home).contains(.Tidy)
+    a.engine_up = true
+    assert after_turn_at(mut a, 1001, .Home) == [RenewalJob.Tidy] && after_turn_at(mut a, 1002, .Home).is_empty()
+}
+
+test "turned off, there is no line on the first page" {
+    let a = told_of(true)
+    a.hear(.Choose { which: .News, word: "Off" })
+    assert button_of(a) == ""
+    a.hear(.Choose { which: .News, word: "On" })
+    assert button_of(a) == "Update"
+}
+
+/// The app that opens after `a` closed for it, `later` seconds after that.
+priv fn opened_after(move a: App, later: i64) -> App needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = Places { app: "/Applications/Bloodstream.app", ..Places.inside("/b") }
+    p.ensure()?
+    std.sys.Fs.make_dir_all(p.renewal())?
+    a.renewal.step = .Leaving
+    a.end_renewal(p)
+    let b = App { now: 1, wall: a.wall + later }
+    b.begin()
+    b.begin_renewal(p)
+    // Only once.
+    assert !std.sys.Fs.exists(p.handover())?
+    b
+}
+
+test "it opens on the page where somebody was, and Back leads to the first one" {
+    provide { std.sys.MemFs } {
+        for s in SECTIONS { let a = told_of(true); a.hear(.Go(s)); let b = opened_after(a, 5)?; assert b.page == .Section(s) }
+        let a = told_of(true)
+        let film = bloodstream.core.Title { id: "tt0013442", name: "Nosferatu", year: "1922" }
+        a.hear(.Open(film.clone()))
+        let b = opened_after(a, 5)?
+        assert b.page == .Title(film) && b.jobs.any({ j => j is .Detail { id, .. } && id == "tt0013442" })
+        b.hear(.Back)
+        assert b.page == .Section(.Home)
+        // Opened a day later by hand, it begins as always.
+        let later = told_of(true)
+        later.hear(.Go(.Films))
+        assert opened_after(later, 86_400)?.page == .Section(.Home)
+    }
+}
+
+test "what was looked for is looked for again, once there is an add-on to ask" {
+    provide { std.sys.MemFs } {
+        let b = opened_after(sample("search") ?? App {}, 5)?
+        assert b.page == .Section(.Search) && b.typed.value == "night" && b.found.is_empty()
+        b.manifests = (sample("home") ?? App {}).manifests
+        b.tend_renewal()
+        assert b.searched == "night" && !b.found.is_empty()
+    }
+}
+
+test "a word that was left and is damaged changes nothing" {
+    provide { std.sys.MemFs } {
+        let p = Places { app: "/Applications/Bloodstream.app", ..Places.inside("/b") }
+        std.sys.Fs.make_dir_all(p.renewal())?
+        for bad in ["", "{", "[]", "{\"at\":\"x\"}", "{\"at\":1000,\"section\":\"Section.Nowhere\"}", "{\"at\":9223372036854775807,\"section\":\"Section.Films\"}"] {
+            std.sys.Fs.write(p.handover(), std.bytes.of_str(bad))?
+            let a = App { wall: 1000 }
+            a.begin_renewal(p)
+            assert a.page == .Section(.Home) && !std.sys.Fs.exists(p.handover())?
+        }
+    }
+}
+
+test "settings from before there was a switch are read as they were, and it is on" {
+    let old: bloodstream.core.Settings = std.json.decode<bloodstream.core.Settings>("{\"version\":1,\"room\":50}")?
+    assert old.looks_for_new && old.room == 50
+}

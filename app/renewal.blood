@@ -1,0 +1,225 @@
+/// A newer Bloodstream: what is known of it, how far it is on its way, and what a person reads about that. Nothing is changed until they press Update, and never
+/// while a film is open. How it is asked for, checked and put in place is in the package `renewal`. On Linux people build it themselves, so there it only leads to the page.
+namespace bloodstream
+
+/// How far the newer one is.
+@derive(Copy, Eq, Show)
+pub enum RenewalStep {
+    /// Nobody pressed anything yet.
+    Offered
+    Fetching
+    Checking
+    /// It is beside this one, and somebody opened a film meanwhile. The next press after the film puts it in place.
+    Ready
+    /// It is in its place, and this one closes.
+    Leaving
+    Failed(bloodstream.renewal.Trouble)
+}
+
+pub struct Renewal {
+    /// The app that this program is in, or nothing. Then it never asks: it was only built, it is a rehearsal, or a test.
+    pub app: str = ""
+    pub news: Option<bloodstream.renewal.News> = .None
+    pub step: RenewalStep = .Offered
+    /// When it is asked again, by the clock on the wall. 0 before the first time.
+    pub due: i64 = 0
+    /// What an earlier renewal left was looked after.
+    pub tidied: bool = false
+    /// What somebody was looking for when the one before this closed, until there is an add-on to ask.
+    pub words: str = ""
+}
+
+/// What a worker does for it.
+@derive(Eq)
+pub enum RenewalJob {
+    Ask
+    Fetch(bloodstream.renewal.Image)
+    Check(bloodstream.renewal.Version)
+    /// Opens the page of a version in the browser.
+    Page(str)
+    Tidy
+}
+
+/// And what it brings back.
+pub enum RenewalDone {
+    Asked(bloodstream.renewal.Asked)
+    Fetched(Option<bloodstream.renewal.Trouble>)
+    Checked(Option<bloodstream.renewal.Trouble>)
+}
+
+/// Where a renewal keeps the last answer, and the disk image while it is needed.
+pub fn Places.renewal(p: Places) -> str { std.path.join(p.caches, "renewal") }
+
+/// The app that `program` is in and that a newer one could take the place of. On Linux it is the program where `scripts/linux --install` puts it.
+pub fn renewable(program: str, home: str) -> str {
+    if std.os.target() is .MacOs { return bloodstream.renewal.app_of(program) }
+    if program == std.path.join(home, ".local/bin/bloodstream") { program.clone() } else { "" }
+}
+
+/// This version.
+priv fn this_version() -> bloodstream.renewal.Version { bloodstream.renewal.Version.from(bloodstream.core.VERSION) ?? bloodstream.renewal.Version { major: 0, minor: 0, patch: 0 } }
+
+// ---- what the app does about it
+
+/// A little more than a day, so that the answer that was kept is old by then.
+priv const NEXT_TIME: i64 = 86_400 + 600
+/// Nobody was reached.
+priv const SOON: i64 = 3600
+
+/// After every turn: asks when it is time to. The line on the first page moves what is under it, so after the first time it is asked while another page is open.
+pub fn App.tend_renewal(mut a: App) {
+    if a.renewal.app.is_empty() { return }
+    // This one has started well, engine and all, so the one before it is not needed any more.
+    if a.engine_up && !a.renewal.tidied { a.renewal.tidied = true; if a.renewal.step == .Offered { a.jobs.push(.Renewal(.Tidy)) } }
+    if !a.renewal.words.is_empty() && !a.manifests.is_empty() {
+        let words = std.mem.take(mut a.renewal.words)
+        if a.page == .Section(.Search) && a.typed.value == words { a.hear(.Search(words)) }
+    }
+    if !a.settings.looks_for_new || a.renewal.step != .Offered || a.wall < a.renewal.due || a.renewal.due > 0 && a.page == .Section(.Home) { return }
+    a.renewal.due = a.wall + NEXT_TIME
+    a.jobs.push(.Renewal(.Ask))
+}
+
+/// What is newer than this one, for whoever wants to hear of it.
+pub fn App.newer(a: App) -> Option<bloodstream.renewal.News> { if a.settings.looks_for_new || a.renewal.step != .Offered { a.renewal.news.clone() } else { .None } }
+
+/// Somebody pressed the button, whatever it says at the time.
+pub fn App.renew(mut a: App) {
+    let .Some(n) = a.renewal.news.clone() else { return }
+    match a.renewal.step {
+        .Fetching | .Checking | .Leaving => {}
+        .Failed(_) => a.jobs.push(.Renewal(.Page(n.page.clone())))
+        .Ready => a.go_over()
+        .Offered => match n.image {
+            .None => a.jobs.push(.Renewal(.Page(n.page.clone())))
+            .Some(image) => if !a.is_watching() { a.renewal.step = .Fetching; a.jobs.push(.Renewal(.Fetch(image.clone()))) }
+        }
+    }
+}
+
+/// Closes this one and opens the new one, unless a film is open.
+priv fn App.go_over(mut a: App) { if a.is_watching() { a.renewal.step = .Ready } else { a.orders.push(.Renew) } }
+
+/// What the workers bring.
+pub fn App.take_renewal(mut a: App, done: RenewalDone) {
+    match done {
+        .Asked(.News(n)) => if a.renewal.step == .Offered { a.renewal.news = .Some(n.clone()) }
+        .Asked(.Nothing) => if a.renewal.step == .Offered { a.renewal.news = .None }
+        .Asked(.Away) => a.renewal.due = a.wall + SOON
+        .Fetched(.Some(why)) | .Checked(.Some(why)) => a.renewal_failed(why)
+        .Fetched(.None) => if a.renewal.news is .Some(n) { a.renewal.step = .Checking; a.jobs.push(.Renewal(.Check(n.version))) }
+        .Checked(.None) => a.go_over()
+    }
+}
+
+priv fn App.renewal_failed(mut a: App, why: bloodstream.renewal.Trouble) {
+    a.renewal.step = .Failed(why)
+    a.tell(renewal_trouble(why))
+}
+
+/// Puts the new one in place, on the thread that has the window, so that no film can begin meanwhile. Whether this one has to close now. If not, all is as it was.
+pub fn App.hand_place_over(mut a: App) -> bool needs { std.os.Libc, std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return false }
+    if a.is_watching() { a.renewal.step = .Ready; return false }
+    match (try bloodstream.renewal.take_place(a.renewal.app)) {
+        .Ok(_) => { a.renewal.step = .Leaving; true }
+        .Err(why) => { a.renewal_failed(why); false }
+    }
+}
+
+// ---- what a person reads
+
+/// Why it did not work, and what one can do.
+pub fn renewal_trouble(why: bloodstream.renewal.Trouble) -> str {
+    match why {
+        .Away => "The new version did not come. Check that $HERE is online, or get it from its page."
+        .Damaged => "What came was not the new version as it was published, so nothing was changed. You can get it from its page."
+        .NoRoom => "The new version could not be put beside this one. Make some room on the disk, or get it from its page."
+        .NotOurs => "What came could not be proven to be Bloodstream, so nothing was changed. You can get it from its page."
+        .TooNew => "The new version needs a newer macOS than this Mac has. This one goes on working."
+        .Stuck | .Stopped => "The new version could not be put in place, so nothing was changed. You can get it from its page."
+    }
+}
+
+/// What the button says. While something is under way it says what.
+pub fn App.renew_word(a: App, n: bloodstream.renewal.News) -> str {
+    let button = n.image is .Some(_)
+    match a.renewal.step {
+        .Fetching => "Getting it…"
+        .Checking => "Checking it…"
+        .Leaving => "Opening it…"
+        .Failed(_) => "Download"
+        .Offered | .Ready => if !button { "Download" } else if a.is_watching() { "Waits for the film" } else { "Update" }
+    }
+}
+
+// ---- from the one that closes to the one that opens
+
+/// What the new one is told by the one before it: which that was, and the page that was open.
+@derive(Eq, std.Json)
+pub struct Handover {
+    pub at: i64 = 0
+    pub version: str = ""
+    pub section: str = ""
+    pub title: Option<bloodstream.core.Title> = .None
+    pub words: str = ""
+}
+
+/// So long after it the page is still the one that somebody was on.
+priv const HANDOVER_FOR: i64 = 600
+priv const SECTIONS: [Section; 7] = [.Home, .Films, .Shows, .Search, .Library, .Live, .Settings]
+
+pub fn App.handover(a: App) -> Handover {
+    let h = Handover { at: a.wall, version: bloodstream.core.VERSION, words: if a.page == .Section(.Search) { a.typed.value.clone() } else { "" } }
+    match a.page { .Section(s) => h.section = "$s", .Title(t) => h.title = .Some(t.clone()) }
+    h
+}
+
+/// Opens the page that was open, and says that it worked.
+pub fn App.take_over(mut a: App, h: Handover) {
+    if a.wall < h.at || a.wall > h.at + HANDOVER_FOR { return }
+    if h.title is .Some(t) { a.hear(.Open(t.clone())) }
+    for s in SECTIONS { if "$s" == h.section { a.hear(.Go(s)) } }
+    if a.page == .Section(.Search) { a.typed = ui.TextField { value: h.words.clone() }; a.renewal.words = h.words.clone() }
+    if h.version != bloodstream.core.VERSION { a.tell("This is Bloodstream ${bloodstream.core.VERSION} now.") }
+}
+
+pub fn Places.handover(p: Places) -> str { std.path.join(p.renewal(), "handover.json") }
+
+/// Before the first turn: where this program is, and what the one before it left word of.
+pub fn App.begin_renewal(mut a: App, p: Places) needs { std.sys.Fs } {
+    a.renewal.app = p.app.clone()
+    if p.app.is_empty() || !(std.sys.Fs.exists(p.handover()) ?? false) { return }
+    let (h, _) = load_json(p.handover(), Handover {}, a.wall)
+    let _gone = (try std.sys.Fs.remove(p.handover())).is_ok()
+    a.take_over(h)
+}
+
+/// After everything is saved: leaves word for the new one, if that is what this one closed for.
+pub fn App.end_renewal(a: App, p: Places) needs { std.sys.Fs } { if a.renewal.step == .Leaving { let _left = save_whole(p.handover(), std.json.encode(a.handover())) } }
+
+// ---- the worker
+
+priv fn do_renewal(job: RenewalJob, places: Places, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let folder = places.renewal()
+    match job {
+        .Ask => {
+            let asked = bloodstream.renewal.ask(bloodstream.renewal.Origin.github(), folder, this_version())
+            // One that cannot be replaced from inside says so before anybody presses the button.
+            if asked is .News(n) && n.image is .Some(_) && !bloodstream.renewal.can_replace(places.app) { return .Some(.Renewal(.Asked(.News(bloodstream.renewal.News { image: .None, ..n.clone() })))) }
+            .Some(.Renewal(.Asked(asked)))
+        }
+        .Fetch(image) => .Some(.Renewal(.Fetched(match (try bloodstream.renewal.fetch_image(image, folder)) { .Ok(_) => .None, .Err(why) => .Some(why) })))
+        .Check(version) => {
+            if !(std.os.target() is .MacOs) { return .None }
+            let ready = try bloodstream.renewal.prepare(places.app, (version, this_version()), folder, { => !hands.is_stopping() })
+            .Some(.Renewal(.Checked(match ready { .Ok(_) => .None, .Err(why) => .Some(why) })))
+        }
+        .Page(url) => {
+            let (program, args) = browser(url)
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args, timeout_ns: 10_000_000_000, ..std.sys.command(program) })
+            if ran is .Some(_) { .None } else { .Some(.Trouble("Your browser did not open. The page is $url")) }
+        }
+        .Tidy => { if std.os.target() is .MacOs { bloodstream.renewal.tidy(places.app, folder) }; .None }
+    }
+}

@@ -43,7 +43,7 @@ scripts/linux --install                                 # on Linux: builds it, a
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast cast-none casting airplay failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
+`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast cast-none casting airplay failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped home-new home-new-page home-new-getting home-new-failed home-new-film settings-new settings-new-failed settings-version`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
 
 ## Rules
 

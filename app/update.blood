@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Subtitles, Speech, Screen, Next, Look, Density, Room }
+pub enum Setting { Quality, Subtitles, Speech, Screen, Next, Look, Density, Room, News }
 
 pub enum Msg {
     /// A worker has something.
@@ -90,6 +90,8 @@ pub enum Msg {
     RemoveAddon(u64)
     ForgetHistory
     EmptyFolder
+    /// To the newer version, or to its page: see `renewal.blood`.
+    Renew
     // The keys: see `pick.blood`
     Step(Way)
     Press
@@ -213,6 +215,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .RemoveAddon(i) => if i < a.settings.addons.len() { let base = a.settings.addons[i].base.clone(); a.settings.addons.retain({ x => x.base != base }); a.addons_changed() }
         .ForgetHistory => { a.library.forget_history(); a.save_library(); a.tell("Your history is empty.") }
         .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films that were kept are being removed.") }
+        .Renew => a.renew()
         .Sure(s) => a.sure = s
         .Shelve(s) => a.shelf = s
         .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }
@@ -479,6 +482,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
         .Next => a.settings.goes_on = word != "When I say so"
         .Look => a.settings.look = if word == "Light" { .Light } else { .Dark }
         .Density => a.settings.density = if word == "Compact" { .Compact } else { .Cozy }
+        .News => a.settings.looks_for_new = word == "On"
         .Room => a.settings.room = ((try std.num.parse_u64(word.split(" ")[0])).ok() ?? 20).to_u32()
     }
     a.save_settings()
@@ -533,6 +537,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Beam(got) => a.take_address(got)
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on $HERE. You can choose another player in Settings.") }
         .Engine { up } => a.take_engine(up)
+        .Renewal(d) => a.take_renewal(d)
         .Trouble(why) => a.tell(why)
     }
     a.settle_airplay()

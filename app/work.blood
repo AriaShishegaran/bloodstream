@@ -94,6 +94,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Empty => { hands.ask_empty(); .None }
         .SaveLibrary(_) => write_unsaved(tools, hands, .Library)
         .SaveSettings(_) => write_unsaved(tools, hands, .Settings)
+        .Renewal(errand) => do_renewal(errand, tools.places, hands)
     }
 }
 

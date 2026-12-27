@@ -1,0 +1,24 @@
+/// The line on the first page, and the last group of the settings, as somebody uses them.
+namespace bloodstream
+
+test "the line on the first page has the button, and is not there without news" {
+    let a = sampled("home-new")
+    let id = ui.key("home").child("rows").child("newer").child("renew")
+    assert shows_on(a, draw_home, id) && !shows_on(sampled("home"), draw_home, id)
+    press_on(mut a, draw_home, id)
+    assert a.renewal.step == .Fetching && a.jobs.any({ j => j is .Renewal(.Fetch(_)) })
+}
+
+test "the settings have the same button, and a switch that is on to begin with" {
+    let rows = ui.key("settings").child("page").child("version").child("rows")
+    let a = sampled("settings-new")
+    assert bloodstream.core.Settings {}.looks_for_new
+    press_on(mut a, draw_settings, rows.child("looks").child("on").child("action"))
+    assert !a.settings.looks_for_new && a.jobs.any({ j => j is .SaveSettings(_) }) && !shows_on(a, draw_settings, rows.child("this").child("renew"))
+    press_on(mut a, draw_settings, rows.child("looks").child("on").child("action"))
+    press_on(mut a, draw_settings, rows.child("this").child("renew"))
+    assert a.renewal.step == .Fetching
+    // One that somebody only built does not look, so it has no switch.
+    a.renewal = Renewal {}
+    assert !shows_on(a, draw_settings, rows.child("looks").child("on").child("action"))
+}

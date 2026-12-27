@@ -39,6 +39,7 @@ pub fn draw_home(a: App, mut v: ui.View<Msg>) {
             .Listless => trouble(mut v, a, "None of your add-ons has lists", "Add one in Settings that has films and shows to look through.")
         }
         v.col("rows", ui.Box { gap: ROW_GAP, pad: ui.Insets { left: MARGIN, top: 6.0, right: MARGIN, bottom: 44.0 } }) { mut v =>
+            draw_newer(mut v, a)
             draw_going(mut v, a)
             for i in 0..a.rows.len() { draw_row(mut v, a, i, a.rows[i]) }
             // Before the add-ons answer there are no rows yet, only the room they will take.

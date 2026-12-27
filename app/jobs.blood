@@ -34,6 +34,7 @@ pub enum Job {
     Outside { url: str, app: str }
     SaveLibrary(str)
     SaveSettings(str)
+    Renewal(RenewalJob)
 }
 
 /// A film for a television: a file of a torrent, what it is called, from where it begins, its sound by its number in the file, or the one
@@ -76,6 +77,7 @@ pub enum Done {
     Beam(Result<str, str>)
     Outside { app: str, worked: bool }
     Engine { up: bool }
+    Renewal(RenewalDone)
     Trouble(str)
 }
 

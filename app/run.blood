@@ -5,7 +5,7 @@ namespace bloodstream
 /// Everything that Bloodstream asks of the computer. The program provides it. What only a Mac has is asked for only there: what begins
 /// with `std.os.target() is .MacOs` is not in the program for Linux at all.
 pub bundle Computer = {
-    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+    std.os.Libc, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.tasks.Tasks, bloodstream.sound.Codecs
 }
@@ -96,6 +96,7 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
     a.remember()
     let _ = save_whole(places.library(), std.json.encode(a.library))
     let _ = save_whole(places.settings(), std.json.encode(a.settings))
+    a.end_renewal(places)
     hands.release()
     relay.release()
     lanes.close()
@@ -115,6 +116,7 @@ priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock, std.
     a.recall()
     if settings_aside { a.tell("Your settings could not be read, so Bloodstream starts as it did the first time.") }
     a.begin()
+    a.begin_renewal(places)
     a
 }
 
@@ -240,6 +242,7 @@ priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
 priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Computer } {
     let changed = false
     if follow_pick(mut a, mut r) { changed = true }
+    a.tend_renewal()
     if tend_wishes(mut a, mut screen) { changed = true }
     if tend_float(mut a, r, mut screen) { changed = true }
     for d in move lanes.collect() { a.land(d); changed = true }
@@ -358,6 +361,7 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
         .BeamSeek(to) => if !screen.beam.is_empty() { screen.beam[0].seek(to) }
         .BeamVolume => if !screen.beam.is_empty() && a.is_on_airplay() { let (level, muted) = a.loudness(); screen.beam[0].set_volume(level, muted) }
         .Forward => bring_forward(screen)
+        .Renew => if a.hand_place_over() { r.request_quit() }
         .Quit => r.request_quit()
     }
 }

@@ -47,6 +47,8 @@ pub struct Settings {
     pub folder: str = ""
     /// How much they may take up, in gigabytes.
     pub room: u32 = 20
+    /// Asks once a day whether there is a newer Bloodstream.
+    pub looks_for_new: bool = true
     pub addons: Vec<Addon> = Addon.defaults()
 }
 
