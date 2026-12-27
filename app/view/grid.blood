@@ -30,7 +30,7 @@ pub fn draw_grid(a: App, mut v: ui.View<Msg>) {
 }
 
 /// From the top of a line of posters to the top of the next.
-priv fn App.line_height(a: App, r: Row) -> f32 { a.card_height(r.list.kind.is_live()) + 12.0 }
+pub fn App.line_height(a: App, r: Row) -> f32 { a.card_height(r.list.kind.is_live()) + 12.0 }
 
 /// What the page of this list is called, and what is on it.
 priv fn Row.title(r: Row) -> str { if r.list.kind.is_live() { "Live" } else if r.list.kind is .Series { "Shows" } else { "Films" } }
@@ -102,6 +102,9 @@ priv fn Sight.wheel(s: Sight, e: ui.InputEvent) -> ui.Reply<Msg> {
     // At either end nothing moves, unless there is more to ask for.
     if to == s.top && to < s.near { .Take } else { .Send(s.to(to)) }
 }
+
+/// The part over the posters is never higher than this, for whoever cannot measure words: no genre is wider than 300 points.
+pub fn App.head_most(a: App, r: Row) -> f32 { head_height(true, if a.genres_open { r.list.genres.len() / std.num.max((a.content_width() / 300.0).to_u64(), 1) + 2 } else { 1 }) }
 
 /// How high the part over the posters is: the name of the page, the lists when they are on a line of their own, and the genres.
 priv fn head_height(lists_apart: bool, chip_lines: u64) -> f32 {

@@ -31,6 +31,13 @@ The download is 3.6 MB.
 
 The first time it looks for televisions, macOS may ask whether Bloodstream may find devices on your network. Say yes if you want to send films to one. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
+### Not in the download yet
+
+This page describes the newest code. The download is version 0.1.3, and these came after it. To have them now, build it yourself.
+
+- **Every poster shows,** in a long list and in a large library. After about 250 of them, the rest stayed empty.
+- **It takes less memory:** what a download needed is given back once the film is here, and posters far out of sight are put away.
+
 ### Linux
 
 This is a first version, and you build it yourself. You need [Blood](https://blood-lang.org) 0.0.25. The script names whatever else is missing, and puts Bloodstream into the menu of your desktop.

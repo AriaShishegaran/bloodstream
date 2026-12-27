@@ -150,7 +150,19 @@ test "pictures make room for those that show" {
     assert p.want(["a", "b", ""]) == ["a", "b"] && p.want(["a"]).is_empty()
     p.keep("a", a_picture(1), (5120, 5120))
     p.keep("b", a_picture(2), (5120, 5120))
-    assert p.trim().len() == 1 && p.image("a") is .Some(_) && p.image("b") is .None
+    assert p.trim(0).len() == 1 && p.image("a") is .Some(_) && p.image("b") is .None
+}
+
+test "however small pictures are, a window is never handed more than it takes, and those that show stay" {
+    let p = Pictures {}
+    for i in 0..600u64 {
+        let _ = p.want(["now", "$i"])
+        let _ = p.trim(1)
+        p.keep("$i", a_picture(1), (10, 15))
+        if i == 0 { p.keep("now", a_picture(1), (10, 15)) }
+    }
+    let here = [i for i in 0..600u64 if p.image("$i") is .Some(_)]
+    assert here.len() < MOST_PICTURES && here[0] > 300 && here.contains(599) && p.image("now") is .Some(_)
 }
 
 test "of many subtitles a few of each language are offered, and the person's own first" {

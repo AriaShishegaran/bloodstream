@@ -15,11 +15,16 @@ pub struct Pictures {
     priv held: Map<str, Held> = Map.new()
     /// Counts the turns, to know which was seen last.
     priv turn: u64 = 0
+    /// What was asked for to have it on the disk.
+    priv stocked: Set<str> = Set.new()
     pub arrived: Vec<(str, Pixels)> = []
 }
 
-/// A screen full of posters takes a tenth of this.
-priv const ROOM: u64 = 160 * 1024 * 1024
+/// For the pictures of the page and of those before it. A window full of posters takes a sixth of this, and what had to go comes back from
+/// the disk.
+priv const ROOM: u64 = 96 * 1024 * 1024
+/// And no more than so many at once. A window of the ui takes 256, and shows nothing for one more.
+pub const MOST_PICTURES: u64 = 240
 
 /// The picture at `url`, once it is there.
 pub fn Pictures.image(p: Pictures, url: str) -> Option<ui.ImageId> {
@@ -49,6 +54,13 @@ pub fn Pictures.want(mut p: Pictures, urls: [str]) -> Vec<str> {
     out
 }
 
+/// Says which pictures the page may show soon. Those that have to be fetched to the disk come back, each only once.
+pub fn Pictures.stock(mut p: Pictures, urls: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for url in urls { if !url.is_empty() && !p.held.contains(url) && p.stocked.insert(url.clone()) { out.push(url.clone()) } }
+    out
+}
+
 /// One came, or it did not. One that did not is not asked for again until it was let go of.
 pub fn Pictures.land(mut p: Pictures, url: str, move pixels: Option<Pixels>) {
     let .Some(h) = p.held.lookup(url) else { return }
@@ -67,22 +79,24 @@ pub fn Pictures.keep(mut p: Pictures, url: str, id: ui.ImageId, size: (u32, u32)
     p.held.insert(url.clone(), Held { fetched: if id.is_none() { .Missing } else { .Here(id) }, seen, bytes: size.0.to_u64() * size.1.to_u64() * 4, shape: size.0.to_f32() / std.num.max(size.1, 1).to_f32() })
 }
 
-/// Lets go of what was not seen for longest, until the rest has room. The images that come back are to be freed.
-pub fn Pictures.trim(mut p: Pictures) -> Vec<ui.ImageId> {
-    let total: u64 = 0
+/// Lets go of what was not seen for longest, until the rest has room, and `coming` more beside it. The images that come back are to be
+/// freed.
+pub fn Pictures.trim(mut p: Pictures, coming: u64) -> Vec<ui.ImageId> {
+    let (total, count): (u64, u64) = (0, coming)
     let old: Vec<(u64, str)> = []
     for (url, h) in move p.held.entries() {
         total += h.bytes
+        if h.fetched is .Here(_) { count += 1 }
         if h.seen < p.turn { old.push((h.seen, url)) }
     }
     let out: Vec<ui.ImageId> = []
-    if total <= ROOM { return out }
+    if total <= ROOM && count <= MOST_PICTURES { return out }
     old.sort_by { a, b => a.0.cmp(b.0) }
     for (_, url) in old {
-        if total <= ROOM { break }
+        if total <= ROOM && count <= MOST_PICTURES { break }
         if p.held.remove(url) is .Some(h) {
             total -= h.bytes
-            if h.fetched is .Here(id) { out.push(id) }
+            if h.fetched is .Here(id) { count -= 1; out.push(id) }
         }
     }
     out

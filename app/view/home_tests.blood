@@ -100,6 +100,87 @@ test "a long grid draws only the lines near sight, follows the wheel, and asks f
     assert a.jobs.any({ j => j is .List { spot, asked, .. } && spot == .Films && asked.skip == 300 })
 }
 
+/// The posters of the grid that are drawn now, by their number.
+priv fn drawn_posters(a: App) -> Vec<u64> {
+    let w = window_on(a)
+    [k for k in 0..300u64 if in_sight(w, page_node().child("grid").index(k / a.across()).index(k))]
+}
+
+test "every poster that a long grid draws is one that was made ready, wherever it is scrolled and however large the window is" {
+    let years = [ "${2026 - y}" for y in 0..107u64 ]
+    let wordy = [ "Science fiction and fantasy $n" for n in 0..107u64 ]
+    for (wide, high) in [(860.0f32, 560.0f32), (1180.0, 760.0), (3008.0, 1692.0)] {
+        for (genres, open) in [(years.clone(), false), (years.clone(), true), (wordy.clone(), true)] {
+            // The last is further down than there is anything, as after the window became wider.
+            for top in [0.0f32, 700.0, 2600.0, 9000.0, 90_000.0] {
+                let a = long_grid()
+                a.width = wide
+                a.height = high
+                a.genres_open = open
+                // On the largest display with the smallest posters, the most of them show.
+                if wide > 3000.0 { a.settings.density = .Compact }
+                if a.films.clone() is .Some(r) { r.list.genres = genres.clone(); r.top = top; a.films = .Some(r) }
+                let ready = a.pictures_shown()
+                assert ready.len() < MOST_PICTURES
+                let drawn = drawn_posters(a)
+                assert !drawn.is_empty() || open && top < 9000.0
+                for k in drawn { assert ready.contains("p/$k") }
+            }
+        }
+    }
+}
+
+test "of a long grid only the posters near sight are unpacked, and each of the others is fetched to the disk once" {
+    let a = long_grid()
+    let p = Pictures {}
+    let near = p.want(a.pictures_shown())
+    assert near.contains("p/0") && near.contains("p/30") && near.len() < 100
+    let later = p.stock(a.pictures_ahead())
+    assert later.contains("p/299") && !later.contains("p/0") && later.len() + near.filter({ u => u.starts_with("p/") }).len() == 300
+    assert p.stock(a.pictures_ahead()).is_empty()
+    // Scrolled there, they are wanted after all, and the first ones are not.
+    if a.films.clone() is .Some(r) { r.top = 9000.0; a.films = .Some(r) }
+    let then = p.want(a.pictures_shown())
+    assert !then.is_empty() && !a.pictures_shown().contains("p/0")
+}
+
+priv fn shows(w: ui.Scene<Msg>, id: ui.Id, high: f32) -> bool { w.rect_of(id) is .Some(r) && r.y < high && r.y + r.h > 0.0 }
+
+/// A library with more in it than a window of the ui has room for pictures.
+priv fn long_library() -> App {
+    let a = sample_of("library")
+    for i in 0..300u64 { let _ = a.library.toggle_saved(bloodstream.core.Title { id: "s$i", name: "Film $i", poster: "s/$i" }, a.wall + i.to_i64()) }
+    for i in 0..100u64 { a.library.note(bloodstream.core.Title { id: "h$i", name: "Seen $i", poster: "h/$i" }, bloodstream.core.Watch { video: "h$i", position: 900.0, length: 5000.0, at: a.wall + i.to_i64() }) }
+    for i in 0..30u64 { a.library.kept.push(bloodstream.core.Kept { title: bloodstream.core.Title { id: "k$i", name: "Kept $i", poster: "k/$i" }, video: "k$i" }) }
+    a
+}
+
+test "every poster of a long library that can be seen was made ready, however far down it is, and never too many at once" {
+    for (wide, high) in [(860.0f32, 560.0f32), (1180.0, 760.0), (3008.0, 1692.0)] {
+        let a = long_library()
+        a.width = wide
+        a.height = high
+        if wide > 3000.0 { a.settings.density = .Compact }
+        let w = window_on(a)
+        let page = page_node().child("library").child("page")
+        let (saved, history) = (shelved(a), a.history_shown())
+        let seen: Set<str> = Set.new()
+        // A bit less than a window at a time, until long after the end.
+        for _ in 0..80u64 {
+            let _ = a.tend_pick(mut w)
+            let ready = a.pictures_shown()
+            assert ready.len() < MOST_PICTURES
+            for k in 0..30u64 { if shows(w, page.child("kept").index(k / a.across()).index(k), high) { assert ready.contains("k/$k"); let _ = seen.insert("k/$k") } }
+            for k in 0..saved.len() { if shows(w, page.child("saved").index(k / a.across()).index(k), high) { assert ready.contains(saved[k].poster); let _ = seen.insert(saved[k].poster.clone()) } }
+            for k in 0..history.len() { if shows(w, page.child("history").child("list").index(k), high) { assert ready.contains(history[k].title.poster); let _ = seen.insert(history[k].title.poster.clone()) } }
+            w.input_with(mut a, .Wheel { x: wide * 0.6, y: high * 0.6, dy: high * 0.8 }, draw, hearing)
+            drawn_again(mut w, a)
+        }
+        // The way down went past all of them.
+        assert seen.len() == 30 + saved.len() + history.len()
+    }
+}
+
 test "a poster that gets the focus from the keyboard brings its line into sight" {
     let a = long_grid()
     let w = window_on(a)

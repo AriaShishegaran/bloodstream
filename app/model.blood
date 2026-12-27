@@ -69,6 +69,12 @@ pub struct Shelf {
     pub sort: Sort = .Saved
 }
 
+/// Lines of a list, from the first to the one after the last.
+@derive(Copy, Eq)
+pub struct Lines { pub from: u64 = 0, pub to: u64 = 0 }
+
+pub fn Lines.count(l: Lines) -> u64 { l.to.saturating_sub(l.from) }
+
 /// What deletes something and was pressed once. It asks in place, and the next press answers.
 @derive(Copy, Eq, Show)
 pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64), Unkeep(u64) }
@@ -295,6 +301,10 @@ pub struct App {
     pub keeping_at: str = ""
     /// The folder with the library to take along, where nobody is asked: see `carrying.blood`.
     pub carry_place: str = ""
+    /// The lines of kept films, of saved posters and of the history that the window showed last.
+    pub kept_lines: Lines = Lines {}
+    pub saved_lines: Lines = Lines {}
+    pub history_lines: Lines = Lines {}
     pub sure: Sure = .Nothing
     /// A film is being got ready for a television with AirPlay, and once that has come back, it is wanted anew.
     pub beam_out: bool = false
