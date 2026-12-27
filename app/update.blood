@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Size, Subtitles, Letters, Speech, Screen, Next, Skips, Look, Density, Room, News }
+pub enum Setting { Quality, Size, Subtitles, Letters, Speech, Screen, Next, Skips, OnTop, Look, Density, Room, News }
 
 pub enum Msg {
     /// A worker has something.
@@ -513,6 +513,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
         .Screen => a.settings.screen = match word { "IINA" => .Iina, "VLC" => .Vlc, "mpv" => .Mpv, _ => .Here }
         .Next => a.settings.goes_on = word != "When I say so"
         .Skips => { a.settings.skips = match word { "By itself" => .ByItself, "Never" => .Never, _ => .Ask } }
+        .OnTop => a.choose_on_top(word)
         .Look => a.settings.look = if word == "Light" { .Light } else { .Dark }
         .Density => a.settings.density = if word == "Compact" { .Compact } else { .Cozy }
         .News => a.settings.looks_for_new = word == "On"
