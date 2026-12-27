@@ -82,6 +82,43 @@ pub fn Engine.add_link(e: Engine, link: str, wait_ms: u64) -> Torrent needs { So
     decoded(e.ask("POST", "/api/v1/torrents", std.json.encode(NewTorrent { source: link.clone(), stream_mode: true, wait_ms }))?)?
 }
 
+/// What friends who watch together said over the torrent, and how many of them are there: see `core/together.blood`.
+@derive(Eq, std.Json)
+pub struct Heard { pub from: str = "", pub says: str = "" }
+
+@derive(Eq, std.Json)
+pub struct Together { pub on: bool = false, pub peers: u32 = 0, pub heard: Vec<Heard> = [] }
+
+@derive(std.Json) priv struct TogetherOn { on: bool }
+@derive(std.Json) priv struct TogetherSays { says: str }
+@derive(std.Json) priv struct NewPeers { peers: Vec<str> }
+@derive(std.Json) priv struct Listening { listen_port: u64 = 0 }
+
+/// Lets the others who share torrent `hash` and watch it together hear this one, or not any more.
+pub fn Engine.together(e: Engine, hash: str, on: bool) needs { Sockets, std.sys.Net } fails { Trouble } {
+    let _ = e.ask("POST", "/api/v1/torrents/$hash/together", std.json.encode(TogetherOn { on }))?
+}
+
+/// Says `says` to every one of them that is connected.
+pub fn Engine.say(e: Engine, hash: str, says: str) needs { Sockets, std.sys.Net } fails { Trouble } {
+    let _ = e.ask("POST", "/api/v1/torrents/$hash/together/say", std.json.encode(TogetherSays { says: says.clone() }))?
+}
+
+/// What they said since the last time.
+pub fn Engine.heard(e: Engine, hash: str) -> Together needs { Sockets, std.sys.Net } fails { Trouble } { decoded(e.ask("GET", "/api/v1/torrents/$hash/together", "")?)? }
+
+/// Has the engine connect to the people at `peers` for torrent `hash`, as with the one who sent an invite.
+pub fn Engine.meet(e: Engine, hash: str, peers: Vec<str>) needs { Sockets, std.sys.Net } fails { Trouble } {
+    if peers.is_empty() { return }
+    let _ = e.ask("POST", "/api/v1/torrents/$hash/peers", std.json.encode(NewPeers { peers: peers.clone() }))?
+}
+
+/// The port at which others in a swarm reach this computer, or 0 before the engine listens.
+pub fn Engine.port(e: Engine) -> u64 needs { Sockets, std.sys.Net } fails { Trouble } {
+    let s: Listening = decoded(e.ask("GET", "/api/v1/stats", "")?)?
+    s.listen_port
+}
+
 /// The kinds of film that the relay knows how to hand on.
 priv const PLAYABLE: [str; 5] = [".mkv", ".mp4", ".m4v", ".webm", ".mov"]
 
