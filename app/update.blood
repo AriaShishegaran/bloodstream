@@ -459,6 +459,8 @@ priv fn App.pick_sound(mut a: App, n: u64) {
     // The next episode begins with the same language.
     let (title, language) = (a.watch[0].title.clone(), match a.watch[0].playable { .Some(p) => language_of(p.sounds, n), .None => "" })
     if !language.is_empty() { a.library.keep_sound(title, language); a.save_library() }
+    // On a television too it begins anew with another sound, from where it is. The old one plays there until then.
+    if a.is_casting() { a.watch[0].start = a.watch[0].time; a.watch[0].casting = .None }
     a.open_with(source, .Some(n))
 }
 
@@ -582,6 +584,8 @@ priv fn App.take_lines(mut a: App, url: str, try_number: u64, lines: Vec<bloodst
         if lines.is_empty() { a.tell("Those subtitles did not come.") }
     }
     a.watch[0].lines = lines.clone()
+    a.go_there()
+    a.tend_words_there()
 }
 
 priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble>) {

@@ -4,7 +4,7 @@ namespace bloodstream
 
 /// The pages that `look` knows, and what is shown on them.
 pub fn sample(name: str) -> Option<App> {
-    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true }
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26", engine_up: true, recodes: true }
     let list = bloodstream.sources.Shown { base: a.settings.addons[0].base.clone(), kind: .Movie, id: "top", name: "Popular", genres: ["Action", "Comedy", "Drama", "Horror"], searches: true }
     let shows = bloodstream.sources.Shown { kind: .Series, ..list.clone() }
     a.manifests = [bloodstream.sources.Manifest { addon: a.settings.addons[0].clone(), lists: [list.clone(), bloodstream.sources.Shown { id: "new", name: "New", ..list.clone() }, bloodstream.sources.Shown { id: "featured", name: "Featured", ..list.clone() }, shows.clone()] }]
@@ -148,7 +148,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     let source = a.desk[0].sources[0].clone()
     let w = Watching { title: t.clone(), detail: a.desk[0].detail.clone(), video: t.id.clone(), try_number: 1, since: a.now, moved: a.now, time: 2400.0, length: 5760.0, source: .Some(source), sources: a.desk[0].sources.clone(), file: 0, picture: .Some((1920, 1080)) }
     let choices: Vec<bloodstream.relay.Choice> = [bloodstream.relay.Choice { number: 3, language: "eng" }, bloodstream.relay.Choice { number: 4, language: "ger", name: "Full" }]
-    w.playable = .Some(bloodstream.relay.Playable { key: "k", url: "", length: 5760.0, captions: choices, sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, bloodstream.relay.Choice { number: 2, language: "fre" }], sound: 1, chapters: sample_chapters(t.kind) })
+    w.playable = .Some(bloodstream.relay.Playable { key: "k", url: "", length: 5760.0, captions: choices, sounds: [bloodstream.relay.Choice { number: 1, language: "eng", kind: "TrueHD" }, bloodstream.relay.Choice { number: 5, language: "eng", kind: "Dolby Digital" }, bloodstream.relay.Choice { number: 2, language: "fre", kind: "Dolby Digital" }], sound: 1, chapters: sample_chapters(t.kind) })
     w.torrent = .Some(bloodstream.engine.Torrent { state: "downloading", progress_pct: 37.5, download_bps: 6_200_000, peers: bloodstream.engine.Peers { live: 24, seeders: 18, seen: 412 } })
     w.captions = .Inside(3)
     w.said = if t.kind is .Series { "How long will I live?\nUntil the break of dawn." } else { "They’re coming to get you, Barbara.\nStop it! You’re ignorant." }

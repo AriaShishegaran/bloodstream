@@ -25,15 +25,20 @@ priv fn show() -> Detail {
 test "a release name says what it is" {
     let f = Facts.from_name("Night.of.the.Living.Dead.1968.1080p.BluRay.x264.DTS-GROUP.mkv")
     assert f.quality == .P1080 && f.rip == .Disc && f.picture == .H264 && f.sound == .Dts && f.container == .Mkv
-    assert !f.plays_here()
+    assert !f.plays_here(false)
     let g = Facts.from_name("Some Film 2160p WEB-DL DDP5.1 HDR H.265")
     assert g.quality == .P2160 && g.rip == .Web && g.picture == .H265 && g.sound == .DolbyPlus && g.hdr
-    assert g.plays_here()
+    assert g.plays_here(false)
+}
+
+test "DTS and TrueHD play once Bloodstream recodes them, as it does in an MKV and not in an MP4" {
+    assert Facts.from_name("Film.1968.1080p.BluRay.DTS.x264.mkv").plays_here(true) && Facts.from_name("Film.1968.2160p.TrueHD.7.1.x265").plays_here(true)
+    assert !Facts.from_name("Film.1968.1080p.BluRay.DTS.x264.mp4").plays_here(true) && !Facts.from_name("Film.1968.1080p.DTS.x264.avi").plays_here(true)
 }
 
 test "only Dolby Vision without another picture is refused" {
-    assert !Facts.from_name("Film 2160p DV x265").plays_here()
-    assert Facts.from_name("Film 2160p DV HDR10 x265").plays_here()
+    assert !Facts.from_name("Film 2160p DV x265").plays_here(false)
+    assert Facts.from_name("Film 2160p DV HDR10 x265").plays_here(false)
 }
 
 test "a word inside another one means nothing" {
@@ -81,6 +86,14 @@ test "how fast films come is learned, and one bad evening does not undo it" {
     l.learn_speed(0.0)
     l.learn_speed(4e6)
     assert l.speed == 12e6
+}
+
+test "a source with DTS goes behind those that play, unless Bloodstream recodes it" {
+    let all: Vec<Source> = [source("Film 1080p DTS.mkv", 900, 2), source("Film 1080p AC3.mkv", 80, 2)]
+    Wants {}.rank(mut all)
+    assert all[0].name == "Film 1080p AC3.mkv"
+    Wants { recodes: true }.rank(mut all)
+    assert all[0].name == "Film 1080p DTS.mkv"
 }
 
 test "what failed goes last" {

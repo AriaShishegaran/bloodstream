@@ -147,7 +147,7 @@ pub fn App.take_sources(mut a: App, base: str, video: str, came: Vec<bloodstream
 
 priv fn App.wants(a: App) -> bloodstream.core.Wants {
     let failed: Vec<str> = if a.is_watching() { a.watch[0].failed.clone() } else { [] }
-    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed }
+    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed, recodes: a.recodes }
 }
 
 /// How long the add-ons say that it is, in seconds, for what plays or for the page that is open. An episode is shorter than a film.
@@ -173,7 +173,7 @@ pub fn App.choose(mut a: App) {
     let all = std.mem.take(mut a.watch[0].sources)
     wants.rank(mut all)
     let anywhere = a.settings.screen != .Here
-    let best = all.find_index({ s => !wants.failed.contains(s.key()) && (anywhere || s.facts.plays_here()) })
+    let best = all.find_index({ s => !wants.failed.contains(s.key()) && (anywhere || s.facts.plays_here(a.recodes)) })
     let source: Option<bloodstream.core.Source> = if best is .Some(i) { .Some(all[i].clone()) } else { .None }
     a.watch[0].sources = all
     let waited = a.now - a.watch[0].since > PATIENCE
@@ -285,6 +285,13 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             let there = std.mem.take(mut a.watch[0].there)
             if there is .Some(d) {
                 a.choose_captions()
+                // Its subtitles come a moment later, and to begin with them is better than to begin twice.
+                if a.awaits_words() {
+                    a.watch[0].stage = .Opening
+                    a.watch[0].there = .Some(d)
+                    a.watch[0].words_due = .Some(a.now + WORDS_WAIT)
+                    return
+                }
                 a.cast_to(d)
                 if a.watch[0].stage is .Casting { return }
                 // This one cannot go there, and has said so. Nobody sits here to hear it.
@@ -369,6 +376,14 @@ pub fn App.pick_captions(mut a: App, which: Captions) {
     a.watch[0].lines = []
     a.watch[0].said = ""
     a.watch[0].menu = .Closed
+    a.change_words_there(false)
+}
+
+/// A film that waited for its subtitles goes to the television with them, or without them when they do not come.
+pub fn App.go_there(mut a: App) {
+    if !a.is_watching() || !(a.watch[0].stage is .Opening) || !(a.watch[0].words_due is .Some(at) && (a.now >= at || !a.awaits_words())) { return }
+    let .Some(d) = a.watch[0].there.clone() else { return }
+    a.cast_to(d)
 }
 
 /// What the player says of itself, a few times each second.
@@ -470,7 +485,7 @@ pub fn App.may_fetch_next(a: App) -> Option<(bloodstream.core.Source, u64)> {
     if !(w.stage is .Playing) || !whole && (w.length <= 0.0 || w.ahead < left || left > 300.0) { return .None }
     let all = a.coming[0].sources.clone()
     a.wants().rank(mut all)
-    let i = all.find_index({ s => a.settings.screen != .Here || s.facts.plays_here() })?
+    let i = all.find_index({ s => a.settings.screen != .Here || s.facts.plays_here(a.recodes) })?
     .Some((all[i].clone(), a.coming[0].try_number))
 }
 
@@ -561,9 +576,9 @@ pub fn App.tick_watch(mut a: App) {
     if a.watch[0].stage is .Failed(_) && !a.float.shut { a.float.on = false }
     match a.watch[0].stage {
         .Finding => a.choose()
-        .Opening => if a.now - a.watch[0].since > (if a.has_nobody() { NOBODY } else { GIVE_UP }) { a.give_up("Nobody had that one.") } else { a.ask_status() }
+        .Opening => if a.watch[0].words_due is .Some(_) { a.go_there() } else if a.now - a.watch[0].since > (if a.has_nobody() { NOBODY } else { GIVE_UP }) { a.give_up("Nobody had that one.") } else { a.ask_status() }
         .Playing => if !(a.watch[0].torrent is .Some(t) && t.finished) { a.ask_status() }
-        .Casting => a.jobs.push(.CastStatus)
+        .Casting => { a.tend_words_there(); a.jobs.push(.CastStatus) }
         .Failed(_) | .Over => {}
     }
 }

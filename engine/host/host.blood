@@ -54,6 +54,16 @@ fn tools_path(program: str) -> str {
     "${std.path.join(mine, "ffmpeg/bin")}:$mine:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 }
 
+/// Bloodstream's own ffmpeg, which recodes a sound that macOS does not play, where `tools_path` finds it first. Never one of this
+/// Mac's, which may be built otherwise. "" when there is none.
+pub fn own_ffmpeg(program: str) -> str needs { std.sys.Fs } {
+    let mine = std.path.parent(program) ?? "."
+    for path in [std.path.join(mine, "ffmpeg/bin/ffmpeg"), std.path.join(mine, "ffmpeg")] {
+        if (try std.sys.Fs.stat(path)) is .Ok(about) && about.kind == .File { return path.clone() }
+    }
+    ""
+}
+
 /// Is the engine until the app is gone, and then ends the process.
 pub fn run(config: str) needs { bloodstream.engine.Sockets, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Process, std.tasks.Tasks, std.os.Libc, torr.sys.OsExt } {
     let me = bloodstream.engine.Engine.at(std.sys.Env.var("HOME") ?? "")

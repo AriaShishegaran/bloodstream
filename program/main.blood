@@ -49,4 +49,5 @@ priv layer Ignition.Itself(move program: str, move tmp: str): Ignition needs { s
         let env = std.sys.EnvMap.from([("TMPDIR", tmp.clone())]) ?? std.sys.EnvMap.empty()
         provide { std.sys.Env.Fixed(env) } { bloodstream.engine.host.start(program, home, films)? }
     }
+    fn recoder() -> str { bloodstream.engine.host.own_ffmpeg(program) }
 }

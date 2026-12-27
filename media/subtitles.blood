@@ -33,6 +33,27 @@ priv fn finish(mut out: Vec<Line>, when: Option<(f64, f64)>, text: str) {
     if !plain.is_empty() && to > from { out.push(Line { from, to, text: plain }) }
 }
 
+/// The same lines as WebVTT, which is what a television reads, each `shift` seconds later than it says, or sooner when that is less than 0.
+pub fn web_captions(lines: [Line], shift: f64) -> str {
+    let out: str = "WEBVTT\n"
+    for l in lines {
+        let (from, to) = (std.f64.max(l.from + shift, 0.0), l.to + shift)
+        if to <= from { continue }
+        out.push("\n${clock(from)} --> ${clock(to)}\n")
+        // An empty line would end it, and what looks like a tag would be one.
+        for words in l.text.split("\n") { if !words.trim_view().is_empty() { out.push(words.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")); out.push("\n") } }
+    }
+    out
+}
+
+/// "01:02:03.500".
+priv fn clock(seconds: f64) -> str {
+    let ms = (seconds * 1000.0).round().to_u64()
+    let two: fn(u64) -> str = { n => if n < 10 { "0$n" } else { "$n" } }
+    let rest = ms % 1000
+    "${two(ms / 3_600_000)}:${two(ms / 60_000 % 60)}:${two(ms / 1000 % 60)}.${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest"
+}
+
 /// Text from a file that may be older than UTF-8. Then it is most likely Western European.
 priv fn decoded(bytes: [u8]) -> str {
     let from: u64 = if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { 3 } else { 0 }

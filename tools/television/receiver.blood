@@ -50,6 +50,8 @@ pub struct Loaded {
 }
 
 pub const APP: str = "CC1AD845"
+/// The number that it gives to subtitles that it finds inside a list. Whoever sent the film hears of it with the status.
+pub const FOUND: u64 = 7
 /// The session of the other app, and after how many thousandths of a second of the film somebody starts it.
 priv const OTHER: str = "session-of-another"
 priv const TAKEN: u64 = 3000
@@ -192,12 +194,15 @@ priv fn Television.load(mut t: Television, number: i64, asked: std.json.Value) {
     // The one before hears that it has to go, and so does everybody else.
     if !t.film.is_empty() && !(t.film[0].state is .Finished | .Failed) { t.film[0].state = .Replaced; t.tell_film(.None, 0) }
     t.films += 1
-    let f = Loaded { number: t.films, url: word_of(media, "contentId"), kind: word_of(media, "contentType"), time: from, reach: from, from, asked: number, last: t.now, on: numbers_of(asked, "activeTrackIds") }
+    let f = Loaded { number: t.films, url: word_of(media, "contentId"), kind: word_of(media, "contentType"), time: from, reach: from, from, paused: media_waits(asked), asked: number, last: t.now, on: numbers_of(asked, "activeTrackIds") }
     if media.get_view("tracks") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { f.words.push(((number_of(x, "trackId") ?? 0.0).to_u64(), word_of(x, "trackContentId"))) } } }
     t.note("LOAD ${f.url}, ${f.kind}, from ${tenths(from)} s, with ${f.words.len()} subtitles")
     t.film = [f]
     t.tell_film(.None, 0)
 }
+
+/// Whether a LOAD wants the film to wait at its beginning.
+priv fn media_waits(asked: std.json.Value) -> bool { if asked.get_view("autoplay") is .Some(v) { v.as_bool() == .Some(false) } else { false } }
 
 /// Time goes by.
 pub fn Television.tick(mut t: Television, now: u64) {
@@ -240,6 +245,13 @@ pub fn Television.tick(mut t: Television, now: u64) {
         t.tell_film(.None, t.film[0].asked)
         t.film[0].asked = 0
     } else if now > t.film[0].last + PATIENCE { t.give_up("nothing came for ${PATIENCE / 1000} s", 905) }
+}
+
+/// The list of the film names a list of subtitles at `url`. It shows none of them before it is told to.
+pub fn Television.finds_words(mut t: Television, url: str) {
+    if t.film.is_empty() || t.film[0].words.any({ w => w.0 == FOUND }) { return }
+    t.film[0].words.push((FOUND, url.clone()))
+    t.tell_film(.None, 0)
 }
 
 /// Whoever fetches for `place` has the film up to the second `reach` now.
@@ -306,6 +318,9 @@ fn Loaded.status(f: Loaded, volume: f64, muted: bool) -> str {
     if f.state is .Loading { out.push(("extendedStatus", object([("playerState", quoted("LOADING")), ("mediaSessionId", "${f.number}")]))) }
     let media: Vec<(str, str)> = [("contentId", quoted(f.url)), ("contentType", quoted(f.kind)), ("streamType", quoted("BUFFERED"))]
     if f.length > 0.0 { media.push(("duration", tenths(f.length))) }
+    let tracks: Vec<str> = [object([("trackId", "101"), ("type", quoted("AUDIO"))])]
+    for (n, _) in f.words { tracks.push(object([("trackId", "$n"), ("type", quoted("TEXT"))])) }
+    media.push(("tracks", "[${std.text.join(tracks, ",")}]"))
     out.push(("media", object(media)))
     object(out)
 }

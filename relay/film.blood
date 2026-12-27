@@ -10,6 +10,8 @@ pub struct Choice {
     pub forced: bool = false
     /// Its place among all the tracks of its kind in the file, from 0, with those that nothing here plays or shows. ffmpeg counts so.
     pub place: u64 = 0
+    /// What sort of sound it is, in the words that films use: "Dolby Digital", "TrueHD". "" for subtitles.
+    pub kind: str = ""
 }
 
 /// What the player needs to begin.
@@ -147,6 +149,26 @@ fn choose_sound(h: bloodstream.media.Header, o: Order) -> Option<u64> {
         if score > most { most = score; best = .Some(t.number) }
     }
     best
+}
+
+/// The sounds that the person can hear and the subtitles that the relay can read, to choose from.
+fn choices(h: bloodstream.media.Header, o: Order) -> (Vec<Choice>, Vec<Choice>) {
+    let (sounds, captions): (Vec<Choice>, Vec<Choice>) = ([], [])
+    let (heard, read): (u64, u64) = (0, 0)
+    for t in h.tracks {
+        let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced, place: if t.kind == .Subtitles { read } else { heard } }
+        if t.kind == .Audio { heard += 1 }
+        if t.kind == .Subtitles { read += 1 }
+        if o.hears(t) { sounds.push(Choice { kind: sound_words(t.codec), ..c }) } else if t.kind == .Subtitles && !t.packed && t.codec.starts_with("S_TEXT/") { captions.push(c) }
+    }
+    (sounds, captions)
+}
+
+/// What films call a sound of this kind, which Matroska calls `codec`: "A_DTS" is "DTS". "" for one that people know no name of.
+priv fn sound_words(codec: str) -> str {
+    if codec.starts_with("A_AAC") { return "AAC" }
+    if codec.starts_with("A_DTS") { return "DTS" }
+    match codec { "A_AC3" => "Dolby Digital", "A_EAC3" => "Dolby Digital Plus", "A_TRUEHD" => "TrueHD", "A_OPUS" => "Opus", "A_FLAC" => "FLAC", "A_MPEG/L3" => "MP3", _ => "" }
 }
 
 /// Files say "eng", "en" or "en-US", and "fre" or "fra".

@@ -156,6 +156,17 @@ test "a list is read with its parts, its opening and its end" {
     for text in ["", "<html>", "EXTM3U"] { assert List.read(text, "http://127.0.0.1/l") is .None }
 }
 
+test "subtitles inside a list are named, and are on once somebody says so" {
+    let l = List.read("#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"a\",URI=\"list_0_vtt.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,SUBTITLES=\"subs\"\nlist_0.m3u8\n", "http://127.0.0.1/stream.m3u8") ?? List {}
+    assert l.instead == "http://127.0.0.1/list_0.m3u8" && l.words == "http://127.0.0.1/list_0_vtt.m3u8"
+    let t = with_film(Ways {}, "http://127.0.0.1/stream.m3u8", 0.0)
+    t.out = []
+    t.finds_words(l.words)
+    assert t.out.len() == 1 && t.out[0].1.says.contains("{\"trackId\":7,\"type\":\"TEXT\"}") && t.film[0].on.is_empty()
+    t.hear(1, asks("session-1", FILM, "{\"type\":\"EDIT_TRACKS_INFO\",\"requestId\":8,\"mediaSessionId\":1,\"activeTrackIds\":[7]}"))
+    assert t.film[0].on == [7]
+}
+
 /// Two packets: a table that names another table, and that one with an H.264 and an AAC stream.
 priv fn part_of_stream() -> Vec<u8> {
     let out = std.bytes.Bytes.new()

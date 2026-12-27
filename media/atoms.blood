@@ -67,9 +67,56 @@ pub fn sounds_in(bytes: [u8]) -> Vec<str> {
         let .Some(stsd) = first(bytes, stbl, "stsd") else { continue }
         // Its version, its flags, how many entries, and then the first entry, which is a box of the sound's kind.
         let entry: Option<Atom> = try { .Some(Atom.read(bytes[..std.num.min(stsd.to, bytes.len())], stsd.from + 8)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
-        if entry is .Some(e) { out.push(std.text.from_utf8_lossy(bytes[e.at + 4..e.at + 8])) }
+        if entry is .Some(e) {
+            let kind = std.text.from_utf8_lossy(bytes[e.at + 4..e.at + 8])
+            out.push(if kind == "mp4a" { mp4a_kind(bytes, e) } else { kind })
+        }
     }
     out
+}
+
+/// What a sound called "mp4a" holds, by the decoder that its `esds` box names: ffmpeg puts DTS into an MP4 under that name too.
+/// "dtsc" for DTS, and "mp4a" for all else, also when it does not say.
+priv fn mp4a_kind(bytes: [u8], e: Atom) -> str {
+    // The head of a sound entry is 28 bytes, 16 more in version 1 and 36 more in version 2. Its boxes come after it.
+    if e.from + 10 > bytes.len() { return "mp4a" }
+    let head: u64 = match be(bytes, e.from + 8, 2) { 1 => 44, 2 => 64, _ => 28 }
+    let .Some(esds) = first(bytes, Atom { from: e.from + head, ..e }, "esds") else { return "mp4a" }
+    let decoder = object_type(bytes[std.num.min(esds.from, bytes.len())..std.num.min(esds.to, bytes.len())])
+    // DTS, DTS-HD with a high rate, DTS-HD Master Audio and DTS Express.
+    if decoder is .Some(0xA9 | 0xAA | 0xAB | 0xAC) { "dtsc" } else { "mp4a" }
+}
+
+/// The decoder that an `esds` box names, `d` being what is in it: its version and flags, the descriptor of the stream (tag 3), and
+/// in that the descriptor of its decoder (tag 4), whose first byte it is.
+priv fn object_type(d: [u8]) -> Option<u8> {
+    let (stream, at) = descriptor_in(d, 4)?
+    if stream != 3 || at + 3 > d.len() { return .None }
+    // Its number, and flags that say which of three things follow before the descriptor of the decoder.
+    let flags = d[at + 2]
+    let next = at + 3
+    if flags & 0x80 != 0 { next += 2 }
+    if flags & 0x40 != 0 {
+        if next >= d.len() { return .None }
+        next += 1 + d[next].to_u64()
+    }
+    if flags & 0x20 != 0 { next += 2 }
+    let (decoder, inner) = descriptor_in(d, next)?
+    if decoder != 4 || inner >= d.len() { return .None }
+    .Some(d[inner])
+}
+
+/// The tag of the descriptor at `at`, and where what is in it begins: after its size, which takes one to four bytes.
+priv fn descriptor_in(d: [u8], at: u64) -> Option<(u8, u64)> {
+    if at >= d.len() { return .None }
+    let i = at + 1
+    for _ in 0..4u64 {
+        if i >= d.len() { return .None }
+        let more = d[i] & 0x80 != 0
+        i += 1
+        if !more { return .Some((d[at], i)) }
+    }
+    .None
 }
 
 /// Whether macOS plays a sound of this kind of an MP4.

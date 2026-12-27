@@ -15,6 +15,8 @@ pub struct List {
     pub ended: bool = false
     /// It is a list of lists, and this is the first of them.
     pub instead: str = ""
+    /// The list of the subtitles that a list of lists names.
+    pub words: str = ""
 }
 
 /// Reads a list that came from `url`. Nothing when it is none.
@@ -26,6 +28,7 @@ pub fn List.read(text: str, url: str) -> Option<List> {
     for line in lines {
         if line.starts_with("#EXTINF:") { seconds = (try std.num.parse_f64(line[8..].clone().split(",")[0].trim())).ok() ?? 0.0 }
         if line.starts_with("#EXT-X-STREAM-INF") { lists = true }
+        if line.starts_with("#EXT-X-MEDIA:TYPE=SUBTITLES") { let halves = line.split("URI=\""); if halves.len() > 1 { l.words = beside(url, halves[1].split("\"")[0]) } }
         if line.starts_with("#EXT-X-ENDLIST") { l.ended = true }
         if line.starts_with("#EXT-X-MAP:") { let words = line.split("\""); if words.len() > 1 { l.opening = beside(url, words[1]) } }
         if line.is_empty() || line.starts_with("#") { continue }

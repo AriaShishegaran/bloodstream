@@ -9,18 +9,35 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
     a.watch[0].menu = .Closed
     let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
     if hash.is_empty() { a.tell("A film from a web address cannot be sent to a television yet. Another source may do."); return }
-    let (start, sound) = (a.watch[0].time, a.sound_there())
+    let (start, words, sound) = (a.watch[0].time, a.words_there(), a.sound_there())
+    a.watch[0].words_due = .None
     a.note_place()
     if a.watch[0].stage is .Playing { a.orders.push(.Close) }
     a.watch[0].stage = .Casting
     a.watch[0].there = .Some(d.clone())
     a.watch[0].misses = 0
     a.watch[0].casting = .Some(bloodstream.engine.Casting { device: d.name.clone(), state: "LOADING", current_time: start, duration: a.watch[0].length })
-    a.jobs.push(.Cast(bloodstream.engine.Sending { hash, file: a.watch[0].file, to: d.clone(), start, sound }))
+    a.jobs.push(.Cast(bloodstream.engine.Sending { hash, file: a.watch[0].file, to: d.clone(), start, sound, words }))
 }
 
 /// Asks something of the television that has the film.
 pub fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
+
+// ---- its subtitles and its sound
+
+/// The subtitles that are on here, for the television. Those of an add-on go along as text, and moved as somebody moved them. Those inside
+/// the film come with it part by part, so of them it is told the place.
+priv fn App.words_there(a: App) -> bloodstream.engine.Words {
+    let w = a.watch[0]
+    match w.captions {
+        .Off => .None
+        .Outside(i) => if i < w.offered.len() && !w.lines.is_empty() { .Text { name: language_name(w.offered[i].language), language: w.offered[i].language.clone(), text: bloodstream.media.web_captions(w.lines, w.shift) } } else { .None }
+        .Inside(n) => {
+            if w.playable is .Some(p) { for c in p.captions { if c.number == n { return .Inside { name: if c.name.is_empty() { language_name(c.language) } else { c.name.clone() }, language: c.language.clone(), place: c.place, shift: w.shift } } } }
+            .None
+        }
+    }
+}
 
 /// The sound that plays here, by its place in the file. Nothing for a film with one, or of which nobody knows.
 priv fn App.sound_there(a: App) -> Option<u64> {
@@ -28,6 +45,31 @@ priv fn App.sound_there(a: App) -> Option<u64> {
     for c in p.sounds { if c.number == p.sound { return .Some(c.place) } }
     .None
 }
+
+/// Whether the subtitles that are on are still on their way here.
+pub fn App.awaits_words(a: App) -> bool { a.watch[0].captions is .Outside(_) && a.watch[0].lines.is_empty() }
+
+/// So long somebody who moves the subtitles is given for the next press: each change begins the film anew there.
+priv const MOVING: u64 = 1_000_000_000
+/// So long a film waits for its subtitles before it goes to a television without them.
+pub const WORDS_WAIT: u64 = 3_000_000_000
+
+/// Other subtitles are on, or were moved. `moving` when more of that may follow.
+pub fn App.change_words_there(mut a: App, moving: bool) {
+    if !a.is_casting() { return }
+    a.watch[0].words_due = .Some(a.now + (if moving { MOVING } else { 0 }))
+    a.tend_words_there()
+}
+
+/// Sends them once they are due and here.
+pub fn App.tend_words_there(mut a: App) {
+    if !a.is_casting() || !(a.watch[0].words_due is .Some(at) && a.now >= at) || a.awaits_words() { return }
+    a.watch[0].words_due = .None
+    let words = a.words_there()
+    a.jobs.push(.CastWords(words))
+}
+
+// ---- how loud it is there
 
 pub fn App.is_casting(a: App) -> bool { a.is_watching() && a.watch[0].stage is .Casting }
 

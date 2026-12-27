@@ -71,7 +71,7 @@ priv fn note(tv: Shared<Mutex<Television>>, words: str) { tv.with_mutex { mut t 
 /// The parts of a list. Why it had to give up, with the number that a Chromecast has for that, or nothing.
 priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) -> Option<(str, u32)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let (url, next, before, formats): (str, u64, f64, Vec<str>) = (w.url.clone(), 0, 0.0, [])
-    let (known, opened, waits): (u64, bool, u64) = (0, false, 0)
+    let (known, opened, waits, empty): (u64, bool, u64, u64) = (0, false, 0, 0)
     loop {
         if !keep() { return .None }
         let came = get(url, .None, keep)
@@ -81,11 +81,16 @@ priv fn fetch_parts(tv: Shared<Mutex<Television>>, w: Wish, keep: () -> bool) ->
             return .Some(("the list did not come: ${came.story()}", 312))
         }
         if known == 0 && !came.open { note(tv, "the list does not say that any page may read it. A Chromecast lets go of it.") }
-        if !l.instead.is_empty() { url = l.instead.clone(); continue }
+        if !l.instead.is_empty() {
+            if !l.words.is_empty() { let words = l.words.clone(); tv.with_mutex { mut t => t.finds_words(words) } }
+            url = l.instead.clone()
+            continue
+        }
         if l.parts.len() != known {
             if known == 0 { note(tv, "the list has ${l.parts.len()} parts of ${tenths(l.seconds())} s${if l.ended { ", and that is all" } else { ", and grows" }}. It came in ${came.all_ms} ms.") }
             known = l.parts.len()
         }
+        if l.parts.is_empty() { empty += 1; if empty == 4 { note(tv, "the list has been empty for two seconds, and a television waits") } }
         let long = l.seconds()
         tv.with_mutex { mut t => if !t.film.is_empty() { t.film[0].length = long } }
         if !opened && !l.opening.is_empty() {
@@ -162,6 +167,41 @@ priv fn try_words(tv: Shared<Mutex<Television>>, number: u64, url: str) needs { 
     let came = get(url, .None, { => true })
     let good = came.status == 200 && came.open && std.text.from_utf8_lossy(came.bytes).starts_with("WEBVTT")
     note(tv, "subtitles $number  ${came.story()}${if good { "" } else { "  NOT GOOD: a Chromecast wants WebVTT, open to any page" }}")
+}
+
+/// Reads the subtitles that are on, each time others are, and says what is in them: a file, or the parts of a list.
+fn keep_reading(tv: Shared<Mutex<Television>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let done: Option<(i64, Vec<u64>)> = .None
+    while !stopped(stop) {
+        std.sys.Clock.sleep(std.time.millis(100))
+        let now: Option<(i64, Vec<u64>)> = tv.with_mutex { mut t => if t.film.is_empty() || !(t.film[0].state is .Playing) { .None } else { .Some((t.film[0].number, t.film[0].on.clone())) } }
+        if now is .None || now == done { continue }
+        if now is .Some((_, on)) {
+            if on.is_empty() { note(tv, "no subtitles are on") }
+            for n in on {
+                let url: Option<str> = tv.with_mutex { mut t => if t.film.is_empty() { .None } else if t.film[0].words.find_index({ w => w.0 == n }) is .Some(i) { .Some(t.film[0].words[i].1.clone()) } else { .None } }
+                note(tv, match url { .Some(u) => "subtitles $n are on: ${words_at(u)}", .None => "subtitles $n are to be on, and there are none of that number" })
+            }
+        }
+        done = now
+    }
+}
+
+/// How many lines there are at `url`, and the first of them with when it is shown.
+priv fn words_at(url: str) -> str needs { std.sys.Net, std.sys.Poll } {
+    let first = get(url, .None, { => true })
+    let text = std.text.from_utf8_lossy(first.bytes)
+    let parts: Vec<str> = if List.read(text, url) is .Some(l) { [p.url.clone() for p in l.parts] } else { [url.clone()] }
+    let (lines, begins, clocks): (u64, str, u64) = (0, "", 0)
+    for p in parts[..std.num.min(parts.len(), 40)] {
+        let came = get(p, .None, { => true })
+        let said = std.text.from_utf8_lossy(came.bytes)
+        if came.status != 200 || !came.open || !said.starts_with("WEBVTT") { return "NOT GOOD: ${came.story()}" }
+        if said.contains("X-TIMESTAMP-MAP") { clocks += 1 }
+        let rows = said.split("\n")
+        for i in 0..rows.len() { if rows[i].contains("-->") { lines += 1; if begins.is_empty() && i + 1 < rows.len() { begins = "${rows[i]} ${rows[i + 1]}" } } }
+    }
+    "${parts.len()} parts, $clocks of them with a clock, and $lines lines by now. The first: $begins"
 }
 
 // ---- one question
