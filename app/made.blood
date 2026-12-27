@@ -1,0 +1,87 @@
+/// Subtitles that Bloodstream makes by listening to a film that has none in the person's language: in the language that is spoken, or
+/// in English. The worker in `hearing.blood` listens a little ahead of the film, a turn at a time, and begins anew where somebody jumps.
+namespace bloodstream
+
+/// How making them goes.
+@derive(Eq)
+pub struct Making {
+    /// Which listening is wanted now, or 0: see `Hands.tell_listen`. And whether a turn of it is out.
+    pub round: u64 = 0
+    pub out: bool = false
+    /// What it listens with is being fetched.
+    pub fetching: bool = false
+    /// The stretch around the film's place that was listened to, in seconds, and whether it reaches the end.
+    pub from: f64 = 0.0
+    pub until: f64 = 0.0
+    pub ended: bool = false
+    /// Nothing came of the last turn, since that part of the film is not here yet. Until then it rests.
+    pub rest_until: u64 = 0
+    /// Why it could not, for the person to read.
+    pub failed: str = ""
+}
+
+/// So far ahead of the film it listens. Further would only take from what the film needs to come in.
+priv const AHEAD: f64 = 90.0
+/// Where the film may be beyond what was listened to and still go on with it: the next turn is on its way.
+priv const BEHIND: f64 = 30.0
+priv const REST_NS: u64 = 3_000_000_000
+
+/// Whether the menu offers to make subtitles: when there are none in the person's language, for a film whose sound can be listened to,
+/// that is not live and that does not play on a television.
+pub fn App.can_make_captions(a: App) -> bool {
+    a.is_watching() && !a.watch[0].is_live() && !a.is_casting() && a.watch[0].playable is .Some(p) && p.listens && a.captions_in(a.wants_captions()) is .None
+}
+
+/// Begins to make them, from where the film is.
+fn App.make_captions(mut a: App) {
+    a.watch[0].making = Making {}
+    a.tell("Bloodstream is listening to the film. The subtitles begin in a moment.")
+    a.listen_on()
+}
+
+/// Asks for the next turn of listening: on from where it got to, while that is not far enough ahead, or anew where the film is when it
+/// went somewhere else. Then what listens at the old place gives up.
+pub fn App.listen_on(mut a: App) {
+    if !a.is_watching() { return }
+    let .Made(task) = a.watch[0].captions else { return }
+    let key = match a.watch[0].playable { .Some(p) => p.key.clone(), .None => return }
+    let (time, m) = (a.watch[0].time, a.watch[0].making.clone())
+    if !m.failed.is_empty() { return }
+    if m.round == 0 || time < m.from - 2.0 || time > m.until + BEHIND {
+        a.rounds += 1
+        a.watch[0].making = Making { round: a.rounds, out: true, fetching: m.fetching, from: time, until: time }
+        a.jobs.push(.Listen { key, at: time, task, round: a.rounds })
+        return
+    }
+    if m.out || m.ended || m.until > time + AHEAD || a.now < m.rest_until { return }
+    a.watch[0].making.out = true
+    a.jobs.push(.Listen { key, at: m.until, task, round: m.round })
+}
+
+/// What came of a turn of listening.
+pub fn App.take_heard(mut a: App, round: u64, news: Heard) {
+    if !a.is_watching() || a.watch[0].making.round != round || !(a.watch[0].captions is .Made(_)) { return }
+    match news {
+        .Fetching => {
+            if !a.watch[0].making.fetching { a.tell("Bloodstream is getting ready to listen. That happens once, and takes a minute.") }
+            a.watch[0].making.fetching = true
+        }
+        .Lines { lines, from, until, ended } => {
+            let came = until > a.watch[0].making.until + 0.5 || ended
+            a.watch[0].making = Making { round, from, until, ended, rest_until: if came { 0 } else { a.now + REST_NS } }
+            a.watch[0].lines = lines.clone()
+            a.listen_on()
+        }
+        .Failed(why) => {
+            a.watch[0].making = Making { round, failed: why.clone() }
+            a.tell(why)
+        }
+    }
+}
+
+/// What the menu says under the subtitles that are being made, or "".
+pub fn Watching.making_words(w: Watching) -> str {
+    if !(w.captions is .Made(_)) { return "" }
+    let m = w.making
+    if !m.failed.is_empty() { m.failed.clone() } else if m.fetching { "Getting ready to listen. That happens once." } else if w.lines.is_empty() { "Bloodstream is listening to the film…" } else { "Bloodstream writes them as it listens, so a word can be wrong." }
+}

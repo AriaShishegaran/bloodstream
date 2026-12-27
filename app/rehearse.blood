@@ -179,6 +179,12 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             }
             if waited < 400_000_000 || !a.steps.is_empty() { .Waiting } else { .Happened("${a.main_word()}: ${a.picked_words()}") }
         }
+        // Subtitles that Bloodstream makes by listening, in the language that is spoken or in English.
+        "captions" => {
+            if !a.is_watching() { return .Failed("no film plays.") }
+            if first { a.hear(.PickCaptions(.Made(if rest == "english" { .English } else { .Same }))) }
+            .Happened(if a.can_make_captions() { "the menu offers them." } else { "the menu would not offer them, since there are subtitles in the language of the person." })
+        }
         "point" => {
             // The pointer goes there in small steps, one for each turn, as a hand moves it, and rests for the last of them.
             let to = [((try std.num.parse_f64(n)).ok() ?? 0.0).to_f32() for n in rest.split(",")]
@@ -215,7 +221,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed|words kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON captions:made|english pages:closed|back close.")
     }
 }
 
@@ -254,7 +260,17 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
         }
         "back" => if a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].stalled && a.watch[0].ahead > 0.0 { .Happened("${a.notice} ${describe_watch(a)}") } else { .Waiting }
         "there" => if a.is_watching() && !a.watch[0].going && !a.watch[0].stalled { .Happened(describe_watch(a)) } else { .Waiting }
-        _ => .Failed("one can wait until home, playing, there, cast, back, kept or failed.")
+        // Made subtitles: until the first of them is written down, and what the lines around the film's place say.
+        "words" => {
+            if !a.is_watching() { return .Failed("no film plays.") }
+            if !a.watch[0].making.failed.is_empty() { return .Failed(a.watch[0].making.failed.clone()) }
+            if a.watch[0].lines.is_empty() { return .Waiting }
+            let w = a.watch[0]
+            let said = ""
+            for l in w.lines { if l.to >= w.time - 5.0 && l.from <= w.time + 60.0 { said.push(" / ${l.text}") } }
+            .Happened("${w.lines.len()} lines, heard from ${w.making.from.to_u64()} s to ${w.making.until.to_u64()} s, at ${w.time.to_u64()} s:$said")
+        }
+        _ => .Failed("one can wait until home, playing, there, cast, back, kept, failed or words.")
     }
 }
 

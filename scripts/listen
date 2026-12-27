@@ -1,0 +1,29 @@
+#!/bin/sh
+# Fetches what the tests of `words` listen with, into build/listen, which git leaves alone: Whisper's smallest model in the file
+# that whisper.cpp keeps it in, Kennedy's words as whisper.cpp tries itself on them, and a short poem read in German for LibriVox.
+# Each is checked against the hash it had when the tests were written. `scripts/check` uses them once they are there.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p build/listen
+cd build/listen
+
+fetch() { # name, url, sha-256
+  if [ -f "$1" ] && [ "$(shasum -a 256 "$1" | cut -d ' ' -f 1)" = "$3" ]; then return; fi
+  curl -fL --progress-bar -o "$1.part" "$2"
+  got=$(shasum -a 256 "$1.part" | cut -d ' ' -f 1)
+  if [ "$got" != "$3" ]; then echo "$1 is not what it was: $got" >&2; rm -f "$1.part"; exit 1; fi
+  mv "$1.part" "$1"
+}
+
+fetch ggml-tiny.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
+fetch jfk.wav https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav 59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e
+# Public domain: Lessing, read by Ulrik Nielsen in "Sammlung deutscher Gedichte 001".
+fetch wein.mp3 https://archive.org/download/sammlung_gedichte_001_librivox/02_der_alte_und_der_junge_wein_gel_un_64kb.mp3 10e181a944fc78cf04c61a62112093eb37b0cca97f68be9692c7c580a6ed147f
+
+# The tests read WAV. A Mac has afconvert, and elsewhere ffmpeg does it.
+if [ ! -f wein.wav ]; then
+  if command -v afconvert > /dev/null; then afconvert -f WAVE -d LEI16@16000 -c 1 wein.mp3 wein.wav
+  elif command -v ffmpeg > /dev/null; then ffmpeg -loglevel error -i wein.mp3 -ar 16000 -ac 1 -c:a pcm_s16le wein.wav
+  else echo "To make wein.wav of wein.mp3, this needs afconvert or ffmpeg." >&2; exit 1; fi
+fi
+echo "All there, in build/listen."

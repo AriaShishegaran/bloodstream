@@ -1,0 +1,81 @@
+/// The sound of a film, a part at a time, for listening to what is said in it: see `words`. It is read from what the engine has, the
+/// same parts that the player gets, so that it comes in as the film does.
+namespace bloodstream.relay
+
+/// One channel of the sound of a part: from when to when it plays, in seconds of the film as the player counts them, and how many
+/// samples a second it has. `last` says that the film ends with it, and `language` what the file says is spoken in it, as "en", or "".
+@derive(Eq)
+pub struct Spoken { pub from: f64, pub to: f64, pub rate: u32 = 0, pub samples: Vec<f32> = [], pub last: bool = false, pub language: str = "" }
+
+/// The sound of the part of the film `key` that plays at `at` seconds, once it is here, for as long as `keep` says. Nothing when the
+/// relay has no such film, or the sound of that part did not come or could not be read.
+pub fn Relay.spoken_at(r: Relay, key: str, at: f64, keep: () -> bool) -> Option<Spoken> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let found: Option<(Plan, bloodstream.media.Track, f64, bool)> = r.films.with_mutex { mut all =>
+        let .Some(k) = all.find_index({ f => f.key == key }) else { return .None }
+        if all[k].parts.is_empty() { return .None }
+        let i = all[k].part_at(at)
+        let .Some(t) = all[k].header.tracks.find_index({ t => t.number == all[k].sound && t.kind == .Audio }) else { return .None }
+        let .Some(p) = all[k].plan(i) else { return .None }
+        .Some((p.reaching(all[k].size), all[k].header.tracks[t].clone(), all[k].end_of(i), i + 1 == all[k].parts.len()))
+    }
+    let .Some((plan, track, to, last)) = found else { return .None }
+    let read: Option<(Vec<bloodstream.media.Frame>, Vec<u8>)> = try plan.sound_of(r.engine, track.number, keep)
+    let .Some((frames, bytes)) = read else { return .None }
+    heard_in(track, frames, bytes, (plan.tick_ns, plan.zero), (to, last))
+}
+
+/// Whether the sound that plays can be listened to: it is of a kind that is read here.
+fn Film.listens(f: Film) -> bool {
+    let .Some(t) = f.header.tracks.find_index({ t => t.number == f.sound && t.kind == .Audio }) else { return false }
+    match bloodstream.sound.Source.of(f.header.tracks[t]) { .Some(s) => !(s.kind is .Flac), .None => false }
+}
+
+/// The frames of the sound `track` in a part, and the bytes that they lie in.
+priv fn Plan.sound_of(p: Plan, e: bloodstream.engine.Engine, track: u64, keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    if p.frames is .Some(all) { return gather(e, p.order, [f for f in all if f.track == track], keep)? }
+    let .Some(to) = p.part.to else { return ([], []) }
+    if to <= p.part.from || to - p.part.from > MOST_SPOKEN { return ([], []) }
+    let bytes = piece_while(e, p.order, (p.part.from, to), keep)?
+    let frames = try { bloodstream.media.read_frames(bytes, p.part.from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged }
+    ([f for f in frames if f.track == track], bytes)
+}
+
+/// No part of a film that is listened to is larger.
+priv const MOST_SPOKEN: u64 = 192 * 1024 * 1024
+
+/// One channel of the sound in `frames` of `track`. `clock` is the length of a tick and the tick that is the film's zero, and `end` when
+/// the part ends and whether it is the last.
+fn heard_in(track: bloodstream.media.Track, frames: [bloodstream.media.Frame], bytes: [u8], clock: (u64, u64), end: (f64, bool)) -> Option<Spoken> {
+    let mine = [f for f in frames if f.track == track.number && f.from < f.to && f.to <= bytes.len()]
+    if mine.is_empty() { return .None }
+    let source = bloodstream.sound.Source.of(track)?
+    // Most kinds say in their first frame what they are. Those that are made anew say so in each.
+    let outlet: Option<bloodstream.media.Outlet> = if bloodstream.media.recoded_kind(track.codec) is .Some(_) { .None } else { try bloodstream.media.Outlet.from_track(track, bytes[mine[0].from..mine[0].to]) }
+    let units = bloodstream.media.track_units(track, outlet, mine, bytes, clock)
+    if units.is_empty() { return .None }
+    let (samples, rate) = bloodstream.sound.spoken(source, units, bytes)?
+    let from = std.f64.max(units[0].time_ns.to_f64() / 1_000_000_000.0, 0.0)
+    .Some(Spoken { from, to: std.f64.max(end.0, from), rate, samples, last: end.1, language: short_language(track.language) })
+}
+
+/// The sound of a whole Matroska file that is all here, a part at a time, as `spoken_at` gives it of a film that comes in: for
+/// `bloodstream listen`. None when it is no such file, or has no sound that can be heard.
+pub fn spoken_in(bytes: [u8]) -> Vec<Spoken> {
+    let read: Option<bloodstream.media.Header> = try bloodstream.media.Header.fetch<Trouble>({ from, to, _ => bytes[std.num.min(from, bytes.len())..std.num.min(to, bytes.len())].to_vec() }, { => true })
+    let .Some(h) = read else { return [] }
+    let parts = h.parts()
+    let .Some(sound) = choose_sound(h, Order { hash: "", file: 0, size: bytes.len(), whole: true }) else { return [] }
+    let .Some(t) = h.tracks.find_index({ t => t.number == sound }) else { return [] }
+    let out: Vec<Spoken> = []
+    for i in 0..parts.len() {
+        let p = parts[i]
+        let to = std.num.min(p.to ?? bytes.len(), bytes.len())
+        if to <= p.from || to - p.from > MOST_SPOKEN { continue }
+        let piece = bytes[p.from..to]
+        let frames: Option<(Vec<bloodstream.media.Frame>, u64)> = try bloodstream.media.read_frames(piece, p.from)
+        let .Some((all, _)) = frames else { continue }
+        let end = p.start.saturating_add(p.length).saturating_sub(parts[0].start).to_f64() * h.tick_ns.to_f64() / 1_000_000_000.0
+        if heard_in(h.tracks[t], all, piece, (h.tick_ns, parts[0].start), (end, i + 1 == parts.len())) is .Some(s) { out.push(s) }
+    }
+    out
+}

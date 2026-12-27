@@ -36,6 +36,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 This page describes the newest code. The download is version 0.1.4, and this came after it. To have it now, build it yourself.
 
 - **Intros, recaps and credits are skipped by themselves,** if you want that. And they are found in files that do not say where they are.
+- **Subtitles it makes itself,** for a film that has none in your language: it listens to the film a little ahead of you, and writes down what is said, in that language or in English.
 
 ### Linux
 
@@ -97,6 +98,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 - **Skip the intro or the recap** of an episode with Return. Where the file does not say where it is, a list that people make together does, for some 3,900 shows. Or have intros, recaps and credits skipped **by themselves:** choose that in **Settings**. Command-Z goes back when it was wrong.
 - **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Those of a Blu-ray or a DVD, which are pictures, show too. Early or late? `[` and `]` move them by a quarter of a second.
 - **Subtitles as large as you like:** four sizes, in their menu and in **Settings**.
+- **None in your language?** Bloodstream can make them: choose **Make subtitles** or **Make them in English** in the menu. It listens to the film on your computer, a minute or so ahead of you, and keeps what it wrote for the next time. It is quick, but not perfect: words can be wrong, and music can come out as words.
 - **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD.
 - **Full screen, media keys, headphones and Control Center** work as you expect them to.
 
@@ -196,13 +198,14 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 | Picture | H.264, H.265 (HEVC), AV1, HDR10 and HLG | VP9, XviD and DivX, Dolby Vision with no picture for other screens |
 | Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3 | Vorbis |
 | Subtitles | SRT and WebVTT files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
+| Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
 - An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.
 - macOS does not play DTS and Dolby TrueHD. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
-**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, AV1 on an M1 or M2, and a film kept from a slow source. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
+**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, AV1 on an M1 or M2, and a film kept from a slow source. Subtitles that it makes were tried with one film, Sintel, whose sound is Dolby Digital in 5.1: as it came in, with jumps, and from the disk. Not yet with the other sounds. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
 
 ## Where films come from
 
@@ -227,6 +230,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 
 - **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
+- **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
 - **To IntroDB,** when you watch a show, and no more than once a week: the whole list of where intros and credits are is fetched, so nobody hears which show it is for. **Never** under “Skip intros and credits” in **Settings** turns that off.
 - **To GitHub,** once a day: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.
@@ -240,6 +244,7 @@ The add-ons are asked over an encrypted connection, without cookies, and are not
 - **What the add-ons answered:** `~/Library/Caches/Bloodstream/answers`
 - **The list of intros and credits:** `~/Library/Caches/Bloodstream/intros.csv.gz`
 - **The last answer about new versions:** `~/Library/Caches/Bloodstream/renewal`
+- **Subtitles it made, and what it listens with:** `~/Library/Caches/Bloodstream/listening`
 - **Your library and settings:** `~/Library/Application Support/Bloodstream`
 
 To remove Bloodstream completely, move it to the Bin, along with those folders.
@@ -253,6 +258,7 @@ The player is macOS’s own, AVFoundation, and on Linux it is mpv. Between the e
 ```sh
 blood test app                               # one package, while you work
 build/bloodstream look home home.png         # any page as a picture, without a window
+build/bloodstream listen film.mkv --english  # what is said in a film or a WAV file, as subtitles in English
 scripts/check                                # everything, before a change is done
 scripts/pictures                             # the pictures on this page, taken anew
 ```
@@ -264,7 +270,8 @@ scripts/pictures                             # the pictures on this page, taken 
 - [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) and those for televisions and Linux are in it, Bloodstream uses [a copy that has them](https://github.com/erik-kroon/bloodtorrent/tree/cast-address).
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, `image` for the posters and the icon, and `flac`. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
-- [blood-media](https://github.com/mweinbach/blood-media), which reads DTS and Dolby TrueHD.
+- [blood-media](https://github.com/mweinbach/blood-media), which reads DTS and Dolby TrueHD, and changes how fast a sound goes.
+- [Whisper](https://github.com/openai/whisper), by OpenAI, which hears what is said. Bloodstream does what it does in Blood, in `words`, with its weights as [whisper.cpp](https://github.com/ggml-org/whisper.cpp) keeps them, and decodes as whisper.cpp does. Both under the MIT license.
 - Two tables of numbers for DTS from [FFmpeg](https://ffmpeg.org), under the LGPL 2.1 or later: [licenses/FFmpeg.txt](licenses/FFmpeg.txt) says which.
 - On Linux, [mpv](https://mpv.io) and [libcurl](https://curl.se), as your system has them.
 - The list of intros and credits that people make together at [IntroDB](https://introdb.app). Contains data from IntroDB (introdb.app), available under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).

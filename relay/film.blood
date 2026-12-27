@@ -32,6 +32,8 @@ pub struct Playable {
     pub chapters: Vec<Chapter> = []
     /// How wide and how high the film is shown, when the file says so. On a DVD that is another shape than its pixels make.
     pub shape: Option<(u64, u64)> = .None
+    /// What is said in it can be listened to: see `spoken.blood`.
+    pub listens: bool = false
 }
 
 /// A chapter: where it begins, in seconds of the film as the player counts them, and its name, in the language of the person when
@@ -76,6 +78,8 @@ struct Film {
     parts: Vec<bloodstream.media.Part>
     outlets: Vec<bloodstream.media.Outlet>
     video: u64
+    /// The sound that plays, or 0 for none: what `spoken.blood` listens to.
+    sound: u64 = 0
     /// What the parts that were played so far say, by track.
     lines: Vec<(u64, Vec<bloodstream.media.Line>)> = []
     /// The parts whose lines are in there already.
@@ -191,7 +195,8 @@ pub fn same_language(a: str, b: str) -> bool {
     !x.is_empty() && x == y
 }
 
-priv fn short_language(code: str) -> str {
+/// "en" for "eng" or "en-US", as add-ons and Whisper write languages. "" for one that nobody knows.
+fn short_language(code: str) -> str {
     let c = std.text.lower(code.split("-")[0].trim())
     match c {
         "eng" => "en", "fre" | "fra" => "fr", "ger" | "deu" => "de", "spa" => "es", "ita" => "it", "por" | "pob" => "pt", "dut" | "nld" => "nl"
@@ -231,14 +236,14 @@ fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.H
         let made = try { bloodstream.media.Outlet.from_track(h.tracks[t], frame)? } catch { _ => fail Trouble.Format }
         outlets.push(made)
     }
-    Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}${if o.abroad { "-tv" } else { "" }}", hash: o.hash.clone(), file: o.file, size: o.size, pictures: if o.abroad { [] } else { [t.clone() for t in h.tracks if t.has_pictures()] }, header: h, parts, outlets, video, language: o.language.clone(), remake, mp4: place.1 }
+    Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}${if o.abroad { "-tv" } else { "" }}", hash: o.hash.clone(), file: o.file, size: o.size, pictures: if o.abroad { [] } else { [t.clone() for t in h.tracks if t.has_pictures()] }, header: h, parts, outlets, video, sound: sound ?? 0, language: o.language.clone(), remake, mp4: place.1 }
 }
 
 /// The same for a player that reads the file by itself. It is kept for its chapters and the names of its tracks, and never cut.
 fn whole_film(o: Order, move h: bloodstream.media.Header) -> Film {
     let (parts, video) = (h.parts(), match h.video() { .Some(v) => h.tracks[v].number, .None => 0 })
     let sound = choose_sound(h, o) ?? 0
-    Film { key: "${o.hash}-${o.file}-$sound", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets: [], video, language: o.language.clone() }
+    Film { key: "${o.hash}-${o.file}-$sound", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets: [], video, sound, language: o.language.clone() }
 }
 
 /// The sound to play, or none for a film without any. A film whose sounds are all of kinds that macOS does not play, such as

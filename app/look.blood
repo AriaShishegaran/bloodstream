@@ -78,7 +78,7 @@ pub fn sample(name: str) -> Option<App> {
         }
         "show" => a.open_sample(show)
         "show-waiting" => { a.open_sample(show); a.sample_waiting() }
-        "finding" | "opening" | "playing" | "captions" | "cast" | "cast-none" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
+        "finding" | "opening" | "playing" | "captions" | "captions-made" | "cast" | "cast-none" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
         // After it: a film, and an episode that another one could follow.
         "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }
         // Right after a far jump.
@@ -165,6 +165,15 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     w.devices = [bloodstream.engine.Device { name: "Living Room TV", model: "Chromecast" }, bloodstream.engine.Device { name: "Bedroom", model: "Google TV", busy: true }]
     w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" | "airplay" | "surround" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
     if name == "captions" { w.menu = .Captions }
+    // A film with no subtitles in English, which Bloodstream makes as it listens.
+    if name == "captions-made" {
+        w.menu = .Captions
+        w.offered = []
+        if w.playable is .Some(p) { w.playable = .Some(bloodstream.relay.Playable { captions: [bloodstream.relay.Choice { number: 4, language: "ger", name: "Full" }], listens: true, ..p.clone() }) }
+        w.captions = .Made(.Same)
+        w.making = Making { round: 1, from: 2380.0, until: 2470.0 }
+        w.lines = [bloodstream.media.Line { from: 2398.0, to: 2402.0, text: "They’re coming to get you, Barbara." }]
+    }
     if name == "cast" { w.menu = .Cast }
     if name == "cast-none" { w.menu = .Cast; w.devices = []; w.air = .Waiting(a.now) }
     // Its own sound goes there, and the menu offers the other way.

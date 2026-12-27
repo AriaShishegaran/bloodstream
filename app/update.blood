@@ -552,6 +552,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
         .Status { try_number, torrent } => a.take_status(try_number, torrent)
         .Painted { of, at, made } => a.take_painted(of, at, made)
+        .Heard { round, news } => a.take_heard(round, news)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting { begins, now } => a.take_casting(begins, now)
         .Beam(got) => a.take_address(got)

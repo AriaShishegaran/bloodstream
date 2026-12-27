@@ -153,6 +153,14 @@ test "subtitles for a television say the same as they do here, and are moved" {
     assert web_captions([], 0.0) == "WEBVTT\n"
 }
 
+test "subtitles that are written down as SRT read back the same, numbered, and empty ones are left out" {
+    let lines = [Line { from: 1.5, to: 3.0, text: "Fish & chips\nfor two" }, Line { from: 4.0, to: 4.0, text: "Never" }, Line { from: 3725.25, to: 3727.0, text: "Good night." }]
+    let out = srt_of(lines)
+    assert out.starts_with("1\n00:00:01,500 --> 00:00:03,000\nFish & chips\nfor two\n\n2\n01:02:05,250 --> 01:02:07,000\nGood night.\n")
+    assert read_subtitles(std.bytes.of_str(out)) == [lines[0].clone(), lines[2].clone()]
+    assert srt_of([]) == ""
+}
+
 test "a list for a television says what the picture is, and a picture that not every television plays does not go there" {
     let old = Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC", setup: [1, 100, 0, 40, 255, 225, 0, 0, 0, 0, 0, 0, 0] }
     assert old.is_picture_for_television() && old.picture_words() == "avc1.640028"

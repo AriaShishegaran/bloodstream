@@ -52,7 +52,8 @@ priv fn App.words_there(a: App) -> Option<bloodstream.relay.Caption> {
     let w = a.watch[0]
     let lines = a.lines_along()
     match a.captions_along() {
-        .Off => .None
+        // What Bloodstream makes as it listens here does not go along.
+        .Off | .Made(_) => .None
         .Outside(i) => if i < w.offered.len() && !lines.is_empty() { .Some(bloodstream.relay.Caption { name: language_name(w.offered[i].language), language: w.offered[i].language.clone(), lines, shift: w.shift }) } else { .None }
         .Inside(n) => {
             if w.playable is .Some(p) { for c in p.captions { if c.number == n { return .Some(bloodstream.relay.Caption { name: if c.name.is_empty() { language_name(c.language) } else { c.name.clone() }, language: c.language.clone(), track: .Some(n), shift: w.shift }) } } }

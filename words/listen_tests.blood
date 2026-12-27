@@ -1,0 +1,109 @@
+/// Whisper itself, on sound that belongs to everybody: Kennedy's inaugural address, as whisper.cpp tries itself on it, and Lessing's
+/// "Der Alte und der junge Wein" read in German for LibriVox. The model is 75 MB and is not kept with the code: these tests read it
+/// from the folder that `BLOODSTREAM_LISTEN` names, with `ggml-tiny.bin`, `jfk.wav` and `wein.wav` in it, and say that they did
+/// nothing when it is not set. `scripts/listen` fetches all of it, and `scripts/check` uses it once it is there.
+namespace bloodstream.words
+
+/// The folder, or nothing, which it says.
+priv fn folder() -> Option<str> needs { std.sys.Env, std.sys.Stdio } {
+    let dir = std.sys.Env.var("BLOODSTREAM_LISTEN") ?? ""
+    if dir.is_empty() { std.sys.Stdio.eprintln("BLOODSTREAM_LISTEN is not set, so Whisper is not tried: scripts/listen fetches what it needs."); return .None }
+    .Some(dir)
+}
+
+priv fn tiny(dir: str) -> Whisper needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    Whisper.of(Model.read(std.sys.Fs.read(std.path.join(dir, "ggml-tiny.bin"))?)?)?
+}
+
+/// Only the letters, in small ones, and one space between words: what is heard, whatever the commas.
+priv fn plain(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { out.push_char(std.text.Char.check(c) ?? continue) }
+        else if c >= 'A' && c <= 'Z' { out.push_char(std.text.Char.check(c + 32) ?? continue) }
+        else if c == ' ' && !out.is_empty() && !out.ends_with(" ") { out.push(" ") }
+    }
+    out.trim()
+}
+
+// Without optimizing, as `blood test` builds, a window takes some seconds.
+@timeout(ms: 300000)
+test "Kennedy's words are written down as he said them, in English, within the eleven seconds he took" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(dir) = folder() else { assert true; return }
+        let w = tiny(dir)?
+        let sound = Wave.read(std.sys.Fs.read(std.path.join(dir, "jfk.wav"))?)?.heard()
+        let lines = w.transcribe(sound, .Same, "")
+        let all = std.text.join([l.text.clone() for l in lines], " ")
+        assert plain(all) == "and so my fellow americans ask not what your country can do for you ask what you can do for your country"
+        assert lines.len() >= 1 && lines[0].from < 1.0 && lines[lines.len() - 1].to <= 11.0
+    }
+}
+
+@timeout(ms: 300000)
+test "what Kennedy's voice sounds like to it is what numpy hears with the same filters" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(dir) = folder() else { assert true; return }
+        let m = Model.read(std.sys.Fs.read(std.path.join(dir, "ggml-tiny.bin"))?)?
+        let sound = Wave.read(std.sys.Fs.read(std.path.join(dir, "jfk.wav"))?)?.heard()
+        assert sound.len() == 176_000
+        let (bands, top) = hear(sound, 0, WINDOW, m.filters, m.bins, -std.f32.INFINITY)
+        assert bands.len() == 80 * 3000 && (top - 1.845032).abs() < 0.001
+        for (band, at, want) in [(3u64, 50u64, 0.368960f32), (30, 150, 0.522616), (60, 300, -0.387687), (15, 700, 0.264671), (45, 1050, 0.082230), (0, 0, -0.538742), (20, 2999, -0.538742)] {
+            assert (bands[band * 3000 + at] - want).abs() < 0.002
+        }
+    }
+}
+
+@timeout(ms: 300000)
+test "German is heard as German, written down in German, and written in English when that is asked for" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(dir) = folder() else { assert true; return }
+        let w = tiny(dir)?
+        let sound = Wave.read(std.sys.Fs.read(std.path.join(dir, "wein.wav"))?)?.heard()
+        let l = w.listening(.Same, "")
+        while w.step(mut l, sound, true) {}
+        assert Specials.of(w.model.shape.vocab).code(l.language) == "de"
+        let german = plain(std.text.join([x.text.clone() for x in l.lines], " "))
+        assert german.contains("lessing") && german.contains("junge wein") && german.contains("trinken")
+        let english = w.transcribe(sound, .English, "")
+        let said = plain(std.text.join([x.text.clone() for x in english], " "))
+        assert said.contains("the old") && said.contains("young man") && said.contains("drink")
+        assert english.len() >= 3 && english[0].from == 0.0 && english[english.len() - 1].to <= 37.0
+        // A file that says it is English, as many say that do not say, does not make German into English.
+        let hinted = w.listening(.Same, "")
+        w.hint_language(mut hinted, "en")
+        while w.step(mut hinted, sound, true) {}
+        assert Specials.of(w.model.shape.vocab).code(hinted.language) == "de"
+        // Told that it is German, it does not have to find out.
+        let told = w.listening(.English, "de")
+        assert told.language == (Specials.of(w.model.shape.vocab).language("de") ?? 0)
+    }
+}
+
+@timeout(ms: 300000)
+test "a window where nobody speaks is left without lines, and the sound after it is heard where it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(dir) = folder() else { assert true; return }
+        let w = tiny(dir)?
+        let voice = Wave.read(std.sys.Fs.read(std.path.join(dir, "jfk.wav"))?)?.heard()
+        // Forty seconds of nothing, and then Kennedy.
+        let sound: Vec<f32> = Vec.filled(640_000, 0.0)
+        for v in voice { sound.push(v) }
+        let lines = w.transcribe(sound, .Same, "en")
+        assert !lines.is_empty() && lines[0].from >= 39.0
+        assert plain(std.text.join([x.text.clone() for x in lines], " ")).ends_with("what you can do for your country")
+    }
+}
+
+@timeout(ms: 300000)
+test "English asked of English is only written down, with Kennedy's words as he said them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(dir) = folder() else { assert true; return }
+        let w = tiny(dir)?
+        let sound = Wave.read(std.sys.Fs.read(std.path.join(dir, "jfk.wav"))?)?.heard()
+        let same = w.transcribe(sound, .Same, "")
+        let english = w.transcribe(sound, .English, "")
+        assert english.len() == same.len() && english.all({ l => same.any({ m => m.text == l.text && m.from == l.from }) })
+    }
+}

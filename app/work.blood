@@ -60,7 +60,7 @@ priv fn hand_back(job: Job, move answer: Option<Done>, hands: Hands, out: std.sy
 
 /// Wakes the window. When the bell is full it rings already, and when the window is gone there is nobody to wake: it says
 /// whether it rang.
-priv fn ring_bell(bell: i32) -> bool needs { std.sys.Net } {
+fn ring_bell(bell: i32) -> bool needs { std.sys.Net } {
     let fd = std.os.from_raw(bell)
     let rang = (try std.sys.Net.send(fd, b"!")).is_ok()
     let _ = std.os.into_raw(move fd)
@@ -88,6 +88,8 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
         // These too: the relay hands the film to the television, looks at one that is kept, and paints subtitles.
         .Cast(_) | .Beam(_) | .Keep(_) | .Paint { .. } => .None
+        // Only the lane that listens has what it listens with.
+        .Listen { .. } => .None
         .KeepWords { hash, file, order } => .Some(.KeptWords { video: order.video.clone(), hash: hash.clone(), language: match tools.places.kept_words(hash, file) { .Some(path) => keep_words(shelf, WordsOrder { path, ..order.clone() }), .None => "" } })
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })

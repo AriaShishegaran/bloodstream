@@ -1,0 +1,107 @@
+/// The half of Whisper that hears: 30 seconds of what `hear` made of the sound become 1500 moments that the writing half looks
+/// back at. And attention, which both halves have: each moment looks at all the others, and takes most from those that answer
+/// what it asks.
+namespace bloodstream.words
+
+/// What the encoder makes of 30 seconds: `audio_ctx` rows of `audio_state` numbers. `bands` is what `hear` gave, with
+/// `2 * audio_ctx` numbers to a row.
+pub fn Whisper.listen(w: Whisper, bands: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let s = w.model.shape
+    let (n, mels, frames, t) = (s.audio_state, s.mels, 2 * s.audio_ctx, s.audio_ctx)
+    let bytes = w.model.bytes.view_of()
+    // Two layers that each look at three moments side by side; the second one at every other moment, so half as many come out.
+    let wide: Vec<f32> = Vec.filled(frames * mels * 3, 0.0)
+    for f in 0..frames {
+        for c in 0..mels {
+            for k in 0..3u64 {
+                if f + k >= 1 && f + k - 1 < frames { wide[(f * mels + c) * 3 + k] = bands[c * frames + f + k - 1] }
+            }
+        }
+    }
+    let first = times_weight(wide, frames, bytes, w.first, w.first_bias)
+    bend(mut first.view_of_mut())
+    let two: Vec<f32> = Vec.filled(t * n * 3, 0.0)
+    for f in 0..t {
+        for k in 0..3u64 {
+            let from = 2 * f + k
+            if from >= 1 && from - 1 < frames { for c in 0..n { two[(f * n + c) * 3 + k] = first[(from - 1) * n + c] } }
+        }
+    }
+    let x = times_weight(two, t, bytes, w.second, w.second_bias)
+    bend(mut x.view_of_mut())
+    add_into(mut x.view_of_mut(), w.heard_places)
+    for layer in w.hearing {
+        let q = layer.look.ask(x, t, bytes, s.audio_head)
+        let (k, v) = layer.look.keys(x, t, bytes, true)
+        let seen = attend(heads_of(q, t, s.audio_head), heads_of(k, t, s.audio_head), turned_heads(v, t, s.audio_head), Sizes { asked: t, seen: t, heads: s.audio_head, before: .None })
+        layer.look.answer(mut x, seen, t, bytes)
+        layer.think.apply(mut x, t, bytes)
+    }
+    normalize(x, n, w.heard_gain, w.heard_shift)
+}
+
+/// How many rows ask, how many are looked at, in how many heads, and, for writing, how many were written before the first that
+/// asks: none of them can see what comes after itself.
+@derive(Copy)
+pub struct Sizes { pub asked: u64, pub seen: u64, pub heads: u64, pub before: Option<u64> }
+
+/// `x`, `t` rows of `heads` heads side by side, as one head after the other.
+pub fn heads_of(x: [f32], t: u64, heads: u64) -> Vec<f32> {
+    let n = x.len() / std.num.max(t, 1)
+    let d = n / heads
+    let out: Vec<f32> = Vec.filled(x.len(), 0.0)
+    for i in 0..t { for h in 0..heads { for j in 0..d { out[(h * t + i) * d + j] = x[i * n + h * d + j] } } }
+    out
+}
+
+/// The same, each head turned over: a row for each of its numbers.
+pub fn turned_heads(x: [f32], t: u64, heads: u64) -> Vec<f32> {
+    let n = x.len() / std.num.max(t, 1)
+    let d = n / heads
+    let out: Vec<f32> = Vec.filled(x.len(), 0.0)
+    for i in 0..t { for h in 0..heads { for j in 0..d { out[(h * d + j) * t + i] = x[i * n + h * d + j] } } }
+    out
+}
+
+/// Each row of the queries `q` looks at the keys `k` and takes from the values `v` (as `heads_of`, `heads_of` and
+/// `turned_heads` gave them). What it took comes back as rows, the heads side by side again.
+pub fn attend(q: [f32], k: [f32], v: [f32], z: Sizes) -> Vec<f32> needs { std.tasks.Tasks } {
+    let d = q.len() / std.num.max(z.asked * z.heads, 1)
+    let split: Vec<f32> = Vec.filled(q.len(), 0.0)
+    let rows = z.asked * z.heads
+    if rows * z.seen * d < 400_000 {
+        attend_rows(q, k, v, z, 0, mut split.view_of_mut())
+    } else {
+        let per = std.num.max(rows / (std.num.max(std.tasks.Tasks.width(), 1) * 3), 4)
+        std.tasks.par_for_chunks_mut<f32>(mut split.view_of_mut(), per * d) { c: u64, mut part: [f32] => attend_rows(q, k, v, z, c * per, mut part) }
+    }
+    let out: Vec<f32> = Vec.filled(q.len(), 0.0)
+    let n = d * z.heads
+    for h in 0..z.heads { for i in 0..z.asked { for j in 0..d { out[i * n + h * d + j] = split[(h * z.asked + i) * d + j] } } }
+    out
+}
+
+/// Rows `first..` of all the heads' queries, as many as `out` has room for, one head at a time.
+priv fn attend_rows(q: [f32], k: [f32], v: [f32], z: Sizes, first: u64, mut out: [f32]) {
+    let d = q.len() / std.num.max(z.asked * z.heads, 1)
+    let end = first + out.len() / d
+    let r = first
+    while r < end {
+        let h = r / z.asked
+        let to = std.num.min(end, (h + 1) * z.asked)
+        let (from_row, rows) = (r - h * z.asked, to - r)
+        let qh = q[h * z.asked * d..(h + 1) * z.asked * d]
+        let kh = k[h * z.seen * d..(h + 1) * z.seen * d]
+        let vh = v[h * d * z.seen..(h + 1) * d * z.seen]
+        let marks: Vec<f32> = Vec.filled(rows * z.seen, 0.0)
+        block(qh, kh, [], Right { k: d, at: 0, half: false }, (from_row, from_row + rows), (0, z.seen), mut marks.view_of_mut(), (z.seen, 1))
+        for i in 0..rows {
+            let row = marks.items.slice_mut(i * z.seen, (i + 1) * z.seen)
+            if z.before is .Some(b) { for j in b + from_row + i + 1..z.seen { row[j] = -std.f32.INFINITY } }
+            soften(mut row)
+        }
+        let start = (r - first) * d
+        block(marks, vh, [], Right { k: z.seen, at: 0, half: false }, (0, rows), (0, d), mut out[start..start + rows * d], (d, 1))
+        r = to
+    }
+}

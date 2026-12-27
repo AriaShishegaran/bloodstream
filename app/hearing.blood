@@ -1,0 +1,198 @@
+/// The lane that makes subtitles by listening to a film: one worker, which keeps what it listens with and where it is in the film from
+/// one job to the next. What it wrote down is kept in the caches with the stretches of the film it listened to, so that nothing is
+/// listened to twice, not even after the film was closed.
+namespace bloodstream
+
+/// What it listens with: the smallest model of Whisper, in the file of whisper.cpp, and what it has to be.
+priv const MODEL_URL: str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+priv const MODEL_SUM: str = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+priv const MODEL_SIZE: u64 = 77_691_713
+/// So many seconds of the film are listened to in one job, so that the window hears how it goes and can ask for another place.
+priv const TURN: f64 = 45.0
+/// A turn is asked for about as often as it is long. When none was for so long, the film stands still, or is over.
+priv const REST_AFTER_NS: u64 = 120_000_000_000
+/// Stretches that are so near each other are one.
+priv const MEETS: f64 = 1.0
+
+/// What came of listening.
+pub enum Heard {
+    /// What it listens with is being fetched. That happens once.
+    Fetching
+    /// All that was written down of the film so far, and the stretch around the place that was asked for that was listened to.
+    Lines { lines: Vec<bloodstream.media.Line>, from: f64, until: f64, ended: bool }
+    /// Why it could not, for the person to read.
+    Failed(str)
+}
+
+/// A stretch of the film that was listened to, in seconds, and whether it reaches the end.
+@derive(Copy, Eq, Show)
+pub struct Listened { pub from: f64, pub to: f64, pub ended: bool = false }
+
+/// What the worker keeps from one job to the next.
+struct Listener {
+    key: str = ""
+    task: bloodstream.words.Task = .Same
+    lines: Vec<bloodstream.media.Line> = []
+    heard: Vec<Listened> = []
+    /// Where it listens now: a list of at most one, the part of the film it asks for next, and where its stretch begins.
+    ear: Vec<Ear> = []
+    ask: f64 = 0.0
+    begun: f64 = 0.0
+}
+
+/// Where the lines of the film `key` are kept, in its own language or in English.
+pub fn Places.made_words(p: Places, key: str, task: bloodstream.words.Task) -> str {
+    std.path.join(std.path.join(p.caches, "listening"), "$key-${if task is .English { "english" } else { "own" }}.srt")
+}
+
+priv fn stretches_of(path: str) -> str { "$path.heard" }
+
+/// One job at a time, as long as the lanes are open.
+fn staff_listen(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let held = Listener {}
+    let whisper: Vec<bloodstream.words.Whisper> = []
+    loop {
+        // What it listens with is large, so it is let go of once nobody has wanted it for a while. It is on the disk.
+        let next: std.Result<Job, std.sync.RecvTimeoutError> = if whisper.is_empty() { match (try jobs.recv()) { .Ok(j) => .Ok(j), .Err(_) => break } } else { jobs.recv_timeout(REST_AFTER_NS) }
+        if next is .Err(.Timeout) { whisper = []; held.ear = []; continue }
+        let .Ok(job) = move next else { break }
+        let .Listen { key, at, task, round } = job else { continue }
+        if !hands.wants_listen(round) { continue }
+        if whisper.is_empty() {
+            let (ready, why) = model_for(tools.places, { => if out.send(.Heard { round, news: .Fetching }).is_ok() { let _ = ring_bell(tools.bell) } })
+            if move ready is .Some(w) { whisper.push(w) } else {
+                if out.send(.Heard { round, news: .Failed(why) }).is_ok() { let _ = ring_bell(tools.bell) }
+                continue
+            }
+        }
+        if held.key != key || held.task != task { held.begin(tools.places, key, task) }
+        let news = held.listen(whisper[0], (at, round), hands) { ask => relay.spoken_at(key, ask, { => hands.wants_listen(round) }) }
+        held.keep(tools.places)
+        if out.send(.Heard { round, news }).is_ok() { let _ = ring_bell(tools.bell) }
+    }
+}
+
+/// What it listens with, from the caches, or else fetched once, after `fetching` says so. Else why not.
+priv fn model_for(places: Places, fetching: () -> ()) -> (Option<bloodstream.words.Whisper>, str) needs { bloodstream.sources.Web, std.sys.Fs } {
+    let path = places.words_model()
+    let bytes: Vec<u8> = (try std.sys.Fs.read(path)).ok() ?? []
+    if !is_model(bytes) {
+        fetching()
+        let got: Result<Vec<u8>, bloodstream.sources.Trouble> = try bloodstream.sources.Web.load(MODEL_URL, MODEL_SIZE)
+        let .Ok(came) = move got else { return (.None, "Bloodstream could not get ready to listen. Check that $HERE is online, and try again.") }
+        if !is_model(came) { return (.None, "Bloodstream could not get ready to listen, since what came was damaged. Try again later.") }
+        // When it cannot be kept, it is fetched again the next time, and works this time all the same.
+        let _kept = (try std.sys.Fs.make_dir_all(std.path.join(places.caches, "listening"))).is_ok() && (try std.sys.Fs.write_atomic(path, came)).is_ok()
+        bytes = came
+    }
+    let made: Result<bloodstream.words.Whisper, std.Malformed> = try { bloodstream.words.Whisper.of(bloodstream.words.Model.read(move bytes)?)? }
+    match move made { .Ok(w) => (.Some(w), ""), .Err(_) => (.None, "Bloodstream could not get ready to listen. Try again later.") }
+}
+
+priv fn is_model(bytes: [u8]) -> bool { bytes.len() == MODEL_SIZE && bloodstream.renewal.sum_of(bytes) == MODEL_SUM }
+
+/// Another film, or the same in another language: what was kept of it is read.
+fn Listener.begin(mut l: Listener, places: Places, key: str, task: bloodstream.words.Task) needs { std.sys.Fs } {
+    let path = places.made_words(key, task)
+    l.key = key.clone()
+    l.task = task
+    l.ear = []
+    l.heard = stretches_in((try std.sys.Fs.read(stretches_of(path))).ok() ?? [])
+    // Lines without the stretches they came from are not to be trusted to be all there are.
+    l.lines = if l.heard.is_empty() { [] } else { bloodstream.media.read_subtitles((try std.sys.Fs.read(path)).ok() ?? []) }
+}
+
+/// Keeps what was written down, beside the stretches that were listened to. When that cannot be done it is only done again.
+fn Listener.keep(l: Listener, places: Places) needs { std.sys.Fs } {
+    if l.key.is_empty() { return }
+    let path = places.made_words(l.key, l.task)
+    let said = std.bytes.of_str(bloodstream.media.srt_of(l.lines))
+    let heard = std.bytes.of_str(stretches_text(l.heard))
+    let _kept = (try std.sys.Fs.make_dir_all(std.path.join(places.caches, "listening"))).is_ok() && (try std.sys.Fs.write_atomic(path, said)).is_ok() && (try std.sys.Fs.write_atomic(stretches_of(path), heard)).is_ok()
+}
+
+/// "12.5 70.25 0", a stretch on each line, and 1 at the end of one that reaches the end of the film.
+fn stretches_text(all: [Listened]) -> str {
+    let out = std.bytes.Bytes.new()
+    for s in all { out.push_str("${s.from} ${s.to} ${if s.ended { "1" } else { "0" }}\n") }
+    out.to_str() ?? ""
+}
+
+/// What `stretches_text` wrote. A line that is not like that is left out, since it is only somebody's cache.
+fn stretches_in(bytes: [u8]) -> Vec<Listened> {
+    let text = std.text.from_utf8_lossy(bytes)
+    let out: Vec<Listened> = []
+    for line in text.lines() {
+        let words = std.text.split_whitespace(line)
+        if words.len() != 3 { continue }
+        let (from, to) = ((try std.num.parse_f64(words[0])).ok() ?? -1.0, (try std.num.parse_f64(words[1])).ok() ?? -1.0)
+        if !(from >= 0.0 && to >= from && to < 1e7) { continue }
+        out.push(Listened { from, to, ended: words[2] == "1" })
+    }
+    out
+}
+
+/// Listens on from `at` seconds of the film: after what was heard there already, for one turn, or until another listening is wanted.
+/// `hear` gives the part of the film at a time, once it is here.
+fn Listener.listen(mut l: Listener, w: bloodstream.words.Whisper, asked: (f64, u64), hands: Hands, hear: (f64) -> Option<bloodstream.relay.Spoken>) -> Heard needs { std.tasks.Tasks } {
+    let (at, round) = asked
+    let start = at
+    for s in l.heard { if at >= s.from - MEETS && at < s.to + MEETS { start = s.to; if s.ended { return l.lines_around(s.from) } } }
+    let goes_on = !l.ear.is_empty()
+    let ear = l.ear.pop() ?? Ear.new(w, (l.task, ""), start)
+    if !goes_on || !(start >= ear.heard() - MEETS && start <= ear.next + MEETS) || l.heard.find_index({ s => s.from == l.begun }) is .None {
+        ear = Ear.new(w, (l.task, ""), start)
+        l.ask = start
+        l.begun = start
+        l.heard.push(Listened { from: start, to: start })
+    }
+    let (taken, ended): (f64, bool) = (0.0, false)
+    while taken < TURN && hands.wants_listen(round) {
+        let came = hear(l.ask)
+        let .Some(piece) = came else { break }
+        if piece.to <= l.ask { break }
+        taken += piece.to - l.ask
+        l.ask = piece.to
+        let last = piece.last
+        l.add(ear.take(w, piece))
+        if last { l.add(ear.finish(w)); ended = true; break }
+    }
+    let k = l.heard.find_index({ s => s.from == l.begun }) ?? 0
+    l.heard[k].to = std.f64.max(l.heard[k].to, if ended { ear.next } else { ear.heard() })
+    l.heard[k].ended = ended
+    if !ended { l.ear.push(ear) }
+    l.begun = merge(mut l.heard, l.begun)
+    l.lines_around(l.begun)
+}
+
+/// Everything that was written down, and the stretch that begins at `from`.
+priv fn Listener.lines_around(l: Listener, from: f64) -> Heard {
+    let s = match l.heard.find_index({ s => s.from == from }) { .Some(k) => l.heard[k], .None => Listened { from, to: from } }
+    .Lines { lines: l.lines.clone(), from: s.from, until: s.to, ended: s.ended }
+}
+
+/// Adds lines that were just written down, in the order of the film. What lies in another stretch was written down already.
+priv fn Listener.add(mut l: Listener, move lines: Vec<bloodstream.media.Line>) {
+    if lines.is_empty() { return }
+    for line in move lines {
+        if l.heard.any({ s => s.from != l.begun && line.from >= s.from && line.from < s.to }) { continue }
+        l.lines.push(line)
+    }
+    l.lines.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
+}
+
+/// Makes stretches that meet into one, in the order of the film, and says where the one that began at `begun` begins now.
+fn merge(mut all: Vec<Listened>, begun: f64) -> f64 {
+    all.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
+    let out: Vec<Listened> = []
+    let now = begun
+    for s in all {
+        let n = out.len()
+        if n > 0 && s.from <= out[n - 1].to + MEETS {
+            if s.from == begun { now = out[n - 1].from }
+            if s.to >= out[n - 1].to { out[n - 1].to = s.to; out[n - 1].ended = s.ended }
+        } else { out.push(s) }
+    }
+    all = out
+    now
+}

@@ -46,6 +46,20 @@ pub fn web_captions(lines: [Line], shift: f64) -> str {
     out
 }
 
+/// The same lines as SRT, which nearly every player reads.
+pub fn srt_of(lines: [Line]) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for l in lines {
+        if l.to <= l.from || l.text.trim_view().is_empty() { continue }
+        n += 1
+        out.push("$n\n${clock(l.from).replace(".", ",")} --> ${clock(l.to).replace(".", ",")}\n")
+        for words in l.text.split("\n") { if !words.trim_view().is_empty() { out.push(words.trim()); out.push("\n") } }
+        out.push("\n")
+    }
+    out
+}
+
 /// The lines that are there between `span.0` and `span.1` seconds, each `shift` seconds later than it says, as WebVTT for one part of a list
 /// of parts. One that goes on into the next part is in both, which is how a television expects it.
 pub fn words_part(lines: [Line], shift: f64, span: (f64, f64)) -> str {

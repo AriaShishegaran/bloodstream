@@ -1,0 +1,34 @@
+/// The sound of a part of a film as one channel, for listening to what is said in it: the middle channel where there is one, since that
+/// is where films put the voices, and else all of them at once. Read with Blood alone, on a Mac too. Pure.
+namespace bloodstream.sound
+
+/// One channel of the sound in `units`, which lie in `bytes`, and how many samples a second it has. Nothing when it cannot be read.
+pub fn spoken(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<(Vec<f32>, u32)> {
+    if units.is_empty() { return .None }
+    let (pcm, places, rate): (Vec<f32>, Vec<Place>, u32) = match s.kind {
+        .Dts | .TrueHd => {
+            let u = (if s.kind is .Dts { unpack_dts(units, bytes) } else { unpack_truehd(units, bytes) })?
+            ([n.to_f32() / 8_388_608.0 for n in u.pcm], u.places.clone(), u.rate)
+        }
+        _ => {
+            let read: Option<(Vec<f32>, Vec<Place>, u32)> = try read_in_blood(s, units, bytes)
+            read?
+        }
+    }
+    if places.is_empty() || rate == 0 { return .None }
+    .Some((one_channel(pcm, places), rate))
+}
+
+/// The middle channel of `pcm`, or all of its channels together.
+fn one_channel(pcm: [f32], places: [Place]) -> Vec<f32> {
+    let n = places.len()
+    let middle: Option<u64> = if n > 2 { places.find_index({ p => p == .Center }) } else { .None }
+    if middle is .Some(c) { return [pcm[i * n + c] for i in 0..pcm.len() / n] }
+    [mean(pcm[i * n..i * n + n]) for i in 0..pcm.len() / n]
+}
+
+priv fn mean(xs: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for x in xs { sum += x }
+    sum / std.num.max(xs.len(), 1).to_f32()
+}

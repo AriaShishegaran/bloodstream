@@ -9,14 +9,15 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
 | `media` | Reads Matroska and MP4, writes fragmented MP4 and playlists, reads subtitles. Pure |
 | `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television. On a Mac with macOS's own codecs (`codec.blood`), and on Linux with blood-media's (`blood.blood`) |
+| `words` | Hears what is said in a sound and writes it down, with the times it is said: OpenAI's Whisper, in Blood, reading the model file of whisper.cpp. Pure, and fast because of `maths.blood`, which shares rows of sums between the cores. `scripts/listen` fetches what its tests listen to |
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession, and `sources/linux` with libcurl |
 | `renewal` | A newer Bloodstream: asks GitHub once a day, fetches it, checks that it is ours, and puts it in the place of this one in one step. What only reads and compares is in `news.blood` |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
-| `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there |
+| `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there. `spoken.blood` hands the sound of a part to whoever listens to what is said |
 | `player` | AVFoundation on a Mac (`mac.blood`), libmpv on Linux (`mpv.blood`), and how a film is sent to another place in it: see `course.blood`. `airplay.blood` hands it to an Apple TV. Hands out pictures, which say when it is there |
 | `window` | What macOS knows of the windows: full screen, the lights, the layer that the film plays on, and its panels to save and choose a file |
 | `wishes` | Media keys, headsets, Control Center, and the app's menu. `wishes/linux` is the same on Linux: D-Bus, written in Blood, for MPRIS, and for a screen that stays on while a film plays |
-| `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
+| `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others. `made` and `hearing` make subtitles by listening |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
 | `icon` | What is drawn when Bloodstream is packed: the icon, and how the disk image opens. `scripts/bundle` runs it |
 | `tools` | Programs for whoever works on this. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is. `tools/renewal` tries a disk image as the next version, in a temporary folder: run it before a release |
@@ -37,13 +38,15 @@ blood pkg fetch                                         # once in a new checkout
 blood test app                                          # one package, while you work
 blood build bloodstream.main --dev -o build/bloodstream
 build/bloodstream look home home.png                    # any page as a picture. --light, --compact, --small, --point:X,Y. Needs the graphics card
+build/bloodstream listen film.mkv                       # what is said in a film or a WAV, as SRT. --english, --language de, --from 600, --model FILE
+scripts/listen                                          # what the tests of words listen to, into build/listen
 scripts/check                                           # everything, at the end
 scripts/linux --install                                 # on Linux: builds it, and puts it into ~/.local
 ```
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home home-new home-waiting home-failed films films-years films-all-years search library kept settings settings-kept settings-carry film film-kept film-unkeep sources many show show-kept show-waiting finding opening playing captions cast cast-none casting airplay surround failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped small-letters large-letters largest-letters small-letters-float largest-letters-float disc disc-menu disc-cast disc-there disc-float small-disc large-disc largest-disc largest-disc-float update update-page update-getting update-failed update-film settings-update settings-update-failed settings-version`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
+`look` knows: `home home-new home-waiting home-failed films films-years films-all-years search library kept settings settings-kept settings-carry film film-kept film-unkeep sources many show show-kept show-waiting finding opening playing captions captions-made cast cast-none casting airplay surround failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped small-letters large-letters largest-letters small-letters-float largest-letters-float disc disc-menu disc-cast disc-there disc-float small-disc large-disc largest-disc largest-disc-float update update-page update-getting update-failed update-film settings-update settings-update-failed settings-version`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
 
 ## Rules
 

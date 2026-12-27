@@ -1,0 +1,56 @@
+/// What the next word may be, before it is picked: the rules of Whisper's times. A line begins with a time and ends with one,
+/// times only go forward, and when a time is likelier than any word, it is a time.
+namespace bloodstream.words
+
+/// How warm the picking is, how far the times of this window have come, and which word is a space alone.
+@derive(Copy)
+priv struct Sift { warmth: f32, timed: bool, seek_delta: u64, space: u32 }
+
+/// Takes out of `odds` what may not come after `tokens`, and gives back how likely each word is, as logarithms.
+priv fn sift(mut odds: Vec<f32>, tokens: [u32], s: Specials, f: Sift) -> Vec<f32> {
+    let n = odds.len()
+    let none = -std.f32.INFINITY
+    let times = s.times.to_u64()
+    if f.warmth > 0.0 { for v in mut odds { v = v / f.warmth } }
+    // A window does not begin with its end, nor with a space.
+    if tokens.is_empty() {
+        odds[s.end.to_u64()] = none
+        if f.space.to_u64() < n { odds[f.space.to_u64()] = none }
+    }
+    for t in [s.untimed, s.start, s.silence, s.turn, s.english, s.same, s.before] { odds[t.to_u64()] = none }
+    for i in 0..s.languages { odds[(s.start + 1).to_u64() + i] = none }
+    let last_timed = !tokens.is_empty() && tokens[tokens.len() - 1] >= s.times
+    let before_timed = tokens.len() < 2 || tokens[tokens.len() - 2] >= s.times
+    // Times come in pairs, one where a line ends and one where the next begins, and a pair is followed by words.
+    if last_timed {
+        if before_timed { for i in times..n { odds[i] = none } } else { for i in 0..s.end.to_u64() { odds[i] = none } }
+    }
+    // The first line begins with a time, as OpenAI's own rules have it, within the first second.
+    if tokens.is_empty() { for i in 0..n { if i < times || i >= times + 51 { odds[i] = none } } }
+    if f.timed { for i in times..std.num.min(times + f.seek_delta / 2, n) { odds[i] = none } }
+    let chances = logs(odds)
+    let top_time: f32 = none
+    for i in times..n { if chances[i] > top_time { top_time = chances[i] } }
+    let all_times: f32 = 0.0
+    if top_time > none { for i in times..n { if chances[i] > none { all_times += std.f32.exp(chances[i] - top_time) } } }
+    let time = if all_times > 0.0 { std.f32.ln(all_times) + top_time } else { none }
+    let top_word: f32 = none
+    for i in 0..times { if chances[i] > top_word { top_word = chances[i] } }
+    if time > top_word {
+        for i in 0..times {
+            odds[i] = none
+            chances[i] = none
+        }
+    }
+    chances
+}
+
+/// The logarithm of how likely each word is.
+priv fn logs(odds: [f32]) -> Vec<f32> {
+    let top: f32 = -std.f32.INFINITY
+    for v in odds { if v > top { top = v } }
+    let sum: f32 = 0.0
+    for v in odds { if v > -std.f32.INFINITY { sum += std.f32.exp(v - top) } }
+    let all = std.f32.ln(sum) + top
+    [if v > -std.f32.INFINITY { v - all } else { -std.f32.INFINITY } for v in odds]
+}

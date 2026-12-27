@@ -1,6 +1,7 @@
 /// The program. It is the app, and started once more by the app, it is the torrent engine.
 ///
 /// `bloodstream` opens the window. `bloodstream engine CONFIG` is the engine. `bloodstream look PAGE FILE` photographs a page,
+/// `bloodstream listen FILE.wav` writes down what is said in it as SRT (see `app/listen.blood`),
 /// and `bloodstream rehearse FOLDER STEP...` runs the whole app without a window, in a home of its own inside FOLDER. `bloodstream again PID APP` is how one that
 /// was replaced opens the newer one: it waits until PID is gone.
 namespace bloodstream
@@ -27,6 +28,11 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
         let good = provide { ui.WindowHost } { look(move a, args[2], size, point) }
         return if good { 0 } else { 1 }
+    }
+    if args.len() >= 2 && args[0] == "listen" {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let places = if std.os.target() is .MacOs { Places.mac(home) } else { Places.linux(home, std.sys.Env.var("XDG_DATA_HOME") ?? "", std.sys.Env.var("XDG_CACHE_HOME") ?? "") }
+        return provide { std.tasks.PoolTasks } { listen_to_file(args[1..], places) }
     }
     let rehearsal: Option<Script> = .None
     let places = if args.len() >= 1 && args[0] == "rehearse" {

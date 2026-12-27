@@ -94,9 +94,9 @@ pub enum Stage {
     Over
 }
 
-/// Lines for the film, and where they come from.
+/// Lines for the film, and where they come from: the film, an add-on, or Bloodstream, which listens to it: see `made.blood`.
 @derive(Copy, Eq)
-pub enum Captions { Off, Inside(u64), Outside(u64) }
+pub enum Captions { Off, Inside(u64), Outside(u64), Made(bloodstream.words.Task) }
 
 /// What lies open over the film: subtitles and sound, the televisions, or the other sources.
 @derive(Copy, Eq)
@@ -175,6 +175,8 @@ pub struct Watching {
     pub noted: f64 = 0.0
     /// What was skipped of it: see `skipping.blood`.
     pub passed: Passed = Passed {}
+    /// How the subtitles that Bloodstream makes come along.
+    pub making: Making = Making {}
 }
 
 /// Skipping ahead near the end: from where, how many times by now, and when last.
@@ -332,6 +334,8 @@ pub struct App {
     /// "2026-12-26"
     pub today: str = ""
     pub tries: u64 = 0
+    /// The last listening to a film that was asked for: see `made.blood`.
+    pub rounds: u64 = 0
     /// For the workers, and for the thread that has the window.
     pub jobs: Vec<Job> = []
     pub orders: Vec<Order> = []

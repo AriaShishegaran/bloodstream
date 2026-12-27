@@ -107,7 +107,7 @@ pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable nee
 /// Keeps `film`, to hand out its parts, and says how to play it.
 priv fn Relay.keep_film(r: Relay, film: Film, o: Order) -> Playable {
     let (sounds, captions) = choices(film.header, o)
-    let p = Playable { key: film.key.clone(), url: if o.whole { r.url("${o.hash}-${o.file}", "film.mp4") } else { r.url(film.key, "film.m3u8") }, length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters(), shape: film.shape() }
+    let p = Playable { key: film.key.clone(), url: if o.whole { r.url("${o.hash}-${o.file}", "film.mp4") } else { r.url(film.key, "film.m3u8") }, length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters(), shape: film.shape(), listens: film.listens() }
     let there = r.door.with_mutex { mut d => d.key.clone() }
     r.films.with_mutex { mut all =>
         all.retain({ f => f.key != film.key })

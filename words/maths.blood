@@ -1,0 +1,236 @@
+/// The sums that the network is made of: rows of numbers times rows of weights, on all the cores there are, four rows by four
+/// at a time. The weights are half floats where they lie in the model file, or floats.
+namespace bloodstream.words
+
+/// What a row of numbers is multiplied with: rows of floats, or rows of half floats that begin at byte `at` of `bytes`.
+@derive(Copy)
+priv struct Right { k: u64, at: u64, half: bool }
+
+/// `x` is `m` rows of `w.cols` numbers. Each comes out as `w.rows` numbers: what it gives with each row of `w`, and `bias`.
+pub fn times_weight(x: [f32], m: u64, bytes: [u8], w: Tensor, bias: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let out = product(x, m, [], bytes, Right { k: w.cols, at: w.at, half: true }, w.rows)
+    if !bias.is_empty() { add_rows(mut out, bias) }
+    out
+}
+
+/// `a` is `m` rows of `k`, `b` is `n` rows of `k`, and each row of `a` with each row of `b` makes `m` rows of `n`.
+pub fn times(a: [f32], m: u64, b: [f32], n: u64, k: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    product(a, m, b, [], Right { k, at: 0, half: false }, n)
+}
+
+/// Adds `row` to each row of `x`.
+pub fn add_rows(mut x: [f32], row: [f32]) {
+    let n = row.len()
+    for i in 0..x.len() / n { for j in 0..n { x[i * n + j] += row[j] } }
+}
+
+priv fn product(a: [f32], m: u64, b: [f32], bytes: [u8], r: Right, n: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let out: Vec<f32> = Vec.filled(m * n, 0.0)
+    if m == 0 || n == 0 { return out }
+    let width = std.num.max(std.tasks.Tasks.width(), 1)
+    // Little work is quicker done at once than shared.
+    if width == 1 || m * n * r.k < 200_000 {
+        block(a, b, bytes, r, (0, m), (0, n), mut out.view_of_mut(), (n, 1))
+        return out
+    }
+    if m >= 16 {
+        // Whole rows for each, a few times as many parts as there are cores, so that none waits long for the last.
+        let per = std.num.max((m / (width * 3) + 3) / 4 * 4, 4)
+        std.tasks.par_for_chunks_mut<f32>(mut out.view_of_mut(), per * n) { c: u64, mut part: [f32] =>
+            let i = c * per
+            block(a, b, bytes, r, (i, i + part.len() / n), (0, n), mut part, (n, 1))
+        }
+        return out
+    }
+    // A few rows, as the words are, one by one: each part has some of the weights, and writes its numbers down a column.
+    let per = std.num.max((n / (width * 4) + 3) / 4 * 4, 4)
+    let turned: Vec<f32> = Vec.filled(m * n, 0.0)
+    std.tasks.par_for_chunks_mut<f32>(mut turned.view_of_mut(), per * m) { c: u64, mut part: [f32] =>
+        let j = c * per
+        block(a, b, bytes, r, (0, m), (j, j + part.len() / m), mut part, (1, m))
+    }
+    if m == 1 { return turned }
+    for i in 0..m { for j in 0..n { out[i * n + j] = turned[j * m + i] } }
+    out
+}
+
+/// Rows `rows.0..rows.1` of `a` with rows `cols.0..cols.1` of the right side. The one for row `i` and column `j` goes to
+/// `out[(i - rows.0) * step.0 + (j - cols.0) * step.1]`.
+priv fn block(a: [f32], b: [f32], bytes: [u8], r: Right, rows: (u64, u64), cols: (u64, u64), mut out: [f32], step: (u64, u64)) {
+    let i = rows.0
+    while i < rows.1 {
+        let tall = std.num.min(rows.1 - i, 4)
+        let j = cols.0
+        while j < cols.1 {
+            let wide = std.num.min(cols.1 - j, 4)
+            let place = (i - rows.0) * step.0 + (j - cols.0) * step.1
+            if tall == 4 && wide == 4 {
+                let s = if r.half { four_by_four_half(a, i, bytes, r, j) } else { four_by_four(a, i, b, r.k, j) }
+                for y in 0..4u64 { for x in 0..4u64 { out[place + y * step.0 + x * step.1] = s[y * 4 + x] } }
+            } else if wide == 4 {
+                for y in 0..tall {
+                    let s = if r.half { one_by_four_half(a, i + y, bytes, r, j) } else { one_by_four(a, i + y, b, r.k, j) }
+                    for x in 0..4u64 { out[place + y * step.0 + x * step.1] = s[x] }
+                }
+            } else {
+                for y in 0..tall { for x in 0..wide { out[place + y * step.0 + x * step.1] = dot(a, i + y, b, bytes, r, j + x) } }
+            }
+            j += wide
+        }
+        i += tall
+    }
+}
+
+/// Rows `i..i + 4` of `a` with rows `j..j + 4` of `b`.
+priv fn four_by_four(a: [f32], i: u64, b: [f32], k: u64, j: u64) -> [f32; 16] {
+    let (a0, a1, a2, a3) = (a[i * k..(i + 1) * k], a[(i + 1) * k..(i + 2) * k], a[(i + 2) * k..(i + 3) * k], a[(i + 3) * k..(i + 4) * k])
+    let (b0, b1, b2, b3) = (b[j * k..(j + 1) * k], b[(j + 1) * k..(j + 2) * k], b[(j + 2) * k..(j + 3) * k], b[(j + 3) * k..(j + 4) * k])
+    let z = std.simd.f32x4.splat(0.0)
+    let (c00, c01, c02, c03, c10, c11, c12, c13) = (z, z, z, z, z, z, z, z)
+    let (c20, c21, c22, c23, c30, c31, c32, c33) = (z, z, z, z, z, z, z, z)
+    let p: u64 = 0
+    while p + 4 <= k {
+        let (x0, x1, x2, x3) = (std.simd.f32x4.load_slice(a0, p), std.simd.f32x4.load_slice(a1, p), std.simd.f32x4.load_slice(a2, p), std.simd.f32x4.load_slice(a3, p))
+        let (y0, y1, y2, y3) = (std.simd.f32x4.load_slice(b0, p), std.simd.f32x4.load_slice(b1, p), std.simd.f32x4.load_slice(b2, p), std.simd.f32x4.load_slice(b3, p))
+        c00 = x0.fma(y0, c00); c01 = x0.fma(y1, c01); c02 = x0.fma(y2, c02); c03 = x0.fma(y3, c03)
+        c10 = x1.fma(y0, c10); c11 = x1.fma(y1, c11); c12 = x1.fma(y2, c12); c13 = x1.fma(y3, c13)
+        c20 = x2.fma(y0, c20); c21 = x2.fma(y1, c21); c22 = x2.fma(y2, c22); c23 = x2.fma(y3, c23)
+        c30 = x3.fma(y0, c30); c31 = x3.fma(y1, c31); c32 = x3.fma(y2, c32); c33 = x3.fma(y3, c33)
+        p += 4
+    }
+    let s: [f32; 16] = [
+        c00.reduce_add(), c01.reduce_add(), c02.reduce_add(), c03.reduce_add(), c10.reduce_add(), c11.reduce_add(), c12.reduce_add(), c13.reduce_add()
+        c20.reduce_add(), c21.reduce_add(), c22.reduce_add(), c23.reduce_add(), c30.reduce_add(), c31.reduce_add(), c32.reduce_add(), c33.reduce_add()
+    ]
+    // What is left when `k` is not a multiple of 4.
+    while p < k {
+        for y in 0..4u64 { for x in 0..4u64 { s[y * 4 + x] += a[(i + y) * k + p] * b[(j + x) * k + p] } }
+        p += 1
+    }
+    s
+}
+
+/// The same, with half floats on the right.
+priv fn four_by_four_half(a: [f32], i: u64, bytes: [u8], r: Right, j: u64) -> [f32; 16] {
+    let k = r.k
+    let (a0, a1, a2, a3) = (a[i * k..(i + 1) * k], a[(i + 1) * k..(i + 2) * k], a[(i + 2) * k..(i + 3) * k], a[(i + 3) * k..(i + 4) * k])
+    let w = r.at + j * k * 2
+    let (w0, w1, w2, w3) = (w, w + k * 2, w + k * 4, w + k * 6)
+    let z = std.simd.f32x4.splat(0.0)
+    let (c00, c01, c02, c03, c10, c11, c12, c13) = (z, z, z, z, z, z, z, z)
+    let (c20, c21, c22, c23, c30, c31, c32, c33) = (z, z, z, z, z, z, z, z)
+    let p: u64 = 0
+    while p + 4 <= k {
+        let (x0, x1, x2, x3) = (std.simd.f32x4.load_slice(a0, p), std.simd.f32x4.load_slice(a1, p), std.simd.f32x4.load_slice(a2, p), std.simd.f32x4.load_slice(a3, p))
+        let y0 = std.simd.f16x4.load(bytes, w0 + p * 2).to_f32()
+        let y1 = std.simd.f16x4.load(bytes, w1 + p * 2).to_f32()
+        let y2 = std.simd.f16x4.load(bytes, w2 + p * 2).to_f32()
+        let y3 = std.simd.f16x4.load(bytes, w3 + p * 2).to_f32()
+        c00 = x0.fma(y0, c00); c01 = x0.fma(y1, c01); c02 = x0.fma(y2, c02); c03 = x0.fma(y3, c03)
+        c10 = x1.fma(y0, c10); c11 = x1.fma(y1, c11); c12 = x1.fma(y2, c12); c13 = x1.fma(y3, c13)
+        c20 = x2.fma(y0, c20); c21 = x2.fma(y1, c21); c22 = x2.fma(y2, c22); c23 = x2.fma(y3, c23)
+        c30 = x3.fma(y0, c30); c31 = x3.fma(y1, c31); c32 = x3.fma(y2, c32); c33 = x3.fma(y3, c33)
+        p += 4
+    }
+    let s: [f32; 16] = [
+        c00.reduce_add(), c01.reduce_add(), c02.reduce_add(), c03.reduce_add(), c10.reduce_add(), c11.reduce_add(), c12.reduce_add(), c13.reduce_add()
+        c20.reduce_add(), c21.reduce_add(), c22.reduce_add(), c23.reduce_add(), c30.reduce_add(), c31.reduce_add(), c32.reduce_add(), c33.reduce_add()
+    ]
+    while p < k {
+        for y in 0..4u64 { for x in 0..4u64 { s[y * 4 + x] += a[(i + y) * k + p] * half(bytes, w + (x * k + p) * 2) } }
+        p += 1
+    }
+    s
+}
+
+/// Row `i` of `a` with rows `j..j + 4` of `b`.
+priv fn one_by_four(a: [f32], i: u64, b: [f32], k: u64, j: u64) -> [f32; 4] {
+    let a0 = a[i * k..(i + 1) * k]
+    let (b0, b1, b2, b3) = (b[j * k..(j + 1) * k], b[(j + 1) * k..(j + 2) * k], b[(j + 2) * k..(j + 3) * k], b[(j + 3) * k..(j + 4) * k])
+    let z = std.simd.f32x4.splat(0.0)
+    let (c0, c1, c2, c3) = (z, z, z, z)
+    let p: u64 = 0
+    while p + 4 <= k {
+        let x = std.simd.f32x4.load_slice(a0, p)
+        c0 = x.fma(std.simd.f32x4.load_slice(b0, p), c0)
+        c1 = x.fma(std.simd.f32x4.load_slice(b1, p), c1)
+        c2 = x.fma(std.simd.f32x4.load_slice(b2, p), c2)
+        c3 = x.fma(std.simd.f32x4.load_slice(b3, p), c3)
+        p += 4
+    }
+    let s: [f32; 4] = [c0.reduce_add(), c1.reduce_add(), c2.reduce_add(), c3.reduce_add()]
+    while p < k {
+        for x in 0..4u64 { s[x] += a0[p] * b[(j + x) * k + p] }
+        p += 1
+    }
+    s
+}
+
+/// The same, with half floats on the right.
+priv fn one_by_four_half(a: [f32], i: u64, bytes: [u8], r: Right, j: u64) -> [f32; 4] {
+    let k = r.k
+    let a0 = a[i * k..(i + 1) * k]
+    let w = r.at + j * k * 2
+    let (w0, w1, w2, w3) = (w, w + k * 2, w + k * 4, w + k * 6)
+    let z = std.simd.f32x4.splat(0.0)
+    let (c0, c1, c2, c3) = (z, z, z, z)
+    let p: u64 = 0
+    while p + 4 <= k {
+        let x = std.simd.f32x4.load_slice(a0, p)
+        c0 = x.fma(std.simd.f16x4.load(bytes, w0 + p * 2).to_f32(), c0)
+        c1 = x.fma(std.simd.f16x4.load(bytes, w1 + p * 2).to_f32(), c1)
+        c2 = x.fma(std.simd.f16x4.load(bytes, w2 + p * 2).to_f32(), c2)
+        c3 = x.fma(std.simd.f16x4.load(bytes, w3 + p * 2).to_f32(), c3)
+        p += 4
+    }
+    let s: [f32; 4] = [c0.reduce_add(), c1.reduce_add(), c2.reduce_add(), c3.reduce_add()]
+    while p < k {
+        for x in 0..4u64 { s[x] += a0[p] * half(bytes, w + (x * k + p) * 2) }
+        p += 1
+    }
+    s
+}
+
+/// Row `i` of `a` with row `j` of the right side.
+priv fn dot(a: [f32], i: u64, b: [f32], bytes: [u8], r: Right, j: u64) -> f32 {
+    let k = r.k
+    let s: f32 = 0.0
+    for p in 0..k { s += a[i * k + p] * (if r.half { half(bytes, r.at + (j * k + p) * 2) } else { b[j * k + p] }) }
+    s
+}
+
+/// Each row of `n` made to have a mean of 0 and a spread of 1, then scaled by `gain` and moved by `shift`.
+pub fn normalize(x: [f32], n: u64, gain: [f32], shift: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(x.len(), 0.0)
+    for i in 0..x.len() / n {
+        let row = x[i * n..(i + 1) * n]
+        let mean: f32 = 0.0
+        for v in row { mean += v }
+        mean = mean / n.to_f32()
+        let spread: f32 = 0.0
+        for v in row { spread += (v - mean) * (v - mean) }
+        let scale = 1.0 / (spread / n.to_f32() + 0.00001).sqrt()
+        for j in 0..n { out[i * n + j] = (row[j] - mean) * scale * gain[j] + shift[j] }
+    }
+    out
+}
+
+/// The bend after each layer of the network that thinks: GELU, with the exact error function as Whisper has it.
+pub fn bend(mut x: [f32]) {
+    for v in mut x { v = 0.5 * v * (1.0 + std.f32.erf(v * 0.70710677)) }
+}
+
+/// Makes `x` sum to 1, the large ones larger: softmax.
+pub fn soften(mut x: [f32]) {
+    let top: f32 = -std.f32.INFINITY
+    for v in x { if v > top { top = v } }
+    let sum: f32 = 0.0
+    for v in mut x {
+        v = if v == -std.f32.INFINITY { 0.0 } else { std.f32.exp(v - top) }
+        sum += v
+    }
+    if sum > 0.0 { for v in mut x { v = v / sum } }
+}
+
+/// Adds `b` to `a`, number by number.
+pub fn add_into(mut a: [f32], b: [f32]) { for i in 0..a.len() { a[i] += b[i] } }

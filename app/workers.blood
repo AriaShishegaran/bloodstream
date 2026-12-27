@@ -33,6 +33,8 @@ priv struct Now {
     keep_hash: str = ""
     kept: Vec<str> = []
     forget: Vec<str> = []
+    /// The listening that is wanted, or 0: see `hearing.blood`.
+    listen: u64 = 0
 }
 
 /// So many sources are remembered: what plays, what comes next, and some that were closed.
@@ -96,6 +98,11 @@ pub fn Hands.tell_keep(h: Hands, number: u64, hash: str, kept: Vec<str>) { h.now
 /// Whether the run `number` may go on.
 pub fn Hands.wants_keep(h: Hands, number: u64) -> bool { number > 0 && !h.is_stopping() && h.now.with_mutex { mut n => n.keep == number } }
 
+/// Says which listening to a film is wanted, or 0 for none. One that is not wanted gives up.
+pub fn Hands.tell_listen(h: Hands, round: u64) { h.now.with_mutex { mut n => n.listen = round } }
+
+pub fn Hands.wants_listen(h: Hands, round: u64) -> bool { round > 0 && !h.is_stopping() && h.now.with_mutex { mut n => n.listen == round } }
+
 /// Asks the owner of the torrents to delete one, and hands over what was asked since the last time.
 pub fn Hands.ask_forget(h: Hands, hash: str) { h.now.with_mutex { mut n => n.forget.push(hash.clone()) } }
 pub fn Hands.take_forgotten(h: Hands) -> Vec<str> { h.now.with_mutex { mut n => std.mem.take(mut n.forget) } }
@@ -131,7 +138,7 @@ pub fn Hands.take_asks(h: Hands) -> (Option<u64>, bool) { h.now.with_mutex { mut
 /// An `Open`, a `Status` or an `Ahead` for a try that nobody waits for any more.
 pub fn Hands.is_old(h: Hands, job: Job) -> bool {
     let (current, coming, keep) = h.now.with_mutex { mut n => (n.try_number, n.coming, n.keep) }
-    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, _ => false }
+    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, .Listen { round, .. } => !h.wants_listen(round), _ => false }
 }
 
 pub fn Hands.stop(h: Hands) { h.stopping.with { s => s.store(true, .Release) } }
@@ -161,6 +168,7 @@ pub linear struct Lanes {
     priv status: std.sync.Channel<Job>
     priv remote: std.sync.Channel<Job>
     priv disk: std.sync.Channel<Job>
+    priv listen: std.sync.Channel<Job>
     priv done: std.sync.Channel<Done>
     /// The window listens here.
     priv bell: std.os.Fd
@@ -168,21 +176,23 @@ pub linear struct Lanes {
 }
 
 /// How many workers each lane has. The engine has four, since some can wait long for a swarm, and the pictures of subtitles cannot.
-pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 4, .Status => 1, .Remote => 1, .Disk => 1 } }
+/// One listens, with all the cores.
+pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 4, .Status => 1, .Remote => 1, .Disk => 1, .Listen => 1 } }
 
 pub fn Lanes.open() -> Lanes needs { std.sys.Unix } fails { std.sys.IoError } {
     let (bell, ringer) = std.sys.Unix.pair_nonblocking()?
-    Lanes { web: .new(0), pictures: .new(0), engine: .new(0), status: .new(0), remote: .new(0), disk: .new(0), done: .new(0), bell, ringer }
+    Lanes { web: .new(0), pictures: .new(0), engine: .new(0), status: .new(0), remote: .new(0), disk: .new(0), listen: .new(0), done: .new(0), bell, ringer }
 }
 
 pub fn Lanes.close(move l: Lanes) needs { std.sys.Net } {
-    let Lanes { web, pictures, engine, status, remote, disk, done, bell, ringer } = move l
+    let Lanes { web, pictures, engine, status, remote, disk, listen, done, bell, ringer } = move l
     std.sync.Channel.release(move web)
     std.sync.Channel.release(move pictures)
     std.sync.Channel.release(move engine)
     std.sync.Channel.release(move status)
     std.sync.Channel.release(move remote)
     std.sync.Channel.release(move disk)
+    std.sync.Channel.release(move listen)
     std.sync.Channel.release(move done)
     std.sys.Net.close_quiet(move bell)
     std.sys.Net.close_quiet(move ringer)
@@ -194,7 +204,7 @@ pub fn Lanes.ringer(l: Lanes) -> i32 { l.ringer.borrow().raw_fd() }
 
 /// Puts a job in the queue of its lane. A queue that was closed takes nothing more.
 priv fn Lanes.send(l: Lanes, move job: Job) {
-    let sent = match job.lane() { .Web => l.web.try_send(job), .Pictures => l.pictures.try_send(job), .Engine => l.engine.try_send(job), .Status => l.status.try_send(job), .Remote => l.remote.try_send(job), .Disk => l.disk.try_send(job) }
+    let sent = match job.lane() { .Web => l.web.try_send(job), .Pictures => l.pictures.try_send(job), .Engine => l.engine.try_send(job), .Status => l.status.try_send(job), .Remote => l.remote.try_send(job), .Disk => l.disk.try_send(job), .Listen => l.listen.try_send(job) }
     let _ = sent
 }
 
@@ -228,6 +238,7 @@ pub fn Lanes.end(l: Lanes) {
     l.status.close()
     l.remote.close()
     l.disk.close()
+    l.listen.close()
 }
 
 /// Starts the workers, the relay and the engine's keeper, runs the window on this thread, and when it is closed ends them all:
@@ -241,7 +252,8 @@ priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstre
     let relays = std.sync.Channel.new<bloodstream.relay.Relay>(0)
     give_relay(relays, relay.share())
     give_relay(relays, relay.share())
-    let status = relays.with_receiver { given => l.web.with_receiver { web => l.pictures.with_receiver { pictures => l.engine.with_receiver { engine => l.status.with_receiver { status => l.remote.with_receiver { remote => l.disk.with_receiver { disk =>
+    give_relay(relays, relay.share())
+    let status = relays.with_receiver { given => l.web.with_receiver { web => l.pictures.with_receiver { pictures => l.engine.with_receiver { engine => l.status.with_receiver { status => l.remote.with_receiver { remote => l.disk.with_receiver { disk => l.listen.with_receiver { listen =>
         scope {
             let keeper = fork {
                 let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }
@@ -269,6 +281,14 @@ priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstre
                 let got: Option<bloodstream.relay.Relay> = (try rx.recv()).ok()
                 if move got is .Some(r) { staff_engine(engine, out, tools, mine, r); r.release() }
             }
+            let lane_listen = fork {
+                let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }
+                let rx = given.share()
+                defer Hands.release(move mine)
+                defer std.sync.Receiver.release(move rx)
+                let got: Option<bloodstream.relay.Relay> = (try rx.recv()).ok()
+                if move got is .Some(r) { staff_listen(listen, out, tools, mine, r); r.release() }
+            }
             let lane_web = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Web, web, out, tools, mine); mine.release() }
             let lane_pictures = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Pictures, pictures, out, tools, mine); mine.release() }
             let lane_status = fork { let mine = Hands { now: now.share(), unsaved: unsaved.share(), stopping: stopping.share(), asking: asking.share() }; staff_lane(.Status, status, out, tools, mine); mine.release() }
@@ -289,9 +309,10 @@ priv fn staff(mut a: App, l: Lanes, tools: Tools, hands: Hands, relay: bloodstre
             std.tasks.Task.join_ok(move lane_status)
             std.tasks.Task.join_ok(move lane_remote)
             std.tasks.Task.join_ok(move lane_disk)
+            std.tasks.Task.join_ok(move lane_listen)
             ended
         }
-    } } } } } } }
+    } } } } } } } }
     std.sync.Channel.close_drain(move relays) { move r => r.release() }
     std.sync.Sink.release(move out)
     Hands.release(move Hands { now, unsaved, stopping, asking })

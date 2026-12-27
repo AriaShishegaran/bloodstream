@@ -8,6 +8,9 @@ set -eu
 cd "$(dirname "$0")/.."
 . scripts/env
 
+# What `words` listens with, once `scripts/listen` fetched it. Without it, those tests say that they did nothing.
+if [ -z "${BLOODSTREAM_LISTEN:-}" ] && [ -f build/listen/wein.wav ]; then export BLOODSTREAM_LISTEN="$(pwd)/build/listen"; fi
+
 said=$(mktemp -d "${TMPDIR:-/tmp}/bloodstream-check.XXXXXX")
 trap 'rm -rf "$said"' EXIT
 # Not in the checkout: Blood takes a .blood folder there for the usual store, and says that it ignores it.

@@ -349,11 +349,13 @@ priv const NO_CAPTIONS: str = "off"
 
 /// Somebody chose the subtitles, or none. The episodes after this one begin the same way, and nothing that comes late changes it.
 pub fn App.keep_captions(mut a: App, which: Captions) {
-    if !a.is_watching() { return }
+    // What Bloodstream makes is for this film only, which has no others in that language.
+    if !a.is_watching() || which is .Made(_) { return }
     let language = match which {
         .Off => NO_CAPTIONS.clone()
         .Outside(i) => if i < a.watch[0].offered.len() { a.watch[0].offered[i].language.clone() } else { "" }
         .Inside(n) => match a.watch[0].playable { .Some(p) => language_of(p.captions, n), .None => "" }
+        .Made(_) => ""
     }
     let title = a.watch[0].title.clone()
     a.library.keep_captions(title, language)
@@ -384,6 +386,8 @@ pub fn App.pick_captions(mut a: App, which: Captions) {
     a.watch[0].lines = []
     a.watch[0].said = ""
     a.watch[0].menu = .Closed
+    a.watch[0].making = Making {}
+    if which is .Made(_) { a.make_captions() }
     a.change_words_there(false)
 }
 
