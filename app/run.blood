@@ -60,8 +60,8 @@ pub struct Screen {
     priv heard: bool = false
     priv told: Option<bloodstream.wishes.Told> = .None
     priv told_at: u64 = 0
-    /// The same on Linux: the line to the desktop, from the first film on. One at most, and none in a rehearsal, since the media keys are
-    /// the person's. It is asked for once for each film.
+    /// The same on Linux: the line to the desktop, from the first film that plays. One at most, and none in a rehearsal, since the media
+    /// keys are the person's. It is asked for once for each film.
     priv bus: Vec<bloodstream.wishes.linux.Bus> = []
     priv bus_asked: bool = false
     priv rehearsal: bool = false
@@ -370,7 +370,7 @@ priv fn tend_wishes(mut a: App, mut screen: Screen) -> bool needs { bloodstream.
 
 /// The same on Linux, where the desktop hears of the film by D-Bus, which also keeps the screen on while it plays here.
 priv fn tend_desktop(mut a: App, mut screen: Screen) -> bool needs { std.sys.Net, std.sys.Unix, std.sys.Env } {
-    let now = a.told()
+    let now = a.shown()
     if now is .None { screen.bus_asked = false }
     if screen.bus.is_empty() {
         if screen.rehearsal || screen.bus_asked || now is .None { return false }

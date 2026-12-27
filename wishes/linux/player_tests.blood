@@ -75,7 +75,7 @@ test "the buttons of the desktop are wishes, and each is answered" {
     let _ = s.tell(.Some(film()), 0)
     let plain: Vec<(str, str, bloodstream.wishes.Wish)> = [
         ("org.mpris.MediaPlayer2.Player", "PlayPause", .Toggle), ("org.mpris.MediaPlayer2.Player", "Play", .Play), ("org.mpris.MediaPlayer2.Player", "Pause", .Pause)
-        ("org.mpris.MediaPlayer2.Player", "Stop", .Pause), ("org.mpris.MediaPlayer2.Player", "Next", .Next), ("org.mpris.MediaPlayer2.Player", "Previous", .Before)
+        ("org.mpris.MediaPlayer2.Player", "Stop", .Stop), ("org.mpris.MediaPlayer2.Player", "Next", .Next), ("org.mpris.MediaPlayer2.Player", "Previous", .Before)
         ("org.mpris.MediaPlayer2", "Raise", .Pages), ("org.mpris.MediaPlayer2", "Quit", .Quit)
     ]
     for (face, member, wish) in plain {
