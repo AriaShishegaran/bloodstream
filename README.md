@@ -35,6 +35,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 
 This page describes the newest code. The download is version 0.1.6, and this came after it. To have it now, build it yourself.
 
+- **The quality** can be changed while a film plays.
 - **Channel lists:** paste one into Settings, and its channels show under Live.
 - **Channels that come as one endless stream,** as television itself sends them, play on a Mac too.
 - **MP2,** the sound of much of Europe’s television, plays on a Mac, also in an MKV.
@@ -86,6 +87,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 - **Browse** what is popular in films and shows, by list and by genre. The page of a title says what it is about and who made it, and shows more like it.
 - **The best source, picked for you.** Bloodstream takes the best picture that your connection carries without a stop, in the quality and the language you chose. How fast your connection is, it learns from the films you watch.
 - **Or pick it yourself.** Every source says in plain words what you get: the picture, the size, and how many people have it. You can narrow them to a quality or a language.
+- **Change the quality while you watch.** Press Q or the HD button, and the film goes on from the same place. If the other quality does not play, you are back where you were.
 - **A source that does not play is no dead end.** The next one is tried by itself.
 
 ### Watching
@@ -212,6 +214,7 @@ This is new, and was tried with two copies on one computer. Please [tell how it 
 | `[` and `]` | Subtitles sooner or later |
 | F, P, T | Full screen, small window, television |
 | N, Shift-N | The next episode, and the one before |
+| Q | The quality, when there is another one |
 | S | Other sources |
 | W | Watch together: copy an invite |
 

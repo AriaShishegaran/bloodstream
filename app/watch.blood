@@ -76,7 +76,11 @@ pub fn App.float_shape(a: App) -> f64 {
 /// Plays a film, or the episode called `video`.
 pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
     let detail: Option<bloodstream.core.Detail> = .None
-    if a.watch.any({ w => w.title.id == title.id }) { detail = a.watch[0].detail.clone() }
+    let picked: Option<Picked> = .None
+    if a.watch.any({ w => w.title.id == title.id }) {
+        detail = a.watch[0].detail.clone()
+        if a.watch[0].picked is .Some(p) { picked = .Some(Picked { quality: p.quality, like: p.like.clone() }) }
+    }
     // Another episode of what is on a television goes there too, and takes the place of the one before without an end in between.
     let on = a.is_casting() && a.watch[0].title.id == title.id
     let there: Option<bloodstream.engine.Device> = if on { a.watch[0].there.clone() } else { .None }
@@ -85,7 +89,7 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
     let air: Air = if casting is .Some(_) { .There } else { .No }
     a.leave(there is .None && air is .No)
     a.tries += 1
-    let w = Watching { title: title.clone(), detail, video: video.clone(), try_number: a.tries, since: a.now, moved: a.now, start: a.library.resume_at(title.id, video), followed: there is .Some(_) || air is .There, there, air, casting }
+    let w = Watching { title: title.clone(), detail, video: video.clone(), try_number: a.tries, since: a.now, moved: a.now, start: a.library.resume_at(title.id, video), followed: there is .Some(_) || air is .There, there, air, casting, picked }
     if a.desk.any({ d => d.title.id == title.id }) {
         w.detail = a.desk[0].detail.clone()
         // The page of the title has often asked already.
@@ -133,7 +137,8 @@ pub fn App.take_sources(mut a: App, base: str, video: str, came: Vec<bloodstream
         let all = std.mem.take(mut a.desk[0].sources)
         all.append_cloned(came)
         all = bloodstream.core.Source.distinct(move all)
-        wants.rank(mut all)
+        // What was asked for of the film that plays says nothing of the page beside it.
+        bloodstream.core.Wants { quality: a.settings.quality, like: .None, ..wants.clone() }.rank(mut all)
         a.desk[0].sources = all
         a.desk[0].asking.retain({ x => x != base })
     }
@@ -152,9 +157,10 @@ pub fn App.take_sources(mut a: App, base: str, video: str, came: Vec<bloodstream
     }
 }
 
-priv fn App.wants(a: App) -> bloodstream.core.Wants {
+pub fn App.wants(a: App) -> bloodstream.core.Wants {
     let failed: Vec<str> = if a.is_watching() { a.watch[0].failed.clone() } else { [] }
-    bloodstream.core.Wants { quality: a.settings.quality, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed }
+    let (quality, like): (bloodstream.core.Quality, Option<bloodstream.core.Source>) = if a.is_watching() && a.watch[0].picked is .Some(p) { (p.quality, .Some(p.like.clone())) } else { (a.settings.quality, .None) }
+    bloodstream.core.Wants { quality, like, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed }
 }
 
 /// How long the add-ons say that it is, in seconds, for what plays or for the page that is open. An episode is shorter than a film.
@@ -218,6 +224,7 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.watch[0].playable = .None
     a.watch[0].torrent = .None
     a.watch[0].picture = .None
+    a.watch[0].inside = []
     a.watch[0].stalled = false
     a.watch[0].menu = .Closed
     a.watch[0].words_due = .None
@@ -241,6 +248,7 @@ pub fn App.give_up(mut a: App, why: str) {
     a.leave_player()
     let key: Option<str> = match a.watch[0].source { .Some(s) => .Some(s.key()), .None => .None }
     if key is .Some(k) { a.watch[0].failed.push(k.clone()) }
+    if a.go_back_to_playing() { return }
     // The add-ons had their time.
     a.watch[0].asking = []
     // One that is kept and does not play after all is looked for like any other.

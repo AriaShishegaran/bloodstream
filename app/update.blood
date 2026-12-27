@@ -71,6 +71,8 @@ pub enum Msg {
     OpenMenu(Menu)
     PickCaptions(Captions)
     PickSound(u64)
+    /// None leaves it to the player: see `quality.blood`.
+    PickQuality(Option<bloodstream.core.Quality>)
     CastTo(bloodstream.engine.Device)
     /// To a television that somebody chooses in Apple's own list: see `airplay.blood`.
     AirPlay
@@ -128,7 +130,7 @@ pub enum Msg {
 pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Dragged(_) | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_) | .FloatSized { .. }) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
-pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) | .InStereo(_) }
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) | .PickQuality(_) | .InStereo(_) }
 
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { a.engine_gone_at = a.now; for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
@@ -210,6 +212,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .OpenMenu(m) => a.open_menu(m)
         .PickCaptions(c) => { a.keep_captions(c); a.pick_captions(c); if c == .Off && a.is_watching() { a.watch[0].menu = .Closed } }
         .PickSound(n) => a.pick_sound(n)
+        .PickQuality(q) => a.pick_quality(q)
         .CastTo(d) => a.cast_to(d)
         .AirPlay => a.ask_airplay()
         .InStereo(on) => a.play_in_stereo(on)
@@ -431,6 +434,7 @@ priv fn App.play_source(mut a: App, s: bloodstream.core.Source) {
     }
     if !a.desk.is_empty() { a.desk[0].listing = false }
     a.watch[0].failed = []
+    a.watch[0].picked = .None
     a.open_source(s)
 }
 
@@ -482,7 +486,7 @@ priv fn App.aim(mut a: App, at: Option<f32>, held: bool) {
 }
 
 priv fn App.open_menu(mut a: App, m: Menu) {
-    if !a.is_watching() || m is .Cast && !a.can.cast { return }
+    if !a.is_watching() || m is .Cast && !a.can.cast || m is .Quality && a.watch[0].menu != m && !a.can_change_quality() { return }
     a.watch[0].moved = a.now
     a.watch[0].menu = if a.watch[0].menu == m { .Closed } else { m }
     if a.watch[0].menu is .Cast { a.watch[0].looking = true; a.jobs.push(.Devices); a.fetch_along() }
