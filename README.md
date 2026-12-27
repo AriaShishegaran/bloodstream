@@ -37,6 +37,14 @@ open /Applications/Bloodstream.app
 
 `scripts/bundle` alone leaves the app in `build/Bloodstream.app`, so that you can try it before you install it. `scripts/bundle --help` tells what else it can do, such as make a disk image for another Mac.
 
+### On Linux
+
+Bloodstream also runs on Linux, as a first version that you build yourself: clone it as above, and run `scripts/linux --install`. It names what is missing, and puts Bloodstream into the menu of your desktop.
+
+It finds, plays and keeps your films and shows as on a Mac, and plays more kinds of files. It cannot send films to a television yet, does not hear media keys, and does not keep the screen awake. **It was tried on Debian 13 in a virtual machine, on Wayland and X11, without sound, and not on a real computer yet.** If you run it on one, please [tell how it went](https://github.com/erik-kroon/bloodstream/issues).
+
+### On a Mac
+
 The first time Bloodstream looks for televisions, macOS may ask whether it may find devices on your network. Say yes to send films to a television, or no if you watch only on the Mac. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
 ## What it can do
