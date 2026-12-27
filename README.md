@@ -82,7 +82,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 
 <p align="center">
 <img src="docs/images/intro.png" width="49%" alt="The beginning of an episode, with an offer in the corner to skip the intro">
-<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left, and the sounds of the film with their kinds on the right">
+<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left with four sizes under them, and the sounds of the film with their kinds on the right">
 </p>
 
 - **Jump anywhere.** The picture follows while you hold the bar. A part that is not here yet begins once two seconds of it are.
