@@ -34,6 +34,8 @@ pub struct Playable {
     pub shape: Option<(u64, u64)> = .None
     /// What is said in it can be listened to: see `spoken.blood`.
     pub listens: bool = false
+    /// What the player has to say to the address besides, as names and values. Nothing for a film that the relay hands out.
+    pub headers: Vec<(str, str)> = []
 }
 
 /// A chapter: where it begins, in seconds of the film as the player counts them, and its name, in the language of the person when

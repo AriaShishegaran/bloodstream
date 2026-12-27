@@ -36,6 +36,8 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 This page describes the newest code. The download is version 0.1.6, and this came after it. To have it now, build it yourself.
 
 - **Faster jumps,** on a Mac and if you turn them on: a small copy of the film shows a picture at once, wherever you jump, until the good one is there.
+- **Channel lists:** paste one into Settings, and its channels show under Live.
+- **Channels and films from a web address** that want to be asked in a certain way, as some add-ons say, now play.
 
 ### Linux
 
@@ -153,6 +155,16 @@ This is new. A film has played on one Chromecast so far, and with AirPlay on one
 
 Press **Keep** on a film or an episode, and all of it comes to your computer while Bloodstream is open, also when you watch nothing. It then plays without a network, from where you were, with its subtitles. What you keep is never tidied away, and does not count toward the room for films. **Let it go** deletes it. What you watch always comes first, and 5 GB of your disk stay free.
 
+### Live channels
+
+Do you have a channel list, a file that ends with `.m3u` or `.m3u8`? Paste its address into **Settings**, under Add-ons, or where the file is on your computer. In Finder, Option-Command-C copies that. Its channels then show under **Live**, by group, and in the search. Press one, and it plays.
+
+- **An address has to begin with `https://`,** since a list often has your password in it. If yours begins with `http://`, save the list as a file.
+- **A list is asked for again** after six hours at the earliest. One from a file is read anew each time.
+- **Not on a Mac yet:** a channel that is one endless MPEG-TS stream, and not in parts (HLS). It says so when you press it.
+
+This is new. It was tried with test channels from Apple and Mux, with a server that wants to be asked in a certain way, and with a list of 11,000 channels, of which none was played. On Linux nobody has tried it. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with your list.
+
 ### Small comforts
 
 - **Everything works without a mouse.** Arrows go to the nearest thing, Return presses it, Escape goes back. The line at the bottom always says what is picked and what the keys do to it.
@@ -163,7 +175,7 @@ Press **Keep** on a film or an episode, and all of it comes to your computer whi
 - **No network?** What the add-ons said before is still there.
 - **Updates with one press.** When a new version is out, Home says so. Nothing changes until you press **Update**, and never during a film. **Look now** in **Settings** asks at once. On Linux, the button leads to the page of the new version.
 - **Watch in IINA, VLC or mpv** instead, if you like one of them better.
-- **Live channels and events,** if you add an add-on that has them. Bloodstream brings none.
+- **Live channels and events,** from an add-on that has them, or from a channel list of your own. Bloodstream brings none.
 
 ### Together with a friend
 
@@ -245,6 +257,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
+- **To a channel list and its channels,** if you add one: the server of the list is asked for the whole list, and that of a channel hears that you watch it. macOS tells it the version of your system and your language as well. The pictures of the channels come from wherever the list says. Channels whose address begins with `http://` are not encrypted, so others on the way can see which one it is.
 - **To IntroDB,** when you watch a show, and no more than once a week: the whole list of where intros and credits are is fetched, so nobody hears which show it is for. **Never** under “Skip intros and credits” in **Settings** turns that off.
 - **To GitHub,** when you open Bloodstream, and every few hours while it is open: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.
 

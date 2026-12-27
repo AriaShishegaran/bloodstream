@@ -1,0 +1,106 @@
+/// Channel lists in the app: added in Settings, shown under Live, and played.
+namespace bloodstream
+
+priv const LIST_AT: str = "https://tv.example/public/news.m3u"
+priv const CHANNELS: str = "#EXTM3U\n#EXTINF:-1 group-title=\"News\" http-referrer=\"https://one.example/\",One\nhttp://tv.example/one.m3u8\n#EXTINF:-1 group-title=\"Sport\",Two\nhttps://tv.example/two.m3u8\n"
+
+/// A web on which only the list is, whatever else is asked for.
+priv layer ListWeb(at: str): bloodstream.sources.Web {
+    fn get(url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { if url == at { std.bytes.of_str(CHANNELS) } else { fail .Refused(404) } }
+    fn stop() {}
+}
+
+/// Somebody pasted `words` into the field in Settings and pressed Return. The places that are asked.
+priv fn pasted(mut a: App, words: str) -> Vec<str> {
+    a.addon = ui.TextField {}
+    a.hear(.AddonTyped(typed(a.addon, words)))
+    a.jobs = []
+    a.hear(.AddAddon)
+    [base.clone() for base in asked_places(a)]
+}
+priv fn asked_places(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in a.jobs { if j is .Manifest { base } { out.push(base.clone()) } }
+    out
+}
+
+test "a list is added like an add-on, and its channels show under Live" {
+    let a = started()
+    assert !a.has_live()
+    let base = pasted(mut a, LIST_AT)[0].clone()
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ListWeb(LIST_AT) } {
+        let s = bloodstream.sources.Shelf { folder: "/kept" }
+        std.sys.Fs.make_dir_all(s.folder)?
+        a.land(.Manifest { base: base.clone(), all: .Ok(list_manifest(s, base)?) })
+        assert a.has_live() && a.settings.addons[3].name == "news" && a.notice.contains("news is added") && a.addon.value.is_empty()
+        assert addon_has(a.settings.addons[3]) == "Live channels"
+        a.jobs = []
+        a.hear(.Go(.Live))
+        let .Some(r) = a.grid() else { assert false; return }
+        assert r.list.genres == ["News", "Sport"]
+        a.land(.List { spot: .Live, list: r.list.clone(), asked: r.asked.clone(), titles: .Ok(list_titles(s, base, r.asked)?) })
+        let t = a.grid() is .Some(g) && g.titles.len() == 2 && g.titles[0].name == "One"
+        assert t
+        // Pressed, a channel plays from the address in the list, and its server hears what the list asks for.
+        let one = (a.grid() ?? Row { name: "", list: r.list.clone() }).titles[0].clone()
+        a.hear(press_of(one))
+        assert a.jobs.any({ j => j is .Streams { base: b, .. } && b == base })
+        a.land(.Streams { base: base.clone(), video: one.id.clone(), sources: list_sources(s, (base.clone(), "news"), one.id)? })
+        let opens = a.jobs.any({ j => j is .Open { source, .. } && source.url == "http://tv.example/one.m3u8" && source.plain && source.from == "news" && source.headers == [("Referer", "https://one.example/")] })
+        assert opens && list_detail(s, base, one.id)?.title == one
+        // Another day the channel can be gone.
+        let gone: Result<bloodstream.core.Detail, bloodstream.sources.Trouble> = try list_detail(s, base, "channel-0")
+        assert gone is .Err(why) && why == .Strange
+    }
+}
+
+test "a list from a file is read where it lies, and one that is not there is said to be missing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ListWeb("") } {
+        let s = bloodstream.sources.Shelf { folder: "/kept" }
+        std.sys.Fs.make_dir_all("/lists")?
+        std.sys.Fs.write("/lists/my tv.m3u", std.bytes.of_str(CHANNELS))?
+        let a = started()
+        let base = pasted(mut a, "/lists/my tv.m3u")[0].clone()
+        assert list_manifest(s, base)?.addon.name == "my tv"
+        let none = pasted(mut a, "/lists/none.m3u")[0].clone()
+        let r: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble> = try list_manifest(s, none)
+        let .Err(why) = r else { assert false; return }
+        a.land(.Manifest { base: none, all: .Err(why) })
+        assert a.notice.contains("can’t read that file") && a.settings.addons.len() == 3
+    }
+}
+
+test "an address that does not look like a list is one all the same when that is what is there" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ListWeb("https://tv.example/mine") } {
+        let s = bloodstream.sources.Shelf { folder: "/kept" }
+        std.sys.Fs.make_dir_all(s.folder)?
+        let a = started()
+        assert pasted(mut a, "https://tv.example/mine/") == ["https://tv.example/mine"]
+        let m = fetch_manifest(s, "https://tv.example/mine")?
+        assert bloodstream.core.Addon.is_list(m.addon.base) && m.lists[0].genres == ["News", "Sport"]
+        // Twice is once.
+        for _ in 0..2u64 { a.land(.Manifest { base: "https://tv.example/mine", all: .Ok(fetch_manifest(s, "https://tv.example/mine")?) }) }
+        assert a.settings.addons.len() == 4 && a.live_lists().len() == 1
+        let none: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble> = try fetch_manifest(s, "https://other.example")
+        assert none is .Err(why) && why == .Refused(404)
+    }
+}
+
+test "a list is never fetched over a connection that others can read, and nonsense is said to be that" {
+    let a = started()
+    assert pasted(mut a, "http://tv.example/get.php?username=me&password=secret&type=m3u").is_empty() && a.notice.contains("Save the list as a file")
+    assert pasted(mut a, "my channels").is_empty() && a.notice.contains("no address")
+    assert pasted(mut a, "https://titles").is_empty() && a.notice.contains("already")
+}
+
+test "a channel that does not play says so, and offers no other source where there is none" {
+    let a = started()
+    a.settings.addons.push(bloodstream.core.Addon { base: "m3u:/x.m3u", name: "x", catalogs: true, streams: true })
+    let t = bloodstream.core.Title { id: "channel-1", kind: .Tv, name: "One", from: "m3u:/x.m3u" }
+    a.hear(.Play { title: t.clone(), video: t.id.clone() })
+    a.land(.Streams { base: "m3u:/x.m3u", video: t.id.clone(), sources: [bloodstream.core.Source { name: "One", url: "http://tv.example/one", plain: true }] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(bloodstream.relay.Playable { key: "k", url: "http://tv.example/one" }) })
+    a.notice = ""
+    a.follow(.Failed("-12939"), 0.0, 0.0)
+    assert a.watch[0].stage is .Failed(why) && why.contains("off the air") && a.notice.is_empty()
+}

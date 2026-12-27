@@ -99,3 +99,26 @@ pub fn Addon.base_from(typed: str) -> Option<str> {
     if t.len() <= scheme || t.contains(" ") { return .None }
     .Some(t)
 }
+
+/// The base of a channel list begins with this, to tell it from an add-on's. After it comes the address of the list, or where its file is.
+priv const LIST: str = "m3u:"
+
+/// Whether it is a channel list, which answers from a file what a server of an add-on would.
+pub fn Addon.is_list(base: str) -> bool { base.starts_with(LIST) }
+
+/// The base of the list at `place`, and the other way round.
+pub fn Addon.list_base(place: str) -> str { "$LIST$place" }
+pub fn Addon.list_place(base: str) -> str { if base.starts_with(LIST) { base[LIST.len()..].clone() } else { base.clone() } }
+
+/// The base of a channel list from what somebody pasted: an address or the path of a file that ends with `.m3u` or `.m3u8`, or an address
+/// that asks for one, as `get.php?type=m3u_plus` does.
+pub fn Addon.list_from(typed: str) -> Option<str> {
+    let t = typed.trim()
+    // macOS puts a path with spaces into quotes.
+    if t.len() > 2 && (t.starts_with("'") && t.ends_with("'") || t.starts_with("\"") && t.ends_with("\"")) { t = t[1..t.len() - 1].clone() }
+    let low = std.text.lower(t)
+    let is_file = t.starts_with("/")
+    if !is_file && (!(low.starts_with("https://") || low.starts_with("http://")) || t.contains(" ")) { return .None }
+    let path = if is_file { low.clone() } else { low.split("#")[0].split("?")[0].clone() }
+    if path.ends_with(".m3u") || path.ends_with(".m3u8") || !is_file && low.contains("type=m3u") { .Some(Addon.list_base(t)) } else { .None }
+}

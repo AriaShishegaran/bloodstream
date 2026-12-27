@@ -56,7 +56,8 @@ priv fn MacPlayer.at_host(p: MacPlayer, host: f64) -> f64 needs { Av } {
 /// Adds the other release, at `url`, to the film that plays, which is the light one or the good one as `light` says.
 fn Player.pair_up(mut p: Player, url: str, lay: bloodstream.media.Lay, light: bool) -> bool needs { Av, mackit.base.Cf } {
     if p.mac.len() != 1 { return false }
-    let .Some(q) = MacPlayer.open(url, 0.0) else { return false }
+    // It comes from the relay on this Mac, which needs to be told nothing else.
+    let .Some(q) = MacPlayer.open(url, 0.0, []) else { return false }
     q.wants_play = false
     p.mac.push(q)
     p.pair = [Pair { lay: lay.clone(), duet: Duet { front: if light { .Good } else { .Light } } }]

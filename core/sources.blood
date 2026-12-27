@@ -19,6 +19,10 @@ pub struct Source {
     pub seeders: Option<u32> = .None
     pub bytes: u64 = 0
     pub facts: Facts = Facts {}
+    /// What has to be said to the address besides, as the add-on or the list that named it asks: names and values. See `Source.say`.
+    pub headers: Vec<(str, str)> = []
+    /// It may come over a connection that is not encrypted, since the person has it in a channel list of their own.
+    pub plain: bool = false
 }
 
 /// What the person wants of a source.
@@ -132,6 +136,23 @@ pub fn Source.distinct(move sources: Vec<Source>) -> Vec<Source> {
         }
     }
     out
+}
+
+/// More than so many headers, or longer ones, no honest server asks for.
+priv const MOST_HEADERS: u64 = 16
+priv const LONGEST_HEADER: u64 = 2048
+/// These say how the answer is sent, and that is between the player and the server.
+priv const NOT_OURS: [str; 13] = ["host", "connection", "content-length", "content-type", "transfer-encoding", "range", "if-range", "accept-encoding", "upgrade", "te", "trailer", "expect", "keep-alive"]
+
+/// Adds something to say to the address, such as which page it is linked from. An add-on or a list can ask for anything, so only plain
+/// letters go along: a new line in it could say something else altogether.
+pub fn Source.say(mut s: Source, name: str, value: str) {
+    let (key, says) = (std.text.lower(name), value.trim())
+    let is_name = !name.is_empty() && name.len() <= 64 && std.bytes.of_str(key).all({ b => (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' })
+    let is_plain = !says.is_empty() && says.len() <= LONGEST_HEADER && std.bytes.of_str(says).all({ b => b >= 0x20 && b < 0x7F })
+    if !is_name || !is_plain || NOT_OURS.any({ n => n == key }) { return }
+    s.headers.retain({ h => std.text.lower(h.0) != key })
+    if s.headers.len() < MOST_HEADERS { s.headers.push((name.clone(), says)) }
 }
 
 /// "1080p · Disc · H.265 · HDR".

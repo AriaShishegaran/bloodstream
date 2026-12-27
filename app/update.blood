@@ -224,10 +224,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .CloseFilm => a.close_film()
         .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
-        .AddAddon => match bloodstream.core.Addon.base_from(a.addon.value) {
-            .Some(base) => if a.settings.addons.any({ x => x.base == base }) { a.tell("You have that add-on already.") } else { a.jobs.push(.Manifest { base }) }
-            .None => a.tell("That is no address of an add-on. It begins with https:// and often ends with manifest.json.")
-        }
+        .AddAddon => a.add_addon()
         .SwitchAddon(i) => if i < a.settings.addons.len() { a.settings.addons[i].on = !a.settings.addons[i].on; a.addons_changed() }
         .RaiseAddon(i) => if i > 0 && i < a.settings.addons.len() { let x = a.settings.addons[i].clone(); a.settings.addons[i] = a.settings.addons[i - 1].clone(); a.settings.addons[i - 1] = x; a.addons_changed() }
         .RemoveAddon(i) => if i < a.settings.addons.len() { let base = a.settings.addons[i].base.clone(); a.settings.addons.retain({ x => x.base != base }); a.addons_changed() }
@@ -611,10 +608,12 @@ priv fn App.take_lines(mut a: App, url: str, try_number: u64, lines: Vec<bloodst
 }
 
 priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble>) {
-    let known = a.settings.addons.find_index({ x => x.base == base })
+    // At the address of an add-on there was a channel list, perhaps, and that has another base.
+    let found = match all { .Ok(m) => m.addon.base.clone(), .Err(_) => base.clone() }
+    let known = a.settings.addons.find_index({ x => x.base == found })
     match all {
         .Ok(m) => {
-            a.manifests.retain({ x => x.addon.base != base })
+            a.manifests.retain({ x => x.addon.base != found })
             a.manifests.push(m.clone())
             if known is .None {
                 a.settings.addons.push(m.addon.clone())
@@ -626,7 +625,7 @@ priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources
             // Somebody who went to Films before any add-on answered sees its grid now.
             if (a.page == .Section(.Films) && a.films is .None) || (a.page == .Section(.Shows) && a.shows is .None) || (a.page == .Section(.Live) && a.live is .None) { a.enter(a.page.clone()) }
         }
-        .Err(why) => if known is .None { a.tell(match why { .Strange => "There is no add-on at that address.", .Refused(n) => "That server said no ($n).", _ => "That server does not answer." }) } else if a.rows.is_empty() { a.tell("Your add-ons do not answer. Is this Mac online?") }
+        .Err(why) => if known is .None { a.tell(match why { .Strange => if bloodstream.core.Addon.is_list(base) { "There are no channels in that list." } else { "There is no add-on and no channel list at that address." }, .Refused(n) => "That server said no ($n).", _ => if bloodstream.core.Addon.list_place(base).starts_with("/") { "Bloodstream can’t read that file. Check that it is there." } else { "That server does not answer." } }) } else if a.rows.is_empty() { a.tell("Your add-ons do not answer. Is this Mac online?") }
     }
 }
 

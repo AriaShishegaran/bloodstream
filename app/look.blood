@@ -67,6 +67,12 @@ pub fn sample(name: str) -> Option<App> {
             }
         }
         "settings" => a.page = .Section(.Settings)
+        "settings-channels" => {
+            a.settings.addons = [a.settings.addons[0].clone(), bloodstream.core.Addon { base: bloodstream.core.Addon.list_base("https://tv.example/public/news.m3u?key=1"), name: "news", catalogs: true, streams: true }]
+            a.page = .Section(.Settings)
+            a.want = page_id().child("settings").child("page").child("addons").child("rows").child("add").child("field").child("add")
+            a.settle = false
+        }
         "update" | "update-page" | "update-getting" | "update-failed" | "update-film" | "settings-update" | "settings-update-failed" | "settings-version" => a.renewal_sample(film, name)
         "film" | "sources" => { a.open_sample(film); a.desk[0].listing = name == "sources" }
         "many" => {

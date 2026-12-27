@@ -54,6 +54,8 @@ fi
 number=$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)
 
 # NSAllowsLocalNetworking: the player asks the relay, a server on this Mac, over plain http. Everything else stays https.
+# NSAllowsArbitraryLoadsForMedia: many channels of a list that somebody adds come over plain http. It is for the player only, and Apple asks for
+# it, though macOS 27 played them without it too. That a film which an add-on names still needs https is up to `app/work.blood`.
 # NSLocalNetworkUsageDescription and NSBonjourServices: to find televisions, and to send a film to one.
 # The two Termination keys: a film may go on fetching, or playing on a television, while the window is hidden.
 plist() {
@@ -77,7 +79,7 @@ plist() {
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSSupportsSuddenTermination</key><false/>
-  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsForMedia</key><true/></dict>
   <key>NSLocalNetworkUsageDescription</key><string>Bloodstream looks for televisions on your network, so that you can send a film to one.</string>
   <key>NSBonjourServices</key><array><string>_googlecast._tcp</string></array>
 </dict></plist>

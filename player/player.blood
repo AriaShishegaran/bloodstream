@@ -63,13 +63,13 @@ pub fn Player.shows_light(p: Player) -> bool { !p.pair.is_empty() && p.pair[0].d
 pub fn Player.words(p: Player) -> str needs { Native } { if std.os.target() is .MacOs { p.pair_words() } else { "alone" } }
 pub fn Player.changes(p: Player) -> u64 { if p.pair.is_empty() { 0 } else { p.pair[0].changes } }
 
-/// Opens what is at `url`, and plays it from `start` seconds on.
-pub fn Player.open(url: str, start: f64) -> Option<Player> needs { Native } {
+/// Opens what is at `url`, and plays it from `start` seconds on. `extra` is what has to be said to its server besides, as names and values.
+pub fn Player.open(url: str, start: f64, extra: [(str, str)] = []) -> Option<Player> needs { Native } {
     if std.os.target() is .MacOs {
-        let p = MacPlayer.open(url, start)?
+        let p = MacPlayer.open(url, start, extra)?
         .Some(Player { mac: [p] })
     } else {
-        let p = MpvPlayer.open(url, start)?
+        let p = MpvPlayer.open(url, start, extra)?
         .Some(Player { mpv: [p] })
     }
 }

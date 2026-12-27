@@ -396,7 +396,8 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
     match o {
         .Open { url, start } => {
             while !screen.player.is_empty() { close_player(mut screen, mut r) }
-            match bloodstream.player.Player.open(url, start) {
+            let extra: Vec<(str, str)> = if a.is_watching() && a.watch[0].playable is .Some(p) && p.url == url { p.headers.clone() } else { [] }
+            match bloodstream.player.Player.open(url, start, extra) {
                 .Some(p) => {
                     p.set_volume(a.volume)
                     p.set_muted(a.muted)
