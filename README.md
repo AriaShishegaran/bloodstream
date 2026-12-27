@@ -258,7 +258,7 @@ scripts/pictures                             # the pictures on this page, taken 
 
 ## Built on
 
-- [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) and those for televisions and Linux are in it, Bloodstream uses [a copy that has them](https://github.com/erik-kroon/bloodtorrent/tree/cast-address).
+- [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) and those for televisions and Linux are in it, Bloodstream uses [a copy that has them](https://github.com/erik-kroon/bloodtorrent/tree/cast-address). For watching together it uses [one with that too](https://github.com/aadithyanr/bloodtorrent/tree/together), until [that change](https://github.com/erik-kroon/bloodtorrent/pull/1) is in the copy.
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, `image` for the posters and the icon, and `flac`. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
 - [blood-media](https://github.com/mweinbach/blood-media), which reads DTS and Dolby TrueHD.
