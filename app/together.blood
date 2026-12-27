@@ -1,0 +1,145 @@
+/// Watching together. Somebody presses W while a film from a torrent plays: the invite is copied, and a friend who pastes it into the
+/// search opens the same film. From then on what either does with it, the other's film does too: see `core/together.blood`. There is no
+/// server: what they say goes over the torrent, to the others who share it.
+namespace bloodstream
+
+pub struct Together {
+    pub party: bloodstream.core.Party
+    /// The torrent that the party shares.
+    pub hash: str
+    /// What to send to a friend, once the engine has said where this computer can be reached. Empty for one who was invited.
+    pub invite: str = ""
+    pub invites: bool = false
+    /// Where the one who invited can be reached, beside the swarm.
+    pub meet: Vec<str> = []
+    /// The engine was told about the party.
+    pub opened: bool = false
+    /// What is done now is done for the party: it is no news.
+    pub obeying: bool = false
+    pub told_at: u64 = 0
+    pub asked_at: u64 = 0
+    pub asking: bool = false
+    pub friends: u64 = 0
+}
+
+/// How often it says where its film is, and how often it asks what the others said, in nanoseconds.
+priv const TELL_NS: u64 = 2_000_000_000
+priv const ASK_NS: u64 = 500_000_000
+
+/// Whether the film that plays can be watched together: one from a torrent, which is not live.
+pub fn App.can_gather(a: App) -> bool {
+    a.is_watching() && !a.watch[0].is_live() && a.watch[0].stage is .Playing && (match a.watch[0].source { .Some(s) => !s.hash.is_empty(), .None => false })
+}
+
+/// W: begins a party, or copies its invite once more.
+pub fn App.ask_together(mut a: App) {
+    if !a.can_gather() { a.tell("Only a film from a torrent can be watched together. Pick such a source with S."); return }
+    if !a.together.is_empty() && !a.together[0].invite.is_empty() {
+        a.orders.push(.Copy(a.together[0].invite.clone()))
+        a.tell("The invite is copied again. ${friends_text(a.together[0].friends)}")
+        return
+    }
+    if a.together.is_empty() { a.orders.push(.Gather) }
+}
+
+/// Begins a party with the secret `key`, as `me`. Only what has chance in it can make those: see `obey` in `run.blood`.
+pub fn App.gather(mut a: App, key: str, me: u64) {
+    if !a.can_gather() || !a.together.is_empty() { return }
+    let .Some(s) = a.watch[0].source else { return }
+    let t = Together { party: bloodstream.core.Party { key: key.clone(), me }, hash: s.hash.clone(), invites: true }
+    let _ = t.party.act(!a.watch[0].paused, a.watch[0].time)
+    a.together.push(t)
+    a.tend_together()
+}
+
+/// Opens the film of an invite that was pasted into the search, and joins its party as `me`.
+pub fn App.join(mut a: App, i: bloodstream.core.Invite, me: u64) {
+    a.leave_together()
+    a.watch_video(i.title, i.video)
+    a.open_source(i.source)
+    a.together.push(Together { party: bloodstream.core.Party { key: i.key.clone(), me }, hash: i.source.hash.clone(), meet: i.at.clone() })
+    a.tell("You joined. The film plays where your friend's is, once it is here.")
+}
+
+/// Ends the party here. The others go on without this one.
+pub fn App.leave_together(mut a: App) {
+    let .Some(t) = (try a.together.pop()).ok() else { return }
+    if t.opened { a.jobs.push(.TogetherOpen { hash: t.hash.clone(), on: false, meet: [] }) }
+}
+
+/// Something was done here with the film: the others hear of it at once, unless it was done for them.
+pub fn App.together_acted(mut a: App) {
+    if a.together.is_empty() || a.together[0].obeying || !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
+    let said = a.together[0].party.act(!a.watch[0].paused, a.watch[0].time)
+    a.say_together(said)
+}
+
+priv fn App.say_together(mut a: App, said: bloodstream.core.Said) {
+    if !a.together[0].opened { return }
+    a.together[0].told_at = a.now
+    a.jobs.push(.TogetherSay { hash: a.together[0].hash.clone(), says: a.together[0].party.text(said) })
+}
+
+/// Turn after turn while a film plays: tells the engine about the party once, says where the film is now and then, and asks what the
+/// others said.
+pub fn App.tend_together(mut a: App) {
+    if a.together.is_empty() { return }
+    let film = match a.watch.get_view(0) { .Some(w) => match w.source { .Some(s) => s.hash.clone(), .None => "" }, .None => "" }
+    if film != a.together[0].hash && !(a.is_watching() && a.watch[0].stage is .Finding | .Opening) {
+        let had = a.together[0].friends > 0
+        a.leave_together()
+        if had && a.is_watching() { a.tell("This source is not the one your friends watch, so you no longer watch together.") }
+        return
+    }
+    if !(a.watch[0].stage is .Playing) { return }
+    if !a.together[0].opened {
+        a.together[0].opened = true
+        a.jobs.push(.TogetherOpen { hash: a.together[0].hash.clone(), on: true, meet: a.together[0].meet.clone() })
+    }
+    if !a.together[0].asking && a.now >= a.together[0].asked_at + ASK_NS {
+        a.together[0].asking = true
+        a.together[0].asked_at = a.now
+        a.jobs.push(.TogetherHear { hash: a.together[0].hash.clone() })
+    }
+    if a.now >= a.together[0].told_at + TELL_NS { a.say_together(a.together[0].party.now(!a.watch[0].paused, a.watch[0].time)) }
+}
+
+/// The engine has the party, and says where this computer can be reached: the invite can go out.
+pub fn App.take_together_open(mut a: App, hash: str, at: Vec<str>) {
+    if a.together.is_empty() || a.together[0].hash != hash || !a.together[0].invites || !a.is_watching() { return }
+    let .Some(s) = a.watch[0].source else { return }
+    let i = bloodstream.core.Invite { title: a.watch[0].title.clone(), video: a.watch[0].video.clone(), source: s.clone(), key: a.together[0].party.key.clone(), at: at.clone() }
+    a.together[0].invite = i.text()
+    a.orders.push(.Copy(a.together[0].invite.clone()))
+    a.tell("The invite is copied. Send it to a friend who has Bloodstream: they paste it into the search, and you watch together.")
+}
+
+/// What the others said came. The film here does what the party did last.
+pub fn App.take_together(mut a: App, hash: str, heard: Result<bloodstream.engine.Together, bloodstream.engine.Trouble>) {
+    if a.together.is_empty() || a.together[0].hash != hash { return }
+    a.together[0].asking = false
+    let .Ok(now) = heard else { return }
+    if !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
+    let before = a.together[0].friends
+    for h in now.heard {
+        let .Some(said) = a.together[0].party.read(h.says) else { continue }
+        let follow = a.together[0].party.hear(said, !a.watch[0].paused, a.watch[0].time, a.now)
+        if follow is .Some(f) { a.follow_party(f) }
+    }
+    a.together[0].friends = a.together[0].party.count(a.now)
+    let after = a.together[0].friends
+    if after > before { a.tell(if before == 0 && after == 1 { "Your friend is here. You watch together now." } else { friends_text(after) }) }
+    if after < before { a.tell(if after == 0 { "Your friend left." } else { friends_text(after) }) }
+}
+
+/// Has the film here do what the party does, without telling the party about it again.
+priv fn App.follow_party(mut a: App, f: bloodstream.core.Follow) {
+    a.together[0].obeying = true
+    if f.playing == a.watch[0].paused { a.hear(.PlayPause) }
+    if (a.watch[0].time - f.at).abs() > 1.0 { a.hear(.SeekTo(f.at.to_f32())) }
+    a.together[0].obeying = false
+}
+
+priv fn friends_text(n: u64) -> str {
+    match n { 0 => "Nobody has joined yet.", 1 => "One friend watches with you.", _ => "$n friends watch with you." }
+}

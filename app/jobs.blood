@@ -48,6 +48,10 @@ pub enum Job {
     /// A library to take along: written, or read and the one that is here, as `now`, kept as it was.
     SaveCopy { path: str, text: str }
     BringCopy { path: str, now: str }
+    /// Has the engine let the party of torrent `hash` talk over it, or not any more, and meet those at `meet`.
+    TogetherOpen { hash: str, on: bool, meet: Vec<str> }
+    TogetherSay { hash: str, says: str }
+    TogetherHear { hash: str }
     Renewal(RenewalJob)
 }
 
@@ -100,6 +104,9 @@ pub enum Done {
     CopySaved { path: str, worked: bool }
     Copy(Result<bloodstream.core.Carried, BringTrouble>)
     Renewal(RenewalDone)
+    /// The party can talk, and where this computer can be reached.
+    TogetherOpen { hash: str, at: Vec<str> }
+    Together { hash: str, heard: Result<bloodstream.engine.Together, bloodstream.engine.Trouble> }
     Trouble(str)
 }
 
@@ -112,7 +119,8 @@ pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } | .Stock { .. } => .Pictures
         .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
-        .Status { .. } | .CastStatus | .Outside { .. } => .Status
+        .Status { .. } | .CastStatus | .Outside { .. } | .TogetherOpen { .. } | .TogetherHear { .. } => .Status
+        .TogetherSay { .. } => .Remote
         .CastOrder { .. } => .Remote
         .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) | .SaveCopy { .. } | .BringCopy { .. } => .Disk
         _ => .Web

@@ -391,9 +391,26 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
         .BeamVolume => if !screen.beam.is_empty() && a.is_on_airplay() { let (level, muted) = a.loudness(); screen.beam[0].set_volume(level, muted) }
         .AskPlace(what) => a.carry_at(what, ask_place(a, what))
         .Forward => bring_forward(screen)
+        .Copy(text) => { let host = r.window_handle(Win.Main); if host == 0 || !ui.engine.host_clipboard_write(host, text) { a.tell("The invite could not be copied: $text") } }
+        .Gather => if chance(16) is .Some(key) { a.gather(key, number_of_chance()) }
+        .Join(i) => a.join(i, number_of_chance())
         .Renew => if a.hand_place_over() { r.request_quit() }
         .Quit => r.request_quit()
     }
+}
+
+/// So many bytes of chance, as hex.
+priv fn chance(n: u64) -> Option<str> needs { std.sys.Random } {
+    let got: Option<Vec<u8>> = try std.sys.Random.bytes(n)
+    .Some(std.enc.hex_str(got?.view_of()))
+}
+
+priv fn number_of_chance() -> u64 needs { std.sys.Random } {
+    let got: Option<Vec<u8>> = try std.sys.Random.bytes(8)
+    let n: u64 = 0
+    for b in got ?? [] { n = n << 8 | b.to_u64() }
+    // Nobody is 0, which a party counts as nobody.
+    std.num.max(n, 1)
 }
 
 /// A desktop on Linux lets no window come to the front by itself.

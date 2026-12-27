@@ -277,6 +277,8 @@ pub struct App {
     pub watch: Vec<Watching> = []
     /// What plays after it: one at most, as with the two before.
     pub coming: Vec<Coming> = []
+    /// The party that watches the film together with this one: see `together.blood`.
+    pub together: Vec<Together> = []
     pub volume: f64 = 1.0
     pub muted: bool = false
     pub can: Can = Can {}
@@ -357,6 +359,11 @@ pub enum Order {
     AskPlace(Carry)
     /// Bring the window with the pages to the front.
     Forward
+    /// Puts the text where Paste finds it.
+    Copy(str)
+    /// Begins to watch together, and joins those who sent an invite: both need chance, for the secret and for who this one is.
+    Gather
+    Join(bloodstream.core.Invite)
     /// The newer version takes the place of this one, which closes.
     Renew
     Quit

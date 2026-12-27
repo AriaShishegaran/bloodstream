@@ -153,6 +153,16 @@ This is new. A film has played on one Chromecast so far, and with AirPlay on one
 - **Watch in IINA, VLC or mpv** instead, if you like one of them better.
 - **Live channels and events,** if you add an add-on that has them. Bloodstream brings none.
 
+### Together with a friend
+
+Press **W** while a film plays, and an invite is copied. Your friend pastes it into the search, and the same film opens for them where yours is. From then on, when either of you plays, pauses or jumps, the other's film does the same, and a film that falls behind catches up.
+
+- **No account and no server.** You both fetch the film from the same group of people, so you are connected to each other already. What you do with the film goes over that connection, in a message that only the two of you can read.
+- **Only for a film from a torrent.** One that comes from a web address has no such group. Pick another source with S.
+- **One of you has to be reachable.** Inside the same home that works by itself. Across the internet it works when the router of one of you lets people in, as it has to for the film to come in fast anyway.
+
+This is new, and was tried with two copies on one computer. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) between two homes.
+
 ## Keys
 
 | On the pages | |
@@ -176,6 +186,7 @@ This is new. A film has played on one Chromecast so far, and with AirPlay on one
 | F, P, T | Full screen, small window, television |
 | N, Shift-N | The next episode, and the one before |
 | S | Other sources |
+| W | Watch together: copy an invite |
 
 On Linux, Ctrl takes the place of Command. The rest of the keys, and why each page works as it does, is in [docs/ux.md](docs/ux.md).
 
@@ -217,6 +228,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 
 - **To the add-ons that are on:** what you search for, and the id of each title whose page you open. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
+- **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. The others who fetch the film get nothing of that, and cannot read it.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
 
 The add-ons are asked over an encrypted connection, without cookies, and are not told who you are, which languages you use, or which app asks.

@@ -107,6 +107,14 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // It can be asked for again, so nobody has to hear when it could not be written.
         .SaveAirings(text) => { let _ = save_whole(tools.places.airings(), text); .None }
         .Renewal(errand) => do_renewal(errand, tools.places, hands)
+        .TogetherOpen { hash, on, meet } => {
+            if (try e.together(hash, on)) is .Err(_) || !on { return .None }
+            let _ = try e.meet(hash, meet)
+            let port: Option<u64> = try e.port()
+            .Some(.TogetherOpen { hash: hash.clone(), at: match (address_here(), port) { (.Some(me), .Some(p)) => if p > 0 { ["$me:$p"] } else { [] }, _ => [] } })
+        }
+        .TogetherSay { hash, says } => { let _ = try e.say(hash, says); .None }
+        .TogetherHear { hash } => .Some(.Together { hash: hash.clone(), heard: try e.heard(hash) })
     }
 }
 

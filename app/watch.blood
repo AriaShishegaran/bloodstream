@@ -549,6 +549,7 @@ priv fn App.leave(mut a: App, ends: bool) {
     if !a.is_watching() { return }
     if a.watch[0].stage is .Playing | .Casting { a.note_place() }
     if ends { a.cast_order("stop", 0.0) }
+    a.leave_together()
     a.let_go()
     a.watch.clear()
 }
