@@ -23,10 +23,11 @@ pub fn Quality.of_size(width: u64, height: u64) -> Quality {
 priv fn Quality.of_word(word: str) -> Quality {
     match word { "4k" | "8k" | "uhd" => return .P2160, "fhd" => return .P1080, "dvdrip" | "xvid" | "divx" => return .P480, _ => {} }
     let (n, rest) = leading_number(word)
-    if n < 200 || n > 9999 || rest.is_empty() { return .Unknown }
+    // Names are in every language, and a letter of another one than ours is more than one byte: nothing is cut before it is known.
+    if n < 200 || n > 9999 || !(rest.starts_with("x") || rest.starts_with("p") || rest.starts_with("i")) { return .Unknown }
     let (m, end) = leading_number(rest[1..])
     if rest.starts_with("x") { return if m >= 200 && m <= 9999 && end.is_empty() { Quality.of_size(n, m) } else { .Unknown } }
-    if !(rest.starts_with("p") || rest.starts_with("i")) || !end.is_empty() { return .Unknown }
+    if !end.is_empty() { return .Unknown }
     // Lines alone: 800 and 1600 are those of a wide film in full HD and in 4K.
     if n >= 1500 { .P2160 } else if n >= 780 { .P1080 } else if n >= 620 { .P720 } else { .P480 }
 }

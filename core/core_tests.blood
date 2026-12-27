@@ -56,6 +56,16 @@ test "the quality is read from whatever size a name gives, and not only from the
     for (name, q) in all { assert "$name ${Facts.from_name(name).quality}" == "$name $q" }
 }
 
+test "a name in any language is read, whatever letter comes after a number" {
+    for word in ["2160р", "1080р", "720é", "1920х1080", "1920xх", "1080pх", "480日本", "999🎬", "1080", "９２０p", "x", "1080x", "300ß HDTV", "4K🎬", "99999999999p"] {
+        for name in [word.clone(), "Film $word", "[$word]", "$word-$word", "-$word", "Фильм.$word.mkv"] {
+            let f = Facts.from_name(name)
+            assert f.rip != .Camera && maker_of(name).len() <= 20
+        }
+    }
+    assert Facts.from_name("Фильм 1080p WEB").quality == .P1080 && Facts.from_name("Фильм 2160р").quality == .Unknown
+}
+
 test "Play takes the quality that was asked for, from many" {
     let all: Vec<Source> = [source("Film 2160p", 500, 20), source("Film 720p", 900, 1), source("Film 1080p", 80, 2), source("Film 1080p CAM", 9000, 2), source("Film 1080p b", 0, 2)]
     Wants {}.rank(mut all)
