@@ -1,0 +1,144 @@
+/// Values and messages as they go over the bus, and what is made of bytes that are damaged or not all there yet.
+namespace bloodstream.wishes.linux
+
+test "values come back as they were written" {
+    let all: Vec<Value> = [
+        .Text("Nosferatu"), .Path("/org/mpris/MediaPlayer2"), .Flag(true), .Flag(false), .Real(5640.25), .Long(-12_000_000), .Long(std.i64.MAX), .Long(std.i64.MIN)
+        .Word(7), .Signature("a{sv}"), .Texts(["S1 E2", "", "Ä"]), .Dict([("xesam:title", .Text("Metropolis")), ("mpris:length", .Long(9_000_000))])
+    ]
+    for v in all {
+        let o = Out {}
+        // Something before it, so that it has to be aligned.
+        o.byte(1)
+        o.variant(v.clone())
+        let r = In.of(o.bytes.clone(), false)
+        assert r.byte() == .Some(1)
+        assert r.variant() == .Some(v.clone())
+        assert r.is_done()
+    }
+}
+
+test "lists and dictionaries are read as their items, or stepped over whole" {
+    let o = Out {}
+    o.value(.Dict([("a", .Flag(true)), ("b", .Texts(["x", "y"])), ("c", .Real(1.5))]))
+    o.word(99)
+    let r = In.of(o.bytes.clone(), false)
+    assert r.skip("a{sv}", 0) == .Some(())
+    assert r.word() == .Some(99)
+    // `a{sv}` holds four bytes of length, four of padding, and three entries that begin at a multiple of eight.
+    assert o.bytes[0] != 0 && o.bytes[4] == 0
+}
+
+test "numbers are read in the order of bytes that the sender chose" {
+    let (a, b) = (In.of([0, 0, 0, 5], true), In.of([5, 0, 0, 0], false))
+    assert a.word() == .Some(5) && b.word() == .Some(5)
+    let (c, d) = (In.of([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE], true), In.of([0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], false))
+    assert c.long() == .Some(-2) && d.long() == .Some(-2)
+}
+
+test "a signature is one complete type, or it is not" {
+    for (sig, good) in [("s", true), ("a{sv}", true), ("(ii)", true), ("aas", true), ("a{s(ox)}", true), ("()", false), ("a", false), ("{sv}", false), ("a{vs}", false), ("a{s}", false), ("(i", false), ("z", false), ("a{sv", false)] {
+        assert "$sig ${one_type(sig, 0) == .Some(sig.len())}" == "$sig $good"
+    }
+    // Deeper than any that is real.
+    let deep = ""
+    for _ in 0..100u64 { deep.push("a") }
+    deep.push("s")
+    assert one_type(deep, 0) is .None
+}
+
+test "damaged values are nothing, and never more than there is" {
+    // Text that says it is longer than the bytes, text without its zero, and text that is not UTF-8.
+    let texts: Vec<Vec<u8>> = [[200u8, 0, 0, 0, 'a', 0].to_vec(), [1u8, 0, 0, 0, 'a', 'b'].to_vec(), [2u8, 0, 0, 0, 0xFF, 0xFE, 0].to_vec(), [1u8, 0, 0, 0, 0, 0].to_vec()]
+    for bytes in texts {
+        let r = In.of(bytes.clone(), false)
+        assert r.text() is .None
+    }
+    // A flag that is neither, padding that is not zero, and a list as long as the world.
+    let flag = In.of([2, 0, 0, 0], false)
+    assert flag.flag() is .None
+    let r = In.of([1, 9, 0, 0, 5, 0, 0, 0], false)
+    let _ = r.byte()
+    assert r.word() is .None
+    let list = In.of([0xFF, 0xFF, 0xFF, 0x7F, 0, 0, 0, 0], false)
+    assert list.skip("as", 0) is .None
+    // A value whose signature is not one type, or is empty.
+    let (two, none) = (In.of([2, 's', 's', 0], false), In.of([0, 0], false))
+    assert two.variant() is .None && none.variant() is .None
+}
+
+test "random bytes are never read as more than they are" (seed: u64, mut random: std.Tape) {
+    let bytes: Vec<u8> = []
+    for _ in 0..random.pick(64) { bytes.push(random.pick(256).to_u8()) }
+    let r = In.of(bytes.clone(), random.pick(2) == 0)
+    let _ = r.variant()
+    assert r.at() <= bytes.len()
+    let came = std.bytes.Bytes.from_vec(bytes.clone())
+    let _ = take_message(mut came)
+    assert came.len() <= bytes.len()
+}
+
+test "a message is the same after its way over the line, and comes only when all of it is there" {
+    let body = Out {}
+    body.text("Nosferatu")
+    body.long(5)
+    let sent = Message { kind: CALL, path: "/org/mpris/MediaPlayer2", face: "org.mpris.MediaPlayer2.Player", member: "Seek", to: "org.mpris.MediaPlayer2.bloodstream", signature: "sx", body: body.bytes.clone(), quiet: true }
+    let bytes = sent.framed(42)
+    assert bytes.len() % 8 == 0
+    let came = std.bytes.Bytes.from_vec(bytes[..bytes.len() - 1].to_vec())
+    assert take_message(mut came) == .Nothing
+    came.push_bytes(bytes[bytes.len() - 1..])
+    came.push_bytes([1, 2, 3])
+    let back = match take_message(mut came) { .One(m) => m, _ => Message { kind: 0 } }
+    assert back == Message { serial: 42, ..sent }
+    // What came after it stays.
+    assert came.view_of() == [1u8, 2, 3]
+}
+
+test "a message from a computer that writes the largest byte first" {
+    // `dbus-send --print-reply` would make this on such a computer: a signal "Seeked" with one `x`.
+    let head: Vec<u8> = ['B', 4, 0, 1, 0, 0, 0, 8, 0, 0, 0, 3]
+    let fields = Out {}
+    for (code, text) in [(1u8, "/org/mpris/MediaPlayer2"), (3, "Seeked")] {
+        fields.pad(8)
+        fields.byte(code)
+        fields.signature(if code == 1 { "o" } else { "s" })
+        fields.pad(4)
+        let n = text.len().to_u32()
+        for i in 0..4u64 { fields.byte(((n >> (24 - 8 * i).to_u32()) & 0xFF).to_u8()) }
+        fields.bytes.push_str(text)
+        fields.byte(0)
+    }
+    fields.pad(8)
+    fields.byte(8)
+    fields.signature("g")
+    fields.signature("x")
+    let n = fields.bytes.len().to_u32()
+    let all = head
+    for i in 0..4u64 { all.push(((n >> (24 - 8 * i).to_u32()) & 0xFF).to_u8()) }
+    all.push_bytes(fields.bytes)
+    while all.len() % 8 != 0 { all.push(0) }
+    all.push_bytes([0, 0, 0, 0, 0, 0x0F, 0x42, 0x40])
+    let came = std.bytes.Bytes.from_vec(all)
+    let m = match take_message(mut came) { .One(m) => m, _ => Message { kind: 0 } }
+    assert m.kind == SIGNAL && m.serial == 3 && m.member == "Seeked" && m.path == "/org/mpris/MediaPlayer2" && m.signature == "x" && m.big
+    let r = m.reader()
+    assert r.long() == .Some(1_000_000)
+    assert came.is_empty()
+}
+
+test "a damaged message is nonsense, and the line is not read any further" {
+    let good = Message.call(Callee.named("org.freedesktop.DBus"), "Hello").framed(1)
+    let damaged: Vec<Vec<u8>> = []
+    // Another order of bytes, another version, no serial, an unknown kind, a path that is text, and a head as long as the world.
+    let edits: Vec<(u64, u8)> = [(0, 'x'), (3, 2), (8, 0), (1, 9), (18, 's'), (15, 0x7F)]
+    for (at, b) in edits {
+        let one = good.clone()
+        one[at] = b
+        damaged.push(one)
+    }
+    for one in damaged {
+        let came = std.bytes.Bytes.from_vec(one.clone())
+        assert take_message(mut came) == .Nonsense
+    }
+}

@@ -1,0 +1,165 @@
+/// The line to the bus of the person's session: a socket that says who is there first, and then carries messages. It never waits: what
+/// cannot go out yet waits here, and what came is read when the window wakes for it.
+namespace bloodstream.wishes.linux
+
+/// Where the bus is: the first place in `address` that is a path, or the one that systemd has in `runtime`, the person's own folder.
+/// Nothing for a bus in a place that has no path.
+pub fn place_of(address: str, runtime: str) -> Option<str> {
+    for one in address.split(";") {
+        if !one.starts_with("unix:") { continue }
+        let rest: str = one[5..].clone()
+        for part in rest.split(",") { if part.starts_with("path=") && part.len() > 5 { return .Some(unescape(part[5..].clone())) } }
+    }
+    if address.is_empty() && !runtime.is_empty() { .Some("$runtime/bus") } else { .None }
+}
+
+/// An address writes some letters as `%2f`.
+priv fn unescape(s: str) -> str {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < s.len() {
+        if s.byte(at) == '%' && at + 2 < s.len() && hex(s.byte(at + 1)) is .Some(a) && hex(s.byte(at + 2)) is .Some(b) {
+            out.push(a * 16 + b)
+            at += 3
+        } else {
+            out.push(s.byte(at))
+            at += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    /// It says who it is: the bus knows that from the socket.
+    Greeting
+    Open
+    /// The bus hung up, or said what nobody understands.
+    Gone
+}
+
+/// It is kept as a number, so that whoever holds a line can be dropped like anything else. `close` closes it.
+pub struct Line {
+    priv raw: i32
+    priv came: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv going: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How much of `going` is out.
+    priv sent: u64 = 0
+    /// What is sent once the bus has said hello.
+    priv held: Vec<u8> = []
+    pub stage: Stage = .Greeting
+    priv serial: u32 = 0
+}
+
+/// "EXTERNAL" lets the bus see who is there by the socket itself, and the empty "DATA" asks it to do just that. Then it is "BEGIN".
+priv const HELLO: str = "\u{0}AUTH EXTERNAL\r\nDATA\r\n"
+
+/// Opens a line to the bus at `place`. Nothing when there is no bus there.
+pub fn Line.open(place: str) -> Option<Line> needs { std.sys.Unix, std.sys.Net } {
+    let opened: Option<std.os.Fd> = try std.sys.Unix.connect(place)
+    let .Some(fd) = move opened else { return .None }
+    Line.over(move fd)
+}
+
+/// A line over a socket that is open already.
+pub fn Line.over(move fd: std.os.Fd) -> Option<Line> needs { std.sys.Net } {
+    if (try std.sys.Net.set_nonblocking(fd, true)).is_err() { std.sys.Net.close_quiet(move fd); return .None }
+    let l = Line { raw: std.os.into_raw(move fd) }
+    l.going.push_str(HELLO)
+    l.flush()
+    .Some(l)
+}
+
+/// What the window waits on.
+pub fn Line.socket(l: Line) -> i32 { l.raw }
+
+pub fn Line.close(mut l: Line) needs { std.sys.Net } {
+    if l.raw >= 0 { std.sys.Net.close_quiet(std.os.from_raw(l.raw)) }
+    l.raw = -1
+    l.stage = .Gone
+}
+
+/// Sends `m`, and says its number, by which its answer is known.
+pub fn Line.send(mut l: Line, m: Message) -> u32 needs { std.sys.Net } {
+    if l.stage is .Gone { return 0 }
+    l.serial += 1
+    if l.stage is .Open {
+        l.going.push_bytes(m.framed(l.serial))
+        l.flush()
+    } else {
+        l.held.push_bytes(m.framed(l.serial))
+    }
+    l.serial
+}
+
+/// Sends what waits, as much as the socket takes now.
+priv fn Line.flush(mut l: Line) needs { std.sys.Net } {
+    let fd = std.os.from_raw(l.raw)
+    while l.sent < l.going.len() {
+        let out: Result<u64, std.sys.IoError> = try std.sys.Net.send_from(fd, l.going, l.sent)
+        match out {
+            .Ok(n) if n > 0 => l.sent += n
+            .Err(e) if e.kind is std.sys.IoKind.WouldBlock => break
+            _ => { l.stage = .Gone; break }
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    if l.sent == l.going.len() { l.going.clear(); l.sent = 0 }
+}
+
+/// The most that is read at once, and that may wait to be read in all.
+priv const GULP: u64 = 65_536
+priv const FULLEST: u64 = 8_388_608
+
+/// Reads what came, and says what it was. Sends what could not go out before, too.
+pub fn Line.take(mut l: Line) -> Vec<Message> needs { std.sys.Net } {
+    let out: Vec<Message> = []
+    if l.stage is .Gone { return out }
+    l.flush()
+    let fd = std.os.from_raw(l.raw)
+    loop {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut l.came, GULP)
+        match got {
+            .Ok(0) => { l.stage = .Gone; break }
+            .Ok(_) => if l.came.len() > FULLEST { l.stage = .Gone; break }
+            .Err(e) => { if !(e.kind is std.sys.IoKind.WouldBlock) { l.stage = .Gone }; break }
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    if l.stage is .Greeting { l.greet() }
+    while l.stage is .Open {
+        match take_message(mut l.came) {
+            .Nothing => break
+            .One(m) => out.push(m)
+            .Nonsense => l.stage = .Gone
+        }
+    }
+    out
+}
+
+/// Reads what the bus said to the greeting. Once it is content, the messages begin, with those that waited.
+priv fn Line.greet(mut l: Line) needs { std.sys.Net } {
+    loop {
+        let .Some(end) = l.came.view_of().find_index({ c => c == '\n' }) else {
+            if l.came.len() > 4096 { l.stage = .Gone }
+            return
+        }
+        let said = std.text.from_utf8_lossy(l.came.view_of()[..end]).trim()
+        let after = l.came.view_of()[end + 1..].to_vec()
+        l.came = std.bytes.Bytes.from_vec(move after)
+        if said.starts_with("OK ") {
+            l.going.push_str("BEGIN\r\n")
+            let held = std.mem.take(mut l.held)
+            l.going.push_bytes(held)
+            l.stage = .Open
+            l.flush()
+            return
+        }
+        // "DATA" asks for what was sent already. Anything else is a no.
+        if !said.starts_with("DATA") { l.stage = .Gone; return }
+    }
+}

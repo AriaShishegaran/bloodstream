@@ -1,0 +1,162 @@
+/// A message on the bus: a call, its answer, a mistake, or a signal for whoever listens, each with a head that says who and what, and a body.
+namespace bloodstream.wishes.linux
+
+pub const CALL: u8 = 1
+pub const ANSWER: u8 = 2
+pub const MISTAKE: u8 = 3
+pub const SIGNAL: u8 = 4
+
+@derive(Eq, Show)
+pub struct Message {
+    pub kind: u8
+    pub serial: u32 = 0
+    pub path: str = ""
+    /// Its interface.
+    pub face: str = ""
+    pub member: str = ""
+    /// The name of a mistake.
+    pub error: str = ""
+    /// The call that this answers.
+    pub answers: u32 = 0
+    pub to: str = ""
+    pub from: str = ""
+    /// What is in the body.
+    pub signature: str = ""
+    pub body: Vec<u8> = []
+    /// The body was written with the largest byte first.
+    pub big: bool = false
+    /// Nobody waits for an answer to it.
+    pub quiet: bool = false
+}
+
+/// What is at the front of the bytes that came.
+@derive(Eq, Show)
+pub enum Taken { Nothing, One(Message), Nonsense }
+
+/// The bus allows 128 MB. Nobody sends a player so much.
+priv const LONGEST: u64 = 4_194_304
+priv const LONGEST_HEAD: u64 = 65_536
+/// `NO_REPLY_EXPECTED`.
+priv const QUIET: u8 = 1
+
+/// Who is called: a name on the bus, a thing that it has, and an interface of that thing.
+@derive(Eq, Show)
+pub struct Callee { pub to: str, pub path: str, pub face: str }
+
+/// A service that is called by its name everywhere, as most of the desktop's are: `org.freedesktop.DBus` at `/org/freedesktop/DBus`.
+pub fn Callee.named(name: str) -> Callee { Callee { to: name.clone(), path: "/${name.replace(".", "/")}", face: name.clone() } }
+
+/// A call to `member` of `c`.
+pub fn Message.call(c: Callee, member: str) -> Message {
+    Message { kind: CALL, to: c.to.clone(), path: c.path.clone(), face: c.face.clone(), member: member.clone() }
+}
+
+/// The answer to `m`, with what `body` says.
+pub fn Message.answer(m: Message, move body: Out, signature: str) -> Message {
+    Message { kind: ANSWER, answers: m.serial, to: m.from.clone(), signature: signature.clone(), body: body.bytes }
+}
+
+/// That `m` cannot be done, and why.
+pub fn Message.refuse(m: Message, error: str, why: str) -> Message {
+    let body = Out {}
+    body.text(why)
+    Message { kind: MISTAKE, answers: m.serial, to: m.from.clone(), error: error.clone(), signature: "s", body: body.bytes }
+}
+
+/// A signal from `path` for whoever listens.
+pub fn Message.signal(path: str, face: str, member: str, move body: Out, signature: str) -> Message {
+    Message { kind: SIGNAL, path: path.clone(), face: face.clone(), member: member.clone(), signature: signature.clone(), body: body.bytes }
+}
+
+/// Its body, to be read.
+pub fn Message.reader(m: Message) -> In { In.of(m.body.clone(), m.big) }
+
+/// Whether it is the call `face.member`, with a body of `signature`.
+pub fn Message.is_call(m: Message, face: str, member: str, signature: str) -> bool {
+    m.kind == CALL && m.member == member && (m.face == face || m.face.is_empty()) && m.signature == signature
+}
+
+/// The bytes of the message, numbered `serial`.
+pub fn Message.framed(m: Message, serial: u32) -> Vec<u8> {
+    let o = Out {}
+    o.byte('l')
+    o.byte(m.kind)
+    o.byte(if m.quiet { QUIET } else { 0 })
+    o.byte(1)
+    o.word(m.body.len().to_u32())
+    o.word(serial)
+    let fields = o.open(8)
+    if !m.path.is_empty() { field(mut o, 1, .Path(m.path.clone())) }
+    if !m.face.is_empty() { field(mut o, 2, .Text(m.face.clone())) }
+    if !m.member.is_empty() { field(mut o, 3, .Text(m.member.clone())) }
+    if !m.error.is_empty() { field(mut o, 4, .Text(m.error.clone())) }
+    if m.answers != 0 { field(mut o, 5, .Word(m.answers)) }
+    if !m.to.is_empty() { field(mut o, 6, .Text(m.to.clone())) }
+    if !m.signature.is_empty() { field(mut o, 8, .Signature(m.signature.clone())) }
+    o.close(fields)
+    o.pad(8)
+    o.bytes.push_bytes(m.body)
+    o.bytes
+}
+
+priv fn field(mut o: Out, code: u8, v: Value) {
+    o.pad(8)
+    o.byte(code)
+    o.variant(v)
+}
+
+/// Takes the first message out of `came`, once all of it is there.
+pub fn take_message(mut came: std.bytes.Bytes) -> Taken {
+    let (said, end) = {
+        let v = came.view_of()
+        if v.len() < 16 { return .Nothing }
+        let big = v[0] == 'B'
+        if !(v[0] is 'l' | 'B') || v[3] != 1 { return .Nonsense }
+        let r = In.of(v[4..16].to_vec(), big)
+        let body = (r.word() ?? 0).to_u64()
+        let _serial = r.word()
+        let fields = (r.word() ?? 0).to_u64()
+        if fields > LONGEST_HEAD || body > LONGEST { return .Nonsense }
+        let head = (16 + fields + 7) / 8 * 8
+        if v.len() < head + body { return .Nothing }
+        (message_in(v[..head + body], big, head), head + body)
+    }
+    let after = came.view_of()[end..].to_vec()
+    came = std.bytes.Bytes.from_vec(move after)
+    match said { .Some(m) => .One(m), .None => .Nonsense }
+}
+
+/// The message in `v`, whose body begins at `head`.
+priv fn message_in(v: [u8], big: bool, head: u64) -> Option<Message> {
+    let r = In.of(v[..head].to_vec(), big)
+    let _ = r.byte()?
+    let kind = r.byte()?
+    let flags = r.byte()?
+    let _ = r.byte()?
+    let _ = r.word()?
+    let m = Message { kind, serial: r.word()?, big, quiet: (flags & QUIET) != 0 }
+    if kind == 0 || kind > SIGNAL || m.serial == 0 { return .None }
+    let fields_end = 16 + r.word()?.to_u64()
+    while r.at() < fields_end {
+        r.align(8)?
+        let code = r.byte()?
+        let value = r.variant()?
+        match (code, value) {
+            (1, .Path(p)) => m.path = p
+            (2, .Text(s)) => m.face = s
+            (3, .Text(s)) => m.member = s
+            (4, .Text(s)) => m.error = s
+            (5, .Word(n)) => m.answers = n
+            (6, .Text(s)) => m.to = s
+            (7, .Text(s)) => m.from = s
+            (8, .Signature(s)) => m.signature = s
+            (1, _) | (2, _) | (3, _) | (4, _) | (5, _) | (6, _) | (7, _) | (8, _) => return .None
+            _ => {}
+        }
+    }
+    if r.at() != fields_end { return .None }
+    // What is between the head and the body is zero too.
+    r.align(8)?
+    m.body = v[head..].to_vec()
+    .Some(m)
+}
