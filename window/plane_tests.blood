@@ -47,3 +47,29 @@ test "two films lie between the ground of the window and what the ui draws, whic
         mackit.base.Cf.pop(pool)
     }
 }
+
+test "whichever film is seen lies over the other, in the window that it is seen in, and leaves nothing behind" {
+    provide { mackit.base.Native, AppKit, Layers, Look } {
+        let pool = mackit.base.Cf.push()
+        let .Some(drawing) = mackit.base.Runtime.find_class(c"UiMetalView") else { fail NotFound {} }
+        let (root, drawn) = (plain_view(Layers.c_view()), plain_view(drawing))
+        Layers.add(root, drawn, 1, .None)
+        let (one, two) = (mackit.base.Cf.new(Look.c_player()), mackit.base.Cf.new(Look.c_player()))
+        let place = Place { host: 7, root }
+        let f = Films.none()
+        f.tend(.Some(place), .Some(one), .None)
+        assert views_of(root).len() == 2 && f.under is .None
+        // The second release came, and then takes over, and gives it back.
+        for (now, other) in [(one, two), (two, one), (one, two)] {
+            f.tend(.Some(place), .Some(now), .Some(other))
+            let (.Some(seen), .Some(under)) = (f.seen, f.under) else { fail NotFound {} }
+            assert seen.shows == now.address() && under.shows == other.address() && views_of(root).len() == 2
+            assert Look.depth(seen.film) >= Look.depth(under.film) && views_of(seen.room).len() == 2
+        }
+        // The film is seen nowhere now.
+        f.tend(.None, .Some(one), .Some(two))
+        assert f.seen is .None && f.under is .None && views_of(root) == [drawn.address()]
+        for r in [one, two, root, drawn] { mackit.base.Cf.release(r) }
+        mackit.base.Cf.pop(pool)
+    }
+}

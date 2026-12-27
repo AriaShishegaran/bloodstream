@@ -15,6 +15,8 @@ pub struct Lay {
     pub share: f64 = 0.0
     /// How many times as loud the light one is.
     pub louder: f64 = 1.0
+    /// How many seconds the pictures of the light one are ahead where both sound the same. Only their cuts say that, so it is 0 without any.
+    pub ahead: f64 = 0.0
 }
 
 /// Two cuts lie at the same place when they are this near to it: less than a picture.
@@ -117,6 +119,7 @@ pub fn Lay.adjust(mut l: Lay, at: f64, later: f64, faster: f64, louder: f64) {
         s.speed *= faster
     }
     l.louder = louder
+    if !l.cuts.is_empty() { l.ahead += later }
 }
 
 /// Whether these are two releases of the same film.

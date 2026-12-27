@@ -124,13 +124,26 @@ test "after a jump to what is not here, the good release goes where the film wil
     assert to > 311.0 && to < 320.0
 }
 
-test "the light release goes first until it has enough, then the good one does, and in the end nobody has to" {
+test "the light release goes first until it has enough, then the good one does, and the light one again for the jumps to come" {
     // Just opened, and then with more and more.
     let first: First = .Nobody
     let said: Vec<First> = []
     for ahead in [0.0f64, 3.0, 11.0, 13.0, 9.0, 6.0, 11.0, 12.5] { first = first_of(.Light, ahead, ahead == 0.0, first); said.push(first) }
     assert said == [.Light, .Light, .Light, .Good, .Good, .Light, .Light, .Good]
-    assert first_of(.Good, 9.0, false, .Good) == .Good && first_of(.Good, 30.0, false, .Good) == .Nobody
+    // The good one is seen, fills up, and lives on that for a while.
+    let then: Vec<First> = []
+    first = .Good
+    for ahead in [2.0f64, 9.0, 24.0, 26.0, 20.0, 17.0, 20.0, 25.0] { first = first_of(.Good, ahead, false, first); then.push(first) }
+    assert then == [.Good, .Good, .Good, .Light, .Light, .Good, .Good, .Light]
     // After a jump it begins anew, whoever was seen before.
-    assert first_of(.Good, 30.0, true, .Nobody) == .Light
+    assert first_of(.Good, 3.0, true, .Good) == .Light
+}
+
+test "where the pictures of the light release are ahead, the good one is seen only once it shows the new scene too" {
+    // One picture of 24 a second.
+    let lay = all_the_same()
+    lay.ahead = 0.0417
+    let s = Stage { d: Duet { front: .Light }, film: 1.0, speed: 10.0 }
+    for _ in 0..3000u64 { s.tick(lay) }
+    assert s.swaps.len() == 1 && s.swaps[0] > 5.0417 && s.swaps[0] < 5.08
 }

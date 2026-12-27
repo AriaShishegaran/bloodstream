@@ -175,8 +175,8 @@ Lock {
       url: "https://github.com/erik-kroon/bloodtorrent.git"
       version: "0.1.0"
       ref: "refs/heads/cast-address"
-      commit: "dddc2334aba3ea350463dec4f354f89eb57dd6a8"
-      hash: "blake3:6c62f6c39e8b386ca2287019fb03aa614c4f7b0568475831e6bad39ccd9243e0"
+      commit: "4cfb10f9edc744f7cf2022ee6167442a9f32f5f1"
+      hash: "blake3:9ecc6cd9a227610af7a0dde0ced7e00af391a09e46b32080262aefe4a52fe222"
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
       allow_ffi: true
     }

@@ -54,9 +54,7 @@ pub struct Screen {
     /// The pointer was put away, and has not been wanted since.
     priv pointer_away: bool = false
     /// The film on a layer of its own, in the window that shows it, and the last picture that went through the ui instead, and where.
-    priv plane: Option<bloodstream.window.Plane> = .None
-    /// The other release of the film, under the one that is seen.
-    priv under: Option<bloodstream.window.Plane> = .None
+    priv films: bloodstream.window.Films = bloodstream.window.Films.none()
     /// Hears the media keys, Control Center and the menu, and what macOS was told of the film last, and when.
     priv ear: Option<bloodstream.wishes.Ear> = .None
     priv heard: bool = false
@@ -462,11 +460,7 @@ priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<Win, Msg>) needs {
     for id in [Win.Main, .Float] { let _ = r.with_window(id) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { w.clear_external(slot) } } }
 }
 
-priv fn close_plane(mut screen: Screen) needs { Computer } {
-    if !(std.os.target() is .MacOs) { return }
-    if std.mem.take(mut screen.plane) is .Some(plane) { plane.close() }
-    if std.mem.take(mut screen.under) is .Some(under) { under.close() }
-}
+priv fn close_plane(mut screen: Screen) needs { Computer } { if std.os.target() is .MacOs { screen.films.close() } }
 
 // ---- a television with AirPlay
 
@@ -518,17 +512,10 @@ priv fn draw_picture(mut r: ui.app.Runner<Win, Msg>, id: Win, player: bloodstrea
 priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
     if !(std.os.target() is .MacOs) { return false }
     let was = a.on_plane
-    let wanted = if screen.player.is_empty() || !a.is_watching() || !(a.watch[0].stage is .Playing) { 0 } else { r.window_handle(if a.floats() { Win.Float } else { .Main }) }
-    if screen.plane is .Some(p) && p.host != wanted { close_plane(mut screen) }
-    if screen.plane is .Some(p) && screen.player[0].raw() is .Some(raw) && p.shows != raw.address() {
-        // One release took over from the other: what lay under it is seen from now on.
-        if screen.under is .Some(u) && u.shows == raw.address() { u.cover(p); screen.plane = .Some(u); screen.under = .Some(p) } else { close_plane(mut screen) }
-    }
-    if screen.plane is .None && wanted != 0 && screen.player[0].raw() is .Some(raw) { screen.plane = bloodstream.window.Plane.open(wanted, raw) }
-    if screen.under is .None && screen.plane is .Some(p) && screen.player[0].raw_behind() is .Some(other) {
-        screen.under = .Some(p.beneath(other))
-    }
-    a.on_plane = screen.plane is .Some(p) && p.is_ready()
+    let host = if screen.player.is_empty() || !a.is_watching() || !(a.watch[0].stage is .Playing) { 0 } else { r.window_handle(if a.floats() { Win.Float } else { .Main }) }
+    let (seen, other): (Option<mackit.base.Ref>, Option<mackit.base.Ref>) = if screen.player.is_empty() { (.None, .None) } else { (screen.player[0].raw(), screen.player[0].raw_behind()) }
+    screen.films.tend(if host == 0 { .None } else { bloodstream.window.Place.of(host) }, seen, other)
+    a.on_plane = screen.films.are_ready()
     a.on_plane != was
 }
 

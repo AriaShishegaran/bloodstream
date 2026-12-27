@@ -13,14 +13,16 @@ enum Side { Light, Good }
 pub enum First { Nobody, Light, Good }
 
 /// The light one needs the line until it has this many seconds, and again once it has only so many left. Then the good one does, until it is
-/// seen and has a good deal.
+/// seen and has a good deal. From then on it is the light one again: once that is all here, every jump is a short one. The good one gets
+/// the line back when it has only so much left.
 priv const FED: f64 = 12.0
 priv const HUNGRY: f64 = 7.0
 const FULL: f64 = 25.0
+priv const LESS: f64 = 18.0
 
 /// Who goes first now, when `before` did a moment ago. The one in front has `ahead` seconds, and `going` while no picture is there.
 fn first_of(front: Side, ahead: f64, going: bool, before: First) -> First {
-    if front == .Good { return if going { .Light } else if ahead < FULL { .Good } else { .Nobody } }
+    if front == .Good { return if going || ahead >= (if before == .Light { LESS } else { FULL }) { .Light } else { .Good } }
     if going || ahead < HUNGRY || before == .Light && ahead < FED { .Light } else { .Good }
 }
 
@@ -168,7 +170,9 @@ priv fn Duet.rise(mut d: Duet, lay: bloodstream.media.Lay, s: Seen) -> Step {
             .Stay
         }
         .Runs { cut } => {
-            if s.film < cut - 0.004 { return .Stay }
+            // Sounds are laid beside each other to the hair, and then the pictures can be one apart. When the light one is ahead, it shows the
+            // new scene already while the good one still shows the old one, which nobody is to see once more.
+            if s.film < cut - 0.004 + (if lay.ahead > 0.004 { lay.ahead + 0.01 } else { 0.0 }) { return .Stay }
             // When that does not go well, it waits where it is now, and what it has counts for the next cut.
             d.behind = .Sent { place: s.at, cut, since: s.now }
             if s.off.abs() > TOGETHER || s.at + s.has < d.reach(cut, s) - SOME { return .Rest }

@@ -20,7 +20,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others. `made` and `hearing` make subtitles by listening. `light` has a small release beside the good one, for “Faster jumps” |
 | `program` | `main`, and nothing else, because lint cannot take it: see its `package.blood` |
 | `icon` | What is drawn when Bloodstream is packed: the icon, and how the disk image opens. `scripts/bundle` runs it |
-| `tools` | Programs for whoever works on this. `lineup.blood` says how two files lie beside each other. `tools/stream` plays a torrent as the app does, on a line as slow as you say, and `--light` with a second release, also with `--rough` and `--dies`. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is. `tools/renewal` tries a disk image as the next version, in a temporary folder: run it before a release |
+| `tools` | Programs for whoever works on this. `lineup.blood` says how two files lie beside each other. `tools/stream` plays a torrent as the app does, on a line as slow as you say, and `--light` with a second release, also with `--rough` and `--dies`. That looks sixty times a second at what would be on the screen, without a window, and says when nothing is there, or not the right picture: see `eye.blood`. `tools/television` is a Chromecast that is not there, for trying what the engine does with one: nobody casts to a real one without asking whose it is. `tools/renewal` tries a disk image as the next version, in a temporary folder: run it before a release |
 
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
 
@@ -64,6 +64,8 @@ A bare `blood check` also checks the program inside the engine's package, which 
 
 ## Traps
 
+- What lies deeper than the rest in a window (`setZPosition:` below 0) goes under the ground that the ui has there too, and nobody sees it. The films lie in a view of their own for that: see `window/plane.blood`.
+- Files round their times to thousandths, so the first picture of a scene can come a hair after the place that somebody jumps to. macOS then has none for that place, and never shows one. Every jump goes a hair further: see `HAIR` in `player/course.blood`.
 - macOS sends a playing MP4 back to where it began when its pitch algorithm is set, ends the program when `setRate:time:atHostTime:` comes while `automaticallyWaitsToMinimizeStalling` is on, and reads all it can of a plain MP4 whatever it was told of reading ahead. See `player/pair.blood`.
 - What is in an `Option` cannot be changed where it is. That is why `App.desk` and `App.watch` are lists of at most one.
 - `(try f()) is .Ok(x)` needs the parentheses. `for x in move xs` hands over what is in `xs`.
