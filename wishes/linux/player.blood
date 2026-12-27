@@ -1,0 +1,248 @@
+/// The film as the desktop sees it: a player by the name of MPRIS, whose buttons are the media keys, the desktop's own controls, and
+/// `playerctl`. It is told what macOS is told in Control Center, and it hears the same wishes.
+namespace bloodstream.wishes.linux
+
+/// The name that Bloodstream has on the bus, and where its player is.
+pub const NAME: str = "org.mpris.MediaPlayer2.bloodstream"
+pub const PATH: str = "/org/mpris/MediaPlayer2"
+priv const ROOT: str = "org.mpris.MediaPlayer2"
+priv const PLAYER: str = "org.mpris.MediaPlayer2.Player"
+priv const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+priv const INTROSPECTABLE: str = "org.freedesktop.DBus.Introspectable"
+priv const PEER: str = "org.freedesktop.DBus.Peer"
+/// What a player says when nothing plays in it.
+priv const NO_FILM: str = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+/// The name of the file that puts Bloodstream into the desktop's menu, without `.desktop`: see `scripts/linux`.
+pub const ENTRY: str = "app.bloodstream.Bloodstream"
+
+/// How far the time may be from what the desktop counts, in seconds, before it is told of a jump.
+priv const ADRIFT: f64 = 1.5
+
+/// What the desktop was told.
+pub struct Shown {
+    pub told: Option<bloodstream.wishes.Told> = .None
+    /// When, in nanoseconds.
+    pub at: u64 = 0
+    /// Which film it is: each has a new number, which the desktop knows it by.
+    pub film: u64 = 0
+    /// What it was told of the player last.
+    priv said: Vec<(str, Value)> = []
+}
+
+/// The film's name on the bus.
+pub fn Shown.film_path(s: Shown) -> str { if s.told is .Some(_) { "/app/bloodstream/Film/${s.film}" } else { NO_FILM } }
+
+/// Where the film is at `now`, in millionths of a second: it goes on by itself while it moves.
+pub fn Shown.position(s: Shown, now: u64) -> i64 {
+    let .Some(t) = s.told else { return 0 }
+    let since = if t.moves && now > s.at { (now - s.at).to_f64() / 1e9 } else { 0.0 }
+    let at = t.time + since
+    let end = if t.length > 0.0 { t.length } else { at }
+    (std.f64.max(std.f64.min(at, end), 0.0) * 1e6).to_i64()
+}
+
+/// What is said of the film itself.
+pub fn Shown.metadata(s: Shown) -> Value {
+    let all: Vec<(str, Value)> = [("mpris:trackid", .Path(s.film_path()))]
+    if s.told is .Some(t) {
+        all.push(("xesam:title", .Text(t.title.clone())))
+        if !t.line.is_empty() { all.push(("xesam:artist", .Texts([t.line.clone()]))) }
+        if t.length > 0.0 { all.push(("mpris:length", .Long((t.length * 1e6).to_i64()))) }
+        if t.poster.starts_with("https://") || t.poster.starts_with("http://") { all.push(("mpris:artUrl", .Text(t.poster.clone()))) }
+    }
+    .Dict(all)
+}
+
+/// What the player says of itself, but where the film is: the desktop asks for that when it wants to know.
+pub fn Shown.player(s: Shown) -> Vec<(str, Value)> {
+    let there = s.told is .Some(_)
+    let (status, next, before, length, volume): (str, bool, bool, f64, f64) = match s.told {
+        .Some(t) => (if t.playing { "Playing" } else { "Paused" }, t.next, t.before, t.length, t.volume)
+        .None => ("Stopped", false, false, 0.0, 1.0)
+    }
+    [
+        ("PlaybackStatus", .Text(status)), ("Rate", .Real(1.0)), ("MinimumRate", .Real(1.0)), ("MaximumRate", .Real(1.0)), ("Metadata", s.metadata())
+        ("Volume", .Real(volume)), ("CanGoNext", .Flag(next)), ("CanGoPrevious", .Flag(before)), ("CanPlay", .Flag(there)), ("CanPause", .Flag(there))
+        ("CanSeek", .Flag(there && length > 0.0)), ("CanControl", .Flag(true))
+    ]
+}
+
+/// What the app says of itself.
+priv fn root() -> Vec<(str, Value)> {
+    [
+        ("Identity", .Text("Bloodstream")), ("DesktopEntry", .Text(ENTRY)), ("CanQuit", .Flag(true)), ("CanRaise", .Flag(true)), ("HasTrackList", .Flag(false))
+        ("SupportedUriSchemes", .Texts([])), ("SupportedMimeTypes", .Texts([]))
+    ]
+}
+
+/// Everything of `face` at `now`, or nothing for an interface that is not there.
+priv fn Shown.all(s: Shown, face: str, now: u64) -> Option<Vec<(str, Value)>> {
+    if face == ROOT { return .Some(root()) }
+    if face != PLAYER { return .None }
+    let all = s.player()
+    all.push(("Position", .Long(s.position(now))))
+    .Some(all)
+}
+
+/// Takes what the app tells at `now`. Says what the desktop has to hear of it: that the player changed, and that the film jumped.
+pub fn Shown.tell(mut s: Shown, told: Option<bloodstream.wishes.Told>, now: u64) -> Vec<Message> {
+    let out: Vec<Message> = []
+    let since = if now > s.at { (now - s.at).to_f64() / 1e9 } else { 0.0 }
+    let (news, jumped, another) = match (s.told, told) {
+        (.Some(last), .Some(t)) => {
+            let another = t.title != last.title || t.line != last.line
+            let counted = last.time + if last.moves { since } else { 0.0 }
+            (t.is_news(last, since) || t.poster != last.poster || t.volume != last.volume, !another && (t.time - counted).abs() > ADRIFT, another)
+        }
+        (.None, .Some(_)) => (true, false, true)
+        (.Some(_), .None) => (true, false, false)
+        (.None, .None) => (false, false, false)
+    }
+    if !news { return out }
+    if another { s.film += 1 }
+    s.told = told.clone()
+    s.at = now
+    let now_said = s.player()
+    let changed: Vec<(str, Value)> = []
+    for (name, value) in now_said {
+        let same = s.said.any({ p => p.0 == name && p.1 == value })
+        if !same { changed.push((name.clone(), value.clone())) }
+    }
+    s.said = now_said
+    if !changed.is_empty() {
+        let body = Out {}
+        body.text(PLAYER)
+        body.value(.Dict(changed))
+        body.value(.Texts([]))
+        out.push(Message.signal(PATH, PROPERTIES, "PropertiesChanged", move body, "sa{sv}as"))
+    }
+    if jumped {
+        let body = Out {}
+        body.long(bits_of(s.position(now)))
+        out.push(Message.signal(PATH, PLAYER, "Seeked", move body, "x"))
+    }
+    out
+}
+
+/// What the desktop asked for: the answer, which goes back to it, and the wish, which goes to the app. A call that is not for the player
+/// is not answered here.
+pub fn Shown.answer(s: Shown, m: Message, now: u64) -> (Option<Message>, Option<bloodstream.wishes.Wish>) {
+    if m.kind != CALL { return (.None, .None) }
+    let (answer, wish) = s.answer_call(m, now)
+    (if m.quiet { .None } else { answer }, wish)
+}
+
+priv fn Shown.answer_call(s: Shown, m: Message, now: u64) -> (Option<Message>, Option<bloodstream.wishes.Wish>) {
+    if m.is_call(INTROSPECTABLE, "Introspect", "") {
+        let body = Out {}
+        body.text(introspection(m.path))
+        return (.Some(m.answer(move body, "s")), .None)
+    }
+    if m.is_call(PEER, "Ping", "") { return (.Some(m.answer(Out {}, "")), .None) }
+    if m.path != PATH { return (.Some(m.refuse("org.freedesktop.DBus.Error.UnknownObject", "There is nothing at ${m.path}.")), .None) }
+    let r = m.reader()
+    if m.face == PROPERTIES { return (.Some(s.properties(m, mut r, now)), wish_of_setting(m)) }
+    let wish: Option<bloodstream.wishes.Wish> = if m.face == ROOT || m.face.is_empty() && m.member is "Raise" | "Quit" {
+        match m.member { "Raise" => .Some(.Pages), "Quit" => .Some(.Quit), _ => .None }
+    } else if m.face == PLAYER || m.face.is_empty() {
+        match m.member {
+            "Play" => .Some(.Play)
+            "Pause" | "Stop" => .Some(.Pause)
+            "PlayPause" => .Some(.Toggle)
+            "Next" => .Some(.Next)
+            "Previous" => .Some(.Before)
+            "Seek" => if m.signature == "x" && r.long() is .Some(by) { .Some(.Skip(by.to_f64() / 1e6)) } else { .None }
+            "SetPosition" => s.position_wish(m, mut r)
+            _ => .None
+        }
+    } else { .None }
+    let known = m.member is "Raise" | "Quit" | "Play" | "Pause" | "Stop" | "PlayPause" | "Next" | "Previous"
+    if wish is .Some(_) || known || m.member == "SetPosition" && m.signature == "ox" { return (.Some(m.answer(Out {}, "")), wish) }
+    if m.member == "OpenUri" { return (.Some(m.refuse("org.freedesktop.DBus.Error.NotSupported", "Bloodstream opens no addresses.")), .None) }
+    (.Some(m.refuse("org.freedesktop.DBus.Error.UnknownMethod", "There is no ${m.member} here.")), .None)
+}
+
+/// A jump to a place in the film, as long as it is this film and the place is in it.
+priv fn Shown.position_wish(s: Shown, m: Message, mut r: In) -> Option<bloodstream.wishes.Wish> {
+    if m.signature != "ox" { return .None }
+    let film = r.text()?
+    let to = r.long()?
+    let .Some(t) = s.told else { return .None }
+    if film != s.film_path() || to < 0 || t.length > 0.0 && to.to_f64() / 1e6 > t.length { return .None }
+    .Some(.Seek(to.to_f64() / 1e6))
+}
+
+/// `Get`, `GetAll` and `Set`. Only the volume can be set.
+priv fn Shown.properties(s: Shown, m: Message, mut r: In, now: u64) -> Message {
+    match (m.member, m.signature) {
+        ("Get", "ss") => {
+            let (face, name) = (r.text() ?? "", r.text() ?? "")
+            let .Some(all) = s.all(face, now) else { return m.refuse("org.freedesktop.DBus.Error.UnknownInterface", "There is no $face here.") }
+            for (n, v) in all {
+                if n != name { continue }
+                let body = Out {}
+                body.variant(v)
+                return m.answer(move body, "v")
+            }
+            m.refuse("org.freedesktop.DBus.Error.UnknownProperty", "There is no $name here.")
+        }
+        ("GetAll", "s") => {
+            let face = r.text() ?? ""
+            let body = Out {}
+            // An interface without any of them has none to say.
+            body.value(.Dict(s.all(face, now) ?? []))
+            m.answer(move body, "a{sv}")
+        }
+        ("Set", "ssv") => if wish_of_setting(m) is .Some(_) { m.answer(Out {}, "") } else { m.refuse("org.freedesktop.DBus.Error.PropertyReadOnly", "Only the volume can be changed.") }
+        _ => m.refuse("org.freedesktop.DBus.Error.UnknownMethod", "There is no ${m.member} here.")
+    }
+}
+
+/// The volume that the desktop sets.
+priv fn wish_of_setting(m: Message) -> Option<bloodstream.wishes.Wish> {
+    if m.member != "Set" || m.signature != "ssv" { return .None }
+    let r = m.reader()
+    if r.text()? != PLAYER || r.text()? != "Volume" { return .None }
+    match r.variant()? {
+        .Real(level) if level == level => .Some(.Loudness(std.f64.max(std.f64.min(level, 1.0), 0.0)))
+        _ => .None
+    }
+}
+
+/// What is at `path`, for whoever looks around on the bus.
+priv fn introspection(path: str) -> str {
+    let head = "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n"
+    let below: str = match path { "/" => "org", "/org" => "mpris", "/org/mpris" => "MediaPlayer2", _ => "" }
+    if !below.is_empty() { return "$head <node name=\"$below\"/>\n</node>\n" }
+    if path != PATH { return "$head</node>\n" }
+    "$head$FACES</node>\n"
+}
+
+priv const FACES: str = """
+ <interface name="org.freedesktop.DBus.Introspectable"><method name="Introspect"><arg name="xml" type="s" direction="out"/></method></interface>
+ <interface name="org.freedesktop.DBus.Peer"><method name="Ping"/></interface>
+ <interface name="org.freedesktop.DBus.Properties">
+  <method name="Get"><arg name="interface" type="s" direction="in"/><arg name="name" type="s" direction="in"/><arg name="value" type="v" direction="out"/></method>
+  <method name="GetAll"><arg name="interface" type="s" direction="in"/><arg name="properties" type="a{sv}" direction="out"/></method>
+  <method name="Set"><arg name="interface" type="s" direction="in"/><arg name="name" type="s" direction="in"/><arg name="value" type="v" direction="in"/></method>
+  <signal name="PropertiesChanged"><arg name="interface" type="s"/><arg name="changed" type="a{sv}"/><arg name="invalidated" type="as"/></signal>
+ </interface>
+ <interface name="org.mpris.MediaPlayer2">
+  <method name="Raise"/><method name="Quit"/>
+  <property name="CanQuit" type="b" access="read"/><property name="CanRaise" type="b" access="read"/><property name="HasTrackList" type="b" access="read"/>
+  <property name="Identity" type="s" access="read"/><property name="DesktopEntry" type="s" access="read"/>
+  <property name="SupportedUriSchemes" type="as" access="read"/><property name="SupportedMimeTypes" type="as" access="read"/>
+ </interface>
+ <interface name="org.mpris.MediaPlayer2.Player">
+  <method name="Next"/><method name="Previous"/><method name="Pause"/><method name="PlayPause"/><method name="Stop"/><method name="Play"/>
+  <method name="Seek"><arg name="Offset" type="x" direction="in"/></method>
+  <method name="SetPosition"><arg name="TrackId" type="o" direction="in"/><arg name="Position" type="x" direction="in"/></method>
+  <method name="OpenUri"><arg name="Uri" type="s" direction="in"/></method>
+  <signal name="Seeked"><arg name="Position" type="x"/></signal>
+  <property name="PlaybackStatus" type="s" access="read"/><property name="Rate" type="d" access="read"/><property name="Metadata" type="a{sv}" access="read"/>
+  <property name="Volume" type="d" access="readwrite"/><property name="Position" type="x" access="read"/><property name="MinimumRate" type="d" access="read"/>
+  <property name="MaximumRate" type="d" access="read"/><property name="CanGoNext" type="b" access="read"/><property name="CanGoPrevious" type="b" access="read"/>
+  <property name="CanPlay" type="b" access="read"/><property name="CanPause" type="b" access="read"/><property name="CanSeek" type="b" access="read"/>
+  <property name="CanControl" type="b" access="read"/>
+ </interface>
+"""

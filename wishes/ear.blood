@@ -10,6 +10,8 @@ pub enum Wish {
     /// To this second.
     Seek(f64)
     Next, Before
+    /// So loud, from 0 to 1. Only a desktop on Linux asks for it.
+    Loudness(f64)
     Settings
     /// The app was clicked in the Dock, or opened again: its large window is wanted.
     Pages

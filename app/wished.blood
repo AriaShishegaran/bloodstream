@@ -20,6 +20,7 @@ pub fn App.grant_wish(mut a: App, w: bloodstream.wishes.Wish) {
         .Seek(to) => a.hear(.SeekTo(to.to_f32()))
         .Next => a.hear(.NextEpisode)
         .Before => a.hear(.EpisodeBefore)
+        .Loudness(level) => a.hear(.Volume(std.num.clamp(level, 0.0, 1.0).to_f32()))
         .Settings | .Pages | .Quit => {}
     }
 }
@@ -30,5 +31,5 @@ pub fn App.told(a: App) -> Option<bloodstream.wishes.Told> {
     if !a.is_watching() || !(a.watch[0].stage is .Finding | .Opening | .Playing) { return .None }
     let w = a.watch[0]
     let line = if w.detail is .Some(d) && d.episode(w.video) is .Some(i) && !d.episodes[i].name.is_empty() { "${w.label} · ${d.episodes[i].name}" } else { w.label.clone() }
-    .Some(bloodstream.wishes.Told { title: w.title.name.clone(), line, length: w.length, time: w.time, playing: !w.paused, moves: w.stage is .Playing && !w.paused && !w.stalled && !w.going && !w.held, next: a.next_episode() is .Some(_), before: a.episode_before() is .Some(_) })
+    .Some(bloodstream.wishes.Told { title: w.title.name.clone(), line, length: w.length, time: w.time, playing: !w.paused, moves: w.stage is .Playing && !w.paused && !w.stalled && !w.going && !w.held, next: a.next_episode() is .Some(_), before: a.episode_before() is .Some(_), poster: w.title.poster.clone(), volume: if a.muted { 0.0 } else { a.volume } })
 }
