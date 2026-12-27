@@ -48,7 +48,7 @@ priv fn search_body(mut v: ui.View<Msg>, a: App, r: Results) {
         if r.waiting { return posters_waiting(mut v, a, "posters") }
         if a.found.is_empty() && a.searched.len() >= 2 { return say(mut v, a, "None of your add-ons can search", "Add one in Settings that can, and look again.") }
         if a.found.is_empty() { return say(mut v, a, "“${a.searched}”", "One more letter, and your add-ons are asked too.") }
-        if a.found.all({ r => r.load == .Failed }) { return say(mut v, a, "Search did not answer", "Check that this Mac is online, then search again.") }
+        if a.found.all({ r => r.load == .Failed }) { return say(mut v, a, "Search did not answer", "Check that $HERE is online, then search again.") }
         return say(mut v, a, "Nothing found", "Check the spelling, or try fewer words.")
     }
     draw_top_result(mut v, a, top)

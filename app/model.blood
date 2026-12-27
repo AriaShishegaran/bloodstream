@@ -265,6 +265,7 @@ pub struct App {
     pub coming: Vec<Coming> = []
     pub volume: f64 = 1.0
     pub muted: bool = false
+    pub can: Can = Can {}
     /// The person wants the window to fill the screen, and wanted that for the film that plays: then it goes back with the film. macOS
     /// follows as fast as it can: see `Journey` in `window`.
     pub full: bool = false

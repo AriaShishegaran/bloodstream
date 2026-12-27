@@ -82,7 +82,8 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })
         .Outside { url, app } => {
-            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-a", app.clone(), url.clone()], ..std.sys.command("/usr/bin/open") })
+            let (program, args) = opener(app, url)
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args, ..std.sys.command(program) })
             .Some(.Outside { app: app.clone(), worked: ran.is_some() })
         }
         // The owner of the torrents, in `keeper.blood`, is the only one that lets go of films: it is asked, and says what it did.

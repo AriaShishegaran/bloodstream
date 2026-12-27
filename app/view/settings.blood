@@ -86,6 +86,7 @@ priv fn worded(which: Setting, all: [str], now: str) -> Vec<Choice> { [Choice { 
 priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
     let ink = a.ink()
     let s = a.settings
+    let screens: Vec<str> = if a.can.iina { ["Here", "IINA", "VLC", "mpv"] } else { ["Here", "VLC", "mpv"] }
     let screen = match s.screen { .Here => "Here", .Iina => "IINA", .Vlc => "VLC", .Mpv => "mpv" }
     group(mut v, "watching", "Watching", ink) { mut v =>
         choice_row(mut v, "quality", ("Picture quality", "What Play picks by itself. A lower one starts sooner on a slow connection."), worded(.Quality, ["4K", "1080p", "720p", "480p"], s.quality.words()), wide, ink)
@@ -96,7 +97,7 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
         divider(mut v, "3", ink)
         choice_row(mut v, "next", ("Next episode", "It begins when one ends. There is a card before that, where you can say no."), worded(.Next, ["By itself", "When I say so"], if s.goes_on { "By itself" } else { "When I say so" }), wide, ink)
         divider(mut v, "4", ink)
-        choice_row(mut v, "screen", ("Where to play", "Another player opens the film on its own, and Bloodstream cannot keep your place in it then."), worded(.Screen, ["Here", "IINA", "VLC", "mpv"], screen), wide, ink)
+        choice_row(mut v, "screen", ("Where to play", "Another player opens the film on its own, and Bloodstream cannot keep your place in it then."), worded(.Screen, screens, screen), wide, ink)
     }
 }
 
@@ -126,8 +127,8 @@ priv fn draw_room(a: App, mut v: ui.View<Msg>, wide: f32) {
     let known = false
     for n in ROOMS { if n == a.settings.room { known = true } }
     if !known { rooms.push("${a.settings.room} GB") }
-    group(mut v, "room", "Room on this Mac", ink) { mut v =>
-        choice_row(mut v, "room", ("Room for films", "Films stay on this Mac while you watch them, and a while after. When there is no more room, the oldest go first."), worded(.Room, rooms, "${a.settings.room} GB"), wide, ink)
+    group(mut v, "room", "Room on $HERE", ink) { mut v =>
+        choice_row(mut v, "room", ("Room for films", "Films stay on $HERE while you watch them, and a while after. When there is no more room, the oldest go first."), worded(.Room, rooms, "${a.settings.room} GB"), wide, ink)
         divider(mut v, "1", ink)
         draw_deleting(a, mut v, "empty", ("Empty the folder", "Removes every film that is kept now. Your library and history stay."), (.EmptyFolder, "Empty…"), wide)
         divider(mut v, "2", ink)

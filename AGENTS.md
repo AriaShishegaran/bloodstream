@@ -1,6 +1,6 @@
 # Bloodstream
 
-A native Mac app in Blood: find a film or a show, press Play, and watch it while it downloads.
+A native Mac app in Blood: find a film or a show, press Play, and watch it while it downloads. It also builds and plays on Linux, which is new and not released.
 
 ## How it fits together
 
@@ -8,10 +8,10 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 |---|---|
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
 | `media` | Reads Matroska, writes fragmented MP4 and playlists, reads subtitles. Pure |
-| `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession |
+| `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession, and `sources/linux` with libcurl |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays |
-| `player` | AVFoundation, and how a film is sent to another place: see `course.blood`. Hands out pictures, which say when it is there |
+| `player` | AVFoundation on a Mac (`mac.blood`), libmpv on Linux (`mpv.blood`), and how a film is sent to another place: see `course.blood`. Hands out pictures, which say when it is there |
 | `window` | What macOS knows of the windows: full screen, the lights, and the layer that the film plays on |
 | `wishes` | Media keys, headsets, Control Center, and the app's menu |
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others |
@@ -22,6 +22,10 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 `App` is the only state. `App.hear` takes what a person did, `App.land` what a worker brought. Neither waits for anything: what can wait is a `Job`, and what only the main thread can do is an `Order`. `draw` only reads.
 
 How it is used is in `docs/ux.md`: one pick, which arrows and the pointer move and Return presses. `pick.blood` reads it from the window as it was drawn, so whatever can be pressed can be reached, and a new page has nothing to do for it but to name what is likeliest on it in `App.likely`.
+
+## Mac and Linux
+
+There is one app and one program. What only a Mac has stands behind `if std.os.target() is .MacOs`, or after `if !(std.os.target() is .MacOs) { return }`, written out each time: then the compiler leaves it out of the program for Linux, and refuses the build where it is missing. What a person reads or is offered that differs is in `app/here.blood`. `blood build bloodstream.main --dev --emit ir --target aarch64-unknown-linux-gnu -o "$TMPDIR/x.ll"` tells on a Mac whether Linux still builds.
 
 ## Commands
 

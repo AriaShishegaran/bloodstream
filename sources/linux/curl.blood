@@ -1,0 +1,173 @@
+/// `Web`, with libcurl.
+namespace bloodstream.sources.linux
+
+@target(os: "linux")
+pub shareable extern service Curl {
+    priv fn begin(what: i64) -> i32 = "curl_global_init"
+    priv fn easy() -> u64 = "curl_easy_init"
+    priv fn reset(easy: u64) = "curl_easy_reset"
+    priv fn end_easy(easy: u64) = "curl_easy_cleanup"
+    priv fn set(easy: u64, what: i32, ...to: i64) -> i32 = "curl_easy_setopt"
+    priv fn set_text(easy: u64, what: i32, ...to: std.ffi.CStr) -> i32 = "curl_easy_setopt"
+    priv fn ask(easy: u64, what: i32, ...@ptr mut answer: [i64]) -> i32 = "curl_easy_getinfo"
+    priv fn line(list: u64, text: std.ffi.CStr) -> u64 = "curl_slist_append"
+    priv fn drop_lines(list: u64) = "curl_slist_free_all"
+    priv fn multi() -> u64 = "curl_multi_init"
+    priv fn add(multi: u64, easy: u64) -> i32 = "curl_multi_add_handle"
+    priv fn remove(multi: u64, easy: u64) -> i32 = "curl_multi_remove_handle"
+    priv fn step(multi: u64, mut running: i32) -> i32 = "curl_multi_perform"
+    priv fn news(multi: u64, mut left: i32) -> u64 = "curl_multi_info_read"
+    priv fn end_multi(multi: u64) -> i32 = "curl_multi_cleanup"
+    priv fn paper(@ptr mut at: [u64], @ptr mut len: [u64]) -> u64 = "open_memstream"
+    priv fn settle(paper: u64) -> i32 = "fflush"
+    priv fn close(paper: u64) -> i32 = "fclose"
+    priv fn free(at: u64) = "free"
+    priv fn copy(@ptr mut to: [u8], from: u64, len: u64) -> u64 = "memcpy"
+}
+
+/// A server that says nothing for so long is given up, and so is an answer that takes longer than this in all. In seconds.
+priv const SILENCE: i64 = 15
+priv const WHOLE: i64 = 40
+
+// What libcurl calls its settings, from `curl/curl.h`.
+priv const WRITE_TO: i32 = 10_001
+priv const URL: i32 = 10_002
+priv const WHO: i32 = 10_018
+priv const HEADERS: i32 = 10_023
+priv const PACKED: i32 = 10_102
+priv const SPEAKS: i32 = 10_318
+priv const SPEAKS_ELSEWHERE: i32 = 10_319
+priv const IN_ALL: i32 = 13
+priv const SLOW_BYTES: i32 = 19
+priv const SLOW_SECONDS: i32 = 20
+priv const GO_ALONG: i32 = 52
+priv const MOST_MOVES: i32 = 68
+priv const TO_CONNECT: i32 = 78
+priv const NO_SIGNAL: i32 = 99
+priv const LARGEST: i32 = 30_117
+/// And what it can be asked: the number of the answer, and how many bytes came.
+priv const STATUS: i32 = 0x20_0002
+priv const CAME: i32 = 0x60_0008
+/// `CURL_GLOBAL_DEFAULT`
+priv const ALL_OF_IT: i64 = 3
+/// What went wrong, by its numbers.
+priv const NOT_SAFE: i32 = 1
+priv const NO_ADDRESS: i32 = 3
+priv const TIMED_OUT: i32 = 28
+priv const TOO_MANY_MOVES: i32 = 47
+priv const TOO_LARGE: i32 = 63
+
+/// Two handles that belong together: a request, and what drives it and keeps its connections for the next one to the same server.
+@derive(Copy)
+priv struct Line { easy: u64, multi: u64 }
+
+priv fn Line.open() -> Option<Line> needs { Curl } {
+    let (easy, multi) = (Curl.easy(), Curl.multi())
+    if easy != 0 && multi != 0 { return .Some(Line { easy, multi }) }
+    Line { easy, multi }.close()
+    .None
+}
+
+priv fn Line.close(l: Line) needs { Curl } {
+    if l.easy != 0 { Curl.end_easy(l.easy) }
+    if l.multi != 0 { let _ = Curl.end_multi(l.multi) }
+}
+
+/// libcurl wants to be woken once, before anybody asks it for anything.
+priv fn wake() -> bool needs { Curl } { Curl.begin(ALL_OF_IT) == 0 }
+
+/// Lines that nobody uses now. Every one is used by one thread at a time, which is all that libcurl asks.
+priv const MOST_IDLE: u64 = 16
+
+pub layer Web.Curl: bloodstream.sources.Web needs { Curl, std.sys.Clock } {
+    let _ready: bool = wake()
+    let idle: std.sync.Shared<std.sync.Mutex<Vec<Line>>> = std.sync.Shared.new_mutex([])
+    let closing: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
+
+    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+        // Never a file, and nothing that others on the way could read or change.
+        if !url.starts_with("https://") { fail .Strange }
+        if closing.with({ c => c.load(.Acquire) }) { fail .Offline }
+        let waiting = std.sync.Shared.with_mutex(idle, { mut all => (try all.pop()).ok() })
+        let ready: Option<Line> = match waiting { .Some(l) => .Some(l), .None => Line.open() }
+        let .Some(line) = ready else { fail .Offline }
+        let got: Result<Vec<u8>, bloodstream.sources.Trouble> = try fetch(line, url, most, closing)
+        let kept = std.sync.Shared.with_mutex(idle, { mut all => if all.len() < MOST_IDLE { all.push(line); true } else { false } })
+        if !kept { line.close() }
+        got?
+    }
+
+    fn stop() {
+        closing.with { c => c.store(true, .Release) }
+        for l in std.sync.Shared.with_mutex(idle, { mut all => std.mem.take(mut all) }) { l.close() }
+    }
+}
+
+priv fn trouble_of(error: i32) -> bloodstream.sources.Trouble {
+    match error { TIMED_OUT => .Late, NOT_SAFE | NO_ADDRESS | TOO_MANY_MOVES | TOO_LARGE => .Strange, _ => .Offline }
+}
+
+/// Everything a request says, and it says nothing of who asks. libcurl sends no cookies unless it is told to.
+priv fn prepare(easy: u64, url: str, most: u64) -> u64 needs { Curl } fails { std.Malformed } {
+    Curl.reset(easy)
+    provide { std.mem.Arena } {
+        let _ = Curl.set_text(easy, URL, std.ffi.CStr.from_str(url)?)
+        let _ = Curl.set_text(easy, WHO, c"Mozilla/5.0")
+        // Whatever this libcurl can unpack.
+        let _ = Curl.set_text(easy, PACKED, c"")
+        // A server can send one on to somewhere else, and that has to be as safe.
+        let _ = Curl.set_text(easy, SPEAKS, c"https")
+        let _ = Curl.set_text(easy, SPEAKS_ELSEWHERE, c"https")
+    }
+    let numbers: [(i32, i64); 8] = [(GO_ALONG, 1), (MOST_MOVES, 10), (NO_SIGNAL, 1), (TO_CONNECT, SILENCE), (SLOW_BYTES, 1), (SLOW_SECONDS, SILENCE), (IN_ALL, WHOLE), (LARGEST, most.to_i64())]
+    for (what, to) in numbers { let _ = Curl.set(easy, what, to) }
+    let headers = Curl.line(0, c"Accept-Language: en")
+    let _ = Curl.set(easy, HEADERS, headers.to_i64())
+    headers
+}
+
+priv fn fetch(line: Line, url: str, most: u64, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Curl, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let headers = prepare(line.easy, url, most) catch { std.Malformed { .. } => fail .Strange }
+    defer Curl.drop_lines(headers)
+    // libcurl writes into a file, and this one is memory that grows.
+    let (at, len): ([u64; 1], [u64; 1]) = ([0], [0])
+    let paper = Curl.paper(mut at, mut len)
+    if paper == 0 { fail .Offline }
+    defer { let _ = Curl.close(paper); Curl.free(at[0]) }
+    let _ = Curl.set(line.easy, WRITE_TO, paper.to_i64())
+    if Curl.add(line.multi, line.easy) != 0 { fail .Offline }
+    defer { let _ = Curl.remove(line.multi, line.easy) }
+    // Waiting in libcurl would hold one of the few threads that Blood works with. Sleeping in between gives it back.
+    let (running, nap): (i32, i64) = (1, 2)
+    loop {
+        if Curl.step(line.multi, mut running) != 0 { fail .Offline }
+        if running == 0 { break }
+        if closing.with({ c => c.load(.Acquire) }) { fail .Offline }
+        let came: [i64; 1] = [0]
+        // How large an answer is, a server need not say before.
+        if Curl.ask(line.easy, CAME, mut came) == 0 && came[0] > most.to_i64() { fail .Strange }
+        std.time.sleep(std.time.millis(nap))
+        if nap < 20 { nap += 1 }
+    }
+    let error = outcome(line.multi)
+    if error != 0 { fail trouble_of(error) }
+    let status: [i64; 1] = [0]
+    let _ = Curl.ask(line.easy, STATUS, mut status)
+    if status[0] < 200 || status[0] > 299 { fail .Refused(std.num.clamp(status[0], 0, 999).to_u64().to_u16()) }
+    let _ = Curl.settle(paper)
+    if len[0] > most { fail .Strange }
+    let out: Vec<u8> = Vec.filled(len[0], 0)
+    if len[0] > 0 { let _ = Curl.copy(mut out, at[0], len[0]) }
+    out
+}
+
+/// How the request that is over went: 0 when it went well. libcurl says it in a `CURLMsg`: what the news is about, whose it is, and
+/// then the number, at its 16th byte.
+priv fn outcome(multi: u64) -> i32 needs { Curl } {
+    let left: i32 = 0
+    let news = Curl.news(multi, mut left)
+    if news == 0 { return TIMED_OUT }
+    let raw: [u8; 24] = [0; 24]
+    let _ = Curl.copy(mut raw, news, 24)
+    raw[16].to_i32() | (raw[17].to_i32() << 8)
+}

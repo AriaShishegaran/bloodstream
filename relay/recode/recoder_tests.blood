@@ -3,6 +3,7 @@
 namespace bloodstream.relay.recode
 
 test "a child gets all it is given and gives back all it says, more than a pipe holds each way" {
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         let input: Vec<u8> = [(i % 251).to_u8() for i in 0..300_000u64]
         assert (try recode_with("/bin/cat", [], input, Limits {}, { => true })) == .Ok(input)
@@ -11,6 +12,7 @@ test "a child gets all it is given and gives back all it says, more than a pipe 
 }
 
 test "a child that says more than it may, that takes too long, or that is not wanted any more is ended" {
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         assert (try recode_with("/usr/bin/yes", [], [], Limits { most: 1_000_000 }, { => true })) == .Err(.Flood)
         let began = std.perf.now_ns()
@@ -22,6 +24,7 @@ test "a child that says more than it may, that takes too long, or that is not wa
 }
 
 test "a child that fails gives nothing, and one that is not there is not started" {
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         assert (try recode_with("/usr/bin/false", [], [1, 2, 3], Limits {}, { => true })) == .Err(.Died)
         assert (try recode_with("/nowhere/ffmpeg", [], [], Limits {}, { => true })) == .Err(.Missing)
@@ -29,6 +32,7 @@ test "a child that fails gives nothing, and one that is not there is not started
 }
 
 test "inside the sandbox a child writes no file and reaches no one, though the same program does outside it" {
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         let dir = std.test.TempDir.new_in("/tmp", "bs")?
         defer std.test.TempDir.close_quiet(move dir)
@@ -47,6 +51,7 @@ test "inside the sandbox a child writes no file and reaches no one, though the s
 }
 
 test "inside the sandbox a child starts no other" {
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         assert (try recode_with("/bin/sh", ["-c", "echo alone"], [], Limits {}, { => true })) == .Ok(std.bytes.of_str("alone\n"))
         assert (try recode_with("/bin/sh", ["-c", "/bin/echo another; true"], [], Limits {}, { => true })) != .Ok(std.bytes.of_str("another\n"))
@@ -69,6 +74,7 @@ priv fn twenty() -> (Vec<u8>, Vec<bloodstream.media.Unit>) {
 }
 
 test "a part keeps the frames it names of what the child gives back, each on its step of the clock, and too few is a failure" {
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         let (bytes, units) = twenty()
         let r = bloodstream.media.Recoding { first: 2, last: 12, trim: 0, skip: 1, keep: 6, begins_ns: 96_000_000 }

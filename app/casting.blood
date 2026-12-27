@@ -140,7 +140,7 @@ pub fn cast_trouble(why: str, device: str) -> str {
 
 /// A part of the engine's reason, and what it means, with TV for the name of the television. The first that fits counts.
 priv const TROUBLES: [(str, str); 19] = [
-    ("never asked this Mac", "TV cannot reach this Mac. Let Bloodstream take connections in System Settings › Network › Firewall, and try again.")
+    ("never asked this Mac", "TV cannot reach $HERE. Let Bloodstream take connections in System Settings › Network › Firewall, and try again.")
     ("failed to launch ffmpeg", "The film could not be made ready for TV. Try again, or take another source.")
     ("failed to detach ffmpeg", "The film could not be made ready for TV. Try again, or take another source.")
     ("ffmpeg", "This source cannot be sent to a television. One that is an MP4 can, once all of it is here.")

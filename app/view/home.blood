@@ -34,7 +34,7 @@ pub fn draw_home(a: App, mut v: ui.View<Msg>) {
         match state {
             .Showing => if a.hero() is .Some(t) { draw_hero(mut v, a, t) }
             .Waiting => hero_waiting(mut v, a)
-            .Failed => trouble(mut v, a, "Your add-ons did not answer", "Check that this Mac is online. If it is, they may be away for a while, and you can add others in Settings.")
+            .Failed => trouble(mut v, a, "Your add-ons did not answer", "Check that $HERE is online. If it is, they may be away for a while, and you can add others in Settings.")
             .Empty => trouble(mut v, a, "Your add-ons have nothing to show", "Add another one in Settings, or come back later.")
             .Listless => trouble(mut v, a, "None of your add-ons has lists", "Add one in Settings that has films and shows to look through.")
         }

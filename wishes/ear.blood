@@ -169,6 +169,7 @@ priv fn wish_of(which: u64, seconds: f64) -> Option<Wish> {
 }
 
 /// macOS asks for something. Says that it was heard.
+@target(os: "macos")
 @c_fn("bloodstream_wishes_asked")
 pub fn on_asked(me: Option<mackit.base.Ref>, selector: Option<mackit.base.Ref>, event: Option<mackit.base.Ref>) -> i64 {
     let (.Some(ear), .Some(what)) = (me, selector) else { return 0 }

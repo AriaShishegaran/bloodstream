@@ -214,7 +214,7 @@ priv fn grid_foot(mut v: ui.View<Msg>, a: App, r: Row, h: f32) {
         let (kind, genre) = (r.things(), r.asked.genre.clone())
         return v.col("foot", ui.Box { h: .Fixed { pt: h }, gap: 18.0, pad: ui.Insets { left: MARGIN, top: 0.0, right: MARGIN, bottom: 0.0 } }) { mut v =>
             match r.load {
-                .Failed => { say(mut v, a, "This list did not come", "Check that this Mac is online, then try again."); button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .More) }
+                .Failed => { say(mut v, a, "This list did not come", "Check that $HERE is online, then try again."); button(mut v, "again", .Some(.Again), "Try again", .Plain, ink, .More) }
                 _ => say(mut v, a, "Nothing here", if genre.is_empty() { "${r.name} has no $kind now. Pick another list." } else { "${r.name} has no $kind in $genre. Pick another genre." })
             }
         }
