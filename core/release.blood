@@ -139,3 +139,39 @@ pub fn Facts.plays_here(f: Facts) -> bool {
     if !std.os.macos() { return !f.vision_only }
     f.container != .Other && !(f.picture is .Old | .Vp9) && !f.vision_only
 }
+
+/// Who made a release, in small letters, as its name says at its end: "ntb" for "Show.S01E02.1080p.WEB-DL.H.264-NTb.mkv", or in brackets
+/// at its beginning or its end. Nothing for a name that does not say.
+pub fn maker_of(name: str) -> str {
+    let s = std.text.lower(name.trim())
+    for end in [".mkv", ".mp4", ".m4v", ".webm", ".avi", ".ts"] { if s.ends_with(end) { s = s[..s.len() - end.len()].clone(); break } }
+    // "[SubsPlease] Show - 01 (1080p) [7A3E9C11]"
+    if s.starts_with("[") && (try s.find("]")) is .Ok(to) && as_maker(s[1..to]) is .Some(m) { return m }
+    // The sites that pass a release on write themselves behind it: "-NTb[TGx]", "-NTb [eztv.re]". When nobody else is named, they are it.
+    let site = ""
+    for _ in 0..4u64 {
+        s = s.trim()
+        if !s.ends_with("]") { break }
+        let .Ok(from) = (try s.rfind("[")) else { break }
+        if site.is_empty() { site = as_maker(s[from + 1..s.len() - 1]) ?? "" }
+        s = s[..from].clone()
+    }
+    if (try s.rfind("-")) is .Ok(at) && as_maker(s[at + 1..]) is .Some(m) { return m }
+    site
+}
+
+priv const NO_MAKER: [str; 11] = ["dl", "ray", "hd", "rip", "ma", "8bit", "10bit", "ds4k", "remastered", "proper", "repack"]
+
+/// A name that people go by, and not another word of the release: "WEB-DL", "Blu-ray", "DTS-HD", "E01-E08" and "x264-10bit" end like one.
+priv fn as_maker(word: str) -> Option<str> {
+    let w = word.trim()
+    if w.len() < 2 || w.len() > 20 || w.contains(" ") { return .None }
+    let (letters, digits): (u64, u64) = (0, 0)
+    for b in std.bytes.of_str(w) { if b >= 'a' && b <= 'z' { letters += 1 } else if b >= '0' && b <= '9' { digits += 1 } }
+    if letters == 0 || letters == 1 && (w.starts_with("s") || w.starts_with("e")) && digits + 1 == w.len() { return .None }
+    if NO_MAKER.any({ n => n == w }) { return .None }
+    // What says something of the picture or the sound names nobody.
+    let said = Facts { tongues: Tongues {}, ..Facts.from_name(w) }
+    if said != (Facts {}) { return .None }
+    .Some(w)
+}

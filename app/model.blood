@@ -129,6 +129,10 @@ pub struct Watching {
     /// It wants to play and has nothing to show, since `stalled_at`.
     pub stalled: bool = false
     pub stalled_at: u64 = 0
+    /// It has played from this source, and not only been opened.
+    pub ran: bool = false
+    /// Somebody picked this source by hand, and gets it whatever it is.
+    pub by_hand: bool = false
     pub captions: Captions = .Off
     pub offered: Vec<bloodstream.sources.Caption> = []
     pub lines: Vec<bloodstream.media.Line> = []

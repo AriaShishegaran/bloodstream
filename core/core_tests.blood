@@ -65,10 +65,10 @@ test "Play takes the quality that was asked for, from many" {
 /// A film of 96 minutes: how large it is in tenths of a gigabyte, and how many have it.
 priv fn release(name: str, tenths: u64, seeders: u32) -> Source { Source { name: name.clone(), hash: name.clone(), bytes: tenths * 100_000_000, seeders: .Some(seeders), facts: Facts.from_name(name) } }
 
-test "of one quality the best picture is taken that comes smoothly, and not the smallest file" {
+test "whoever wants the best picture gets the best that comes smoothly, and not the smallest file" {
     let all: Vec<Source> = [release("Film 1080p BluRay x264 small", 15, 191), release("Film 1080p BluRay x264 good", 98, 97), release("Film 1080p BluRay x264 remux", 310, 90), release("Film 1080p WEB x265", 30, 60)]
     let first: fn(Vec<Source>, Wants) -> str = { x, w => let y = x.clone(); w.rank(mut y); y[0].name.clone() }
-    let film = Wants { seconds: 5760.0 }
+    let film = Wants { size: .Best, seconds: 5760.0 }
     // Nobody measured the line yet, and then it is known to be fast, slow, and very slow.
     assert first(all, film) == "Film 1080p WEB x265"
     assert first(all, Wants { speed: 18e6, ..film.clone() }) == "Film 1080p BluRay x264 good"
@@ -266,4 +266,20 @@ test "an address of a channel that says nothing of itself is looked at, and one 
     for no in ["http://tv.example/one.m3u8", "https://tv.example/film.mp4", "http://tv.example/play.php?stream=1", "https://tv.example/one/index.m3u8?x=/a"] { assert !Source { name: "One", url: no.clone(), plain: true }.may_be_endless() }
     // An add-on's film without an ending is most likely a file.
     assert !Source { name: "Film", url: "https://files.example/film" }.may_be_endless() && !Source { name: "Film", hash: "a", url: "x.ts" }.may_be_endless()
+}
+
+test "a source that is picked is kept for what was watched, and for nothing else" {
+    let l = Library {}
+    let show = Title { id: "s", kind: .Series, name: "Show" }
+    l.note(show, Watch { video: "e1", position: 300.0, length: 3000.0, source: "one", shift: 0.5 })
+    l.keep_source("s", "e1", "one")
+    assert l.watch("s", "e1") is .Some(w) && w.shift == 0.5
+    l.keep_source("s", "e1", "two")
+    assert l.watch("s", "e1") is .Some(w) && w.source == "two" && w.shift == 0.0 && w.position == 300.0
+    // Seen to its end, it is still the one for the next time.
+    l.mark_seen(show, Watch { video: "e1", at: 9 })
+    assert l.watch("s", "e1") is .Some(w) && w.finished && w.source == "two"
+    l.keep_source("s", "e2", "two")
+    l.keep_source("nothing", "e1", "two")
+    assert l.entries.len() == 1 && l.entries[0].watches.len() == 1
 }

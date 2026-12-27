@@ -78,7 +78,7 @@ pub fn sample(name: str) -> Option<App> {
         "many" => {
             a.open_sample(film)
             a.desk[0].sources = many_sources()
-            let wants = bloodstream.core.Wants { quality: a.settings.quality, speech: a.settings.speech.clone(), order: [x.name.clone() for x in a.settings.addons] }
+            let wants = bloodstream.core.Wants { quality: a.settings.quality, size: a.settings.size, speech: a.settings.speech.clone(), order: [x.name.clone() for x in a.settings.addons] }
             wants.rank(mut a.desk[0].sources)
             a.desk[0].listing = true
         }

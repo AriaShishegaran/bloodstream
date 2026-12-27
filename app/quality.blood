@@ -70,6 +70,7 @@ pub fn App.pick_quality(mut a: App, which: Option<bloodstream.core.Quality>) {
     a.wants().rank(mut all)
     if all.is_empty() { a.watch[0].picked = .None; return }
     a.watch[0].failed = []
+    a.watch[0].by_hand = false
     a.open_source(all[0].clone())
 }
 
@@ -84,6 +85,8 @@ pub fn App.go_back_to_playing(mut a: App) -> bool {
     let was = p.like.facts.quality
     a.watch[0].picked = .Some(Picked { quality: p.quality, like: p.like.clone() })
     a.tell(if was is .Unknown { "${p.quality.words()} did not play. Back to what did." } else { "${p.quality.words()} did not play. Back to ${was.words()}." })
+    // It has played, so it does whatever it is.
+    a.watch[0].by_hand = true
     a.open_source(p.like)
     true
 }

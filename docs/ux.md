@@ -29,7 +29,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **A title.** The pick is on Play. A show has its episodes right below, before who made it, since that is what one comes for, and the next one burns. An episode is one thing to press, not a row of buttons. Where there is nothing to play yet, Play is grey and says when there will be, and the pick is on Save. A film has Keep among its buttons, and an episode has it as a sign beside Seen. Let it go asks in place.
 
-**Choosing a source.** The best one is the pick, so Return without reading anything is right. Of the quality that was asked for that is the best picture that comes without a stop on this line, and not the smallest file. Command-Return opens and closes the list.
+**Choosing a source.** The best one is the pick, so Return without reading anything is right. Of the quality that was asked for that is one of a sensible size for its length that many people have; Settings can make it the smaller ones, or the best picture that comes without a stop on this line. What was watched before goes on from the source it played from, or that somebody picked for it: that one is the pick, stands first and says Last time. Whoever picked one for an episode gets the next one from the same people, and it says Like the last one. Only a film from a cinema gives way to a real release. Command-Return opens and closes the list.
 
 **Live.** This page is there only for somebody who added an add-on with live channels or events, or a channel list; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
 

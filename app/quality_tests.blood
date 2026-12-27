@@ -130,3 +130,39 @@ test "the next episode has the quality that was picked, whether as a source or i
     a.hear(.PlaySource(addresses()[2].clone()))
     assert opens(mut a) == "https://web/1920.m3u8" && a.watch[0].picked is .None
 }
+
+test "a quality that was asked for counts more than the source from last time, and than the people whose release was picked" {
+    let ours = from_torrent("Show.S01E01.1080p.WEB.H264-NTb", "a")
+    let a = plays([ours.clone(), from_torrent("Show.S01E01.1080p.WEB.H264-MANY", "b"), from_torrent("Show.S01E01.720p.WEB.H264-ONE", "c"), from_torrent("Show.S01E01.720p.WEB.H264-TWO", "d")], (1920, 1080))
+    a.hear(.PlaySource(ours.clone()))
+    begins(mut a, (1920, 1080))
+    a.follow(.Playing, 1200.0, 6000.0)
+    a.jobs = []
+    a.hear(.PickQuality(.Some(.P720)))
+    let first = opens(mut a)
+    does_not_play(mut a)
+    let second = opens(mut a)
+    assert first.contains("720p") && second.contains("720p") && first != second
+    // One that is only a still picture is no film in this quality either.
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(bloodstream.relay.Playable { still: true, ..address_film("https://web") }) })
+    assert opens(mut a) == ours.name && a.notice.contains("Back to 1080p")
+    // What it went back to plays, whatever it is.
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(bloodstream.relay.Playable { still: true, ..address_film("https://web") }) })
+    assert a.watch[0].stage is .Playing
+    a.hear(.NextEpisode)
+    a.land(.Streams { base: "https://sources", video: "tt2:1:2", sources: [from_torrent("Show.S01E02.1080p.WEB.H264-NTb", "f"), from_torrent("Show.S01E02.720p.WEB.H264-ONE", "0")] })
+    assert opens(mut a).contains("720p")
+}
+
+test "the quality that somebody changed to is what it plays in the next time too" {
+    let all: Vec<bloodstream.core.Source> = [from_torrent("Show.S01E01.1080p.WEB.H264-NTb", "a"), from_torrent("Show.S01E01.720p.WEB.H264-ONE", "c")]
+    let a = plays(all.clone(), (1920, 1080))
+    a.hear(.PickQuality(.Some(.P720)))
+    begins(mut a, (1280, 720))
+    a.follow(.Playing, 1300.0, 6000.0)
+    a.hear(.CloseFilm)
+    a.jobs = []
+    a.hear(.Play { title: bloodstream.core.Title { id: "tt2", kind: .Series, name: "Show" }, video: "tt2:1:1" })
+    a.land(.Streams { base: "https://sources", video: "tt2:1:1", sources: all })
+    assert opens(mut a).contains("720p") && a.watch[0].start == 1300.0
+}

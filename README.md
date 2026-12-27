@@ -41,6 +41,9 @@ This page describes the newest code. The download is version 0.1.6, and this cam
 - **MP2,** the sound of much of Europe’s television, plays on a Mac, also in an MKV.
 - **Channels and films from a web address** that want to be asked in a certain way, as some add-ons say, now play.
 - **Dragging over a film** no longer pauses it. Only a press does.
+- **The source you picked** for a film or an episode is the one it plays from the next time too, and the next episode comes from the same people’s release.
+- **Files of a sensible size:** Play no longer takes the largest that your connection carries. You can have that back in Settings, or smaller ones.
+- **Fakes that are only a still picture** are passed over.
 
 ### Linux
 
@@ -85,10 +88,11 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 
 - **Go on where you stopped.** Home begins with what you were in the middle of, and says how much is left. Return goes on with it.
 - **Browse** what is popular in films and shows, by list and by genre. The page of a title says what it is about and who made it, and shows more like it.
-- **The best source, picked for you.** Bloodstream takes the best picture that your connection carries without a stop, in the quality and the language you chose. How fast your connection is, it learns from the films you watch.
+- **The best source, picked for you.** In the quality and the language you chose, Bloodstream takes a file of a sensible size that many people have: some 3 to 5 GB for a film of two hours in 1080p, and 1 to 2 GB for an episode of 45 minutes, or less in H.265. Would you rather have small files, or the best picture that your connection carries? Choose it in **Settings**. How fast your connection is, it learns from the films you watch.
 - **Or pick it yourself.** Every source says in plain words what you get: the picture, the size, and how many people have it. You can narrow them to a quality or a language.
 - **Change the quality while you watch.** Press Q or the HD button, and the film goes on from the same place. If the other quality does not play, you are back where you were.
-- **A source that does not play is no dead end.** The next one is tried by itself.
+- **A source that does not play is no dead end.** The next one is tried by itself. So it is with a fake that is only a still picture as long as the film.
+- **The same source the next time.** A film or an episode goes on from the source it played from last, or that you picked for it, also when another one is better. Pick one for an episode, and the next episode comes from the same people’s release, if they have one.
 
 ### Watching
 
