@@ -129,7 +129,7 @@ priv fn Relay.words_of(r: Relay, key: str, i: u64, c: Caption, keep: () -> bool)
         out
     }
     for (part, plan) in todo {
-        let read: Option<Vec<(u64, bloodstream.media.Line)>> = if part is .None { (try plan.lines_on_screen(r.engine, keep)).ok() } else { (try plan.lines_after(r.engine, -1.0, keep)).ok() }
+        let read: Option<Vec<(u64, bloodstream.media.Line)>> = if part is .None { (try plan.lines_on_screen(r.engine, keep)).ok() } else { match (try plan.words_after(r.engine, -1.0, keep)) { .Ok(w) => .Some(w.lines.clone()), .Err(_) => .None } }
         let .Some(lines) = read else { return .None }
         r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { if part is .Some(n) { all[k].keep(n, lines) } else { all[k].keep_lines(lines) } } }
     }

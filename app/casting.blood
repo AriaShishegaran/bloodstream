@@ -10,7 +10,9 @@ pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
     if !a.can_be_sent() { a.tell(NOT_FROM_THE_WEB); return }
     let away = a.away(d)
     let start = away.start
-    a.watch[0].words_due = .None
+    // Those that are still on their way here follow it.
+    a.watch[0].words_due = if a.awaits_words() { .Some(a.now) } else { .None }
+    a.tell_left_behind()
     a.note_place()
     if a.watch[0].stage is .Playing { a.orders.push(.Close) }
     a.watch[0].stage = .Casting
@@ -48,9 +50,10 @@ pub fn App.plays_there(a: App) -> bool { if a.is_on_airplay() { !a.watch[0].paus
 /// The subtitles that are on here, for the television, moved as somebody moved them. Those inside the film are read as it goes there.
 priv fn App.words_there(a: App) -> Option<bloodstream.relay.Caption> {
     let w = a.watch[0]
-    match w.captions {
+    let lines = a.lines_along()
+    match a.captions_along() {
         .Off => .None
-        .Outside(i) => if i < w.offered.len() && !w.lines.is_empty() { .Some(bloodstream.relay.Caption { name: language_name(w.offered[i].language), language: w.offered[i].language.clone(), lines: w.lines.clone(), shift: w.shift }) } else { .None }
+        .Outside(i) => if i < w.offered.len() && !lines.is_empty() { .Some(bloodstream.relay.Caption { name: language_name(w.offered[i].language), language: w.offered[i].language.clone(), lines, shift: w.shift }) } else { .None }
         .Inside(n) => {
             if w.playable is .Some(p) { for c in p.captions { if c.number == n { return .Some(bloodstream.relay.Caption { name: if c.name.is_empty() { language_name(c.language) } else { c.name.clone() }, language: c.language.clone(), track: .Some(n), shift: w.shift }) } } }
             .None
@@ -62,7 +65,7 @@ priv fn App.words_there(a: App) -> Option<bloodstream.relay.Caption> {
 priv fn App.sound_there(a: App) -> Option<u64> { match a.watch[0].playable { .Some(p) => if p.sounds.any({ c => c.number == p.sound }) { .Some(p.sound) } else { .None }, .None => .None } }
 
 /// Whether the subtitles that are on are still on their way here.
-pub fn App.awaits_words(a: App) -> bool { a.watch[0].captions is .Outside(_) && a.watch[0].lines.is_empty() }
+pub fn App.awaits_words(a: App) -> bool { a.captions_along() is .Outside(_) && a.lines_along().is_empty() }
 
 /// So long somebody who moves the subtitles is given for the next press: each change begins the film anew there.
 priv const MOVING: u64 = 1_000_000_000
@@ -72,6 +75,7 @@ pub const WORDS_WAIT: u64 = 3_000_000_000
 /// Other subtitles are on, or were moved. `moving` when more of that may follow.
 pub fn App.change_words_there(mut a: App, moving: bool) {
     if !a.is_casting() { return }
+    a.fetch_along()
     a.watch[0].words_due = .Some(a.now + (if moving { MOVING } else { 0 }))
     a.tend_words_there()
 }
@@ -132,6 +136,7 @@ priv fn App.come_back(mut a: App, quiet: bool) {
     a.watch[0].start = a.watch[0].time
     a.watch[0].casting = .None
     a.watch[0].there = .None
+    a.watch[0].words_due = .None
     a.watch[0].air = .No
     let .Some(p) = a.watch[0].playable.clone() else { a.close_film(); return }
     a.watch[0].stage = .Playing

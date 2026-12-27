@@ -13,6 +13,8 @@ pub struct Choice {
     pub place: u64 = 0
     /// What sort of sound it is, in the words that films use: "Dolby Digital", "TrueHD". "" for subtitles.
     pub kind: str = ""
+    /// Subtitles that are pictures, as on a disc, and not text.
+    pub pictures: bool = false
 }
 
 /// What the player needs to begin.
@@ -28,6 +30,8 @@ pub struct Playable {
     pub captions: Vec<Choice> = []
     /// The chapters that the file names, in the order of time, on the clock of the pictures.
     pub chapters: Vec<Chapter> = []
+    /// How wide and how high the film is shown, when the file says so. On a DVD that is another shape than its pixels make.
+    pub shape: Option<(u64, u64)> = .None
 }
 
 /// A chapter: where it begins, in seconds of the film as the player counts them, and its name, in the language of the person when
@@ -84,6 +88,9 @@ struct Film {
     asked: u64 = 0
     /// Of an MP4, where its frames lie.
     mp4: Option<bloodstream.media.Mp4> = .None
+    /// The subtitles that are pictures, and their frames: see `album.blood`.
+    pictures: Vec<bloodstream.media.Track> = []
+    album: Album = Album {}
 }
 
 /// How much is read to see what a file is, and to find the first frames of the sound.
@@ -164,7 +171,7 @@ fn choices(h: bloodstream.media.Header, o: Order) -> (Vec<Choice>, Vec<Choice>) 
         let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced, place: if t.kind == .Subtitles { read } else { heard } }
         if t.kind == .Audio { heard += 1 }
         if t.kind == .Subtitles { read += 1 }
-        if o.hears(t) { sounds.push(Choice { kind: sound_words(t.codec), ..c }) } else if t.kind == .Subtitles && !t.packed && t.codec.starts_with("S_TEXT/") { captions.push(c) }
+        if o.hears(t) { sounds.push(Choice { kind: sound_words(t.codec), ..c }) } else if t.has_pictures() || t.kind == .Subtitles && t.is_readable() && t.codec.starts_with("S_TEXT/") { captions.push(Choice { pictures: t.has_pictures(), ..c }) }
     }
     (sounds, captions)
 }
@@ -222,7 +229,7 @@ fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.H
         let made = try { bloodstream.media.Outlet.from_track(h.tracks[t], frame)? } catch { _ => fail Trouble.Format }
         outlets.push(made)
     }
-    Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}${if o.abroad { "-tv" } else { "" }}", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets, video, language: o.language.clone(), remake, mp4: place.1 }
+    Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}${if o.abroad { "-tv" } else { "" }}", hash: o.hash.clone(), file: o.file, size: o.size, pictures: if o.abroad { [] } else { [t.clone() for t in h.tracks if t.has_pictures()] }, header: h, parts, outlets, video, language: o.language.clone(), remake, mp4: place.1 }
 }
 
 /// The same for a player that reads the file by itself. It is kept for its chapters and the names of its tracks, and never cut.
@@ -306,24 +313,24 @@ fn gather(e: bloodstream.engine.Engine, o: Order, frames: [bloodstream.media.Fra
 }
 
 /// One part of the film, and what its subtitles say.
-struct Cut { bytes: Vec<u8>, lines: Vec<(u64, bloodstream.media.Line)>, deaf: bool = false }
+struct Cut { bytes: Vec<u8>, words: Words, deaf: bool = false }
 
 /// What cutting out a part needs to know of the film. It is a copy, so that nobody waits for a slow swarm.
-struct Plan { order: Order, tick_ns: u64, zero: u64, video: u64, part: bloodstream.media.Part, next: Option<u64>, outlets: Vec<bloodstream.media.Outlet>, texts: Vec<(u64, str)>, remake: Option<Remake> = .None, frames: Option<Vec<bloodstream.media.Frame>> = .None }
+struct Plan { order: Order, tick_ns: u64, zero: u64, video: u64, part: bloodstream.media.Part, next: Option<u64>, outlets: Vec<bloodstream.media.Outlet>, texts: Vec<bloodstream.media.Track>, pictures: Vec<bloodstream.media.Track> = [], remake: Option<Remake> = .None, frames: Option<Vec<bloodstream.media.Frame>> = .None }
 
 fn Film.plan(f: Film, i: u64) -> Option<Plan> {
     if i >= f.parts.len() { return .None }
-    let texts = [(t.number, t.codec.clone()) for t in f.header.tracks if t.kind == .Subtitles && !t.packed]
+    let texts = [t.clone() for t in f.header.tracks if t.kind == .Subtitles && t.is_readable() && t.codec.starts_with("S_TEXT/")]
     let next: Option<u64> = if i + 1 < f.parts.len() { .Some(f.parts[i + 1].start) } else { .None }
     let frames: Option<Vec<bloodstream.media.Frame>> = match f.mp4 {
         .Some(m) => {
             let wanted = [o.source for o in f.outlets]
-            for t in texts { wanted.push(t.0) }
+            for t in texts { wanted.push(t.number) }
             .Some(m.frames(f.parts[i], next, wanted, match f.remake { .Some(r) => .Some(r.track.number), .None => .None }))
         }
         .None => .None
     }
-    .Some(Plan { order: Order { hash: f.hash.clone(), file: f.file, size: f.size }, tick_ns: f.header.tick_ns, zero: f.parts[0].start, video: f.video, part: f.parts[i], next, outlets: f.outlets.clone(), texts, remake: match f.remake { .Some(m) => .Some(m.copied()), .None => .None }, frames })
+    .Some(Plan { order: Order { hash: f.hash.clone(), file: f.file, size: f.size }, tick_ns: f.header.tick_ns, zero: f.parts[0].start, video: f.video, part: f.parts[i], next, outlets: f.outlets.clone(), texts, pictures: f.pictures.clone(), remake: match f.remake { .Some(m) => .Some(m.copied()), .None => .None }, frames })
 }
 
 fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool) -> Cut needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } fails { Trouble } {
@@ -369,14 +376,7 @@ fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool
     let start = p.part.start.to_i64()
     mine = [f for f in mine if f.time >= start.saturating_sub(near) && f.time <= start.saturating_add(near)]
     if mine.is_empty() { fail .Damaged }
-    let lines: Vec<(u64, bloodstream.media.Line)> = []
-    for f in mine {
-        for (track, codec) in p.texts {
-            if f.track != track { continue }
-            let (a, b) = (p.seconds(f.time), p.seconds(f.time.saturating_add(std.num.min(f.length, NEAR_NS).to_i64())))
-            if bloodstream.media.line_from_frame(codec, bytes.view_of()[f.from..f.to], a, b) is .Some(line) { lines.push((track, line)) }
-        }
-    }
+    let words = p.words_in(mine, bytes, -std.f64.INFINITY)
     let end = p.part.start.saturating_add(p.part.length)
     let shown_next: Option<i64> = match p.next { .Some(next) => bloodstream.media.next_shown(frames_read, p.video, next), .None => .None }
     if shown_next is .Some(s) && s > start && s.to_u64() < end { end = s.to_u64() }
@@ -396,8 +396,11 @@ fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool
         }
     }
     let clock = bloodstream.media.Timing { tick_ns: p.tick_ns, zero: p.zero, end }
-    Cut { bytes: bloodstream.media.write_part(number, bytes, mine, p.outlets, clock), lines, deaf }
+    Cut { bytes: bloodstream.media.write_part(number, bytes, mine, p.outlets, clock), words, deaf }
 }
+
+/// From when to when a frame lasts, as the player counts it.
+fn Plan.stay(p: Plan, f: bloodstream.media.Frame) -> (f64, f64) { (p.seconds(f.time), p.seconds(f.time.saturating_add(std.num.min(f.length, NEAR_NS).to_i64()))) }
 
 /// A time of the file as the player counts it.
 priv fn Plan.seconds(p: Plan, ticks: i64) -> f64 { ticks.saturating_sub(p.zero.to_i64()).to_f64() * p.tick_ns.to_f64() / 1_000_000_000.0 }
@@ -424,9 +427,15 @@ priv const LOOKBACK_NS: u64 = 6_000_000_000
 /// What to read for the lines still on screen when part `i` begins, when the part before was jumped over: from the earliest cue in
 /// the seconds before it, to where it begins. Nothing when the part before was played, or the film has no subtitles to read.
 fn Film.lookback(f: Film, i: u64) -> Option<Plan> {
-    if i == 0 || i >= f.parts.len() || f.heard.contains(i - 1) || f.mp4 is .Some(_) { return .None }
+    if i == 0 || f.heard.contains(i - 1) { return .None }
+    let plan = f.behind(i)?
+    if plan.texts.is_empty() { .None } else { .Some(Plan { pictures: [], ..plan }) }
+}
+
+/// The same, whether it was played or not, for the subtitles that are pictures too.
+fn Film.behind(f: Film, i: u64) -> Option<Plan> {
+    if i == 0 || i >= f.parts.len() || f.mp4 is .Some(_) { return .None }
     let plan = f.plan(i)?
-    if plan.texts.is_empty() { return .None }
     let (start, ends) = (f.parts[i].start, f.parts[i].from)
     let reach = LOOKBACK_NS / std.num.max(f.header.tick_ns, 1)
     let from: Option<u64> = .None
@@ -437,31 +446,23 @@ fn Film.lookback(f: Film, i: u64) -> Option<Plan> {
 
 /// The lines of the subtitles that lie between `part.from` and `part.to` and are still on screen at `part.start`.
 fn Plan.lines_on_screen(p: Plan, e: bloodstream.engine.Engine, keep: () -> bool) -> Vec<(u64, bloodstream.media.Line)> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
-    p.lines_after(e, p.seconds(p.part.start.to_i64()), keep)?
+    p.words_after(e, p.seconds(p.part.start.to_i64()), keep)?.lines
 }
 
-/// The lines of the subtitles that lie between `part.from` and `part.to` and end after `after` seconds of the film.
-fn Plan.lines_after(p: Plan, e: bloodstream.engine.Engine, after: f64, keep: () -> bool) -> Vec<(u64, bloodstream.media.Line)> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+/// The subtitles that lie between `part.from` and `part.to`, and of the lines those that end after `after` seconds of the film.
+fn Plan.words_after(p: Plan, e: bloodstream.engine.Engine, after: f64, keep: () -> bool) -> Words needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let (frames, bytes): (Vec<bloodstream.media.Frame>, Vec<u8>) = ([], [])
     if p.frames is .Some(all) {
-        let read = gather(e, p.order, [f for f in all if p.texts.any({ t => t.0 == f.track })], keep)?
+        let read = gather(e, p.order, [f for f in all if p.texts.any({ t => t.number == f.track })], keep)?
         frames = read.0
         bytes = read.1
     } else {
-        let .Some(to) = p.part.to else { return [] }
-        if to <= p.part.from || to - p.part.from > MOST_PART { return [] }
+        let .Some(to) = p.part.to else { return Words {} }
+        if to <= p.part.from || to - p.part.from > MOST_PART { return Words {} }
         bytes = piece_while(e, p.order, (p.part.from, to), keep)?
         frames = try { bloodstream.media.read_frames(bytes, p.part.from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged }
     }
-    let lines: Vec<(u64, bloodstream.media.Line)> = []
-    for f in frames {
-        for (track, codec) in p.texts {
-            if f.track != track { continue }
-            let (a, b) = (p.seconds(f.time), p.seconds(f.time.saturating_add(std.num.min(f.length, NEAR_NS).to_i64())))
-            if b > after && bloodstream.media.line_from_frame(codec, bytes.view_of()[f.from..f.to], a, b) is .Some(line) { lines.push((track, line)) }
-        }
-    }
-    lines
+    p.words_in(frames, bytes, after)
 }
 
 /// Whether macOS plays one of the sounds of an MP4: AVPlayer would play the picture of one it does not, without a sound. A film
@@ -494,6 +495,12 @@ fn Film.chapters(f: Film) -> Vec<Chapter> {
     chapters_of(f.header.chapters, zero, bloodstream.media.seconds_of(f.parts, f.header.tick_ns), f.language)
 }
 
+/// How wide and how high it is shown.
+fn Film.shape(f: Film) -> Option<(u64, u64)> {
+    let t = f.header.tracks[f.header.video()?]
+    if t.shown_width > 0 && t.shown_height > 0 { .Some((t.shown_width.to_u64(), t.shown_height.to_u64())) } else { .None }
+}
+
 /// The chapters whose list begins at `at` in the file: its head first, and then all of it, if it is no larger than a list can be.
 fn chapters_at(e: bloodstream.engine.Engine, o: Order, at: u64) -> Vec<bloodstream.media.Marker> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
     let head = piece(e, o, at, at.saturating_add(16))?
@@ -506,8 +513,8 @@ fn chapters_at(e: bloodstream.engine.Engine, o: Order, at: u64) -> Vec<bloodstre
     h.chapters
 }
 
-/// The same plan, to the end of the file when it is the last part.
-fn Plan.reaching(move p: Plan, size: u64) -> Plan { Plan { part: bloodstream.media.Part { to: .Some(p.part.to ?? size), ..p.part }, ..p } }
+/// The same plan for what is only read for its lines, to the end of the file when it is the last part.
+fn Plan.reaching(move p: Plan, size: u64) -> Plan { Plan { pictures: [], part: bloodstream.media.Part { to: .Some(p.part.to ?? size), ..p.part }, ..p } }
 
 /// Where part `i` ends, in seconds of the film as the player counts them.
 fn Film.end_of(f: Film, i: u64) -> f64 {

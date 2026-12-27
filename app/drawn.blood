@@ -1,0 +1,141 @@
+/// Subtitles that are pictures, as a Blu-ray and a DVD have them: which of them are here, how the next ones are asked for in time, and
+/// which one is to be seen now. A worker makes them, and only the thread with the window hands them to the graphics card. On Linux mpv
+/// draws them into the film, and nothing here has anything to do: see `Can`.
+namespace bloodstream
+
+/// One of them, and where the graphics card has its pieces, once it has them, for the window that shows the film.
+pub struct Print { pub drawing: bloodstream.media.Drawing, pub images: Vec<ui.ImageId> = [], priv win: Option<Win> = .None }
+
+pub struct Drawn {
+    /// Of which film and which track they are, and for a film how many pixels wide.
+    priv key: str = ""
+    priv track: u64 = 0
+    priv wide: u32 = 0
+    all: Vec<Print> = []
+    /// From when to when these are all that there is to see, in seconds of the film.
+    priv since: f64 = 0.0
+    priv until: f64 = -1.0
+    priv asked_at: u64 = 0
+    /// What the graphics card may let go of.
+    priv gone: Vec<(Win, ui.ImageId)> = []
+    /// The text that a television gets in their place, from an add-on, by its address: see `along.blood`.
+    instead_from: str = ""
+    instead: Vec<bloodstream.media.Line> = []
+}
+
+/// The next ones are asked for when what is here ends in less than so many seconds.
+priv const SOON: f64 = 4.0
+/// How often they are asked for while the film has not come that far, and after a jump.
+priv const ASK_EVERY: u64 = 1_000_000_000
+priv const ASK_AFTER_JUMP: u64 = 200_000_000
+/// An answer for a place this far from where the film is by now came too late.
+priv const ELSEWHERE: f64 = 6.0
+
+/// The film and its track whose pictures are to be drawn over it here.
+priv fn App.track_drawn(a: App) -> Option<(str, u64)> {
+    if !a.can.paint || !a.is_watching() || !(a.watch[0].stage is .Playing) { return .None }
+    let c = a.watch[0].inside_on()?
+    let .Some(p) = a.watch[0].playable else { return .None }
+    if c.pictures { .Some((p.key.clone(), c.number)) } else { .None }
+}
+
+/// The subtitles inside the film that are on.
+pub fn Watching.inside_on(w: Watching) -> Option<bloodstream.relay.Choice> {
+    let .Inside(n) = w.captions else { return .None }
+    let .Some(p) = w.playable else { return .None }
+    let i = p.captions.find_index({ c => c.number == n })?
+    .Some(p.captions[i].clone())
+}
+
+/// Where the film is, on the clock of its subtitles, which somebody may have moved.
+priv fn App.time_drawn(a: App) -> f64 { a.watch[0].time - a.watch[0].shift }
+
+/// How many pixels the film has across in its window, on a sharp display, in steps, so that a window that is made a little larger does not
+/// need all of them anew.
+priv fn App.wide_drawn(a: App) -> u32 {
+    let width = if a.floats() && a.float.at is .Some(at) { at.w.to_f32() } else { a.width }
+    for step in [960u32, 1920, 3840] { if width * 2.0 <= step.to_f32() { return step } }
+    7680
+}
+
+/// Lets go of what is not wanted any more, and has the next ones made in time.
+pub fn App.tend_drawn(mut a: App) {
+    let now = a.track_drawn()
+    let wide = a.wide_drawn()
+    if !(now is .Some((key, n)) && a.drawn.key == key && a.drawn.track == n) {
+        a.drawn.forget()
+        if now is .Some((key, n)) { a.drawn.key = key.clone(); a.drawn.track = n }
+    }
+    let .Some((key, track)) = now else { return }
+    // In a window of another size they are made anew, and until then those that are here do.
+    if a.drawn.wide != wide { a.drawn.wide = wide; a.drawn.until = -1.0; a.drawn.asked_at = 0 }
+    let at = a.time_drawn()
+    let here = at >= a.drawn.since && at < a.drawn.until
+    // Where nothing is known yet although it was asked, that part of the film is still on its way.
+    let waits = at >= a.drawn.since && at < std.num.max(a.drawn.until, a.drawn.since + 1.5)
+    if here && at + SOON < a.drawn.until || a.now < a.drawn.asked_at + (if waits { ASK_EVERY } else { ASK_AFTER_JUMP }) { return }
+    a.drawn.asked_at = a.now
+    a.jobs.push(.Paint { key, track, at, wide, behind: false })
+}
+
+/// None of them is wanted any more.
+priv fn Drawn.forget(mut d: Drawn) {
+    for p in d.all { p.leave(mut d.gone) }
+    d.all = []
+    d.key = ""
+    d.until = -1.0
+    d.asked_at = 0
+}
+
+/// One that is here from the start, for `look`.
+fn Drawn.made_up(key: str, track: u64, drawing: bloodstream.media.Drawing) -> Drawn { Drawn { key: key.clone(), track, all: [Print { drawing: drawing.clone() }] } }
+
+priv fn Print.leave(p: Print, mut gone: Vec<(Win, ui.ImageId)>) { if p.win is .Some(w) { for id in p.images { gone.push((w, id)) } } }
+
+/// A worker made what shows from `at` on.
+pub fn App.take_painted(mut a: App, of: (str, u64, u32), at: f64, made: bloodstream.relay.Painted) {
+    if of != (a.drawn.key.clone(), a.drawn.track, a.drawn.wide) || !a.is_watching() || (at - a.time_drawn()).abs() > ELSEWHERE { return }
+    let old = std.mem.take(mut a.drawn.all)
+    for d in made.drawings {
+        // One that the graphics card has already stays there.
+        let i = old.find_index({ p => p.drawing == d })
+        let had: Option<Print> = if i is .Some(k) { try old.remove(k) } else { .None }
+        a.drawn.all.push(had ?? Print { drawing: d.clone() })
+    }
+    for p in old { p.leave(mut a.drawn.gone) }
+    a.drawn.since = at
+    a.drawn.until = made.until
+    // Something that began before the place of a jump may still be on. To find it takes a look behind that place.
+    if made.unsure { a.jobs.push(.Paint { key: of.0.clone(), track: of.1, at, wide: of.2, behind: true }) }
+}
+
+/// The one that is to be seen now, by its place in `drawn.all`.
+pub fn App.drawn_now(a: App) -> Option<u64> {
+    if a.track_drawn() is .None { return .None }
+    let at = a.time_drawn()
+    let out: Option<u64> = .None
+    for i in 0..a.drawn.all.len() { let d: view bloodstream.media.Drawing = a.drawn.all[i].drawing; if d.from <= at && at < d.to { out = .Some(i) } }
+    out
+}
+
+/// Hands those that are here to the graphics card, for the window that shows the film, and has it let go of the others. Whether there is
+/// anything new to see.
+pub fn show_drawn(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
+    a.tend_drawn()
+    let here: Win = if a.floats() { .Float } else { .Main }
+    let new = false
+    for i in 0..a.drawn.all.len() {
+        if a.drawn.all[i].win == .Some(here) { continue }
+        let images: Vec<ui.ImageId> = []
+        let print: view Print = a.drawn.all[i]
+        let opened = r.with_window(here) { mut w => for p in print.drawing.pieces { images.push(w.upload_image(p.pixels, p.across.to_u64(), p.down.to_u64())) } }
+        if !opened || images.is_empty() { continue }
+        a.drawn.all[i].leave(mut a.drawn.gone)
+        a.drawn.all[i].images = images
+        a.drawn.all[i].win = .Some(here)
+        new = true
+    }
+    // A window that is closed has let go of all it had.
+    for (win, id) in std.mem.take(mut a.drawn.gone) { let _ = r.with_window(win) { mut w => w.release_image(id) } }
+    new
+}

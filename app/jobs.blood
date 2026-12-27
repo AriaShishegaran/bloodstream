@@ -18,6 +18,9 @@ pub enum Job {
     /// Has the engine begin with a source, and looks at its file.
     Open { source: bloodstream.core.Source, language: str, sound: Option<u64>, try_number: u64 }
     Status { hash: str, try_number: u64 }
+    /// Makes pictures of the subtitles of a film from `at` seconds of it on, for a film so `wide`, after a look `behind` that place: see
+    /// `drawn.blood`.
+    Paint { key: str, track: u64, at: f64, wide: u32, behind: bool }
     /// Has the first minute of the next episode here before the one that plays is over: see `App.may_fetch_next`. What the relay
     /// makes of it depends on the language of the person, and what is left of the episode that plays comes first.
     Ahead { source: bloodstream.core.Source, video: str, language: str, playing: Played, try_number: u64 }
@@ -69,6 +72,7 @@ pub enum Done {
     Picture { url: str, pixels: Option<Pixels> }
     Opened { try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble> }
     Status { try_number: u64, torrent: bloodstream.engine.Torrent }
+    Painted { of: (str, u64, u32), at: f64, made: bloodstream.relay.Painted }
     Devices(Vec<bloodstream.engine.Device>)
     /// `begins` when it is the answer to a film that was sent there, and not to a question how that goes.
     Casting { begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> }
@@ -87,7 +91,7 @@ pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk }
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } => .Pictures
-        .Open { .. } | .Ahead { .. } | .Cast(_) | .Beam(_) | .Devices => .Engine
+        .Open { .. } | .Ahead { .. } | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
         .CastOrder { .. } => .Remote
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk

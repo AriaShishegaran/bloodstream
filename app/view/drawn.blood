@@ -1,0 +1,77 @@
+/// Subtitles that are pictures, over the film: each lies where the disc had it, but never under the controls, and as much larger or
+/// smaller as the person wants their letters.
+namespace bloodstream
+
+/// From the left and from the top, how wide and how high, in points.
+@derive(Copy, Eq, Show)
+pub struct Spread { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+/// The room that they may take in the window, and whether those at the bottom go to its top instead, as under an open menu that leaves no
+/// room beside it.
+@derive(Copy)
+pub struct Floor { pub room: Spread, pub above: bool = false }
+
+/// Where a film of `shape` lies in a window `wide` by `high`.
+priv fn film_in(shape: (u64, u64), wide: f32, high: f32) -> Spread {
+    let s = fit(shape, (wide, high))
+    Spread { x: (wide - s.w) / 2.0, y: (high - s.h) / 2.0, w: s.w, h: s.h }
+}
+
+/// Where each piece of `d` goes over a film that lies at `film`. `scale` is how much larger than on the disc.
+///
+/// The canvas is the whole picture of the disc. Whoever made the file may have cut black bars off the film, at the top and bottom or at the
+/// sides, so the canvas lies around the middle of the film, and is as large as the side that was not cut says.
+pub fn places_drawn(d: bloodstream.media.Drawing, film: Spread, floor: Floor, scale: f32) -> Vec<Spread> {
+    let (cw, ch) = (d.canvas.0.to_f32(), d.canvas.1.to_f32())
+    if cw <= 0.0 || ch <= 0.0 || film.w <= 0.0 || film.h <= 0.0 { return [] }
+    // A picture from before HD is as wide as a television of its time, whatever its pixels say.
+    let shape: f32 = if cw / ch >= 1.7 { cw / ch } else if film.w / film.h >= 1.5 { 16.0 / 9.0 } else { 4.0 / 3.0 }
+    let down = std.num.max(film.w / (ch * shape), film.h / ch)
+    let across = down * shape * ch / cw
+    let (mx, my) = (film.x + film.w / 2.0, film.y + film.h / 2.0)
+    let out = [Spread { x: mx + (p.x.to_f32() - cw / 2.0) * across, y: my + (p.y.to_f32() - ch / 2.0) * down, w: p.w.to_f32() * across, h: p.h.to_f32() * down } for p in d.pieces]
+    // What is said stands in the lower half, and mostly in two pieces of one line each, so all of that half keeps together.
+    // Which half each is in is seen before any of them moves.
+    let low = [s.y + s.h / 2.0 >= my for s in out]
+    settle_half(mut out, [i for i in 0..out.len() if low[i]], true, floor, scale)
+    settle_half(mut out, [i for i in 0..out.len() if !low[i]], false, floor, scale)
+    out
+}
+
+/// Makes `mine`, which lie in the lower half when `low` and else in the upper, `scale` times as large, around the middle of the edge that it stands on, and moves it
+/// as far as it takes to have it in its room.
+priv fn settle_half(mut all: Vec<Spread>, mine: [u64], low: bool, floor: Floor, scale: f32) {
+    if mine.is_empty() { return }
+    let first = all[mine[0]]
+    let (left, top, right, bottom) = (first.x, first.y, first.x + first.w, first.y + first.h)
+    for i in mine { let s = all[i]; left = std.num.min(left, s.x); top = std.num.min(top, s.y); right = std.num.max(right, s.x + s.w); bottom = std.num.max(bottom, s.y + s.h) }
+    let (w, h, room) = (right - left, bottom - top, floor.room)
+    if w <= 0.0 || h <= 0.0 { return }
+    // No larger than the room, and no more than half as high, or it would cover the film.
+    let by = std.num.min(scale, std.num.max(std.num.min(room.w / w, room.h * 0.5 / h), 0.1))
+    let to_x = std.num.clamp((left + right) / 2.0 - w * by / 2.0, room.x, std.num.max(room.x + room.w - w * by, room.x))
+    let stands = if low { bottom - h * by } else { top }
+    let to_y = if low && floor.above { room.y } else { std.num.clamp(stands, room.y, std.num.max(room.y + room.h - h * by, room.y)) }
+    for i in mine { let s = all[i]; all[i] = Spread { x: to_x + (s.x - left) * by, y: to_y + (s.y - top) * by, w: s.w * by, h: s.h * by } }
+}
+
+/// The shape that the film is shown in. The file knows it better than its pictures do, once macOS shows it by itself: those of a DVD are
+/// narrower than what is to be seen.
+priv fn shape_of(a: App, w: Watching) -> (u64, u64) {
+    let told: Option<(u64, u64)> = match w.playable { .Some(p) if a.on_plane => p.shape, _ => .None }
+    told ?? w.picture ?? (16, 9)
+}
+
+/// Those that are on now, in a window `wide` by `high`.
+pub fn draw_prints(a: App, wide: f32, high: f32, floor: Floor, mut v: ui.View<Msg>) {
+    let .Some(i) = a.drawn_now() else { return }
+    let print: view Print = a.drawn.all[i]
+    let places = places_drawn(print.drawing, film_in(shape_of(a, a.watch[0]), wide, high), floor, a.settings.letters.scale().to_f32())
+    if places.len() != print.images.len() { return }
+    v.stack("drawn", ui.Box { h: .Fill }) { mut v =>
+        for k in 0..places.len() {
+            let at = places[k]
+            v.row_ix(k, ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v => v.image("piece", ui.Size { w: at.w, h: at.h }, print.images[k]) }
+        }
+    }
+}

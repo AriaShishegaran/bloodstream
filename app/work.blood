@@ -39,6 +39,10 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
                     .Ahead { .. } => { ahead_job(tools, r, mine, job); Option<Done>.None }
                     .Cast(away) => Option<Done>.Some(.Casting { begins: away.begins, now: cast_job(tools, r, mine, away) })
                     .Beam(away) => Option<Done>.Some(.Beam(beam_job(tools, r, mine, away)))
+                    .Paint { key, track, at, wide, behind } => {
+                        if behind { let _ = r.look_behind(key, track, at) }
+                        Option<Done>.Some(.Painted { of: (key.clone(), track, wide), at, made: r.paint(key, track, at, wide) })
+                    }
                     other => do_job(other, tools, mine)
                 }
             }
@@ -81,7 +85,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
         // This too: the relay hands the film to the television.
-        .Cast(_) | .Beam(_) => .None
+        .Cast(_) | .Beam(_) | .Paint { .. } => .None
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })
         .Outside { url, app } => {

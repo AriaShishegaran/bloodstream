@@ -1,0 +1,65 @@
+/// How large the letters of subtitles are: the row in their menu where one chooses that, and lines that stay inside the window when they
+/// are large.
+namespace bloodstream
+
+/// How large the letter is that stands for each size.
+priv const SIGNS: [f32; 4] = [11.0, 14.0, 17.0, 20.0]
+priv const SIGN_W: f32 = 38.0
+/// How high the row is, with the room above it.
+priv const LETTERS_H: f32 = ROW_H + 12.0
+
+/// The sizes side by side, each as a letter, with the one that is on in dark red.
+priv fn letters_row(a: App, mut v: ui.View<Msg>) {
+    let ink = a.cinema()
+    v.row("letters", ui.Box { h: .Fixed { pt: LETTERS_H }, gap: 2.0, align: .Center, pad: ui.Insets { left: 12.0, top: 12.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.text("size", "Size", v.style(ui.Style { color: .Some(CINEMA.faint), font: font(12.0, ui.FACE_SEMIBOLD) }))
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        for i in 0..SIGNS.len() {
+            let l = bloodstream.core.LETTERS[i]
+            let on = a.settings.letters == l
+            let lit = ink.lights(v, l.word())
+            let rest = if on { CINEMA.chosen } else { CINEMA.back.with_alpha(0.0) }
+            let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink.ground(lit, rest, if on { rest } else { CINEMA.lifted })), border: .Some(ink.ring(lit, on, CINEMA.back.with_alpha(0.0))), border_w: 2.0 })
+            v.row(l.word(), ui.Box { w: .Fixed { pt: SIGN_W }, h: .Fixed { pt: ROW_H }, align: .Center, justify: .Center, style: st }) { mut v =>
+                v.on_click(.Choose { which: .Letters, word: l.word() })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                v.text("sign", "A", v.style(ui.Style { color: .Some(ink.words(lit, if on { CINEMA.text } else { CINEMA.soft })), font: font(SIGNS[i], ui.FACE_SEMIBOLD) }))
+            }
+        }
+    }
+}
+
+/// Whether the size of the subtitles over this film can be chosen: there are some, and they are drawn here.
+priv fn has_letters(a: App, w: Watching) -> bool {
+    if a.is_casting() || a.has_pictures_on() && !a.can.paint { return false }
+    !w.offered.is_empty() || w.playable is .Some(p) && !p.captions.is_empty()
+}
+
+/// `text` with every line that is wider than `width` broken into as few as it takes, all about as long. Lines that fit stay as they are.
+pub fn folded(mut v: ui.View<Msg>, text: str, f: ui.Font, width: f32) -> str {
+    let out: str = ""
+    for line in text.split("\n") {
+        if !out.is_empty() { out.push("\n") }
+        let long = v.measure_text(line, f)
+        if long <= width || width <= 0.0 { out.push(line); continue }
+        let pieces = std.f32.ceil(long / width)
+        // A little more than an even share each, so that the last one is no single word. When that does not do, as wide as there is room.
+        let even = broken(mut v, line, f, std.num.min(long / pieces * 1.12, width))
+        out.push(if even.split("\n").len().to_f32() <= pieces { even } else { broken(mut v, line, f, width) })
+    }
+    out
+}
+
+/// `line` broken at its spaces wherever it gets wider than `width`.
+priv fn broken(mut v: ui.View<Msg>, line: str, f: ui.Font, width: f32) -> str {
+    let (out, now): (str, str) = ("", "")
+    for word in std.text.split_whitespace(line) {
+        let next = if now.is_empty() { word.clone() } else { "$now $word" }
+        if now.is_empty() || v.measure_text(next, f) <= width { now = next; continue }
+        out.push(now)
+        out.push("\n")
+        now = word.clone()
+    }
+    out.push(now)
+    out
+}

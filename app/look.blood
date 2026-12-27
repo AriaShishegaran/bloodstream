@@ -91,6 +91,7 @@ pub fn sample(name: str) -> Option<App> {
                 if name == "float-failed" { a.watch[0].stage = .Failed("Bloodstream tried 6 sources, and none would play. Pick another one, or try again later.") }
             }
         }
+        "small-letters" | "large-letters" | "largest-letters" | "small-letters-float" | "largest-letters-float" | "disc" | "disc-menu" | "disc-cast" | "disc-there" | "disc-float" | "small-disc" | "large-disc" | "largest-disc" | "largest-disc-float" => return sample_words(name)
         _ => return .None
     }
     .Some(a)
@@ -188,6 +189,7 @@ pub fn look(move a: App, path: str, large: (f32, f32), point: Option<(f32, f32)>
     for turn in 0..40u64 {
         let _ = r.next(mut a, { _a, mut sh => sh.window_with(win, "Bloodstream", ui.app.WindowSpec { kind, theme, motion: .Instant }) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut _c => a.hear(m) })
         if turn == 1 {
+            let _ = show_drawn(mut a, mut r)
             r.with_window(win) { mut w =>
                 let urls = a.pictures_shown()
                 let _ = a.pictures.want(urls)

@@ -223,6 +223,8 @@ fn MpvPlayer.take(mut p: MpvPlayer, tracks: Tracks) needs { Mpv } {
     if tracks.sound is .Some(n) && !(before is .Some(b) && b.sound == tracks.sound) { p.tell("aid", "${n + 1}") }
     p.tell("sid", match tracks.words { .Some(n) => "${n + 1}", .None => "no" })
     let ms = (tracks.later.abs() * 1000.0).round().to_u64()
+    // Words are drawn by the app, over the film. Pictures it cannot have, so mpv draws those into the film.
+    p.tell("sub-visibility", if tracks.words is .Some(_) && tracks.drawn { "yes" } else { "no" })
     p.tell("sub-delay", "${if tracks.later < 0.0 { "-" } else { "" }}${seconds_word(ms.to_f64() / 1000.0)}")
     if tracks.words is .None { p.said = "" }
 }

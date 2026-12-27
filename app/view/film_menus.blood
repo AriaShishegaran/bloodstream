@@ -51,15 +51,22 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
     let (inside, sounds, sound) = match w.playable { .Some(p) => (p.captions.clone(), p.sounds.clone(), p.sound), .None => (empty.clone(), empty, 0u64) }
     v.col("subtitles", ui.Box { w: .Fixed { pt: MENU_W }, gap: 1.0 }) { mut v =>
         menu_heading(mut v, "heading", "Subtitles")
-        v.scroll("list", ui.Box { max_h: list_height(a), gap: 1.0 }) { mut v =>
-            choice(mut v, 0, ("Off", ""), w.captions == .Off, ink, .PickCaptions(.Off))
-            for i in 0..inside.len() { choice(mut v, 1 + i, choice_words(inside[i]), w.captions == .Inside(inside[i].number), ink, .PickCaptions(.Inside(inside[i].number))) }
+        // The row under the list takes its room from the list, so that large letters above the menu still have theirs.
+        let sizes = has_letters(a, w)
+        v.scroll("list", ui.Box { max_h: std.num.max(list_height(a) - if sizes { LETTERS_H } else { 0.0 }, 120.0), gap: 1.0 }) { mut v =>
+            // On a television those that went along are on, and pictures cannot be chosen.
+            let there = a.is_casting()
+            let on = a.captions_on()
+            choice(mut v, 0, ("Off", ""), on == .Off, ink, .PickCaptions(.Off))
+            for i in 0..inside.len() { if !there || !inside[i].pictures { choice(mut v, 1 + i, choice_words(inside[i]), on == .Inside(inside[i].number), ink, .PickCaptions(.Inside(inside[i].number))) } }
             if !w.offered.is_empty() {
                 menu_heading(mut v, "outside", "From add-ons")
-                for i in 0..w.offered.len() { choice(mut v, 1000 + i, (language_name(w.offered[i].language), w.offered[i].name.clone()), w.captions == .Outside(i), ink, .PickCaptions(.Outside(i))) }
+                for i in 0..w.offered.len() { choice(mut v, 1000 + i, (language_name(w.offered[i].language), w.offered[i].name.clone()), on == .Outside(i), ink, .PickCaptions(.Outside(i))) }
             }
             if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", MENU_W - 4.0) }
+            if there && inside.any({ c => c.pictures }) { v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 }); menu_note(mut v, "pictures", "This film also has subtitles that are pictures. A television cannot show those.", MENU_W - 24.0) }
         }
+        if sizes { letters_row(a, mut v) }
     }
     if sounds.len() > 1 {
         v.col("sounds", ui.Box { w: .Fixed { pt: MENU_W - 30.0 }, gap: 1.0 }) { mut v =>
@@ -71,8 +78,9 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
 
 /// "German", and what else the file says of it: "Full", "Forced".
 priv fn choice_words(c: bloodstream.relay.Choice) -> (str, str) {
-    // A sound without a name of its own is told apart from the others by its sort.
-    let detail = if c.forced { if c.name.is_empty() { "Forced" } else { "${c.name} · Forced" } } else if c.name.is_empty() { c.kind.clone() } else { c.name.clone() }
+    // A sound without a name of its own is told apart from the others by its sort, and so are subtitles that are pictures.
+    let kind = if c.pictures { "Pictures" } else { c.kind.clone() }
+    let detail = if c.forced { if c.name.is_empty() { "Forced" } else { "${c.name} · Forced" } } else if c.name.is_empty() { kind } else { c.name.clone() }
     (language_name(c.language), detail)
 }
 
@@ -82,6 +90,9 @@ priv fn cast_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
     let now = match w.casting { .Some(c) => c.device.clone(), .None => "" }
     v.col("televisions", ui.Box { w: .Fixed { pt: CAST_W }, gap: 1.0 }) { mut v =>
         menu_heading(mut v, "heading", "Play on a television")
+        let words = a.words_on_pictures()
+        // What is lit keeps clear of the words.
+        if !words.is_empty() { menu_note(mut v, "pictures", words, CAST_W - 24.0); v.spacer("below", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 }) }
         for i in 0..w.devices.len() { device_row(mut v, i, w.devices[i], now == w.devices[i].name, a.cinema()) }
         if w.looking {
             v.row("looking", ui.Box { h: .Fixed { pt: ROW_H }, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>

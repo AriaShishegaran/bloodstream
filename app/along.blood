@@ -1,0 +1,80 @@
+/// Which subtitles somebody gets: by their language when a film begins, and on a television, whose list has room for text and for no
+/// pictures.
+namespace bloodstream
+
+/// Whether they are only for signs and for what is said in another language, by what the file or their name says.
+pub fn is_forced(c: bloodstream.relay.Choice) -> bool { c.forced || std.text.lower(c.name).contains("forced") }
+
+/// The subtitles in the language `want`: text inside the film first, then text from an add-on, and pictures after both, since text can be
+/// made larger and can go to a television. Pictures come first for whoever chose them for this title.
+pub fn App.captions_in(a: App, want: str) -> Option<Captions> {
+    let w = a.watch[0]
+    if want.is_empty() { return .None }
+    let text = w.text_in(want, false)
+    if a.is_casting() { return text }
+    let all: Vec<bloodstream.relay.Choice> = match w.playable { .Some(p) => p.captions.clone(), .None => [] }
+    let drawn: Option<Captions> = match all.find_index({ c => c.pictures && !is_forced(c) && bloodstream.relay.same_language(c.language, want) }) { .Some(i) => .Some(.Inside(all[i].number)), .None => .None }
+    if drawn is .Some(_) && (text is .None || a.library.likes_pictures(w.title.id)) { drawn } else { text }
+}
+
+/// Those that are text, in the language `want`, and only the forced ones or only the others.
+priv fn Watching.text_in(w: Watching, want: str, forced: bool) -> Option<Captions> {
+    if w.playable is .Some(p) { for c in p.captions { if !c.pictures && is_forced(c) == forced && bloodstream.relay.same_language(c.language, want) { return .Some(.Inside(c.number)) } } }
+    if forced { return .None }
+    if w.offered.find_index({ o => bloodstream.relay.same_language(o.language, want) }) is .Some(i) { .Some(.Outside(i)) } else { .None }
+}
+
+/// The subtitles that go along to a television, of whatever kind it is: those that are on, or for pictures the text in the same language,
+/// or none when there is none.
+pub fn App.captions_along(a: App) -> Captions {
+    let w = a.watch[0]
+    let .Some(on) = w.inside_on() else { return w.captions }
+    if !on.pictures { return w.captions }
+    w.text_in(on.language, is_forced(on)) ?? .Off
+}
+
+/// Those that are on where the film plays, for the menu to mark.
+pub fn App.captions_on(a: App) -> Captions { if a.is_casting() { a.captions_along() } else { a.watch[0].captions } }
+
+/// Whether the subtitles that are on are pictures.
+pub fn App.has_pictures_on(a: App) -> bool { a.is_watching() && a.watch[0].inside_on() is .Some(c) && c.pictures }
+
+/// The lines of those from the add-on that go along, or none while they are not here.
+pub fn App.lines_along(a: App) -> Vec<bloodstream.media.Line> { if a.has_pictures_on() { a.drawn.instead.clone() } else { a.watch[0].lines.clone() } }
+
+/// Fetches the text that a television gets in place of pictures, as soon as somebody looks for one, so that it is here in time.
+pub fn App.fetch_along(mut a: App) {
+    if !a.has_pictures_on() { return }
+    let .Outside(i) = a.captions_along() else { return }
+    let url = a.watch[0].offered[i].url.clone()
+    if a.drawn.instead_from == url { return }
+    a.drawn.instead_from = url.clone()
+    a.drawn.instead = []
+    a.jobs.push(.CaptionFile { url, try_number: a.watch[0].try_number })
+}
+
+/// Takes it when it comes. Whether the lines at `url` were that text.
+pub fn App.take_along(mut a: App, url: str, lines: Vec<bloodstream.media.Line>) -> bool {
+    if a.drawn.instead_from != url || !a.has_pictures_on() { return false }
+    a.drawn.instead = lines.clone()
+    // What was being got ready went without it.
+    if a.beam_out { a.beam_again = true }
+    a.go_there()
+    a.tend_words_there()
+    true
+}
+
+/// Says that the film went to the television without subtitles, when that is because they are pictures.
+pub fn App.tell_left_behind(mut a: App) { if a.has_pictures_on() && a.captions_along() == .Off { a.tell("A television cannot show the subtitles that were on, since they are pictures. The film plays there without them.") } }
+
+/// What the menu of televisions says before somebody sends a film whose subtitles are pictures. "" when there is nothing to say.
+pub fn App.words_on_pictures(a: App) -> str {
+    if a.is_casting() || !a.has_pictures_on() { return "" }
+    if a.captions_along() == .Off { "These subtitles are pictures, and a television cannot show those. It gets none." } else { "These subtitles are pictures. A television gets them as text instead." }
+}
+
+/// So long after a film has begun, text that comes late may still take the place of pictures that nobody chose.
+priv const EARLY: u64 = 10_000_000_000
+
+/// Whether the subtitles that are on may give way to `better`: those are text, nobody chose the pictures, and the film has only just begun.
+pub fn App.gives_way(a: App, better: Captions) -> bool { a.has_pictures_on() && better is .Outside(_) && a.now < a.watch[0].since + EARLY }

@@ -247,6 +247,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     // After the orders: only a window that is there can be told to fill the screen, and one of them is to bring it back.
     if tend_window(mut a, mut r, mut screen, lanes.ringer()) { changed = true }
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }
+    if show_drawn(mut a, mut r) { changed = true }
     if tend_beam(mut a, mut screen) { changed = true }
     if tend_plane(mut a, r, mut screen) { changed = true }
     if show_pictures(mut a, mut r) { changed = true }
@@ -523,7 +524,7 @@ fn wanted_tracks(a: App) -> bloodstream.player.Tracks {
     let .Some(p) = w.playable else { return none }
     let sound: Option<u64> = if p.sounds.find_index({ c => c.number == p.sound }) is .Some(i) { .Some(p.sounds[i].place) } else { .None }
     let words: Option<u64> = match w.captions { .Inside(n) => if p.captions.find_index({ c => c.number == n }) is .Some(i) { .Some(p.captions[i].place) } else { .None }, _ => .None }
-    bloodstream.player.Tracks { sound, words, later: w.shift }
+    bloodstream.player.Tracks { sound, words, later: w.shift, drawn: a.has_pictures_on() }
 }
 
 /// What the subtitles say now: from inside the film through the relay, or from a file of an add-on.

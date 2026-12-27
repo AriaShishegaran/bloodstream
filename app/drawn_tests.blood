@@ -1,0 +1,145 @@
+/// Subtitles that are pictures, as the window has them: asked for in time, thrown away when they are over or not wanted, and placed.
+namespace bloodstream
+
+/// A film that plays at 100 seconds, with pictures in track 6.
+priv fn with_pictures() -> App {
+    let a = sample("disc") ?? App {}
+    a.drawn = Drawn {}
+    a.watch[0].time = 100.0
+    a.jobs = []
+    a
+}
+
+priv fn drawing_at(from: f64, to: f64) -> bloodstream.media.Drawing { bloodstream.media.Drawing { from, to, canvas: (1920, 1080), pieces: [bloodstream.media.Piece { x: 900, y: 900, w: 2, h: 1, across: 2, down: 1, pixels: [1, 2, 3, 4, 5, 6, 7, 8] }] } }
+
+/// What was asked of the workers: from where, how wide, and whether to look behind that place.
+priv fn paints(mut a: App) -> Vec<(f64, u32, bool)> {
+    let out: Vec<(f64, u32, bool)> = []
+    for j in taken(mut a) { if j is .Paint { at, wide, behind, .. } { out.push((at, wide, behind)) } }
+    out
+}
+
+priv fn painted_from(at: f64, until: f64, drawings: [bloodstream.media.Drawing], unsure: bool) -> Done { .Painted { of: ("k", 6, 3840), at, made: bloodstream.relay.Painted { drawings: drawings.to_vec(), until, unsure } } }
+
+test "pictures are asked for in time, and shown from when to when they are there" {
+    let a = with_pictures()
+    a.tend_drawn()
+    assert paints(mut a) == [(100.0, 3840, false)] && a.drawn_now() is .None
+    // It is asked once, not every frame.
+    a.tend_drawn()
+    assert paints(mut a).is_empty()
+    a.land(painted_from(100.0, 112.0, [drawing_at(99.0, 101.0), drawing_at(104.0, 106.0)], false))
+    assert a.drawn_now() == .Some(0)
+    a.watch[0].time = 102.0
+    assert a.drawn_now() is .None
+    a.watch[0].time = 104.0
+    a.now += 3_000_000_000
+    a.tend_drawn()
+    assert a.drawn_now() == .Some(1) && paints(mut a).is_empty()
+    // Four seconds before all that is known ends, the next ones are asked for.
+    a.watch[0].time = 108.5
+    a.tend_drawn()
+    assert paints(mut a) == [(108.5, 3840, false)]
+}
+
+test "a jump asks at once, an answer for another place counts for nothing, and one that is unsure looks behind" {
+    let a = with_pictures()
+    a.tend_drawn()
+    a.watch[0].time = 900.0
+    a.now += 250_000_000
+    a.tend_drawn()
+    assert paints(mut a) == [(100.0, 3840, false), (900.0, 3840, false)]
+    a.land(painted_from(100.0, 112.0, [drawing_at(99.0, 101.0)], false))
+    assert a.drawn.all.is_empty()
+    a.land(painted_from(900.0, 912.0, [], true))
+    assert paints(mut a) == [(900.0, 3840, true)]
+    a.land(painted_from(900.0, 912.0, [drawing_at(897.0, 903.0)], false))
+    assert a.drawn_now() == .Some(0) && paints(mut a).is_empty()
+}
+
+test "while that part of the film is still on its way they are asked for once a second" {
+    let a = with_pictures()
+    let asked_for: u64 = 0
+    for _ in 0..40u64 {
+        a.tend_drawn()
+        asked_for += paints(mut a).len()
+        a.land(painted_from(a.watch[0].time, a.watch[0].time, [], false))
+        a.now += 100_000_000
+        a.watch[0].time += 0.1
+    }
+    assert asked_for >= 3 && asked_for <= 5
+}
+
+test "brackets move them, C turns them off, and nothing of another film stays" {
+    let a = with_pictures()
+    a.tend_drawn()
+    a.land(painted_from(100.0, 112.0, [drawing_at(100.5, 103.0)], false))
+    assert a.drawn_now() is .None
+    // Sooner by three quarters of a second.
+    for _ in 0..3u64 { a.hear(.ShiftWords(-0.25)) }
+    assert a.drawn_now() == .Some(0)
+    a.hear(.PickCaptions(.Off))
+    a.tend_drawn()
+    assert a.drawn_now() is .None && a.drawn.all.is_empty() && a.drawn.key.is_empty()
+    a.hear(.PickCaptions(.Inside(6)))
+    let _ = taken(mut a)
+    a.tend_drawn()
+    assert paints(mut a).len() == 1
+    a.close_film()
+    a.tend_drawn()
+    assert a.drawn.key.is_empty() && paints(mut a).is_empty()
+}
+
+test "in a window of another size they are made anew, and until then the old ones show" {
+    let a = with_pictures()
+    a.tend_drawn()
+    a.land(painted_from(100.0, 112.0, [drawing_at(99.0, 103.0)], false))
+    let _ = taken(mut a)
+    a.hear(.Float)
+    a.float.at = .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: 420.0, h: 236.0 })
+    a.tend_drawn()
+    assert paints(mut a) == [(100.0, 960, false)] && a.drawn_now() == .Some(0)
+    // Where the player draws them itself, as on Linux, nobody is asked.
+    let b = with_pictures()
+    b.can.paint = false
+    b.tend_drawn()
+    assert paints(mut b).is_empty() && b.drawn_now() is .None
+}
+
+priv fn near(a: Spread, x: f32, y: f32, w: f32, h: f32) -> bool { (a.x - x).abs() < 0.6 && (a.y - y).abs() < 0.6 && (a.w - w).abs() < 0.6 && (a.h - h).abs() < 0.6 }
+priv fn piece_at(x: u32, y: u32, w: u32, h: u32) -> bloodstream.media.Piece { bloodstream.media.Piece { x, y, w, h, across: 1, down: 1, pixels: [0, 0, 0, 0] } }
+priv fn on_canvas(canvas: (u32, u32), pieces: [bloodstream.media.Piece]) -> bloodstream.media.Drawing { bloodstream.media.Drawing { from: 0.0, to: 1.0, canvas, pieces: pieces.to_vec() } }
+
+test "they lie over the film where the disc had them, also when its bars were cut off, and on a DVD whose pixels are not square" {
+    let all_of = Floor { room: Spread { x: 0.0, y: 0.0, w: 960.0, h: 540.0 } }
+    let line = piece_at(480, 900, 960, 60)
+    // The whole film of a Blu-ray at half its size.
+    assert near(places_drawn(on_canvas((1920, 1080), [line.clone()]), film_in((1920, 1080), 960.0, 540.0), all_of, 1.0)[0], 240.0, 450.0, 480.0, 30.0)
+    // The same without its bars: it stays as far below the middle, which is in the black under the film.
+    assert near(places_drawn(on_canvas((1920, 1080), [line.clone()]), film_in((1920, 800), 960.0, 540.0), all_of, 1.0)[0], 240.0, 450.0, 480.0, 30.0)
+    // An old film without the bars at its sides.
+    assert near(places_drawn(on_canvas((1920, 1080), [line]), film_in((1440, 1080), 960.0, 540.0), all_of, 1.0)[0], 240.0, 450.0, 480.0, 30.0)
+    // A DVD is as wide as its film is shown.
+    let dvd_line = piece_at(180, 400, 360, 40)
+    assert near(places_drawn(on_canvas((720, 480), [dvd_line.clone()]), film_in((853, 480), 960.0, 540.0), all_of, 1.0)[0], 240.0, 450.0, 480.0, 45.0)
+    assert near(places_drawn(on_canvas((720, 480), [dvd_line]), film_in((640, 480), 960.0, 540.0), all_of, 1.0)[0], 300.0, 450.0, 360.0, 45.0)
+}
+
+test "they keep clear of the controls and of an open menu, and keep together when they get larger" {
+    let film_at_it = film_in((1920, 1080), 960.0, 540.0)
+    let lines = on_canvas((1920, 1080), [piece_at(600, 900, 720, 60), piece_at(660, 980, 600, 60), piece_at(100, 60, 200, 50)])
+    let high = Floor { room: Spread { x: 0.0, y: 0.0, w: 960.0, h: 430.0 } }
+    let now = places_drawn(lines, film_at_it, high, 1.0)
+    // The two lines went up together, to the edge of what is free, and the sign at the top stayed.
+    assert near(now[1], 330.0, 400.0, 300.0, 30.0) && near(now[0], 300.0, 360.0, 360.0, 30.0) && near(now[2], 50.0, 30.0, 100.0, 25.0)
+    let large = places_drawn(lines, film_at_it, high, 1.5)
+    assert near(large[1], 255.0, 385.0, 450.0, 45.0) && near(large[0], 210.0, 325.0, 540.0, 45.0) && large[2].y == now[2].y
+    // Beside a menu, or at the top when there is no room beside it.
+    let beside = places_drawn(lines, film_at_it, Floor { room: Spread { x: 0.0, y: 0.0, w: 500.0, h: 430.0 } }, 1.0)
+    assert near(beside[0], 140.0, 360.0, 360.0, 30.0)
+    let above = places_drawn(lines, film_at_it, Floor { room: Spread { x: 0.0, y: 72.0, w: 960.0, h: 358.0 }, above: true }, 1.0)
+    assert above[0].y == 72.0
+    // No larger than the window, and nothing at all from a canvas of no size.
+    let wide = places_drawn(on_canvas((1920, 1080), [piece_at(0, 900, 1920, 100)]), film_at_it, high, 1.55)
+    assert wide[0].w <= 960.5 && wide[0].x >= 0.0 && places_drawn(on_canvas((0, 0), [piece_at(0, 0, 9, 9)]), film_at_it, high, 1.0).is_empty()
+}

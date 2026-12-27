@@ -1,0 +1,135 @@
+/// Subtitles that are pictures, in a film that is being repacked. Their frames are kept as the file has them while its parts go by, for
+/// all of its languages, and only what somebody wants to see is made into pictures. That is for a worker to ask, never for the window.
+namespace bloodstream.relay
+
+/// A frame of the track `track`, and in which part of the film it came.
+struct Kept { track: u64, part: u64, shot: bloodstream.media.Shot }
+
+/// The frames that are kept, the parts that are in there whole, and those for which was looked behind them: see `Film.behind`.
+struct Album { all: Vec<Kept> = [], parts: Set<u64> = Set.new(), looked: Set<u64> = Set.new() }
+
+/// Some minutes of a disc with thirty languages. What lies farthest from where the film is goes first.
+priv const ALBUM_ROOM: u64 = 32 * 1024 * 1024
+/// How far ahead pictures are made at once, in seconds, and how many of them at most.
+priv const PAINT_AHEAD: f64 = 12.0
+priv const PAINT_MOST: u64 = 6
+
+/// What the subtitles in a stretch of a film say, and the frames of those that are pictures, each with its track.
+struct Words { lines: Vec<(u64, bloodstream.media.Line)> = [], shots: Vec<(u64, bloodstream.media.Shot)> = [] }
+
+/// The subtitles among `frames`, which lie in `bytes`. Lines that are over by `after` seconds of the film are left out.
+fn Plan.words_in(p: Plan, frames: [bloodstream.media.Frame], bytes: [u8], after: f64) -> Words {
+    let out = Words {}
+    for f in frames {
+        for t in p.texts {
+            if f.track != t.number { continue }
+            let (from, to) = p.stay(f)
+            if to > after && t.line(bytes[f.from..f.to], from, to) is .Some(line) { out.lines.push((t.number, line)) }
+        }
+        for t in p.pictures {
+            if f.track != t.number { continue }
+            let (from, to) = p.stay(f)
+            out.shots.push((t.number, bloodstream.media.Shot { from, length: to - from, bytes: bytes[f.from..f.to].to_vec() }))
+        }
+    }
+    out
+}
+
+/// Keeps the frames of a part, or of what was read behind one. `whole` when it is all of the part, and `asked` is where the film is.
+fn Album.keep(mut b: Album, part: u64, whole: bool, asked: u64, shots: Vec<(u64, bloodstream.media.Shot)>) {
+    if b.parts.contains(part) { return }
+    b.all.retain({ k => k.part != part })
+    for (track, shot) in shots { b.all.push(Kept { track, part, shot: shot.clone() }) }
+    if whole { let _ = b.parts.insert(part) }
+    b.all.sort_by { x, y => if x.shot.from < y.shot.from { .Less } else if x.shot.from > y.shot.from { .Greater } else { .Equal } }
+    loop {
+        let (size, far, at): (u64, u64, u64) = (0, 0, asked)
+        for k in b.all {
+            size += k.shot.bytes.len()
+            let away = if k.part > asked { k.part - asked } else { asked - k.part }
+            if away > far { far = away; at = k.part }
+        }
+        // The part that plays stays, however large.
+        if size <= ALBUM_ROOM || far == 0 { break }
+        b.all.retain({ k => k.part != at })
+        let _ = b.parts.remove(at)
+        let _ = b.looked.remove(at + 1)
+    }
+}
+
+/// The frames of `track` that say what is on screen between `from` and `to`: those of a minute before, since one can stay that long and
+/// need what came before it, and one after, which ends the last.
+fn Album.shots(b: Album, track: u64, from: f64, to: f64) -> Vec<bloodstream.media.Shot> {
+    let out: Vec<bloodstream.media.Shot> = []
+    for k in b.all {
+        if k.track != track || k.shot.from < from - bloodstream.media.LONGEST_STAY { continue }
+        // What was read behind a part comes again when the part before it is played.
+        if out.is_empty() || out[out.len() - 1] != k.shot { out.push(k.shot.clone()) }
+        if k.shot.from >= to { break }
+    }
+    out
+}
+
+/// The part that is on at `at` seconds of the film.
+fn Film.part_at(f: Film, at: f64) -> u64 {
+    for i in 0..f.parts.len() { if f.end_of(i) > at { return i } }
+    std.num.max(f.parts.len(), 1) - 1
+}
+
+/// Whether a picture that began before the part `i`, where the film jumped to, may still be on screen without anybody knowing.
+fn Film.may_miss(f: Film, i: u64, track: u64, at: f64) -> bool {
+    if i == 0 || !f.album.parts.contains(i) || f.album.parts.contains(i - 1) || f.album.looked.contains(i) { return false }
+    !f.album.all.any({ k => k.track == track && k.part == i && k.shot.from <= at })
+}
+
+/// What picture subtitles show from some moment on, and until when that is all of it. `unsure` when something from before may be missing,
+/// for `look_behind` to find.
+@derive(Eq)
+pub struct Painted { pub drawings: Vec<bloodstream.media.Drawing> = [], pub until: f64 = 0.0, pub unsure: bool = false }
+
+/// What it takes to make them, taken out of the film, so that nobody waits for it while that is done.
+struct Paints { track: bloodstream.media.Track, shots: Vec<bloodstream.media.Shot>, at: f64, until: f64, unsure: bool }
+
+fn Film.paints(f: Film, track: u64, at: f64) -> Option<Paints> {
+    let t = f.pictures.find_index({ t => t.number == track })?
+    let i = f.part_at(at)
+    let (until, next) = (at, i)
+    while next < f.parts.len() && f.album.parts.contains(next) && until < at + PAINT_AHEAD { until = f.end_of(next); next += 1 }
+    until = std.num.min(until, at + PAINT_AHEAD)
+    .Some(Paints { track: f.pictures[t].clone(), shots: f.album.shots(track, at, until), at, until, unsure: f.may_miss(i, track, at) })
+}
+
+fn Paints.made(p: Paints, wide: u32) -> Painted {
+    let (drawings, all_until) = bloodstream.media.draw(p.track, p.shots, (p.at, std.num.max(p.until, p.at + 0.001)), PAINT_MOST, wide)
+    Painted { drawings, until: std.num.min(p.until, all_until), unsure: p.unsure }
+}
+
+/// The pictures of the subtitles `track` of the film `key` from `at` seconds of it on, as far as the film has come. `wide` is how many
+/// pixels the film has across where it is shown.
+pub fn Relay.paint(r: Relay, key: str, track: u64, at: f64, wide: u32) -> Painted {
+    let found: Option<Paints> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].paints(track, at) } else { .None } }
+    match found { .Some(p) => p.made(wide), .None => Painted { until: at } }
+}
+
+/// Reads what lies right behind the part of the film `key` that is on at `at`, for a picture that began there and is still on screen.
+/// Whether it was read. It gives up when the person goes elsewhere.
+pub fn Relay.look_behind(r: Relay, key: str, track: u64, at: f64) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let found: Option<(u64, Plan)> = r.films.with_mutex { mut all =>
+        let .Some(k) = all.find_index({ f => f.key == key }) else { return .None }
+        let i = all[k].part_at(at)
+        if !all[k].may_miss(i, track, at) { return .None }
+        let _ = all[k].album.looked.insert(i)
+        if move all[k].behind(i) is .Some(p) { .Some((i, p)) } else { .None }
+    }
+    let .Some((i, plan)) = found else { return false }
+    let read: Option<Words> = (try plan.words_after(r.engine, -1.0, { => !r.is_stopping() && r.near(key, i) })).ok()
+    r.films.with_mutex { mut all =>
+        let .Some(k) = all.find_index({ f => f.key == key }) else { return false }
+        // What did not come this time may come the next.
+        let .Some(words) = read else { let _ = all[k].album.looked.remove(i); return false }
+        all[k].keep_lines(words.lines)
+        let asked = all[k].asked
+        all[k].album.keep(i - 1, false, asked, words.shots)
+        true
+    }
+}
