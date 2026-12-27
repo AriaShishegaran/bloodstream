@@ -69,7 +69,7 @@ pub struct Screen {
 
 /// Opens Bloodstream with its things in `places`, and runs it until it is closed: with a window, or without one when it is a
 /// rehearsal. What a program returns: 0 when all went well.
-pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 needs { Ignition, Computer } {
+pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 needs { Ignition, Computer, std.sys.Env } {
     if (try places.ensure()) is .Err(_) { std.sys.Stdio.eprintln("Bloodstream cannot write its files in ${places.support}."); return 1 }
     // A second Bloodstream leaves the first alone: it would take the engine's socket from under it.
     let lock: Option<std.sys.Fs.Lock> = (try std.sys.Fs.try_lock_path(places.lock())).ok() ?? .None
@@ -102,8 +102,8 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
 }
 
 /// The app as it was left: its settings and its library from the disk, and the first questions to the add-ons.
-priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock } {
-    let a = App { can: Can.here() }
+priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let a = App { can: Can.here(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "") }
     stamp(mut a)
     let (settings, settings_aside) = load_json(places.settings(), bloodstream.core.Settings {}, a.wall)
     let (library, library_aside) = load_json(places.library(), bloodstream.core.Library {}, a.wall)
@@ -205,7 +205,12 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, look_at: Opti
     sh.on_close(.CloseAll)
     if a.floats() && a.float.at is .Some(at) {
         let (size, origin) = (ui.app.Size { w: at.w.to_f32(), h: at.h.to_f32() }, ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() })
-        sh.window_with(Win.Float, a.watch[0].title.name, ui.app.WindowSpec { kind: .FloatingPanel { size, origin: .Some(origin), close: .Close }, theme: .Dark })
+        if std.os.target() is .MacOs {
+            sh.window_with(Win.Float, a.watch[0].title.name, ui.app.WindowSpec { kind: .FloatingPanel { size, origin: .Some(origin), close: .Close }, theme: .Dark })
+        } else {
+            sh.window_with(Win.Float, FLOATS_AS, ui.app.WindowSpec { kind: .Standard { initial_size: size }, theme: .Dark })
+            sh.on_change { info => .FloatSized { width: info.w, height: info.h } }
+        }
         sh.on_close(.CloseFilm)
     }
     sh.fd(bell, .Woke)
@@ -389,7 +394,12 @@ priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
 /// The small window: where it is, and how large. It is held by the pointer itself, wherever on the displays that is, since a window that
 /// moves under the pointer cannot say how far that went.
 priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
-    if !(std.os.target() is .MacOs) { return false }
+    if !(std.os.target() is .MacOs) {
+        // The desktop puts it where it wants, and says how large it is: see `declare`.
+        if !a.floats() || a.float.at is .Some(_) { return false }
+        a.float.at = .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: (FLOAT_W / a.float_shape()).round() })
+        return true
+    }
     if !a.floats() { screen.grabbed = .None; return false }
     let host = r.window_handle(Win.Float)
     let fresh = host != 0 && host != screen.dressed
