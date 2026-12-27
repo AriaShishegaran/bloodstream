@@ -1,0 +1,91 @@
+/// Subtitles of a DVD, made by hand: the sixteen colors of the track, lines that are sent every other one first, steps that show, fade and
+/// end, and frames that are damaged at every place.
+namespace bloodstream.media
+
+priv const SETUP: str = "# VobSub index file, v7\nsize: 720x576\norg: 0, 0\npalette: 000000, ff0000, 00ff00, 0000ff, ffffff, 101010\nforced subs: OFF\n"
+priv fn dvd(setup: str) -> Track { Track { number: 4, kind: .Subtitles, codec: "S_VOBSUB", setup: std.bytes.of_str(setup) } }
+
+/// A picture of six by four at 100 and 500. Its lines are, from the top: six of 1, six of 2, two of 1 and four clear, and clear to its end.
+/// The first and the third come first, and then the second and the fourth. Each line fills whole bytes.
+priv fn spu(steps: [Vec<u8>]) -> Vec<u8> {
+    // Six of 1 are 0x19, two of 1 are 0x9 and four clear ones 0x10; then six of 2 are 0x1A, and clear to the end is 0x0000.
+    let out: Vec<u8> = [0, 0, 0, 10, 0x19, 0x91, 0x00, 0x1A, 0x00, 0x00]
+    let at = out.len()
+    for i in 0..steps.len() {
+        // When, and where the next list is. The last one names itself.
+        let next = if i + 1 < steps.len() { at + steps[i].len() + 2 } else { at }
+        out.push_bytes(steps[i].view_of()[..2])
+        out.push((next >> 8).to_u8())
+        out.push(next.to_u8())
+        out.push_bytes(steps[i].view_of()[2..])
+        at += steps[i].len() + 2
+    }
+    out[1] = out.len().to_u8()
+    out
+}
+
+/// The list that shows it: 1 is color 4, white, 2 is color 1, red, 3 is color 5, and all but the clear one are solid.
+priv fn begin_step() -> Vec<u8> { [0, 0, 0x03, 0x51, 0x40, 0x04, 0xFF, 0xF0, 0x05, 0x06, 0x40, 0x69, 0x1F, 0x41, 0xF7, 0x06, 0, 4, 0, 7, 0x01, 0xFF] }
+/// `when` counts in steps of 1024 on a clock of 90000.
+priv fn end_step(when: u8) -> Vec<u8> { [0, when, 0x02, 0xFF] }
+priv fn drawn_dvd(t: Track, shots: [Shot]) -> Vec<Drawing> { draw(t, shots, (0.0, 100.0), 8, 4096).0 }
+
+test "a picture of a DVD shows where it belongs, in the colors of its track, for as long as it says" {
+    let out = drawn_dvd(dvd(SETUP), [Shot { from: 10.0, length: 5.0, bytes: spu([begin_step(), end_step(176)]) }])
+    assert out.len() == 1 && out[0].canvas == (720, 576) && out[0].from == 10.0 && (out[0].to - 12.0025).abs() < 0.001 && !out[0].forced
+    let p = out[0].pieces[0]
+    // The last line is clear, so it is cut off.
+    assert (p.x, p.y, p.across, p.down) == (100, 500, 6, 3)
+    assert dot(p, 0, 0) == [255, 255, 255, 255] && dot(p, 5, 1) == [255, 0, 0, 255] && dot(p, 1, 2) == [255, 255, 255, 255] && dot(p, 2, 2)[3] == 0
+}
+
+test "one that does not say when it goes stays as long as the file says, or until the next" {
+    let still = spu([begin_step()])
+    let t = dvd(SETUP)
+    assert drawn_dvd(t, [Shot { from: 1.0, length: 2.5, bytes: still.clone() }])[0].to == 3.5
+    let two_of = drawn_dvd(t, [Shot { from: 1.0, bytes: still.clone() }, Shot { from: 4.0, bytes: still.clone() }])
+    assert two_of[0].to == 4.0 && two_of[1].to == 64.0
+    // A jump into the middle of it.
+    assert draw(t, [Shot { from: 1.0, length: 9.0, bytes: still }], (5.0, 6.0), 8, 4096).0.len() == 1
+}
+
+test "one that fades out changes how solid it is, and one for everybody says so" {
+    let fades = spu([begin_step(), [0, 88, 0x04, 0x88, 0x80, 0xFF], [0, 176, 0x04, 0, 0, 0xFF]])
+    let out = drawn_dvd(dvd(SETUP), [Shot { from: 0.0, bytes: fades }])
+    assert out.len() == 2 && dot(out[0].pieces[0], 0, 0)[3] == 255 && dot(out[1].pieces[0], 0, 0)[3] == 136 && out[1].from == out[0].to
+    let sign = begin_step()
+    sign[20] = 0
+    assert drawn_dvd(dvd(SETUP), [Shot { from: 0.0, bytes: spu([sign, end_step(88)]) }])[0].forced
+}
+
+test "a track that lost its colors has light letters with a dark edge, on the canvas that fits" {
+    let out = drawn_dvd(dvd(""), [Shot { from: 0.0, bytes: spu([begin_step()]) }])
+    assert out[0].canvas == (720, 576) && dot(out[0].pieces[0], 0, 0) == [240, 240, 240, 255] && dot(out[0].pieces[0], 0, 1) == [16, 16, 16, 255]
+    // A setup that makes no sense is as good as none.
+    for bad in ["size: 0x576\npalette: zz, , 12", "size: 99999x9", "size:\npalette:", "size: 720"] { assert drawn_dvd(dvd(bad), [Shot { from: 0.0, bytes: spu([begin_step()]) }])[0].canvas == (720, 576) }
+}
+
+test "a frame of a DVD that is cut off at any byte, or damaged at any byte, does no harm" {
+    let whole = spu([begin_step(), [0, 88, 0x04, 0x88, 0x80, 0xFF], end_step(176)])
+    let t = dvd(SETUP)
+    let shown: u64 = 0
+    for len in 0..whole.len() { shown += drawn_dvd(t, [Shot { from: 1.0, bytes: whole[..len].to_vec() }]).len() }
+    for i in 0..whole.len() {
+        for value in [0u8, 1, 4, 0x7F, 0x80, 0xFF] {
+            let bad = whole.clone()
+            bad[i] = value
+            for d in drawn_dvd(t, [Shot { from: 1.0, bytes: bad }]) { shown += 1; assert d.to > d.from && d.pieces[0].x < 4096 && d.pieces[0].pixels.len() == d.pieces[0].across.to_u64() * d.pieces[0].down.to_u64() * 4 }
+        }
+    }
+    assert shown > 100
+    // Lists that lead back, a picture whose right end is left of its left one, and one that says it is as large as can be written.
+    let circle = spu([begin_step(), end_step(9)])
+    circle[13] = 4
+    let turned = begin_step()
+    turned[9] = 0x20
+    let huge = begin_step()
+    for k in 9..15u64 { huge[k] = if k == 9 || k == 12 { 0 } else { 0xFF } }
+    huge[10] = 0x0F
+    huge[13] = 0x0F
+    assert drawn_dvd(t, [Shot { from: 1.0, bytes: circle }]).len() <= 1 && drawn_dvd(t, [Shot { from: 1.0, bytes: spu([turned]) }]).is_empty() && drawn_dvd(t, [Shot { from: 1.0, bytes: spu([huge]) }]).is_empty()
+}

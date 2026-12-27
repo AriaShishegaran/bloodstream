@@ -25,8 +25,9 @@ pub struct Track {
     pub channels: u32 = 1
     /// Bytes that every frame begins with, and that the file leaves out.
     pub prefix: Vec<u8> = []
-    /// Its frames are packed in a way that is not read here.
+    /// Its frames are packed in some other way. When that is zlib, as it often is for subtitles, `Track.unpacked` undoes it.
     pub packed: bool = false
+    pub zipped: bool = false
     pub colors: Option<Colors> = .None
 }
 
@@ -346,10 +347,15 @@ priv fn Track.read_sound(mut t: Track, e: Element, bytes: [u8]) fails { Short, s
 
 priv fn Track.read_packing(mut t: Track, e: Element, bytes: [u8]) fails { Short, std.Malformed } {
     let list = Elements.within(e)
+    let ways: u64 = 0
     while list.next(bytes)? is .Some(one) {
         if one.id != 0x6240 { continue }
+        ways += 1
+        // What is packed: 1 for the frames, 2 for the setup of the track.
+        let what: u64 = 1
         let parts = Elements.within(one)
         while parts.next(bytes)? is .Some(p) {
+            if p.id == 0x5032 { what = p.whole(bytes)? }
             if p.id == 0x5035 { t.packed = true }
             if p.id != 0x5034 { continue }
             let how: u64 = 0
@@ -359,6 +365,9 @@ priv fn Track.read_packing(mut t: Track, e: Element, bytes: [u8]) fails { Short,
                 if q.id == 0x4255 { t.prefix = q.bytes(bytes)? }
             }
             if how != 3 { t.packed = true }
+            t.zipped = how == 0 && what == 1
         }
     }
+    // What was packed twice is not read.
+    if ways > 1 { t.zipped = false }
 }

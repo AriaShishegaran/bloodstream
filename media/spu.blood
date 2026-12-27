@@ -1,0 +1,166 @@
+/// Subtitles of a DVD, which Matroska calls `S_VOBSUB`: each frame is one picture in four colors, with a list of what happens to it and
+/// when: it shows, it changes its colors, it goes. The colors themselves stand in the setup of the track, as text.
+namespace bloodstream.media
+
+/// What the setup of the track says: how large the canvas is, and the sixteen colors that a frame picks its four from.
+@derive(Eq, Show)
+priv struct Setup { canvas: Option<(u32, u32)> = .None, colors: Vec<u32> = [] }
+
+/// What a frame shows from some moment on: which of the sixteen colors its four are, how solid each is, and where it lies: from the left,
+/// to the right, from the top, to the bottom, with both ends in it. `fields` is where its two halves begin in the frame.
+@derive(Copy, Eq)
+priv struct Look { colors: [u8; 4] = [0; 4], solid: [u8; 4] = [0; 4], area: (u32, u32, u32, u32), fields: (u64, u64), shows: bool = false, forced: bool = false }
+
+/// More steps than any frame has: one that fades in and out has some dozens.
+priv const MOST_STEPS: u64 = 64
+/// The clock that a frame counts its steps on, in seconds.
+priv const STEP: f64 = 1024.0 / 90_000.0
+
+/// The drawings in `shots` that are to be seen between `span.0` and `span.1`.
+fn draw_dvd(t: Track, shots: [Shot], span: (f64, f64), wide: u32) -> Vec<Drawing> {
+    let setup = setup_from(t.setup)
+    let out: Vec<Drawing> = []
+    for i in 0..shots.len() {
+        if shots[i].from >= span.1 { break }
+        let next: Option<f64> = if i + 1 < shots.len() { .Some(shots[i + 1].from) } else { .None }
+        // Those that are over by then are not even unpacked.
+        if next is .Some(n) && n <= span.0 { continue }
+        let .Some(bytes) = t.unpacked(shots[i].bytes) else { continue }
+        out.append_move(drawn_from(bytes, setup, (shots[i].from, shots[i].length, next), span, wide))
+    }
+    out
+}
+
+/// "size: 720x576" and "palette: 000000, f0f0f0, …", among lines that do not matter here.
+priv fn setup_from(bytes: [u8]) -> Setup {
+    let out = Setup {}
+    for raw in std.text.from_utf8_lossy(bytes).lines() {
+        let line = raw.trim()
+        if line.starts_with("size:") {
+            let sides = line[5..].clone().trim().split("x")
+            if sides.len() != 2 { continue }
+            let (w, h): (Option<u64>, Option<u64>) = (try std.num.parse_u64(sides[0].trim()), try std.num.parse_u64(sides[1].trim()))
+            if w is .Some(a) && h is .Some(b) && a > 0 && b > 0 && a <= WIDEST.to_u64() && b <= HIGHEST.to_u64() { out.canvas = .Some((a.to_u32(), b.to_u32())) }
+        }
+        if line.starts_with("palette:") { for word in line[8..].clone().split(",") { if out.colors.len() < 16 { out.colors.push(hex_color(word.trim())) } } }
+    }
+    out
+}
+
+/// "f0f0f0" as a color that is solid. What is no number is black.
+priv fn hex_color(word: str) -> u32 {
+    let n: u32 = 0
+    if word.len() != 6 { return 255 }
+    for c in std.bytes.of_str(std.text.lower(word)) { n = (n << 4) | (if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { return 255 }) }
+    (n << 8) | 255
+}
+
+/// What one frame shows, step by step. `when` is when it came, how long it stays as the file has it, or 0, and when the next one comes.
+priv fn drawn_from(bytes: [u8], setup: Setup, when: (f64, f64, Option<f64>), span: (f64, f64), wide: u32) -> Vec<Drawing> {
+    let (from, length, after) = when
+    let steps = steps_in(bytes)
+    let out: Vec<Drawing> = []
+    for i in 0..steps.len() {
+        let (at, look) = (from + steps[i].0, steps[i].1)
+        if !look.shows || look.solid == [0u8; 4] { continue }
+        // The file's own word counts only for a frame that does not say when it goes.
+        let last = i + 1 == steps.len()
+        let own = if last { std.num.max(length - steps[i].0, 0.0) } else { steps[i + 1].0 - steps[i].0 }
+        // Another step at the same moment takes its place.
+        if !last && own <= 0.0 { continue }
+        let to = end_of_shot(at, own, after)
+        if to <= span.0 || at >= span.1 || to <= at { continue }
+        let (left, right, top, bottom) = look.area
+        if right < left || bottom < top || right >= WIDEST || bottom >= HIGHEST { continue }
+        let (w, h) = (right - left + 1, bottom - top + 1)
+        let plate = Plate { x: left, y: top, w, h, dots: unwoven(bytes, look.fields, w.to_u64(), h.to_u64()) }
+        let palette = [color_with(setup, look.colors[k], look.solid[k], k) for k in 0..4u64]
+        let canvas = setup.canvas ?? (720, if bottom < 480 { 480 } else { 576 })
+        if plate.inked(palette, coarse_for(canvas.0, wide)) is .Some(piece) { out.push(Drawing { from: at, to, canvas, pieces: [piece], forced: look.forced }) }
+    }
+    out
+}
+
+/// One of the four colors. A file that lost its sixteen gets letters in white with a dark edge, as most discs have them.
+priv fn color_with(s: Setup, which: u8, solid: u8, k: u64) -> u32 {
+    let c = if s.colors.is_empty() { [0x000000FFu32, 0xF0F0F0FF, 0x101010FF, 0x808080FF][k] } else if which.to_u64() < s.colors.len() { s.colors[which.to_u64()] } else { 255 }
+    (c & 0xFFFF_FF00) | (solid.to_u32() * 17)
+}
+
+/// The steps of a frame: from how many seconds after its beginning, and what it looks like from then on.
+priv fn steps_in(bytes: [u8]) -> Vec<(f64, Look)> {
+    let out: Vec<(f64, Look)> = []
+    let at = two(bytes, 2).to_u64()
+    let look = Look { area: (0, 0, 0, 0), fields: (0, 0) }
+    // The last list names itself as the next, and one that goes back would never end.
+    while at >= 4 && at + 4 <= bytes.len() && out.len() < MOST_STEPS {
+        let (when, next) = (two(bytes, at).to_f64() * STEP, two(bytes, at + 2).to_u64())
+        let whole = look.follow(bytes, at + 4)
+        if out.is_empty() || when >= out[out.len() - 1].0 { out.push((when, look)) }
+        if !whole || next <= at { break }
+        at = next
+    }
+    out
+}
+
+/// Does what the list at `from` says. False when it ends too early, or says what nobody knows.
+priv fn Look.follow(mut l: Look, bytes: [u8], from: u64) -> bool {
+    let at = from
+    while at < bytes.len() {
+        let what = bytes[at]
+        at += 1
+        let long: u64 = match what { 0 | 1 | 2 | 255 => 0, 3 | 4 => 2, 5 => 6, 6 => 4, 7 => std.num.max(two(bytes, at).to_u64(), 2), _ => return false }
+        if at + long > bytes.len() { return false }
+        match what {
+            // To be shown to everybody, also to those who have the subtitles off.
+            0 => { l.shows = true; l.forced = true }
+            1 => l.shows = true
+            2 => l.shows = false
+            3 => l.colors = four(bytes[at], bytes[at + 1])
+            4 => l.solid = four(bytes[at], bytes[at + 1])
+            5 => {
+                let n = [bytes[at + k].to_u32() for k in 0..6u64]
+                l.area = ((n[0] << 4) | (n[1] >> 4), ((n[1] & 15) << 8) | n[2], (n[3] << 4) | (n[4] >> 4), ((n[4] & 15) << 8) | n[5])
+            }
+            6 => l.fields = (two(bytes, at).to_u64(), two(bytes, at + 2).to_u64())
+            255 => return true
+            // Colors that change along a line, which hardly any disc has: it shows in those it had.
+            _ => {}
+        }
+        at += long
+    }
+    false
+}
+
+/// Four numbers of half a byte, the last one first.
+priv fn four(a: u8, b: u8) -> [u8; 4] { [b & 15, b >> 4, a & 15, a >> 4] }
+
+/// The pixels of a picture `w` by `h` that was sent as a television draws it: every other line first, and then those between.
+priv fn unwoven(bytes: [u8], fields: (u64, u64), w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(w * h, 0)
+    for (first, field) in [(0u64, fields.0), (1u64, fields.1)] {
+        // Counted in halves of a byte.
+        let (at, y) = (field * 2, first)
+        while y < h {
+            let x: u64 = 0
+            while x < w {
+                let n: u64 = 0
+                // As long as a run is not clear yet, another half belongs to it.
+                for most in [0u64, 4, 16, 64] {
+                    if n >= most && most > 0 { break }
+                    if at / 2 >= bytes.len() { return out }
+                    n = (n << 4) | (bytes[at / 2] >> (if at % 2 == 0 { 4 } else { 0 }) & 15).to_u64()
+                    at += 1
+                }
+                // A run of none goes on to the end of its line.
+                let end = if n < 4 { w } else { std.num.min(x + (n >> 2), w) }
+                for i in x..end { out[y * w + i] = (n & 3).to_u8() }
+                x = end
+            }
+            // Each line begins with a whole byte.
+            at += at % 2
+            y += 2
+        }
+    }
+    out
+}
