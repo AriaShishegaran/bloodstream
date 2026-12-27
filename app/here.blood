@@ -21,6 +21,9 @@ pub struct Can {
 /// What it can do here.
 pub fn Can.here() -> Can { if std.os.target() is .MacOs { Can {} } else { Can { float: false, cast: false, iina: false } } }
 
+/// Whether films are handed to the player as they are. mpv reads them all, and for macOS an MKV has to be repacked.
+pub const WHOLE: bool = !std.os.macos()
+
 /// The program that opens `url` in `app`, another player, and does not wait for it, with its arguments.
 pub fn opener(app: str, url: str) -> (str, Vec<str>) {
     if std.os.target() is .MacOs { return ("/usr/bin/open", ["-a", app.clone(), url.clone()]) }

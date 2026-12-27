@@ -18,6 +18,7 @@ pub extern service Mpv {
     priv fn shown(screen: u64) = "mpv_render_context_report_swap"
     priv fn end_screen(screen: u64) = "mpv_render_context_free"
     priv fn keep_text(text: std.ffi.CStr) -> u64 = "strdup"
+    priv fn text_len(at: u64) -> u64 = "strlen"
     priv fn free(at: u64) = "free"
     priv fn copy(@ptr mut to: [u8], from: u64, len: u64) -> u64 = "memcpy"
     // `memcpy` of nothing says where its first argument is, which is how mpv is told of memory that is ours.
@@ -26,10 +27,10 @@ pub extern service Mpv {
 }
 
 /// How mpv is set up, before it begins. It is ours alone: it reads no settings of the person's own mpv, opens no window, takes no keys,
-/// and runs no scripts. The words over the film are the app's, so it shows no subtitles, and it does not say who asks.
-priv const SET_UP: [(std.ffi.CStr, std.ffi.CStr); 23] = [
+/// and runs no scripts. The app draws the words over the film, so it only says what they are, and it does not tell anybody who asks.
+priv const SET_UP: [(std.ffi.CStr, std.ffi.CStr); 24] = [
     (c"config", c"no"), (c"terminal", c"no"), (c"load-scripts", c"no"), (c"ytdl", c"no"), (c"osc", c"no"), (c"osd-level", c"0")
-    (c"input-default-bindings", c"no"), (c"input-vo-keyboard", c"no"), (c"sid", c"no"), (c"sub-auto", c"no"), (c"audio-file-auto", c"no")
+    (c"input-default-bindings", c"no"), (c"input-vo-keyboard", c"no"), (c"sid", c"no"), (c"sub-visibility", c"no"), (c"sub-auto", c"no"), (c"audio-file-auto", c"no")
     (c"vo", c"libmpv"), (c"hwdec", c"auto-copy-safe"), (c"profile", c"sw-fast"), (c"video-timing-offset", c"0")
     // The film stands still on its last picture, and is over only when the app says so.
     (c"idle", c"yes"), (c"keep-open", c"always")
@@ -39,11 +40,12 @@ priv const SET_UP: [(std.ffi.CStr, std.ffi.CStr); 23] = [
 ]
 
 /// What mpv tells of by itself whenever it changes, and the number that its news come with, from 1.
-priv const TOLD: [(std.ffi.CStr, i32); 9] = [
+priv const TOLD: [(std.ffi.CStr, i32); 10] = [
     (c"time-pos", REAL), (c"duration", REAL), (c"demuxer-cache-duration", REAL), (c"eof-reached", FLAG), (c"paused-for-cache", FLAG)
-    (c"core-idle", FLAG), (c"dwidth", WHOLE), (c"dheight", WHOLE), (c"aid", WHOLE)
+    (c"core-idle", FLAG), (c"dwidth", WHOLE), (c"dheight", WHOLE), (c"aid", WHOLE), (c"sub-text", TEXT)
 ]
-/// `MPV_FORMAT_FLAG`, `_INT64` and `_DOUBLE`.
+/// `MPV_FORMAT_STRING`, `_FLAG`, `_INT64` and `_DOUBLE`.
+priv const TEXT: i32 = 1
 priv const FLAG: i32 = 3
 priv const WHOLE: i32 = 4
 priv const REAL: i32 = 5
@@ -67,7 +69,11 @@ struct MpvPlayer {
     /// The words "rgb0", where mpv can read them.
     priv colors: u64
     /// What it said last of each thing in `TOLD`, as numbers, and 0 for what it does not know.
-    priv told: [f64; 9] = [0.0; 9]
+    priv told: [f64; 10] = [0.0; 10]
+    /// What the subtitles say now.
+    said: str = ""
+    /// The sound and the subtitles that it was told to take, by their places among those of the file, and how much later the words come.
+    priv tracks: Option<Tracks> = .None
     priv loaded: bool = false
     priv failed: Option<str> = .None
     priv wants_play: bool = true
@@ -172,12 +178,27 @@ priv fn MpvPlayer.hear_change(mut p: MpvPlayer, which: u64, at: u64) needs { Mpv
     let (raw, value): ([u8; 24], [u8; 8]) = ([0; 24], [0; 8])
     let _ = Mpv.copy(mut raw, at, 24)
     let (kind, from) = (number_at(raw, 8, 4), number_at(raw, 16, 8))
+    if TOLD[which].1 == TEXT { p.said = if kind == 0 || from == 0 { "" } else { text_from(from) }; return }
     if kind == 0 || from == 0 { p.told[which] = 0.0; return }
     let wide: u64 = if kind == FLAG.to_u64() { 4 } else { 8 }
     let _ = Mpv.copy(mut value, from, wide)
     let n = number_at(value, 0, wide)
     p.told[which] = if kind == REAL.to_u64() { std.f64.from_bits(n) } else { n.to_f64() }
 }
+
+/// What is said where `at` says that it is: a `char **`.
+priv fn text_from(at: u64) -> str needs { Mpv } {
+    let raw: [u8; 8] = [0; 8]
+    let _ = Mpv.copy(mut raw, at, 8)
+    let from = number_at(raw, 0, 8)
+    if from == 0 { return "" }
+    let out: Vec<u8> = Vec.filled(std.num.min(Mpv.text_len(from), LONGEST_WORDS), 0)
+    if !out.is_empty() { let len = out.len(); let _ = Mpv.copy(mut out, from, len) }
+    std.text.from_utf8_lossy(out).trim().clone()
+}
+
+/// A file can say what it likes, and nobody reads more than this at once.
+priv const LONGEST_WORDS: u64 = 4096
 
 /// A number of `n` bytes at `at`, the smallest first.
 priv fn number_at(bytes: [u8], at: u64, n: u64) -> u64 {
@@ -191,6 +212,19 @@ priv fn MpvPlayer.go(mut p: MpvPlayer) needs { Mpv } {
     if !p.loaded { return }
     let .Some(to) = p.course.step(p.clock(), std.perf.now_ns()) else { return }
     p.say(["seek", seconds_word(to), if p.held { "absolute+keyframes" } else { "absolute+exact" }])
+}
+
+/// Has it take these tracks, if they are not the ones it has.
+fn MpvPlayer.take(mut p: MpvPlayer, tracks: Tracks) needs { Mpv } {
+    if !p.loaded || p.tracks == .Some(tracks) { return }
+    let before = p.tracks
+    p.tracks = .Some(tracks)
+    // mpv counts the tracks of each kind from 1.
+    if tracks.sound is .Some(n) && !(before is .Some(b) && b.sound == tracks.sound) { p.tell("aid", "${n + 1}") }
+    p.tell("sid", match tracks.words { .Some(n) => "${n + 1}", .None => "no" })
+    let ms = (tracks.later.abs() * 1000.0).round().to_u64()
+    p.tell("sub-delay", "${if tracks.later < 0.0 { "-" } else { "" }}${seconds_word(ms.to_f64() / 1000.0)}")
+    if tracks.words is .None { p.said = "" }
 }
 
 /// Plays or stands still, as it should now.

@@ -21,3 +21,14 @@ test "on Linux files go where its desktops agreed to, and only to whole paths" {
     let q = Places.linux("/home/x", "/data", "cache")
     assert q.support == "/data/bloodstream" && q.caches == "/home/x/.cache/bloodstream"
 }
+
+test "the player is told of tracks by their places among those of the file, with the ones that nobody can use counted" {
+    let .Some(a) = sample("playing") else { assert false; return }
+    let choice: fn(u64, u64) -> bloodstream.relay.Choice = { number, place => bloodstream.relay.Choice { number, language: "eng", place } }
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { key: "k", url: "u", sounds: [choice(2, 0), choice(4, 2)], sound: 4, captions: [choice(9, 3)] })
+    a.watch[0].captions = .Inside(9)
+    a.watch[0].shift = 0.5
+    assert wanted_tracks(a) == bloodstream.player.Tracks { sound: .Some(2), words: .Some(3), later: 0.5 }
+    a.watch[0].captions = .Off
+    assert wanted_tracks(a).words is .None
+}

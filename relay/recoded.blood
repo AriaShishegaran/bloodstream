@@ -12,9 +12,9 @@ priv const PROOF_UNITS: u64 = 24
 /// How far past a part the bytes are read at most, when its sound has to hear a little of the next one.
 priv const MOST_PAST: u64 = 4 * 1024 * 1024
 
-/// Whether the person can hear the track `t`: macOS plays it, or this Mac has ffmpeg and it is of a kind that it recodes.
+/// Whether the person can hear the track `t`: the player takes every sound, or macOS plays it, or this Mac has ffmpeg and it is of a kind that it recodes.
 fn Order.hears(o: Order, t: bloodstream.media.Track) -> bool {
-    t.kind == .Audio && (t.is_known() || !o.recoder.is_empty() && !t.packed && bloodstream.media.recoded_kind(t.codec) is .Some(_))
+    t.kind == .Audio && (o.whole || t.is_known() || !o.recoder.is_empty() && !t.packed && bloodstream.media.recoded_kind(t.codec) is .Some(_))
 }
 
 /// Recodes the first frames of the track `t`, from the cluster at `first` on, and makes the outlet for the sound of what comes back.

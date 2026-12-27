@@ -10,7 +10,7 @@ Package {
             "endActivity:", "error", "hasNewPixelBufferForItemTime:", "initWithOutputSettings:", "pause", "play", "playImmediatelyAtRate:", "playerItemWithURL:"
             "playerWithPlayerItem:", "processInfo", "removeOutput:", "replaceCurrentItemWithPlayerItem:", "seekToTime:toleranceBefore:toleranceAfter:"
             "setMuted:", "setPreferredForwardBufferDuration:", "setRate:", "setVolume:", "status", "timeControlStatus"
-            "mpv_*", "strdup", "free", "memcpy"
+            "mpv_*", "strdup", "strlen", "free", "memcpy"
             "tracks", "loadedTimeRanges", "CMTimeRangeValue", "assetTrack", "mediaType", "isEnabled", "isPlayable"
         ]
         linux: Link { libs: ["mpv"] }

@@ -25,7 +25,8 @@ priv fn show() -> Detail {
 test "a release name says what it is" {
     let f = Facts.from_name("Night.of.the.Living.Dead.1968.1080p.BluRay.x264.DTS-GROUP.mkv")
     assert f.quality == .P1080 && f.rip == .Disc && f.picture == .H264 && f.sound == .Dts && f.container == .Mkv
-    assert !f.plays_here()
+    // mpv plays this sound, and macOS does not.
+    assert f.plays_here() == !std.os.macos()
     let g = Facts.from_name("Some Film 2160p WEB-DL DDP5.1 HDR H.265")
     assert g.quality == .P2160 && g.rip == .Web && g.picture == .H265 && g.sound == .DolbyPlus && g.hdr
     assert g.plays_here()

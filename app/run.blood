@@ -421,6 +421,7 @@ priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
 priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Computer } {
     if screen.player.is_empty() { return false }
     screen.player[0].tend()
+    if WHOLE { screen.player[0].take(wanted_tracks(a)) }
     let changed = false
     if screen.player[0].picture() is .Some(pic) {
         screen.pictures += 1
@@ -449,10 +450,21 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     a.follow(p.state(), p.time(), p.length())
     if a.is_watching() { a.watch[0].ahead = p.ahead() }
     if a.is_watching() {
-        a.watch[0].said = said_now(a, relay)
+        a.watch[0].said = if WHOLE && a.watch[0].captions is .Inside(_) { screen.player[0].said() } else { said_now(a, relay) }
         if a.watch[0].last_lines.is_empty() && a.watch[0].playable is .Some(p) { a.watch[0].last_lines = relay.last_lines(p.key) }
     }
     true
+}
+
+/// The sound and the subtitles of the film that plays, for a player that reads the file by itself.
+fn wanted_tracks(a: App) -> bloodstream.player.Tracks {
+    let none = bloodstream.player.Tracks {}
+    if !a.is_watching() { return none }
+    let w = a.watch[0]
+    let .Some(p) = w.playable else { return none }
+    let sound: Option<u64> = if p.sounds.find_index({ c => c.number == p.sound }) is .Some(i) { .Some(p.sounds[i].place) } else { .None }
+    let words: Option<u64> = match w.captions { .Inside(n) => if p.captions.find_index({ c => c.number == n }) is .Some(i) { .Some(p.captions[i].place) } else { .None }, _ => .None }
+    bloodstream.player.Tracks { sound, words, later: w.shift }
 }
 
 /// What the subtitles say now: from inside the film through the relay, or from a file of an add-on.
