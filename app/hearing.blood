@@ -27,7 +27,7 @@ pub enum Heard {
 pub struct Listened { pub from: f64, pub to: f64, pub ended: bool = false }
 
 /// What the worker keeps from one job to the next.
-priv struct Listener {
+struct Listener {
     key: str = ""
     task: bloodstream.words.Task = .Same
     lines: Vec<bloodstream.media.Line> = []
@@ -60,7 +60,7 @@ fn staff_listen(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: T
             }
         }
         if held.key != key || held.task != task { held.begin(tools.places, key, task) }
-        let news = held.listen(whisper[0], relay, (at, round), hands)
+        let news = held.listen(whisper[0], (at, round), hands) { ask => relay.spoken_at(key, ask, { => hands.wants_listen(round) }) }
         held.keep(tools.places)
         if out.send(.Heard { round, news }).is_ok() { let _ = ring_bell(tools.bell) }
     }
@@ -86,7 +86,7 @@ priv fn model_for(places: Places, fetching: () -> ()) -> (Option<bloodstream.wor
 priv fn is_model(bytes: [u8]) -> bool { bytes.len() == MODEL_SIZE && bloodstream.renewal.sum_of(bytes) == MODEL_SUM }
 
 /// Another film, or the same in another language: what was kept of it is read.
-priv fn Listener.begin(mut l: Listener, places: Places, key: str, task: bloodstream.words.Task) needs { std.sys.Fs } {
+fn Listener.begin(mut l: Listener, places: Places, key: str, task: bloodstream.words.Task) needs { std.sys.Fs } {
     let path = places.made_words(key, task)
     l.key = key.clone()
     l.task = task
@@ -97,7 +97,7 @@ priv fn Listener.begin(mut l: Listener, places: Places, key: str, task: bloodstr
 }
 
 /// Keeps what was written down, beside the stretches that were listened to. When that cannot be done it is only done again.
-priv fn Listener.keep(l: Listener, places: Places) needs { std.sys.Fs } {
+fn Listener.keep(l: Listener, places: Places) needs { std.sys.Fs } {
     if l.key.is_empty() { return }
     let path = places.made_words(l.key, l.task)
     let said = std.bytes.of_str(bloodstream.media.srt_of(l.lines))
@@ -127,12 +127,14 @@ fn stretches_in(bytes: [u8]) -> Vec<Listened> {
 }
 
 /// Listens on from `at` seconds of the film: after what was heard there already, for one turn, or until another listening is wanted.
-priv fn Listener.listen(mut l: Listener, w: bloodstream.words.Whisper, relay: bloodstream.relay.Relay, asked: (f64, u64), hands: Hands) -> Heard needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+/// `hear` gives the part of the film at a time, once it is here.
+fn Listener.listen(mut l: Listener, w: bloodstream.words.Whisper, asked: (f64, u64), hands: Hands, hear: (f64) -> Option<bloodstream.relay.Spoken>) -> Heard needs { std.tasks.Tasks } {
     let (at, round) = asked
     let start = at
     for s in l.heard { if at >= s.from - MEETS && at < s.to + MEETS { start = s.to; if s.ended { return l.lines_around(s.from) } } }
+    let goes_on = !l.ear.is_empty()
     let ear = l.ear.pop() ?? Ear.new(w, (l.task, ""), start)
-    if !(start >= ear.heard() - MEETS && start <= ear.next + MEETS) || l.heard.find_index({ s => s.from == l.begun }) is .None {
+    if !goes_on || !(start >= ear.heard() - MEETS && start <= ear.next + MEETS) || l.heard.find_index({ s => s.from == l.begun }) is .None {
         ear = Ear.new(w, (l.task, ""), start)
         l.ask = start
         l.begun = start
@@ -140,7 +142,7 @@ priv fn Listener.listen(mut l: Listener, w: bloodstream.words.Whisper, relay: bl
     }
     let (taken, ended): (f64, bool) = (0.0, false)
     while taken < TURN && hands.wants_listen(round) {
-        let came = relay.spoken_at(l.key, l.ask, { => hands.wants_listen(round) })
+        let came = hear(l.ask)
         let .Some(piece) = came else { break }
         if piece.to <= l.ask { break }
         taken += piece.to - l.ask

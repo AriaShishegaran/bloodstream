@@ -125,3 +125,24 @@ test "a film that nobody waits for any more lets go of the engine at once, thoug
         assert looked is .Err(.Away) && took >= 300_000_000 && took < 1_500_000_000
     }
 }
+
+test "listening to a part that never comes gives up once it is not wanted, and a film that is not here gives nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let engine = silent_engine(dir.path())?
+        defer std.sys.Net.close_quiet(move engine)
+        let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+        defer r.release()
+        defer std.sys.Net.close_quiet(move listener)
+        let sound = bloodstream.media.Track { number: 2, kind: .Audio, codec: "A_AC3", channels: 6, rate: 48_000.0 }
+        let header = bloodstream.media.Header { tracks: [bloodstream.media.Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC" }, sound] }
+        let parts: Vec<bloodstream.media.Part> = [bloodstream.media.Part { start: 0, length: 4000, from: 1000, to: .Some(90_000) }, bloodstream.media.Part { start: 4000, length: 4000, from: 90_000, to: .None }]
+        r.films.with_mutex { mut all => all.push(Film { key: "abc-0-2", hash: "abc", file: 0, size: 200_000, header: header.clone(), parts: parts.clone(), outlets: [], video: 1, sound: 2 }) }
+        assert r.spoken_at("nothing", 0.0, { => true }) is .None
+        let until = std.perf.now_ns() + 500_000_000
+        let began = std.perf.now_ns()
+        assert r.spoken_at("abc-0-2", 5.0, { => std.perf.now_ns() < until }) is .None
+        assert std.perf.now_ns() - began < 3_000_000_000
+    }
+}
