@@ -234,6 +234,6 @@ priv fn order_for(tools: Tools, which: (str, u32), language: str) -> Option<bloo
 
 /// Has the engine fetch first what the player needs most of the two torrents.
 fn first_job(tools: Tools, good: str, light: str, first: bloodstream.player.First) needs { bloodstream.engine.Sockets, std.sys.Net } {
-    let _good = (try tools.engine.lead(good, first == .Good)).is_ok()
-    let _light = (try tools.engine.lead(light, first == .Light)).is_ok()
+    let _good = (try tools.engine.lead(good, if first == .Good { .First } else { .Beside })).is_ok()
+    let _light = (try tools.engine.lead(light, match first { .LightAlone => .Only, .Light => .First, _ => .Beside })).is_ok()
 }

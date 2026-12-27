@@ -260,8 +260,8 @@ fn Player.head_both(mut p: Player, film: f64, held: bool) needs { Av, mackit.bas
 priv fn Player.judge_race(mut p: Player) needs { Av, mackit.base.Cf } {
     let .Some(film) = p.pair[0].race else { return }
     let (light, good) = (p.place_of(.Light), p.place_of(.Good))
-    if !p.mac[good].is_going() { p.end_race_with(good); return }
-    if p.mac[light].is_going() { return }
+    if p.mac[good].is_there() { p.end_race_with(good); return }
+    if !p.mac[light].is_there() { return }
     let since = p.pair[0].light_there ?? std.perf.now_ns()
     p.pair[0].light_there = .Some(since)
     // The better picture is worth a moment, when all it takes is a moment.
@@ -320,11 +320,11 @@ fn Player.pair_picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base
 
 fn Player.who_first(p: Player) -> First needs { Av, mackit.base.Cf } {
     // As long as the good one has not joined, the light one is alone and in front.
-    if p.pair.is_empty() { return first_of(.Light, p.mac[0].ahead(), !p.mac[0].started || p.mac[0].is_going(), p.first) }
+    if p.pair.is_empty() { return first_of(.Light, p.mac[0].ahead(), !p.mac[0].started || p.mac[0].is_going() || p.mac[0].is_stuck(), p.first) }
     // Near the end there is no more to be had.
     let left = p.mac[0].length() - p.mac[0].clock()
     let ahead = if left > 0.0 && p.mac[0].ahead() >= left - 1.0 { FULL } else { p.mac[0].ahead() }
-    first_of(p.pair[0].duet.front, ahead, p.pair[0].race is .Some(_) || p.mac[0].is_going(), p.first)
+    first_of(p.pair[0].duet.front, ahead, p.pair[0].race is .Some(_) || p.mac[0].is_going() || p.mac[0].is_stuck(), p.first)
 }
 
 /// Where the film is, or where it is on its way to.

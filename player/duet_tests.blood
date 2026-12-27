@@ -129,14 +129,14 @@ test "the light release goes first until it has enough, then the good one does, 
     let first: First = .Nobody
     let said: Vec<First> = []
     for ahead in [0.0f64, 3.0, 11.0, 13.0, 9.0, 6.0, 11.0, 12.5] { first = first_of(.Light, ahead, ahead == 0.0, first); said.push(first) }
-    assert said == [.Light, .Light, .Light, .Good, .Good, .Light, .Light, .Good]
+    assert said == [.LightAlone, .Light, .Light, .Good, .Good, .Light, .Light, .Good]
     // The good one is seen, fills up, and lives on that for a while.
     let then: Vec<First> = []
     first = .Good
     for ahead in [2.0f64, 9.0, 24.0, 26.0, 20.0, 17.0, 20.0, 25.0] { first = first_of(.Good, ahead, false, first); then.push(first) }
     assert then == [.Good, .Good, .Good, .Light, .Light, .Good, .Good, .Light]
-    // After a jump it begins anew, whoever was seen before.
-    assert first_of(.Good, 3.0, true, .Good) == .Light
+    // After a jump there is nothing but the light one until a picture is there, whoever was seen before.
+    assert first_of(.Good, 3.0, true, .Good) == .LightAlone && first_of(.Light, 30.0, true, .Good) == .LightAlone
 }
 
 test "where the pictures of the light release are ahead, the good one is seen only once it shows the new scene too" {

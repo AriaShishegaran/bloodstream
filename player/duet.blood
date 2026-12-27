@@ -10,7 +10,13 @@ enum Side { Light, Good }
 
 /// Which of the two what comes in is needed for most.
 @derive(Copy, Eq, Show)
-pub enum First { Nobody, Light, Good }
+pub enum First {
+    Nobody
+    /// Nothing but the light one, since there is no picture yet.
+    LightAlone
+    Light
+    Good
+}
 
 /// The light one needs the line until it has this many seconds, and again once it has only so many left. Then the good one does, until it is
 /// seen and has a good deal. From then on it is the light one again: once that is all here, every jump is a short one. The good one gets
@@ -22,8 +28,10 @@ priv const LESS: f64 = 18.0
 
 /// Who goes first now, when `before` did a moment ago. The one in front has `ahead` seconds, and `going` while no picture is there.
 fn first_of(front: Side, ahead: f64, going: bool, before: First) -> First {
-    if front == .Good { return if going || ahead >= (if before == .Light { LESS } else { FULL }) { .Light } else { .Good } }
-    if going || ahead < HUNGRY || before == .Light && ahead < FED { .Light } else { .Good }
+    if going { return .LightAlone }
+    let light = before != .Good
+    if front == .Good { return if ahead >= (if before == .Light { LESS } else { FULL }) { .Light } else { .Good } }
+    if ahead < HUNGRY || light && ahead < FED { .Light } else { .Good }
 }
 
 /// What the one behind does.

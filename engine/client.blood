@@ -161,9 +161,12 @@ pub fn Engine.pause(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails {
 /// Goes on fetching it after a pause. Adding it again would not.
 pub fn Engine.resume(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/resume", "{}")? }
 
-/// Says whether what is waited for of this torrent goes before all that is fetched of any other, as for a light release of a film that has
-/// to show a picture soon.
-pub fn Engine.lead(e: Engine, hash: str, leads: bool) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/${if leads { "lead" } else { "follow" }}", "{}")? }
+/// How a torrent goes beside others. One that leads is fetched first, as a light release of a film that has to show a picture soon, and beside
+/// the only one nothing else is fetched.
+@derive(Copy, Eq, Show)
+pub enum Place { Beside, First, Only }
+
+pub fn Engine.lead(e: Engine, hash: str, how: Place) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/${match how { .Beside => "follow", .First => "lead", .Only => "hurry" }}", "{}")? }
 
 /// Lets go of a torrent and of all that was fetched of it.
 pub fn Engine.drop(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("DELETE", "/api/v1/torrents/$hash?delete_files=true", "")? }

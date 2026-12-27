@@ -133,6 +133,9 @@ struct MacPlayer {
     /// When the last picture came, or the last jump was, and the time of the film then.
     priv quiet_since: u64 = 0
     priv quiet_at: f64 = 0.0
+    /// When its clock last went on, and where to.
+    priv moved: u64 = 0
+    priv moved_to: f64 = 0.0
     /// How often the pictures had stopped while the film went on, and a new output picked them up again.
     priv renewals: u64 = 0
 }
@@ -185,7 +188,7 @@ fn MacPlayer.state(p: MacPlayer) -> State needs { Av, mackit.base.Cf } {
             let length = p.length()
             if length > 0.0 && !p.course.is_going() && p.clock() >= length - 0.3 { return .Ended }
             if p.course.is_going() { return if p.wants_play { .Waiting } else { .Paused } }
-            match Av.control(p.player) { 2 => .Playing, 1 => .Waiting, _ => if p.wants_play { .Waiting } else { .Paused } }
+            match Av.control(p.player) { 2 => if p.is_stuck() { .Waiting } else { .Playing }, 1 => .Waiting, _ => if p.wants_play { .Waiting } else { .Paused } }
         }
         _ => .Loading
     }
@@ -194,11 +197,20 @@ fn MacPlayer.state(p: MacPlayer) -> State needs { Av, mackit.base.Cf } {
 /// In macOS's words.
 fn why_failed(item: mackit.base.Ref) -> str needs { Av, mackit.base.Cf } { match Av.error(item) { .Some(why) => mackit.base.text_of(mackit.base.Cf.says(why)) ?? "", .None => "" } }
 
+/// Whether it should play and its clock stands. macOS says that a film plays, and that minutes of it are here, when it has nothing of it: an MP4
+/// that it read once and let go of again.
+fn MacPlayer.is_stuck(p: MacPlayer) -> bool { p.started && p.wants_play && !p.course.is_going() && std.perf.now_ns() - p.moved > STUCK_NS }
+
+/// It takes a moment to begin.
+priv const STUCK_NS: u64 = 250_000_000
+
 /// Goes on with what could not be done before it was known what the film is. Call it now and then.
 fn MacPlayer.tend(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     if p.started {
         p.follow_course()
         p.hurry()
+        let at = p.clock()
+        if (at - p.moved_to).abs() > 0.001 || !p.wants_play || p.course.is_going() { p.moved = std.perf.now_ns(); p.moved_to = at }
         return
     }
     if Av.status(p.item) != 1 { return }
@@ -292,6 +304,9 @@ priv fn MacPlayer.go_on(p: MacPlayer) needs { Av } { if p.wants_play { Av.play(p
 
 /// Whether it is on its way to another place, and no picture of that is there yet.
 fn MacPlayer.is_going(p: MacPlayer) -> bool { p.course.is_going() }
+
+/// Whether it is where it was sent, and has a picture of that. One that macOS has not opened yet goes nowhere, and is nowhere either.
+fn MacPlayer.is_there(p: MacPlayer) -> bool { p.started && !p.course.is_going() }
 
 /// Where it is, in seconds. While it is on its way, that is where it is going, so that the next jump counts from there.
 fn MacPlayer.time(p: MacPlayer) -> f64 needs { Av } { p.course.goal ?? p.clock() }

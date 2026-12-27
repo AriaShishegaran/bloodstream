@@ -3,8 +3,8 @@ namespace bloodstream.tools.stream
 
 /// Numbers that look like chance and are the same each time.
 @derive(Copy)
-priv struct Whims { state: u64 }
-priv fn Whims.roll(mut w: Whims) -> f64 { w.state = w.state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (w.state >> 40).to_f64() / 16_777_216.0 }
+struct Whims { state: u64 }
+fn Whims.roll(mut w: Whims) -> f64 { w.state = w.state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (w.state >> 40).to_f64() / 16_777_216.0 }
 
 /// Lets the player get on for `seconds`, as the app's window does. The last picture that it handed out, and how often the clock went back
 /// or leapt by more than half a second without being asked.
