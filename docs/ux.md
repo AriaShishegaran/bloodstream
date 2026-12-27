@@ -21,23 +21,27 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 ## Screen by screen
 
-**Home.** At the top is what they are in the middle of, with how much is left, and Return goes on with it. Only when there is nothing to go on with is it a film to discover. The rows below turn when an arrow goes past their end.
+**Home.** At the top is what they are in the middle of, with how much is left, and Return goes on with it. Only when there is nothing to go on with is it a film to discover. A show with a new episode comes right after what they are in the middle of, which keeps the first place. A show that waits for its next episode stands last and says when that comes, and pressing it opens its page. One that they have seen all of is not there. What add-ons tell while somebody chooses on Home shows once they come back to it. The rows below turn when an arrow goes past their end.
 
 **Films and Shows.** The pick is on the first poster. The lists and genres are above it.
 
 **Search.** The first result is the pick while one still types, and it burns. Return opens it, Command-Return plays it, Down goes on to the others.
 
-**A title.** The pick is on Play. A show has its episodes right below, before who made it, since that is what one comes for, and the next one burns. An episode is one thing to press, not a row of buttons.
+**A title.** The pick is on Play. A show has its episodes right below, before who made it, since that is what one comes for, and the next one burns. An episode is one thing to press, not a row of buttons. Where there is nothing to play yet, Play is grey and says when there will be, and the pick is on Save. A film has Keep among its buttons, and an episode has it as a sign beside Seen. Let it go asks in place.
 
 **Choosing a source.** The best one is the pick, so Return without reading anything is right. Of the quality that was asked for that is the best picture that comes without a stop on this line, and not the smallest file. Command-Return opens and closes the list.
 
 **Live.** This page is there only for somebody who added an add-on with live channels or events; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
 
-**Library.** What was saved, then what was watched. Return on something half seen goes on with it.
+**Library.** What is kept for a trip, then what was saved, then what was watched. Return on something kept or half seen plays it, and Command-Return opens its page.
 
 **Settings.** One page. A few choices show side by side, many of them once they are asked for.
 
+**A new version.** One quiet line on Home, under the title at the top, and the pick stays on Play. The button says how far it is. It never updates by itself, and waits while a film is open.
+
 **The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them. The pointer goes with them. Full screen belongs to the film: F takes the window there, Escape brings it back before it closes the film, the next episode stays there, and closing the film brings the window back too. A window that was in full screen before the film stays as it was. All that is at the bottom stands on the lines of the bar, with Play in the middle of the window. What a button does, and its key, stands over the bar while it is lit.
+
+**Subtitles.** Their menu has four sizes, and stays open while one tries them. Those that are pictures lie where the disc had them, but never under the controls. Text comes first in the same language, unless somebody chose the pictures.
 
 **Picture in picture.** The film goes into a small window that floats over all apps and in every space, and the pages are there again. One drags it by the film, and sizes it by its edges and corners, in the film's own shape. The pointer shows that as it does at any window, and a small mark lights up at the edge that it would take, also while another app is in front. It stays wholly on the display, and comes back to the same place, also the next day. Under the pointer it has Play, ten seconds each way, the way back and Close, and the subtitles show in it too. Whoever asks for a page while a film plays, with Command-, or Command-1 to 4, keeps the film like this.
 
@@ -46,6 +50,8 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 **From outside.** The media keys, the buttons of a headset and Control Center do to the film what its own keys do, in whichever window it is, and also while another app is in front. Control Center says which film or episode it is, and where. They are other apps' again once the film is closed.
 
 **On a television.** The film goes on there from where it was, and comes back to where it is there. When it does not work, the film is here again and a sentence says what one can do about it: whether the television does not answer, plays something else, or cannot play this source. When an episode is over there, the next one plays there too. A television that is silent for a moment keeps the film. After three times in a row the film comes back, and also when somebody stops it there or starts something else, which is left alone. It then waits here without a sound, since whoever sits in front of the television does not want it to play in another room. The subtitles and the sound that are on go along, and can be changed there with the same menu. Subtitles that are moved are sent once nobody has pressed for a second, since each change begins the film anew there. How loud it is belongs to the television: the slider and the keys show and change its own volume, in small steps, and this Mac's stays as it was. Return brings the film back here. The Mac does not go to sleep while it hands out a film, and its display may.
+
+**Surround on a television.** One that does not play a film’s own sound gets it in stereo by itself. A television that stays silent does not say so, so whoever hears nothing finds In stereo in the menu.
 
 **On an Apple TV, or with AirPlay.** The last row in the menu of televisions leads to those that only macOS can reach. It is there on a Mac, and for a film that can be sent. Pressing it gets the film ready, and the row says so; closing the menu before that is a no. Then Apple's own list opens beside the row, and one chooses there. The film goes on here until the television begins, which can take some seconds, or as long as it takes to type the code that a television shows the first time, and then it closes here and goes on there from where it was. When nobody chose one, all is as before, and nothing is said about it. A television that takes the film and cannot play it gives it back within seconds, and one that shows its name and does not start is told to play again, and gives it back after forty seconds. A sentence says so. From then on it is like any other television: the same keys, subtitles, sound and next episode, without being asked again, and Return brings the film back. Only its name is not known, since Apple does not tell it, so the page says "Playing with AirPlay". The row opens the list again, to choose another one. How loud it is there begins at full. While no television was found yet, the pick waits for the first one, so that T and Return still mean that; an arrow leads to the row at once.
 

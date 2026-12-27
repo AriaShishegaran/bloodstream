@@ -31,13 +31,6 @@ The download is 3.6 MB.
 
 The first time it looks for televisions, macOS may ask whether Bloodstream may find devices on your network. Say yes if you want to send films to one. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
-### Not in the download yet
-
-This page describes the newest code. The download is version 0.1.3, and these came after it. To have them now, build it yourself.
-
-- **Every poster shows,** in a long list and in a large library. After about 250 of them, the rest stayed empty.
-- **It takes less memory:** what a download needed is given back once the film is here, and posters far out of sight are put away.
-
 ### Linux
 
 This is a first version, and you build it yourself. You need [Blood](https://blood-lang.org) 0.0.25. The script names whatever else is missing, and puts Bloodstream into the menu of your desktop.
@@ -95,7 +88,8 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 - **Jump anywhere.** The picture follows while you hold the bar. A part that is not here yet begins once two seconds of it are.
 - **Undo a jump.** Command-Z goes back to where a far one began.
 - **Chapters** show on the bar with their names. Skip the intro or the recap with Return, when the file says where it is.
-- **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Early or late? `[` and `]` move them by a quarter of a second.
+- **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Those of a Blu-ray or a DVD, which are pictures, show too. Early or late? `[` and `]` move them by a quarter of a second.
+- **Subtitles as large as you like:** four sizes, in their menu and in **Settings**.
 - **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD.
 - **Full screen, media keys, headphones and Control Center** work as you expect them to.
 
@@ -106,11 +100,13 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 <img src="docs/images/film.png" width="49%" alt="The end of an episode, with subtitles, the controls at the bottom, and a card that offers the next episode">
 </p>
 
+- **A new episode is out?** Home says so, and plays it with one press. A show whose next episode is not out yet says when it comes.
 - **The next episode** is offered when the credits begin, and starts by itself when this one is over. Press X to say no, or turn that off in **Settings**.
 - **It learns when the credits begin** in each show, from chapters, from the last words that are spoken, and from when you went on the last time.
 - **It is ready in time.** The beginning of the next episode is fetched before this one ends.
 - **After three episodes** that nobody touched, it asks whether you are still there.
 - **Your choices stay with the show:** which subtitles, or none.
+- **Done with a show?** Press **Stop following** on its page, and it leaves Continue Watching until you play it again.
 
 ### A small window
 
@@ -129,18 +125,24 @@ Press **P**, and the film floats over all your apps, in every space, while you l
 
 Press **T** to send a film to a **Chromecast, a television with Google TV, an Apple TV, or a television with AirPlay**. The last two you choose in Apple’s own list, which the last row opens. It goes on there from where it was, also while it is still coming in, and comes back to where it is there.
 
-- **The subtitles and the sound that are on go along,** and you change them from here.
+- **The subtitles and the sound that are on go along,** and you change them from here. Subtitles that are pictures cannot go there: it gets text in the same language, if there is any.
+- **Surround sound:** Dolby Digital and Dolby Digital Plus go to the television as they are, where it takes them, and in stereo where it does not. Everything else arrives in stereo.
 - **The volume is the television’s own.** Your Mac’s stays as it was.
 - **The next episode follows there,** and your Mac stays awake for it.
 - **When it does not work, it says why,** and the film is here again.
 
-This is new. A film has played on one Chromecast so far, and with AirPlay on one Samsung television and one Apple TV HD. The rest was tried with a stand-in. **That Apple TV, which is from 2015, played H.264 and did not start a film in H.265.** If yours does the same, pick a source that says H.264. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there.
+This is new. A film has played on one Chromecast so far, and with AirPlay on one Samsung television and one Apple TV HD. The rest was tried with a stand-in. **That Apple TV, which is from 2015, played H.264 and did not start a film in H.265.** If yours does the same, pick a source that says H.264. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. A film in AV1, or with sound in MP3, cannot go there. Surround sound was only tried with a stand-in: if you hear nothing, choose **In stereo** in the menu for the sound.
 
 ### Your library
 
 - **Save** a film or a show for later, and see all that you watched, with how much is left of each.
 - **Mark as seen,** or not seen, whole films or single episodes.
 - **Filter and sort** by films or shows, seen or not, name, year and rating.
+- **Take it along.** Settings save a copy into one file, and bring one in on another computer. The two are joined, and nothing that is there is lost. The file has the addresses of your add-ons in it, so keep it to yourself.
+
+### For a trip
+
+Press **Keep** on a film or an episode, and all of it comes to your computer while Bloodstream is open, also when you watch nothing. It then plays without a network, from where you were, with its subtitles. What you keep is never tidied away, and does not count toward the room for films. **Let it go** deletes it. What you watch always comes first, and 5 GB of your disk stay free.
 
 ### Small comforts
 
@@ -150,6 +152,7 @@ This is new. A film has played on one Chromecast so far, and with AirPlay on one
 - **Dark or light,** with more or fewer posters on each row.
 - **Films tidy up after themselves.** They stay within the room you give them, 20 GB to begin with, and the oldest go first.
 - **No network?** What the add-ons said before is still there.
+- **Updates with one press.** When a new version is out, Home says so. Nothing changes until you press **Update**, and never during a film. On Linux, the button leads to the page of the new version.
 - **Watch in IINA, VLC or mpv** instead, if you like one of them better.
 - **Live channels and events,** if you add an add-on that has them. Bloodstream brings none.
 
@@ -185,14 +188,14 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 |---|---|---|
 | Picture | H.264, H.265 (HEVC), AV1, HDR10 and HLG | VP9, XviD and DivX, Dolby Vision with no picture for other screens |
 | Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3 | Vorbis |
-| Subtitles | SRT and WebVTT files, and text subtitles inside a film (ASS and SSA as plain text) | Subtitles that are pictures, such as those from a DVD or a Blu-ray |
+| Subtitles | SRT and WebVTT files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
 - An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.
 - macOS does not play DTS and Dolby TrueHD. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
-**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, and AV1 on an M1 or M2. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
+**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, AV1 on an M1 or M2, and a film kept from a slow source. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
 
 ## Where films come from
 
@@ -215,16 +218,19 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 
 Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
 
-- **To the add-ons that are on:** what you search for, and the id of each title whose page you open. That is how they know what to answer.
+- **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
+- **To GitHub,** once a day: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.
 
 The add-ons are asked over an encrypted connection, without cookies, and are not told who you are, which languages you use, or which app asks.
 
 ### Where files are kept on a Mac
 
-- **Films** that are being watched: `~/Library/Caches/Bloodstream/films`
+- **Films** that are being watched, and those you keep: `~/Library/Caches/Bloodstream/films`. A program that empties the caches deletes them too.
+- **What the kept films need to play without a network:** `~/Library/Application Support/Bloodstream/kept`
 - **What the add-ons answered:** `~/Library/Caches/Bloodstream/answers`
+- **The last answer about new versions:** `~/Library/Caches/Bloodstream/renewal`
 - **Your library and settings:** `~/Library/Application Support/Bloodstream`
 
 To remove Bloodstream completely, move it to the Bin, along with those folders.
