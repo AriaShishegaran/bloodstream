@@ -9,10 +9,12 @@ made=$(mktemp -d "${TMPDIR:-/tmp}/bloodstream-pictures.XXXXXX")
 trap 'rm -rf "$made"' EXIT
 blood build bloodstream.main -o build/bloodstream
 
-# The name in docs/images, and the page as `bloodstream look` calls it.
-for pair in home:home show:show film:ending; do
-  build/bloodstream look "${pair#*:}" "$made/${pair%:*}.png"
-  # Twice as wide as it is shown, for displays that need it.
-  sips --resampleWidth 1456 "$made/${pair%:*}.png" --out "docs/images/${pair%:*}.png" > /dev/null
+# The name in docs/images, the page as `bloodstream look` calls it, and how many pixels wide: twice as wide as it is shown, for displays
+# that need it.
+for one in search:search:1600 home:home:1000 sources:sources:1000 intro:intro:1000 captions:captions:1000 show:show:1000 film:ending:1000 \
+  float:float:1000 cast:cast:1000 casting:casting:1000; do
+  name=${one%%:*}; rest=${one#*:}
+  build/bloodstream look "${rest%:*}" "$made/$name.png"
+  sips --resampleWidth "${rest#*:}" "$made/$name.png" --out "docs/images/$name.png" > /dev/null
 done
 echo "New pictures are in docs/images. Look at them before you commit."
