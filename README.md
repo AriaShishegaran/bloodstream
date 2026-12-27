@@ -26,7 +26,7 @@ Nothing at the moment: the download is version 0.1.2, and that is the newest cod
 
 ### Build it yourself
 
-This takes about a minute. You need Apple’s command line tools (`xcode-select --install`), and [Blood](https://blood-lang.org) 0.0.23, the language Bloodstream is written in.
+This takes about a minute. You need Apple’s command line tools (`xcode-select --install`), and [Blood](https://blood-lang.org) 0.0.25, the language Bloodstream is written in.
 
 ```sh
 git clone https://github.com/erik-kroon/bloodstream.git
