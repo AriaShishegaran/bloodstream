@@ -14,6 +14,12 @@ priv const WINDOW_FRAMES: u64 = 3000
 priv const SURE: f32 = -1.0
 priv const QUIET: f32 = 0.6
 priv const VARIED: f64 = 2.4
+/// Text that packs smaller than this, as OpenAI's Whisper measures it with zlib, says the same over and over.
+priv const PACKS: f64 = 2.4
+/// As likely as this, the language that the film says it is in is taken.
+priv const HINTED: f32 = 0.1
+/// Past this warmth what was written is guesswork, and is not handed on to the next window.
+priv const GUESSED: f32 = 0.5
 
 /// How far it has listened, and what it has written.
 pub struct Listening {
@@ -27,6 +33,10 @@ pub struct Listening {
     priv past: Vec<u32>
     /// The loudest that was heard so far, from which quiet is counted: see `hear`.
     priv loudest: f32
+    /// The last line that was written, so that the same one is not written again right after it.
+    priv last: str = ""
+    /// The language that the film says it is in, or 0: see `Whisper.hint_language`.
+    priv hint: u32 = 0
 }
 
 /// Ready to listen from the start. `language` is a code such as "fr", or empty to find out by listening.
@@ -34,6 +44,11 @@ pub fn Whisper.listening(w: Whisper, task: Task, language: str) -> Listening {
     let s = Specials.of(w.model.shape.vocab)
     Listening { task, language: s.language(language) ?? 0, seek: 0, lines: [], past: [], loudest: -std.f32.INFINITY }
 }
+
+/// Says which language the film says it is in, with a code such as "en". Music, which many films begin with, is in no language, and
+/// what is heard there says little. Then the film's word counts, unless what is heard is plainly another language: a file that does
+/// not say often says English all the same.
+pub fn Whisper.hint_language(w: Whisper, mut l: Listening, code: str) { l.hint = Specials.of(w.model.shape.vocab).language(code) ?? 0 }
 
 /// Writes down all of `sound`, 16 kHz and one channel.
 pub fn Whisper.transcribe(w: Whisper, sound: [f32], task: Task, language: str) -> Vec<bloodstream.media.Line> needs { std.tasks.Tasks } {
@@ -51,18 +66,23 @@ pub fn Whisper.step(w: Whisper, mut l: Listening, sound: [f32], ended: bool) -> 
     l.loudest = loudest
     let heard = w.listen(bands)
     // Music, as many films begin with, is in no language. So it is found out anew for each window, until one has words in it.
-    let language = if l.language != 0 || s.languages == 0 { l.language } else { w.language_of(heard) }
+    let language = if l.language != 0 || s.languages == 0 { l.language } else { w.language_of(heard, l.hint) }
     let seek = l.seek / 160
     let end = if ended { sound.len() / 160 } else { std.u64.MAX / 2 }
     let d = w.decode(heard, l, language, Bounds { seek, end })
     let quiet = d.silence > QUIET && d.sureness < SURE
     if !quiet {
-        l.past.append_copy(d.tokens)
+        // What had to be guessed would only lead the next window astray, as OpenAI's Whisper has it.
+        if d.warmth > GUESSED { l.past.clear() } else { l.past.append_copy(d.tokens) }
         // No more of it than fits before the words of a window.
         let most = w.model.shape.text_ctx / 2
         if l.past.len() > most { l.past = l.past.view_of()[l.past.len() - most..].to_vec() }
         let before = l.lines.len()
-        for line in move lines_of(w.model.words, s, d.tokens, seek, d.seek_delta, sound.len() / 160) { l.lines.push(line) }
+        for line in move lines_of(w.model.words, s, d.tokens, seek, d.seek_delta, sound.len() / 160) {
+            if repeats(l.last, line.text) { continue }
+            l.last = line.text.clone()
+            l.lines.push(line)
+        }
         if l.lines.len() > before { l.language = language }
     }
     let ahead = std.num.max(if single_ending(d.tokens, s) { std.num.min(end - seek, WINDOW_FRAMES) } else { d.seek_delta }, 1)
@@ -71,16 +91,17 @@ pub fn Whisper.step(w: Whisper, mut l: Listening, sound: [f32], ended: bool) -> 
 }
 
 /// The language that is likeliest in what was heard.
-pub fn Whisper.language_of(w: Whisper, heard: [f32]) -> u32 needs { std.tasks.Tasks } {
+/// The language that is likeliest in what was heard, or `hint` when that is likely enough too.
+pub fn Whisper.language_of(w: Whisper, heard: [f32], hint: u32) -> u32 needs { std.tasks.Tasks } {
     let s = Specials.of(w.model.shape.vocab)
     let wr = w.writing(heard)
     let odds = w.next(mut wr, [s.start])
-    let best: u32 = s.start + 1
-    for i in 0..s.languages {
-        let t = s.start + 1 + i.to_u32()
-        if odds[t.to_u64()] > odds[best.to_u64()] { best = t }
-    }
-    best
+    let chances: Vec<f32> = [odds[(s.start + 1).to_u64() + i] for i in 0..s.languages]
+    soften(mut chances.view_of_mut())
+    let best: u64 = 0
+    for i in 0..chances.len() { if chances[i] > chances[best] { best = i } }
+    let hinted = hint.to_u64().saturating_sub((s.start + 1).to_u64())
+    if hint > s.start && hinted < chances.len() && chances[hinted] >= HINTED { hint } else { s.start + 1 + best.to_u32() }
 }
 
 /// Where a window begins and where the sound ends, in hundredths of a second.
@@ -89,7 +110,7 @@ priv struct Bounds { seek: u64, end: u64 }
 
 /// What was written for one window: the words up to the last time that it was sure of, how far that is, how sure it was, and
 /// how likely it thought it that nobody speaks.
-priv struct Decoded { tokens: Vec<u32>, seek_delta: u64, sureness: f32, silence: f32 }
+priv struct Decoded { tokens: Vec<u32>, seek_delta: u64, sureness: f32, silence: f32, warmth: f32 = 0.0 }
 
 /// Writes one window, and again warmer and warmer while what comes out looks wrong.
 priv fn Whisper.decode(w: Whisper, heard: [f32], l: Listening, language: u32, b: Bounds) -> Decoded needs { std.tasks.Tasks } {
@@ -97,7 +118,8 @@ priv fn Whisper.decode(w: Whisper, heard: [f32], l: Listening, language: u32, b:
     let start: Vec<u32> = [s.start]
     if s.languages > 0 {
         start.push(if language == 0 { s.start + 1 } else { language })
-        start.push(if l.task is .English { s.english } else { s.same })
+        // English put into English is only written down, which is what somebody who asked for English wants.
+        start.push(if l.task is .English && s.language("en") != .Some(language) { s.english } else { s.same })
     }
     let warmth: [f32; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
     let best = Decoded { tokens: [], seek_delta: WINDOW_FRAMES, sureness: 0.0, silence: 1.0 }
@@ -112,7 +134,7 @@ priv fn Whisper.decode(w: Whisper, heard: [f32], l: Listening, language: u32, b:
         prompt.append_copy(start)
         let (d, failed) = w.attempt(heard, prompt, warmth[i], b)
         let last = i + 1 == warmth.len()
-        best = d
+        best = Decoded { warmth: warmth[i], ..d }
         if last || !(failed || (best.sureness < SURE && best.silence < QUIET)) { break }
     }
     best
@@ -157,7 +179,22 @@ priv fn Whisper.attempt(w: Whisper, heard: [f32], prompt: [u32], warmth: f32, b:
     for c in chances.view_of()[..std.num.min(kept, chances.len())] { sum += c.to_f64() }
     let sureness = if kept == 0 { 0.0 } else { (sum / kept.to_f64()).to_f32() }
     if kept > 32 && variety(tokens.view_of()[kept - 32..]) < VARIED { failed = true }
+    if packs(text_of(w.model.words, s, tokens)) > PACKS { failed = true }
     (Decoded { tokens, seek_delta, sureness, silence }, failed)
+}
+
+/// How many times smaller `text` gets in zlib: OpenAI's Whisper tries again above 2.4, since then it says the same over and over.
+fn packs(text: str) -> f64 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.is_empty() { return 0.0 }
+    bytes.len().to_f64() / std.compress.deflate.deflate_zlib(bytes).len().to_f64()
+}
+
+/// Whether `now` is the line `before` once more, so that it is a loop and not somebody who says it twice: short ones, such as "No!",
+/// are said twice.
+fn repeats(before: str, now: str) -> bool {
+    let (a, b) = (std.text.split_whitespace(std.text.lower(before)), std.text.split_whitespace(std.text.lower(now)))
+    b.len() >= 3 && a == b
 }
 
 /// How varied the words are: the entropy of how often each one comes.

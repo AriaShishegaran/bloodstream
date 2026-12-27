@@ -70,6 +70,11 @@ test "German is heard as German, written down in German, and written in English 
         let said = plain(std.text.join([x.text.clone() for x in english], " "))
         assert said.contains("the old") && said.contains("young man") && said.contains("drink")
         assert english.len() >= 3 && english[0].from == 0.0 && english[english.len() - 1].to <= 37.0
+        // A file that says it is English, as many say that do not say, does not make German into English.
+        let hinted = w.listening(.Same, "")
+        w.hint_language(mut hinted, "en")
+        while w.step(mut hinted, sound, true) {}
+        assert Specials.of(w.model.shape.vocab).code(hinted.language) == "de"
         // Told that it is German, it does not have to find out.
         let told = w.listening(.English, "de")
         assert told.language == (Specials.of(w.model.shape.vocab).language("de") ?? 0)
@@ -88,5 +93,17 @@ test "a window where nobody speaks is left without lines, and the sound after it
         let lines = w.transcribe(sound, .Same, "en")
         assert !lines.is_empty() && lines[0].from >= 39.0
         assert plain(std.text.join([x.text.clone() for x in lines], " ")).ends_with("what you can do for your country")
+    }
+}
+
+@timeout(ms: 300000)
+test "English asked of English is only written down, with Kennedy's words as he said them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(dir) = folder() else { assert true; return }
+        let w = tiny(dir)?
+        let sound = Wave.read(std.sys.Fs.read(std.path.join(dir, "jfk.wav"))?)?.heard()
+        let same = w.transcribe(sound, .Same, "")
+        let english = w.transcribe(sound, .English, "")
+        assert english.len() == same.len() && english.all({ l => same.any({ m => m.text == l.text && m.from == l.from }) })
     }
 }

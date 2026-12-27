@@ -73,3 +73,17 @@ test "a window that says the same few words over and over is told from one that 
     let s = Specials.of(51_865)
     assert single_ending([5, s.times + 20], s) && !single_ending([s.times + 10, s.times + 20], s) && !single_ending([s.times + 20], s)
 }
+
+test "words that say the same over and over pack small, as OpenAI's Whisper measures it, and a real line does not" {
+    let again: Vec<str> = []
+    for _ in 0..6u64 { again.push("I'm going to be the one who's here.") }
+    assert packs(std.text.join(again, " ")) > 2.4
+    assert packs("And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.") < 2.4
+    assert packs("You're a fool for traveling alone, so completely unprepared.") < 2.4
+    assert packs("") == 0.0
+}
+
+test "a line that comes again right after itself is a loop, but somebody may say no twice" {
+    assert repeats("I'm going to be the one who's here.", "i'm going to  be the one who's here.")
+    assert !repeats("No!", "No!") && !repeats("Come on, get him.", "Come on, get her.") && !repeats("", "")
+}
