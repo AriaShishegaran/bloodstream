@@ -18,3 +18,5 @@ for one in search:search:1600 home:home:1000 sources:sources:1000 intro:intro:10
   sips --resampleWidth "${rest#*:}" "$made/$name.png" --out "docs/images/$name.png" > /dev/null
 done
 echo "New pictures are in docs/images. Look at them before you commit."
+# Drawn by hand: download.svg, the button, and social.png, which GitHub shows beside a link to the repository. GitHub takes that one only by
+# hand too, under Settings, Social preview.

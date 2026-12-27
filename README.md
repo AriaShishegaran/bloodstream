@@ -7,9 +7,17 @@
 **Find a film or a show, press Play, and watch it while it comes in.**
 
 A native Mac app that looks like the services you know, with no browser inside and no account to make.<br>
-The download is 3.5 MB. It is made in [Blood](https://blood-lang.org).
+The download is 3.5 MB.
 
-**[Download for Mac](https://github.com/erik-kroon/bloodstream/releases/latest)** · [Linux](#linux) · [Features](#features) · [Keys](#keys) · [What it plays](#what-it-plays) · [Privacy](#what-leaves-your-computer)
+<a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="docs/images/download.svg" width="280" height="48" alt="Download for Mac"></a>
+
+<a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="https://img.shields.io/github/v/release/erik-kroon/bloodstream?label=release&amp;labelColor=3a3236&amp;color=9C2139" alt="The latest release"></a>
+<a href="#mac"><img src="https://img.shields.io/badge/macOS-15%2B%2C_Apple_silicon-9C2139?labelColor=3a3236" alt="macOS 15 or later, on Apple silicon"></a>
+<a href="#linux"><img src="https://img.shields.io/badge/Linux-first_version-57111F?labelColor=3a3236" alt="Linux: a first version"></a>
+<a href="https://blood-lang.org"><img src="https://img.shields.io/badge/made_in-Blood-9C2139?labelColor=3a3236" alt="Made in Blood"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-9C2139?labelColor=3a3236" alt="MIT license"></a>
+
+[Features](#features) · [Keys](#keys) · [What it plays](#what-it-plays) · [Where films come from](#where-films-come-from) · [Privacy](#what-leaves-your-computer)
 
 <img src="docs/images/search.png" width="800" alt="Searching in Bloodstream: the word “night” is typed, the best result stands in a red card at the top, and posters of films fill the page below">
 
@@ -33,7 +41,7 @@ cd bloodstream
 scripts/linux --install
 ```
 
-It finds, plays and keeps your films and shows as on a Mac, and plays more kinds of files. It cannot send films to a television yet, does not hear media keys, and does not keep the screen awake. **It was tried on Debian 13 in a virtual machine, on Wayland and X11, without sound, and not on a real computer yet.** If you run it on one, please [tell how it went](https://github.com/erik-kroon/bloodstream/issues).
+It finds, plays and keeps your films and shows as on a Mac, and plays more kinds of files. It cannot send films to a television yet, does not hear media keys, and does not keep the screen awake. **It was tried on Debian 13 in a virtual machine, on Wayland and X11, without sound, and not on a real computer yet.** If you run it on one, please [tell how it went](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml).
 
 ### Build it yourself on a Mac
 
@@ -119,7 +127,7 @@ Press **T** to send a film to a **Chromecast, or a television with Google TV**. 
 - **The next episode follows there,** and your Mac stays awake for it.
 - **When it does not work, it says why,** and the film is here again.
 
-This is new. A film has played on one real television so far, and the rest was tried with a stand-in: please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there. **Apple TV, and televisions that only have AirPlay, do not show up yet.**
+This is new. A film has played on one real television so far, and the rest was tried with a stand-in: please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there. **Apple TV, and televisions that only have AirPlay, do not show up yet.**
 
 ### Your library
 
@@ -177,7 +185,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 - macOS does not play DTS and Dolby TrueHD. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
-**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, and AV1 on an M1 or M2. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
+**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, and AV1 on an M1 or M2. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
 
 ## Where films come from
 

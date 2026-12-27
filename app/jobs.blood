@@ -26,6 +26,8 @@ pub enum Job {
     Empty
     Devices
     Cast(Away)
+    /// Has the film ready for a television with AirPlay, which nobody has chosen yet: see `player/airplay.blood`.
+    Beam(Away)
     CastOrder { action: str, value: f64 }
     CastStatus
     /// Opens an address in another player.
@@ -70,6 +72,8 @@ pub enum Done {
     Devices(Vec<bloodstream.engine.Device>)
     /// `begins` when it is the answer to a film that was sent there, and not to a question how that goes.
     Casting { begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> }
+    /// The address of the film for a television with AirPlay, or why there is none, for `cast_trouble`.
+    Beam(Result<str, str>)
     Outside { app: str, worked: bool }
     Engine { up: bool }
     Trouble(str)
@@ -83,7 +87,7 @@ pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk }
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } => .Pictures
-        .Open { .. } | .Ahead { .. } | .Cast(_) | .Devices => .Engine
+        .Open { .. } | .Ahead { .. } | .Cast(_) | .Beam(_) | .Devices => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
         .CastOrder { .. } => .Remote
         .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk

@@ -1,0 +1,43 @@
+name: How it went
+description: You tried Bloodstream on a television, on Linux, or with a film from a disc. Good news helps as much as bad.
+labels: [tried]
+body:
+  - type: markdown
+    attributes:
+      value: Some of Bloodstream has been tried on very few computers and televisions. What you saw tells us what we can promise.
+  - type: dropdown
+    id: what
+    attributes:
+      label: What did you try?
+      multiple: true
+      options:
+        - A film on a television
+        - Bloodstream on Linux
+        - DTS or Dolby TrueHD from a disc
+        - AV1 on an M1 or M2
+        - A film in IINA, VLC or mpv
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: with
+    attributes:
+      label: With what?
+      description: The television, or the computer and its system.
+      placeholder: Chromecast with Google TV, or Omarchy on a ThinkPad with an AMD graphics card
+    validations:
+      required: true
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked?
+      options:
+        - label: The picture
+        - label: The sound
+        - label: Jumping to another part of the film
+        - label: Subtitles
+        - label: The next episode
+  - type: textarea
+    id: more
+    attributes:
+      label: What did not, or what else did you see?

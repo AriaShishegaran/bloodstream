@@ -560,6 +560,8 @@ pub fn App.land(mut a: App, done: Done) {
         .Status { try_number, torrent } => a.take_status(try_number, torrent)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting { begins, now } => a.take_casting(begins, now)
+        // To be written.
+        .Beam(_) => {}
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on $HERE. You can choose another player in Settings.") }
         .Engine { up } => a.take_engine(up)
         .Trouble(why) => a.tell(why)

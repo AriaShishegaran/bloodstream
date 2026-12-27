@@ -38,6 +38,7 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
                     .Open { source, language, sound, try_number } => Option<Done>.Some(open_job(tools, r, mine, source, (language.clone(), sound), try_number))
                     .Ahead { .. } => { ahead_job(tools, r, mine, job); Option<Done>.None }
                     .Cast(away) => Option<Done>.Some(.Casting { begins: away.begins, now: cast_job(tools, r, mine, away) })
+                    .Beam(away) => Option<Done>.Some(.Beam(beam_job(tools, r, mine, away)))
                     other => do_job(other, tools, mine)
                 }
             }
@@ -80,7 +81,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Ahead { .. } => .None
         .Devices => .Some(.Devices((try e.devices()).ok() ?? []))
         // This too: the relay hands the film to the television.
-        .Cast(_) => .None
+        .Cast(_) | .Beam(_) => .None
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })
         .Outside { url, app } => {
@@ -218,25 +219,58 @@ pub fn pick_file(s: bloodstream.core.Source, t: bloodstream.engine.Torrent) -> O
 
 // ---- a television
 
-/// Has the relay look at the film as a television needs it, opens the door to it, and tells the television the address. The reasons it
-/// gives when that fails are told apart in `casting.blood`.
-priv fn cast_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, bloodstream.sound.Codecs } {
-    let refused: fn(str) -> Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> = { why => .Err(.Refused { status: 0, why: why.clone() }) }
-    let e = tools.engine
-    let known: Option<bloodstream.engine.Torrent> = (try e.torrent(away.hash)).ok()
-    let .Some(t) = known else { return .Err(.Away) }
-    let .Some(i) = t.files.find_index({ f => f.index == away.file }) else { return .Err(.Away) }
+/// Has the relay look at the film as a television needs it, and opens the door to it: the address, and how long the film is. Or why not,
+/// in words that `casting.blood` tells apart.
+priv fn door_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<(bloodstream.relay.Address, f64), str> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, bloodstream.sound.Codecs } {
+    let known: Option<bloodstream.engine.Torrent> = (try tools.engine.torrent(away.hash)).ok()
+    let .Some(t) = known else { return .Err("not buffer in time") }
+    let .Some(i) = t.files.find_index({ f => f.index == away.file }) else { return .Err("not buffer in time") }
     let o = bloodstream.relay.Order { hash: away.hash.clone(), file: away.file, size: t.files[i].size, language: away.language.clone(), sound: away.sound, abroad: true }
     let p = match (try relay.prepare_while(o, { => !hands.is_stopping() })) {
         .Ok(p) => p
-        .Err(.Format) | .Err(.NoCues) => return refused("not for a television")
-        .Err(_) => return refused("not buffer in time")
+        .Err(.Format) | .Err(.NoCues) => return .Err("not for a television")
+        .Err(_) => return .Err("not buffer in time")
     }
-    let .Some(at) = relay.open_door(p.key, away.caption, away.to.ip) else { return refused("no door") }
-    let sent = try e.cast(bloodstream.engine.Sending { to: away.to.clone(), port: at.port, path: at.path, title: away.title.clone(), length: p.length, start: away.start, words: away.caption is .Some(_), paused: away.paused })
+    match relay.open_door(p.key, away.caption, away.to.ip) { .Some(at) => .Ok((at, p.length)), .None => .Err("no door") }
+}
+
+/// Sends a film to a Chromecast: the engine tells it the address.
+priv fn cast_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, bloodstream.sound.Codecs } {
+    let (at, length) = match door_job(tools, relay, hands, away) { .Ok(both) => both, .Err(why) => return .Err(.Refused { status: 0, why }) }
+    let sent = try tools.engine.cast(bloodstream.engine.Sending { to: away.to.clone(), port: at.port, path: at.path, title: away.title.clone(), length, start: away.start, words: away.caption is .Some(_), paused: away.paused })
     // One that never came for the film is kept from it, by its network or by a firewall. That is worth saying apart.
-    if sent is .Err(.Refused { why, .. }) && !relay.was_visited() && (why.contains("idle") || why.contains("timed out waiting")) { return refused("never asked this Mac") }
+    if sent is .Err(.Refused { why, .. }) && !relay.was_visited() && (why.contains("idle") || why.contains("timed out waiting")) { return .Err(.Refused { status: 0, why: "never asked this Mac" }) }
     sent
+}
+
+/// Has a film ready for a television with AirPlay, and says where that finds it.
+priv fn beam_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<str, str> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, bloodstream.sound.Codecs } {
+    let .Some(me) = address_here() else { return .Err("no network") }
+    match door_job(tools, relay, hands, away) { .Ok((at, _)) => .Ok("http://$me:${at.port}${at.path}"), .Err(why) => .Err(why) }
+}
+
+/// The address of this computer in the network at home. Where there is a VPN too, that has one of its own, at which no television finds
+/// anything: so a Mac is asked for those of its cables and its Wi-Fi first.
+priv fn address_here() -> Option<str> needs { std.sys.Net, std.sys.Process } {
+    if std.os.target() is .MacOs {
+        for n in 0..10u64 {
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["getifaddr", "en$n"], timeout_ns: 1_000_000_000, ..std.sys.command("/usr/sbin/ipconfig") })
+            if ran is .Some(o) { let said = o.stdout.trim(); if is_at_home(said) { return .Some(said) } }
+        }
+    }
+    let all: Option<Vec<std.sys.Ipv4Addr>> = try std.sys.Net.local_addrs()
+    let .Some(found) = all else { return .None }
+    for a in found { if is_at_home("$a") { return .Some("$a") } }
+    .None
+}
+
+/// Whether an address is one of those that a network at home gives.
+pub fn is_at_home(address: str) -> bool {
+    let words = address.split(".")
+    if words.len() != 4 { return false }
+    let n: Vec<u64> = []
+    for w in words { let read: Option<u64> = try std.num.parse_u64(w); if read is .Some(k) && k < 256 { n.push(k) } else { return false } }
+    n[0] == 10 || n[0] == 192 && n[1] == 168 || n[0] == 172 && n[1] >= 16 && n[1] < 32
 }
 
 // ---- the next episode

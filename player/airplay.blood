@@ -1,0 +1,78 @@
+/// A film on an Apple TV, or on a television with AirPlay. Apple's own player sends it there: it tells the television the address of the
+/// film, and the television fetches that from this Mac by itself. Which television it is, a person says in Apple's own list, since macOS
+/// tells no app which ones there are. Only the main thread may touch it, and only a Mac has it.
+namespace bloodstream.player
+
+/// How the film there goes.
+@derive(Eq, Show)
+pub struct There {
+    /// Whether a television has it. Before one was chosen, and after it was given back, none has.
+    pub active: bool = false
+    pub state: State = .Loading
+    /// In seconds.
+    pub time: f64 = 0.0
+    pub length: f64 = 0.0
+}
+
+/// A film that is ready to go to a television, or is there. A list of at most one, since what is in an `Option` cannot be changed where
+/// it is, and none on Linux.
+pub struct Beam { priv mac: Vec<MacBeam> = [] }
+
+/// Makes the film at `url`, which a television can reach, ready to go on there from `start` seconds. Nothing plays yet, here or there.
+pub fn Beam.open(url: str, start: f64) -> Option<Beam> needs { Native } {
+    if std.os.target() is .MacOs { return .Some(Beam { mac: [MacBeam.open(url, start)?] }) }
+    .None
+}
+
+/// Opens Apple's list of televisions over the window `host`, beside the place `at`: from its left and its top, and how wide and how high,
+/// in points. Whether it opened.
+pub fn Beam.ask(mut b: Beam, host: u64, at: (f64, f64, f64, f64)) -> bool needs { Native } {
+    if std.os.target() is .MacOs { return b.mac[0].ask(host, at) }
+    false
+}
+
+/// Whether that list is open.
+pub fn Beam.is_asking(b: Beam) -> bool needs { Native } {
+    if std.os.target() is .MacOs { return b.mac[0].is_asking() }
+    false
+}
+
+/// Goes on with what could not be done before a television was chosen. Call it every turn.
+pub fn Beam.tend(mut b: Beam) needs { Native } { if std.os.target() is .MacOs { b.mac[0].tend() } }
+
+pub fn Beam.there(b: Beam) -> There needs { Native } {
+    if std.os.target() is .MacOs { return b.mac[0].there() }
+    There {}
+}
+
+pub fn Beam.play(mut b: Beam) needs { Native } { if std.os.target() is .MacOs { b.mac[0].play() } }
+pub fn Beam.pause(mut b: Beam) needs { Native } { if std.os.target() is .MacOs { b.mac[0].pause() } }
+pub fn Beam.seek(mut b: Beam, to: f64) needs { Native } { if std.os.target() is .MacOs { b.mac[0].seek(to) } }
+
+/// From 0 to 1.
+pub fn Beam.set_volume(mut b: Beam, volume: f64, muted: bool) needs { Native } { if std.os.target() is .MacOs { b.mac[0].set_volume(volume, muted) } }
+
+/// Goes on with another film on the same television, or with the same one once more, such as with other subtitles. Nobody is asked again.
+pub fn Beam.change(mut b: Beam, url: str, start: f64) -> bool needs { Native } {
+    if std.os.target() is .MacOs { return b.mac[0].change(url, start) }
+    false
+}
+
+/// Takes the film back from the television, and lets go of it.
+pub fn Beam.close(mut b: Beam) needs { Native } { if std.os.target() is .MacOs { b.mac[0].close() } }
+
+// ---- on a Mac
+
+/// To be written.
+priv struct MacBeam { start: f64 }
+priv fn MacBeam.open(_url: str, start: f64) -> Option<MacBeam> { .Some(MacBeam { start }) }
+priv fn MacBeam.ask(mut b: MacBeam, _host: u64, _at: (f64, f64, f64, f64)) -> bool { b.start < 0.0 }
+priv fn MacBeam.is_asking(_b: MacBeam) -> bool { false }
+priv fn MacBeam.tend(mut b: MacBeam) { b.start += 0.0 }
+priv fn MacBeam.there(_b: MacBeam) -> There { There {} }
+priv fn MacBeam.play(mut b: MacBeam) { b.start += 0.0 }
+priv fn MacBeam.pause(mut b: MacBeam) { b.start += 0.0 }
+priv fn MacBeam.seek(mut b: MacBeam, to: f64) { b.start = to }
+priv fn MacBeam.set_volume(mut b: MacBeam, _volume: f64, _muted: bool) { b.start += 0.0 }
+priv fn MacBeam.close(mut b: MacBeam) { b.start += 0.0 }
+priv fn MacBeam.change(mut b: MacBeam, _url: str, start: f64) -> bool { b.start = start; false }

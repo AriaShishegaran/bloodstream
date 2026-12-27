@@ -49,3 +49,8 @@ test "an answer for an older try is not wanted, and one question about the torre
         h.release()
     }
 }
+
+test "a television at home finds this computer at an address of the home, and at no other" {
+    for good in ["192.168.1.20", "10.0.0.7", "172.16.0.1", "172.31.255.1"] { assert is_at_home(good) }
+    for bad in ["", "127.0.0.1", "169.254.3.4", "100.64.0.2", "172.32.0.1", "8.8.8.8", "192.168.1", "192.168.1.300", "192.168.1.x", "fe80::1"] { assert !is_at_home(bad) }
+}
