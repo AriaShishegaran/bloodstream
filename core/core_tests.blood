@@ -180,6 +180,17 @@ test "an add-on from what people paste" {
     assert Addon.base_from("a.example") is .None && Addon.base_from("https://") is .None
 }
 
+test "a channel list is known by its address, or by the name of its file" {
+    for at in ["https://a.example/tv.m3u", "https://a.example/TV.M3U8?key=1", "https://a.example/get.php?username=u&password=p&type=m3u_plus&output=ts", "http://a.example/tv.m3u", "/Users/somebody/My lists/tv.m3u"] {
+        let base = Addon.list_from("  $at ") ?? ""
+        assert Addon.is_list(base) && Addon.list_place(base) == at
+    }
+    // As Finder copies a path that has spaces, for whoever pastes it from a terminal.
+    assert Addon.list_from("'/Users/somebody/My lists/tv.m3u'") == .Some(Addon.list_base("/Users/somebody/My lists/tv.m3u"))
+    for no in ["", "/", "''", "https://a.example/manifest.json", "https://a.example/m3u", "/Users/somebody/film.mkv", "tv.m3u", "https://a.example/my tv.m3u", "ftp://a.example/tv.m3u"] { assert Addon.list_from(no) is .None }
+    assert !Addon.is_list("https://a.example") && Addon.list_place("https://a.example") == "https://a.example"
+}
+
 test "sizes in words" {
     assert size_words(2_150_000_000) == "2.1 GB" && size_words(700_000_000) == "700 MB" && size_words(0) == ""
 }

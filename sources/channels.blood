@@ -1,0 +1,196 @@
+/// Channel lists: a text file, “M3U”, that names live channels and says where each of them is. Whoever has one adds it like an add-on, and
+/// it answers what an add-on would. Everybody writes these files a little differently, so what makes no sense is left out.
+namespace bloodstream.sources
+
+/// One channel of a list.
+@derive(Eq)
+pub struct Channel {
+    pub id: str
+    pub name: str
+    pub groups: Vec<str> = []
+    pub logo: str = ""
+    /// Where it is, and what has to be said there besides.
+    pub source: bloodstream.core.Source
+}
+
+/// So many channels are shown at once, before somebody scrolls on.
+priv const PAGE: u64 = 100
+/// More groups than these are no help to anybody.
+priv const MOST_GROUPS: u64 = 200
+/// What a list is called when its file has a name that says nothing. Then it is called after its server.
+priv const PLAIN_NAMES: [str; 9] = ["index", "get", "playlist", "list", "channels", "tv", "iptv", "all", "live"]
+
+/// What a list says of the channel whose address comes next.
+@derive(std.Default)
+priv struct Told { name: str = "", groups: Vec<str> = [], logo: str = "", headers: Vec<(str, str)> = [] }
+
+/// The channels of a list. `Strange` when it is none, or when it is one channel itself, which is written in much the same way.
+pub fn read_channels(body: [u8]) -> Vec<Channel> fails { Trouble } {
+    let text = std.text.from_utf8_lossy(body)
+    let lines = text.lines()
+    let out: Vec<Channel> = []
+    let seen = Set.new<str>()
+    let told = Told {}
+    let begun = false
+    for all in lines {
+        let line = all.trim()
+        if line.is_empty() || line == "\u{FEFF}" { continue }
+        if !begun {
+            if !line.contains("#EXTM3U") && !line.starts_with("#EXTINF") { fail .Strange }
+            begun = true
+        }
+        if line.starts_with("#EXT-X-") { fail .Strange }
+        if line.starts_with("#") { told.hear(line); continue }
+        let now = std.mem.take(mut told)
+        if channel_at(line, now) is .Some(c) && seen.insert(c.id.clone()) { out.push(c) }
+    }
+    if !begun { fail .Strange }
+    out
+}
+
+/// A line that begins with “#” says something of the channel that follows.
+priv fn Told.hear(mut t: Told, line: str) {
+    if line.starts_with("#EXTINF:") {
+        let (marks, name) = halves(line[8..].clone())
+        t.name = name
+        for (key, value) in marks_in(marks) {
+            match std.text.lower(key) {
+                "tvg-name" => if t.name.is_empty() { t.name = value.clone() }
+                // Pictures come over an encrypted connection, as everything but the film does.
+                "tvg-logo" => if value.starts_with("https://") { t.logo = value.clone() }
+                "group-title" => t.join(value)
+                "http-user-agent" | "user-agent" => t.headers.push(("User-Agent", value.clone()))
+                "http-referrer" | "referrer" => t.headers.push(("Referer", value.clone()))
+                _ => {}
+            }
+        }
+    } else if line.starts_with("#EXTGRP:") { t.join(line[8..].clone()) } else if line.starts_with("#EXTVLCOPT:") {
+        let .Ok(at) = (try line.find("=")) else { return }
+        let value = line[at + 1..].clone()
+        match line[11..at].trim() { "http-user-agent" => t.headers.push(("User-Agent", value)), "http-referrer" => t.headers.push(("Referer", value)), "http-origin" => t.headers.push(("Origin", value)), _ => {} }
+    }
+}
+
+/// Some name several groups at once: "News;Sport".
+priv fn Told.join(mut t: Told, groups: str) { for g in groups.split(";") { let name = g.trim(); if !name.is_empty() && !t.groups.contains(name) { t.groups.push(name) } } }
+
+/// The marks of a channel, and its name, which comes after the first comma that is in no quotes. When a quote never ends, the last comma
+/// is as good a guess as any.
+priv fn halves(s: str) -> (str, str) {
+    let quoted = false
+    let last: Option<u64> = .None
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '"' { quoted = !quoted }
+        if b == ',' { last = .Some(i); if !quoted { break } }
+    }
+    match last { .Some(i) => (s[..i].clone(), s[i + 1..].trim()), .None => (s.clone(), "") }
+}
+
+/// `key="value"` and `key=value`, as many as there are.
+priv fn marks_in(s: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let i: u64 = 0
+    let key_from: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == ' ' || b == '\t' { key_from = i + 1 }
+        if b != '=' { i += 1; continue }
+        let key = s[key_from..i].clone()
+        let quoted = i + 1 < s.len() && s.byte(i + 1) == '"'
+        let from = if quoted { i + 2 } else { i + 1 }
+        let to = from
+        while to < s.len() && !(if quoted { s.byte(to) == '"' } else { s.byte(to) == ' ' || s.byte(to) == '\t' }) { to += 1 }
+        out.push((key, s[from..to].trim()))
+        i = std.num.min(to + 1, s.len())
+        key_from = i
+    }
+    out
+}
+
+/// The channel at an address, with what was told of it. What has to be said there can also stand behind the address: `|Referer=…&User-Agent=…`.
+priv fn channel_at(line: str, t: Told) -> Option<Channel> {
+    let (url, tail) = match (try line.find("|")) { .Ok(at) => (line[..at].trim(), line[at + 1..].clone()), .Err(_) => (line.clone(), "") }
+    let low = std.text.lower(url)
+    let from: u64 = if low.starts_with("https://") { 8 } else if low.starts_with("http://") { 7 } else { return .None }
+    if url.len() <= from || url.contains(" ") { return .None }
+    let name = if t.name.is_empty() { host_of(url) } else { t.name.clone() }
+    let source = bloodstream.core.Source { name: name.clone(), url: url.clone(), plain: true, facts: bloodstream.core.Facts.from_name(name) }
+    for (key, value) in t.headers { source.say(key, value) }
+    for part in tail.split("&") { if (try part.find("=")) is .Ok(at) { source.say(part[..at].trim(), unescaped(part[at + 1..].clone())) } }
+    .Some(Channel { id: id_of(url), name, groups: t.groups.clone(), logo: t.logo.clone(), source })
+}
+
+/// The name of the computer in an address.
+priv fn host_of(url: str) -> str {
+    let rest = match (try url.find("://")) { .Ok(at) => url[at + 3..].clone(), .Err(_) => url.clone() }
+    let host = rest.split("/")[0].clone()
+    // What comes before an @ is somebody's name and password.
+    let parts = host.split("@")
+    let name = parts[parts.len() - 1].split(":")[0].clone()
+    if name.starts_with("www.") { name[4..].clone() } else { name }
+}
+
+/// An address can hold somebody's password, and what a channel is called goes through the whole app. So it is called by a sum of it.
+priv fn id_of(url: str) -> str {
+    let h = std.hash.Blake3.new()
+    h.update(std.bytes.of_str(url))
+    let out = std.bytes.Bytes.new()
+    out.push_str("channel-")
+    for b in h.finish()[..12] { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// "a%20b" as "a b". What is not written like that stays as it is.
+priv fn unescaped(s: str) -> str {
+    if !s.contains("%") { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && hex(s.byte(i + 1)) is .Some(a) && hex(s.byte(i + 2)) is .Some(b) { out.push_byte(a * 16 + b); i += 3; continue }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn hex(b: u8) -> Option<u8> { if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None } }
+
+/// What a list at `base` says of itself, as an add-on would.
+pub fn channels_manifest(base: str, all: [Channel]) -> Manifest {
+    let groups: Vec<str> = []
+    for c in all { for g in c.groups { if groups.len() < MOST_GROUPS && !groups.contains(g) { groups.push(g.clone()) } } }
+    let name = list_name(base)
+    Manifest {
+        addon: bloodstream.core.Addon { base: base.clone(), name: name.clone(), catalogs: true, streams: true }
+        lists: [Shown { base: base.clone(), kind: .Tv, id: "all", name, genres: groups, searches: true }]
+    }
+}
+
+/// What a list is called: by its file, or by its server when that says nothing.
+priv fn list_name(base: str) -> str {
+    let place = bloodstream.core.Addon.list_place(base)
+    let parts = place.split("?")[0].split("/")
+    let file = parts[parts.len() - 1].clone()
+    let stem = match (try file.find(".")) { .Ok(at) => file[..at].clone(), .Err(_) => file.clone() }
+    let says = !stem.is_empty() && !PLAIN_NAMES.any({ n => n == std.text.lower(stem) })
+    if says { unescaped(stem) } else if place.contains("://") { host_of(place) } else { "Channels" }
+}
+
+/// The next channels of the list at `base`, of those that are asked for.
+pub fn channel_titles(base: str, all: [Channel], asked: Asked) -> Vec<bloodstream.core.Title> {
+    let words = std.text.split_whitespace(std.text.lower(asked.search))
+    let out: Vec<bloodstream.core.Title> = []
+    let before: u64 = 0
+    for c in all {
+        if !asked.genre.is_empty() && !c.groups.contains(asked.genre) { continue }
+        if !words.is_empty() { let low = std.text.lower(c.name); if !words.all({ w => low.contains(w) }) { continue } }
+        before += 1
+        if before <= asked.skip.to_u64() { continue }
+        out.push(c.title(base))
+        if out.len() == PAGE { break }
+    }
+    out
+}
+
+pub fn Channel.title(c: Channel, base: str) -> bloodstream.core.Title { bloodstream.core.Title { id: c.id.clone(), kind: .Tv, name: c.name.clone(), poster: c.logo.clone(), genres: c.groups.clone(), from: base.clone() } }

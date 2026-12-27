@@ -198,6 +198,7 @@ priv fn App.why_none(a: App) -> str {
     if a.addons({ x => x.streams }).is_empty() { return "No add-on with sources is turned on. You can add one in Settings." }
     if a.watch[0].sources.is_empty() { return if a.has_idle_sources() { "None of the add-ons that are on has a source for this. In Settings there is another one that you can turn on." } else { "None of your add-ons has a source for this. You can add more in Settings." } }
     if a.watch[0].failed.is_empty() { return "There are sources, but none that Bloodstream can play. Another player may, and you can choose one in Settings." }
+    if a.watch[0].is_live() && a.watch[0].sources.len() == 1 { return "This channel did not play. It may be off the air just now, or of a kind that Bloodstream can’t play on $HERE yet." }
     "None of the sources that were tried would play. Pick another one, or try again later."
 }
 
@@ -247,7 +248,8 @@ pub fn App.give_up(mut a: App, why: str) {
     let tried = a.watch[0].failed.len()
     if tried >= MOST_TRIES { a.watch[0].stage = .Failed("Bloodstream tried $tried sources, and none would play. Pick another one, or try again later."); return }
     a.watch[0].stage = .Finding
-    a.tell("$why Trying another source.")
+    // A channel mostly has one source, and then there is no other to try.
+    if !a.watch[0].is_live() || a.watch[0].sources.len() > tried { a.tell("$why Trying another source.") }
     a.choose()
 }
 

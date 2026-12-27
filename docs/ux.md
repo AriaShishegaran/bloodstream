@@ -31,7 +31,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Choosing a source.** The best one is the pick, so Return without reading anything is right. Of the quality that was asked for that is the best picture that comes without a stop on this line, and not the smallest file. Command-Return opens and closes the list.
 
-**Live.** This page is there only for somebody who added an add-on with live channels or events; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
+**Live.** This page is there only for somebody who added an add-on with live channels or events, or a channel list; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
 
 **Library.** What is kept for a trip, then what was saved, then what was watched. Return on something kept or half seen plays it, and Command-Return opens its page.
 

@@ -134,10 +134,17 @@ priv fn write_unsaved(tools: Tools, hands: Hands, which: Saved) -> Option<Done> 
 // ---- what add-ons say
 
 priv fn fetch_manifest(s: bloodstream.sources.Shelf, base: str) -> bloodstream.sources.Manifest needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    bloodstream.sources.read_manifest(base, s.fetch(bloodstream.sources.manifest_url(base), bloodstream.sources.HOURS)?)?
+    if bloodstream.core.Addon.is_list(base) { return list_manifest(s, base)? }
+    let said: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble> = try { bloodstream.sources.read_manifest(base, s.fetch(bloodstream.sources.manifest_url(base), bloodstream.sources.HOURS)?)? }
+    match said {
+        .Ok(m) => m
+        // Not every address of a channel list looks like one.
+        .Err(why) => if why is .Refused(_) | .Strange && (try list_manifest(s, bloodstream.core.Addon.list_base(base))) is .Ok(m) { m } else { fail why }
+    }
 }
 
 priv fn fetch_titles(s: bloodstream.sources.Shelf, list: bloodstream.sources.Shown, asked: bloodstream.sources.Asked) -> Vec<bloodstream.core.Title> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    if bloodstream.core.Addon.is_list(list.base) { return list_titles(s, list.base, asked)? }
     let live = list.kind.is_live()
     let all = bloodstream.sources.read_list(s.fetch(bloodstream.sources.list_url(list, asked), if live { bloodstream.sources.MINUTES } else { bloodstream.sources.HOURS })?)?
     if live { for t in mut all { t.from = list.base.clone() } }
@@ -145,6 +152,7 @@ priv fn fetch_titles(s: bloodstream.sources.Shelf, list: bloodstream.sources.Sho
 }
 
 priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, id: str) -> bloodstream.core.Detail needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    if bloodstream.core.Addon.is_list(base) { return list_detail(s, base, id)? }
     let d = bloodstream.sources.read_detail(s.fetch(bloodstream.sources.detail_url(base, kind, id), bloodstream.sources.HOURS)?)?
     if kind.is_live() { d.title.from = base.clone() }
     d
@@ -152,6 +160,7 @@ priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.
 
 /// `addon` is where it is, and what it is called.
 priv fn fetch_streams(s: bloodstream.sources.Shelf, addon: (str, str), kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.core.Source> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    if bloodstream.core.Addon.is_list(addon.0) { return list_sources(s, addon, video)? }
     bloodstream.sources.read_streams(addon.1, s.fetch(bloodstream.sources.streams_url(addon.0, kind, video), if kind.is_live() { 0 } else { bloodstream.sources.MINUTES })?)?
 }
 
@@ -208,8 +217,8 @@ priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, sou
 priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } fails { bloodstream.relay.Trouble } {
     // An address plays as it is.
     if source.hash.is_empty() {
-        if !source.url.starts_with("https://") { fail .Away }
-        return (0, bloodstream.relay.Playable { key: source.url.clone(), url: source.url.clone() })
+        if !source.url.starts_with("https://") && !source.plain { fail .Away }
+        return (0, bloodstream.relay.Playable { key: source.url.clone(), url: source.url.clone(), headers: source.headers.clone() })
     }
     let e = tools.engine
     // What else is fetched, the owner of the torrents pauses once the window says that this one plays.

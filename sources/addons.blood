@@ -67,6 +67,14 @@ priv fn texts(c: std.json.Cursor, key: str) -> Vec<str> {
     out
 }
 
+/// The names and the words of an object, such as {"Referer": "https://…"}.
+priv fn pairs(c: std.json.Cursor, key: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let .Ok(.Some(all)) = (try c.opt_field(key)) else { return out }
+    while (try all.next_field()) is .Ok(.Some(f)) { if (try f.value.as_str()) is .Ok(s) { if (try std.text.from_utf8_slice(f.key_raw)) is .Ok(name) { out.push((name, s)) } } }
+    out
+}
+
 /// Some answers are written for a web page.
 priv fn plain(s: str) -> str {
     if !s.contains("&") { return s.clone() }
@@ -174,7 +182,12 @@ priv fn read_stream(from: str, s: std.json.Cursor) -> Option<bloodstream.core.So
     if !is_torrent && !url.starts_with("https://") { return .None }
     let (label, about) = (said(s, "name"), first_said(s, "title", "description"))
     let (file_name, size): (str, u64) = ("", 0)
-    if (try s.opt_field("behaviorHints")) is .Ok(.Some(h)) { file_name = said(h, "filename"); size = number(h, "videoSize") }
+    let extra: Vec<(str, str)> = []
+    if (try s.opt_field("behaviorHints")) is .Ok(.Some(h)) {
+        file_name = said(h, "filename")
+        size = number(h, "videoSize")
+        if (try h.opt_field("proxyHeaders")) is .Ok(.Some(p)) { extra = pairs(p, "request") }
+    }
     if size == 0 { size = marked_size(about) }
     let lines = about.lines()
     let name = label.replace("\n", " ")
@@ -185,7 +198,10 @@ priv fn read_stream(from: str, s: std.json.Cursor) -> Option<bloodstream.core.So
     facts.container = bloodstream.core.Container.from_name(name)
     let trackers = [t[8..].clone() for t in texts(s, "sources") if t.starts_with("tracker:")]
     let file: Option<u32> = match (try s.opt_u64("fileIdx")) { .Ok(.Some(n)) => .Some(n.to_u32()), _ => .None }
-    .Some(bloodstream.core.Source { name, from: from.clone(), hash: if is_torrent { hash } else { "" }, file, file_name, url: if is_torrent { "" } else { url }, trackers, seeders: marked_seeders(about), bytes: size, facts })
+    let out = bloodstream.core.Source { name, from: from.clone(), hash: if is_torrent { hash } else { "" }, file, file_name, url: if is_torrent { "" } else { url }, trackers, seeders: marked_seeders(about), bytes: size, facts }
+    // Only to an address is anything said.
+    if !is_torrent { for (key, value) in extra { out.say(key, value) } }
+    .Some(out)
 }
 
 /// Add-ons say how many have a torrent, and how big it is, behind little pictures.

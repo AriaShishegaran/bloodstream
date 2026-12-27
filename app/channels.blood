@@ -1,0 +1,48 @@
+/// Channel lists, for the app: how one is added in Settings, and how the workers answer from it what they would ask an add-on's server.
+/// What stands in such a file is read in `sources/channels.blood`.
+namespace bloodstream
+
+/// Adds what was pasted into the field in Settings: an add-on, or a channel list.
+fn App.add_addon(mut a: App) {
+    let typed = a.addon.value.clone()
+    let list = bloodstream.core.Addon.list_from(typed)
+    // A list often has the password of its owner in its address.
+    if list is .Some(l) && std.text.lower(bloodstream.core.Addon.list_place(l)).starts_with("http://") {
+        a.tell("Others could read that on the way, since the address begins with http://. Save the list as a file, and paste where the file is.")
+        return
+    }
+    match list ?? bloodstream.core.Addon.base_from(typed) ?? "" {
+        "" => a.tell("That is no address of an add-on or a channel list. It begins with https:// and often ends with manifest.json or .m3u.")
+        base => if a.settings.addons.any({ x => x.base == base }) { a.tell("You have that one already.") } else { a.jobs.push(.Manifest { base }) }
+    }
+}
+
+// ---- for the workers
+
+/// No list is longer. It is as much as an add-on may say.
+priv const MOST_LIST: u64 = 24 * 1024 * 1024
+
+/// The channels of the list at `base`: from its server, or from a file of the person's.
+priv fn channels_of(s: bloodstream.sources.Shelf, base: str) -> Vec<bloodstream.sources.Channel> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let place = bloodstream.core.Addon.list_place(base)
+    if !place.starts_with("/") { return bloodstream.sources.read_channels(s.fetch(place, bloodstream.sources.HOURS)?)? }
+    let .Ok(about) = (try std.sys.Fs.stat(place)) else { fail .Offline }
+    if about.len > MOST_LIST { fail .Strange }
+    bloodstream.sources.read_channels((try std.sys.Fs.read(place)).ok() ?? fail .Offline)?
+}
+
+fn list_manifest(s: bloodstream.sources.Shelf, base: str) -> bloodstream.sources.Manifest needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } { bloodstream.sources.channels_manifest(base, channels_of(s, base)?) }
+
+fn list_titles(s: bloodstream.sources.Shelf, base: str, asked: bloodstream.sources.Asked) -> Vec<bloodstream.core.Title> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } { bloodstream.sources.channel_titles(base, channels_of(s, base)?, asked) }
+
+/// The channel `id` of a list. `Strange` when it is not in there any more.
+priv fn channel_of(s: bloodstream.sources.Shelf, base: str, id: str) -> bloodstream.sources.Channel needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let all = channels_of(s, base)?
+    let .Some(i) = all.find_index({ c => c.id == id }) else { fail .Strange }
+    all[i].clone()
+}
+
+fn list_detail(s: bloodstream.sources.Shelf, base: str, id: str) -> bloodstream.core.Detail needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } { bloodstream.core.Detail { title: channel_of(s, base, id)?.title(base) } }
+
+/// `addon` is the base of the list, and what it is called.
+fn list_sources(s: bloodstream.sources.Shelf, addon: (str, str), id: str) -> Vec<bloodstream.core.Source> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } { [bloodstream.core.Source { from: addon.1.clone(), ..channel_of(s, addon.0, id)?.source }] }

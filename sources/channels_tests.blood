@@ -1,0 +1,95 @@
+/// Channel lists as people write them, and as they should not be written.
+namespace bloodstream.sources
+
+priv const LIST: str = """
+    #EXTM3U url-tvg="https://guide.example/tv.xml"
+    #EXTINF:-1 tvg-id="one.example" tvg-logo="https://logos.example/one.png" group-title="News;Public",One, the first
+    https://tv.example/one/index.m3u8
+
+    #EXTINF:-1 tvg-name="Two, by name" group-title="Sport" http-referrer="https://two.example/",
+    #EXTVLCOPT:http-user-agent=Player/1.0 (TV)
+    http://tv.example:8080/two.m3u8
+    #EXTINF:0,Three
+    #EXTGRP:Culture
+    https://tv.example/three.m3u8|Referer=https%3A%2F%2Fthree.example%2F&User-Agent=A%20B&Host=evil.example
+    #EXTINF:-1,Not for us
+    rtmp://tv.example/four
+    #EXTINF:-1,One again
+    https://tv.example/one/index.m3u8
+    """
+
+test "a list names its channels, their groups, and what has to be said to their servers" {
+    let all = read_channels(LIST)?
+    assert [c.name.clone() for c in all] == ["One, the first", "Two, by name", "Three"]
+    assert all[0].groups == ["News", "Public"] && all[0].logo == "https://logos.example/one.png" && all[0].source.headers.is_empty()
+    assert all[1].groups == ["Sport"] && all[1].source.url == "http://tv.example:8080/two.m3u8" && all[1].source.plain
+    assert all[1].source.headers == [("Referer", "https://two.example/"), ("User-Agent", "Player/1.0 (TV)")]
+    // Whom the player asks is not for a list to say.
+    assert all[2].groups == ["Culture"] && all[2].source.url == "https://tv.example/three.m3u8" && all[2].source.headers == [("Referer", "https://three.example/"), ("User-Agent", "A B")]
+}
+
+test "a list answers what an add-on would" {
+    let all = read_channels(LIST)?
+    let base = bloodstream.core.Addon.list_base("https://www.tv.example/lists/index.m3u")
+    let m = channels_manifest(base, all)
+    assert m.addon.base == base && m.addon.name == "tv.example" && m.addon.catalogs && m.addon.streams && !m.addon.subtitles
+    assert m.lists.len() == 1 && m.lists[0].kind is .Tv && m.lists[0].genres == ["News", "Public", "Sport", "Culture"] && m.lists[0].searches
+    assert channels_manifest(bloodstream.core.Addon.list_base("/Users/somebody/My TV/Swedish%20news.m3u8"), all).addon.name == "Swedish news"
+    // A password in the address shows nowhere.
+    assert channels_manifest(bloodstream.core.Addon.list_base("https://me:secret@tv.example:8443/get.php?username=me&password=secret&type=m3u"), all).addon.name == "tv.example"
+    assert [t.name.clone() for t in channel_titles(base, all, Asked { genre: "Sport" })] == ["Two, by name"]
+    assert [t.name.clone() for t in channel_titles(base, all, Asked { search: "FIRST one" })] == ["One, the first"]
+    let t = channel_titles(base, all, Asked {})[0].clone()
+    assert t.kind is .Tv && t.from == base && t.poster == "https://logos.example/one.png" && t.id == all[0].id && !t.id.contains("tv.example")
+}
+
+test "a long list comes a page at a time" {
+    let text = std.bytes.Bytes.new()
+    text.push_str("#EXTM3U\n")
+    for i in 0..250u64 { text.push_str("#EXTINF:-1,Channel $i\nhttps://tv.example/$i.m3u8\n") }
+    let all = read_channels(text)?
+    assert all.len() == 250
+    let (seen, skip): (u64, u32) = (0, 0)
+    loop {
+        let some = channel_titles("m3u:x", all, Asked { skip })
+        if some.is_empty() { break }
+        assert some[0].name == "Channel $seen"
+        seen += some.len()
+        skip = seen.to_u32()
+    }
+    assert seen == 250
+}
+
+test "what is no list of channels is refused: a page of the web, nothing at all, and one channel itself" {
+    for bad in ["", "   \n\n", "<html><body>#EXTM3U</body>", "{\"name\":\"A\"}", "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n0.ts\n", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n"] {
+        let r: Result<Vec<Channel>, Trouble> = try read_channels(bad)
+        assert r is .Err(why) && why == .Strange || r is .Ok(all) && all.is_empty() && bad.starts_with("<html>")
+    }
+}
+
+test "lists as other systems write them: with a mark in front, with other ends of lines, and without the first line" {
+    let bytes: Vec<u8> = [0xEF, 0xBB, 0xBF]
+    bytes.append_move(std.bytes.of_str("#EXTM3U\r\n#EXTINF:-1 group-title=News,Nyheter\r\nhttps://tv.example/a.m3u8\r\n"))
+    let all = read_channels(bytes)?
+    assert all.len() == 1 && all[0].name == "Nyheter" && all[0].groups == ["News"] && all[0].source.url == "https://tv.example/a.m3u8"
+    assert read_channels("#EXTINF:-1,A\nhttps://tv.example/a.m3u8")?.len() == 1
+    // A channel without a name is called after its server.
+    assert read_channels("#EXTM3U\nhttps://www.tv.example/a.m3u8")?[0].name == "tv.example"
+}
+
+test "a damaged list is read as far as it makes sense, wherever it is cut and whatever stands in it" {
+    let whole = std.bytes.of_str(LIST)
+    for n in 0..whole.len() { let _ = try read_channels(whole[..n]) }
+    let state: u64 = 7
+    for _ in 0..400 {
+        let bytes = whole.clone()
+        for _ in 0..12 {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+            bytes[(state >> 33) % bytes.len()] = ((state >> 20) & 0xFF).to_u8()
+        }
+        if (try read_channels(bytes)) is .Ok(all) { for c in all { assert c.source.url.contains("://") && !c.name.is_empty() } }
+    }
+    // A quote that never ends, marks without words, and a new line that wants to say more than it may.
+    let odd = read_channels("#EXTM3U\n#EXTINF:-1 group-title=\"News,One\nhttps://tv.example/a|User-Agent=A%0D%0AX: y&=b&Referer\n#EXTINF\n#EXTINF:\n#EXTVLCOPT:\n#EXTGRP:\nhttps://\nhttps://tv.example/b")?
+    assert odd.len() == 2 && odd[0].name == "One" && odd[0].source.headers.is_empty()
+}

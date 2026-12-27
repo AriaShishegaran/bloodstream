@@ -74,3 +74,11 @@ test "an episode out of a whole season is named after its own file" {
     assert all.len() == 1 && all[0].name == "Show - S01E01.mkv" && all[0].file == .Some(10) && all[0].bytes == 933_930_000 && all[0].seeders == .Some(314)
     assert all[0].facts.picture == .H265 && all[0].facts.container == .Mkv && all[0].facts.tongues.may_have("ita") && !all[0].facts.tongues.may_have("ger")
 }
+
+test "an add-on can ask for something to be said to an address, and only for what is plain" {
+    let hash = "11ea02584fa6351956f35671962ab46354d99060"
+    let all = read_streams("A", "{\"streams\":[{\"url\":\"https://a/live.m3u8\",\"behaviorHints\":{\"notWebReady\":true,\"proxyHeaders\":{\"request\":{\"Referer\":\"https://b/\",\"User-Agent\":\"X\",\"host\":\"c\",\"Bad\\nName\":\"d\",\"Cookie\":\"a\\r\\nb\",\"n\":3}}}},{\"infoHash\":\"$hash\",\"behaviorHints\":{\"proxyHeaders\":{\"request\":{\"Referer\":\"https://b/\"}}}},{\"url\":\"https://a/2\",\"behaviorHints\":{\"proxyHeaders\":[1]}}]}")?
+    assert all.len() == 3 && all[0].headers == [("Referer", "https://b/"), ("User-Agent", "X")] && !all[0].plain
+    // Those who share a torrent are told nothing.
+    assert all[1].headers.is_empty() && all[2].headers.is_empty()
+}

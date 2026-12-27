@@ -20,6 +20,9 @@ pub extern service Av {
     @objc_class("AVPlayerItem") fn c_item() -> mackit.base.Ref
     @objc_class("AVPlayerItemVideoOutput") priv fn c_output() -> mackit.base.Ref
     @objc("playerItemWithURL:") fn item(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
+    @objc_class("AVURLAsset") priv fn c_asset() -> mackit.base.Ref
+    @objc("URLAssetWithURL:options:") priv fn asset_at(c: mackit.base.Ref, url: mackit.base.Ref, how: mackit.base.Ref) -> mackit.base.Ref
+    @objc("playerItemWithAsset:") priv fn item_of(c: mackit.base.Ref, asset: mackit.base.Ref) -> mackit.base.Ref
     @objc("playerWithPlayerItem:") fn player(c: mackit.base.Ref, item: mackit.base.Ref) -> mackit.base.Ref
     @objc("initWithOutputSettings:") priv fn init_output(o: mackit.base.Ref, settings: Option<mackit.base.Ref>) -> mackit.base.Ref
     @objc("addOutput:") priv fn add_output(item: mackit.base.Ref, o: mackit.base.Ref)
@@ -128,16 +131,25 @@ const AHEAD_SECONDS: f64 = 40.0
 priv const STAY_AWAKE: u64 = 0xFF_FFFF | (1u64 << 40)
 
 /// Opens what is at `url`, and plays it from `start` seconds on.
-fn MacPlayer.open(url: str, start: f64) -> Option<MacPlayer> needs { Av, mackit.base.Cf } {
+fn MacPlayer.open(url: str, start: f64, extra: [(str, str)]) -> Option<MacPlayer> needs { Av, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let at = mackit.base.url(mackit.base.pooled(url))?
-    let item = mackit.base.Cf.retain(Av.item(Av.c_item(), at))
+    let item = mackit.base.Cf.retain(if extra.is_empty() { Av.item(Av.c_item(), at) } else { Av.item_of(Av.c_item(), Av.asset_at(Av.c_asset(), at, said_besides(extra))) })
     let output = Av.init_output(mackit.base.Cf.alloc(Av.c_output()), .Some(picture_settings()))
     Av.add_output(item, output)
     Av.read_ahead(item, AHEAD_SECONDS)
     let player = mackit.base.Cf.retain(Av.player(Av.c_player(), item))
     .Some(MacPlayer { player, item, output, start, quiet_since: std.perf.now_ns(), quiet_at: start })
+}
+
+/// What macOS says to the server besides, for the list of a channel and for each part of it.
+priv fn said_besides(extra: [(str, str)]) -> mackit.base.Ref needs { mackit.base.Cf } {
+    let headers = mackit.base.dictionary()
+    for (name, value) in extra { headers.set(mackit.base.pooled(value), mackit.base.pooled(name)) }
+    let how = mackit.base.dictionary()
+    how.set(headers, mackit.base.pooled("AVURLAssetHTTPHeaderFieldsKey"))
+    how
 }
 
 /// Pictures that Metal can draw as they are. High dynamic range is brought down to what every display shows.

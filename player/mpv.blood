@@ -88,7 +88,7 @@ struct MpvPlayer {
 }
 
 /// Opens what is at `url`, and plays it from `start` seconds on.
-fn MpvPlayer.open(url: str, start: f64) -> Option<MpvPlayer> needs { Mpv } {
+fn MpvPlayer.open(url: str, start: f64, extra: [(str, str)]) -> Option<MpvPlayer> needs { Mpv } {
     let mpv = Mpv.create()
     if mpv == 0 { return .None }
     for (name, to) in SET_UP { let _ = Mpv.option(mpv, name, to) }
@@ -103,6 +103,7 @@ fn MpvPlayer.open(url: str, start: f64) -> Option<MpvPlayer> needs { Mpv } {
     Mpv.free(kind)
     if !good { Mpv.end(mpv); return .None }
     let p = MpvPlayer { mpv, screen: made[0], colors: Mpv.keep_text(c"rgb0") }
+    for (name, value) in extra { p.say(["change-list", "http-header-fields", "append", "$name: $value"]) }
     p.say(["loadfile", url.clone()])
     .Some(p)
 }

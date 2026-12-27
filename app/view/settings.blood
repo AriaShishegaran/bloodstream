@@ -172,7 +172,7 @@ priv fn draw_addons(a: App, mut v: ui.View<Msg>, wide: f32) {
     v.col("addons", ui.Box { gap: 10.0 }) { mut v =>
         v.text("title", "Add-ons", v.style(ui.Style { color: .Some(ink.text), font: HEADING }))
         v.describe_heading()
-        paragraph(mut v, "about", "An add-on is a service that tells Bloodstream about titles, sources or subtitles. Every add-on that is on sees which titles you look at.", (BODY, ink.soft), (wide, 3))
+        paragraph(mut v, "about", "An add-on is a service that tells Bloodstream about titles, sources or subtitles. Every add-on that is on sees which titles you look at. A channel list is a file that names live channels, and they show under Live.", (BODY, ink.soft), (wide, 4))
         v.spacer("gap", .Fill, .Fixed { pt: 2.0 })
         v.col("rows", ui.Box { style: v.style(ui.Style { bg: .Some(ink.card), border: .Some(ink.line), border_w: 1.0, radius: 12.0 }) }) { mut v =>
             for i in 0..a.settings.addons.len() {
@@ -186,6 +186,7 @@ priv fn draw_addons(a: App, mut v: ui.View<Msg>, wide: f32) {
 
 /// "Titles · Sources", or that it has nothing the app can use.
 pub fn addon_has(x: bloodstream.core.Addon) -> str {
+    if bloodstream.core.Addon.is_list(x.base) { return "Live channels" }
     let parts: Vec<str> = []
     if x.catalogs { parts.push("Titles") }
     if x.streams { parts.push("Sources") }
@@ -198,6 +199,8 @@ priv fn draw_addon(a: App, mut v: ui.View<Msg>, i: u64, wide: f32) {
     let ink = a.ink()
     let x: view bloodstream.core.Addon = a.settings.addons[i]
     let name = if x.name.is_empty() { x.base.clone() } else { x.name.clone() }
+    // What stands behind a question mark can be somebody's password.
+    let place = if bloodstream.core.Addon.is_list(x.base) { bloodstream.core.Addon.list_place(x.base).split("?")[0].clone() } else { x.base.clone() }
     let asking = a.sure == .RemoveAddon(i)
     let room = wide - 2.0 * INSIDE - 16.0 - 3.0 * 32.0 - 16.0 - 40.0
     v.col_ix(i, ui.Box {}) { mut v =>
@@ -205,7 +208,7 @@ priv fn draw_addon(a: App, mut v: ui.View<Msg>, i: u64, wide: f32) {
             v.col("words", ui.Box { w: .Fixed { pt: room }, gap: 3.0, style: v.style(ui.Style { opacity: if x.on { 1.0 } else { 0.55 } }) }) { mut v =>
                 line(mut v, "name", name, (NAME, ink.text), room)
                 line(mut v, "has", addon_has(x), (SMALL, ink.soft), room)
-                line(mut v, "base", x.base, (SMALL, ink.faint), room)
+                line(mut v, "base", place, (SMALL, ink.faint), room)
             }
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             // The first has no way up. Its place is kept, so that the buttons of all line up.
@@ -220,15 +223,15 @@ priv fn draw_addon(a: App, mut v: ui.View<Msg>, i: u64, wide: f32) {
     }
 }
 
-/// The field to add an add-on by its address. Return adds it too.
+/// The field to add an add-on or a channel list by where it is. Return adds it too.
 priv fn draw_add(a: App, mut v: ui.View<Msg>) {
     let ink = a.ink()
     // The field shows its hint in its own color, so the hint is faint until something is typed.
     let st = v.style(ui.Style { bg: .Some(ink.back), border: .Some(ink.line), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 0.0), color: .Some(if a.addon.value.is_empty() { ink.faint } else { ink.text }), caret_ink: .Some(ink.text), font: BODY })
     v.col("add", ui.Box { gap: 8.0, pad: ui.Insets.xy(INSIDE, 14.0) }) { mut v =>
-        v.text("title", "Add an add-on", v.style(ui.Style { color: .Some(ink.text), font: NAME }))
+        v.text("title", "Add an add-on or a channel list", v.style(ui.Style { color: .Some(ink.text), font: NAME }))
         v.row("field", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            v.text_field("address", "Its address, such as https://example.com/manifest.json", a.addon, ui.FieldSpec { h: .Fixed { pt: 36.0 }, style: st }, { move c => .AddonTyped(c) })
+            v.text_field("address", "Its address, ending with manifest.json or .m3u, or where the file is", a.addon, ui.FieldSpec { h: .Fixed { pt: 36.0 }, style: st }, { move c => .AddonTyped(c) })
             v.on_key(.Enter, ui.Mods {}, .AddAddon)
             button(mut v, "add", .Some(.Plus), "Add", .Main, ink, .AddAddon)
         }
