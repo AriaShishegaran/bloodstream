@@ -187,7 +187,7 @@ pub fn cast_trouble(why: str, device: str) -> str {
 
 /// A part of the engine's reason, and what it means, with TV for the name of the television. The first that fits counts.
 priv const TROUBLES: [(str, str); 18] = [
-    ("never asked this Mac", "TV cannot reach this Mac. Let Bloodstream take connections in System Settings › Network › Firewall, and try again.")
+    ("never asked this Mac", "TV cannot reach $HERE. Let Bloodstream take connections in System Settings › Network › Firewall, and try again.")
     ("not for a television", "This source cannot be sent to a television. Another one may do.")
     ("no door", "The film could not be made ready for TV. Try again.")
     ("not buffer in time", "Too little of the film is here for a television. Try again in a moment.")

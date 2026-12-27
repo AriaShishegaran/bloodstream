@@ -19,7 +19,7 @@ priv const MOST_PAST: u64 = 4 * 1024 * 1024
 
 /// Whether the person can hear the track `t` where the film goes.
 fn Order.hears(o: Order, t: bloodstream.media.Track) -> bool {
-    t.kind == .Audio && (if o.abroad { bloodstream.sound.Source.of(t) is .Some(_) } else { t.is_known() || bloodstream.sound.is_for_mac(t) })
+    t.kind == .Audio && (if o.whole { true } else if o.abroad { bloodstream.sound.Source.of(t) is .Some(_) } else { t.is_known() || bloodstream.sound.is_for_mac(t) })
 }
 
 /// Whether the track `t` has to be made anew for where the film goes.

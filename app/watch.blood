@@ -56,7 +56,7 @@ pub fn App.shows_film(a: App) -> bool { a.is_watching() && !a.floats() }
 
 /// Has the film float, or brings it back. Not while it plays on a television, or could not be played.
 pub fn App.take_float(mut a: App, on: bool) {
-    if !a.is_watching() || on == a.floats() || on && !(a.watch[0].stage is .Finding | .Opening | .Playing) { return }
+    if !a.can.float || !a.is_watching() || on == a.floats() || on && !(a.watch[0].stage is .Finding | .Opening | .Playing) { return }
     a.float.on = on
     a.float.grip = .None
     a.float.over = false
@@ -302,7 +302,7 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             if a.watch[0].paused { a.watch[0].paused_at = a.now; a.orders.push(.Pause) }
             a.choose_captions()
         }
-        .Err(why) => a.give_up(match why { .Away => "Nobody had that one.", .Format => "macOS can’t play that one.", .NoCues => "One can’t jump around in that one.", .Damaged => "That one is damaged." })
+        .Err(why) => a.give_up(match why { .Away => "Nobody had that one.", .Format => "That one can’t be played on $HERE.", .NoCues => "One can’t jump around in that one.", .Damaged => "That one is damaged." })
     }
 }
 
@@ -389,7 +389,7 @@ pub fn App.go_there(mut a: App) {
 /// What the player says of itself, a few times each second.
 pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length: f64) {
     if !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
-    if state is .Failed(_) { a.give_up("macOS can’t play that one."); return }
+    if state is .Failed(_) { a.give_up("That one can’t be played on $HERE."); return }
     if state is .Loading && a.now - a.watch[0].since > GIVE_UP { a.give_up("That one never began."); return }
     // While the bar is held the film only looks around, and this is where it goes back to.
     let held = a.watch[0].held

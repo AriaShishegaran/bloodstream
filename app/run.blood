@@ -2,9 +2,10 @@
 /// turn the jobs go out, the player does what it was told, and the pictures that came go to the graphics card.
 namespace bloodstream
 
-/// Everything that Bloodstream asks of the Mac. The program provides it.
-pub bundle Mac = {
-    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+/// Everything that Bloodstream asks of the computer. The program provides it. What only a Mac has is asked for only there: what begins
+/// with `std.os.target() is .MacOs` is not in the program for Linux at all.
+pub bundle Computer = {
+    ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.tasks.Tasks, bloodstream.sound.Codecs
 }
@@ -18,6 +19,7 @@ pub extern service MainLoop {
 
 /// Does what waits for the main thread's run loop, and returns at once.
 priv fn turn_main_loop() needs { MainLoop, mackit.base.Cf } {
+    if !(std.os.target() is .MacOs) { return }
     let pool = mackit.base.Cf.push()
     let _ = MainLoop.run_in_mode(mackit.base.pooled("kCFRunLoopDefaultMode"), 0.0, 0)
     mackit.base.Cf.pop(pool)
@@ -67,7 +69,7 @@ pub struct Screen {
 
 /// Opens Bloodstream with its things in `places`, and runs it until it is closed: with a window, or without one when it is a
 /// rehearsal. What a program returns: 0 when all went well.
-pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 needs { Ignition, Mac } {
+pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 needs { Ignition, Computer } {
     if (try places.ensure()) is .Err(_) { std.sys.Stdio.eprintln("Bloodstream cannot write its files in ${places.support}."); return 1 }
     // A second Bloodstream leaves the first alone: it would take the engine's socket from under it.
     let lock: Option<std.sys.Fs.Lock> = (try std.sys.Fs.try_lock_path(places.lock())).ok() ?? .None
@@ -79,7 +81,7 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
     if (try std.sys.Fs.make_dir_all(films.folder)).is_err() { a.tell("Bloodstream cannot make its folder of films in ${films.folder}, so films will not play.") }
     let engine = bloodstream.engine.Engine.at(places.engine())
     let opened: Option<(bloodstream.relay.Relay, std.os.Fd)> = try bloodstream.relay.Relay.open(engine)
-    let .Some((relay, listener)) = move opened else { std.sys.Stdio.eprintln("Bloodstream cannot listen on this Mac."); return 1 }
+    let .Some((relay, listener)) = move opened else { std.sys.Stdio.eprintln("Bloodstream cannot listen on $HERE."); return 1 }
     let .Ok(lanes) = move (try Lanes.open()) else { std.sys.Stdio.eprintln("Bloodstream cannot talk to its workers."); relay.release(); std.sys.Net.close_quiet(move listener); return 1 }
     let hands = Hands.open()
     let tools = Tools { places: places.clone(), engine, shelf: bloodstream.sources.Shelf { folder: places.answers() }, films, bell: lanes.ringer() }
@@ -101,7 +103,7 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
 
 /// The app as it was left: its settings and its library from the disk, and the first questions to the add-ons.
 priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock } {
-    let a = App {}
+    let a = App { can: Can.here() }
     stamp(mut a)
     let (settings, settings_aside) = load_json(places.settings(), bloodstream.core.Settings {}, a.wall)
     let (library, library_aside) = load_json(places.library(), bloodstream.core.Library {}, a.wall)
@@ -126,7 +128,7 @@ pub fn stamp(mut a: App) needs { std.sys.Clock } {
 }
 
 /// Turn after turn, until the window is closed or the rehearsal is over.
-priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut script: Vec<Script>) -> u8 needs { Mac } {
+priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut script: Vec<Script>) -> u8 needs { Computer } {
     let headless = !script.is_empty()
     let r = if headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
@@ -152,10 +154,16 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     // The place is kept, and the films rest.
     a.stop_watching()
     while !screen.player.is_empty() { close_player(mut screen, mut r) }
-    if screen.ear is .Some(ear) { if screen.heard { ear.tell(.None) }; ear.close() }
-    if screen.window is .Some(w) { w.close() }
+    leave_window(screen)
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     status
+}
+
+/// Tells macOS that nothing plays any more, and stops listening to it.
+priv fn leave_window(screen: Screen) needs { Computer } {
+    if !(std.os.target() is .MacOs) { return }
+    if screen.ear is .Some(ear) { if screen.heard { ear.tell(.None) }; ear.close() }
+    if screen.window is .Some(w) { w.close() }
 }
 
 /// What somebody did, at the time they did it. Asking for the search puts the typing in its field.
@@ -220,7 +228,7 @@ priv fn host_time(a: App, at: u64) -> u64 needs { ui.WindowHost } {
 }
 
 /// Everything after a turn. Says whether anything changed that the window has to show.
-priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Mac } {
+priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, hands: Hands, relay: bloodstream.relay.Relay, mut screen: Screen) -> bool needs { Computer } {
     let changed = false
     if follow_pick(mut a, mut r) { changed = true }
     if tend_wishes(mut a, mut screen) { changed = true }
@@ -232,9 +240,8 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }
     if tend_plane(mut a, r, mut screen) { changed = true }
     if show_pictures(mut a, mut r) { changed = true }
-    if a.feeds_television() && screen.awake is .None { screen.awake = .Some(bloodstream.window.Awake.begin("A film plays on a television")) }
-    if !a.feeds_television() && std.mem.take(mut screen.awake) is .Some(w) { w.end() }
-    // Nothing of this Mac is open to the network but the film that a television plays.
+    tend_sleep(a, mut screen)
+    // Nothing of this computer is open to the network but the film that a television plays.
     if !a.is_casting() { relay.shut_door() }
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
@@ -243,11 +250,19 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     changed
 }
 
+/// Keeps the Mac awake for as long as a television gets its film from here.
+priv fn tend_sleep(a: App, mut screen: Screen) needs { Computer } {
+    if !(std.os.target() is .MacOs) { return }
+    if a.feeds_television() && screen.awake is .None { screen.awake = .Some(bloodstream.window.Awake.begin("A film plays on a television")) }
+    if !a.feeds_television() && std.mem.take(mut screen.awake) is .Some(w) { w.end() }
+}
+
 /// What macOS says of the window: whether it fills the screen, by the app's own button, by the green one or by the menu, and where its
 /// lights are. Has it go where the person wants it, and puts the pointer away while a film plays with nothing over it.
-priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, bell: i32) -> bool needs { Mac } {
+priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, bell: i32) -> bool needs { Computer } {
     let handle = r.window_handle(Win.Main)
     if handle == 0 { return false }
+    if !(std.os.target() is .MacOs) { return tend_plain_window(mut a, handle) }
     if screen.window is .None {
         let w = bloodstream.window.Watch.open(handle)
         screen.window = .Some(w)
@@ -274,9 +289,19 @@ priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     a.full != full || a.lights != lights || a.whole != whole
 }
 
+/// The same where the desktop draws what is around the window: there are no lights in it. The ui does not say there whether the window
+/// fills the screen, so what the app asked for last counts.
+priv fn tend_plain_window(mut a: App, handle: u64) -> bool needs { ui.WindowHost } {
+    let (lights, whole) = (a.lights, a.whole)
+    a.lights = .None
+    if a.full != a.whole { if ui.WindowHost.toggle_fullscreen(handle) == 0 { a.fill_screen(a.whole) } else { a.whole = a.full } }
+    a.lights != lights || a.whole != whole
+}
+
 /// Grants what was asked for outside of the windows, and tells macOS what plays, once there is news of it. The media keys are the film's
 /// from the first one that is played here, and other apps' until then.
 priv fn tend_wishes(mut a: App, mut screen: Screen) -> bool needs { bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime } {
+    if !(std.os.target() is .MacOs) { return false }
     let .Some(ear) = screen.ear else { return false }
     let all = ear.take()
     for w in all { a.grant_wish(w) }
@@ -293,7 +318,7 @@ priv fn tend_wishes(mut a: App, mut screen: Screen) -> bool needs { bloodstream.
 }
 
 /// Does what only the main thread can.
-priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: Order) needs { Mac } {
+priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: Order) needs { Computer } {
     match o {
         .Open { url, start } => {
             while !screen.player.is_empty() { close_player(mut screen, mut r) }
@@ -315,41 +340,56 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
         .Look(at) => if !screen.player.is_empty() { screen.player[0].look(at) }
         .Volume => if !screen.player.is_empty() { screen.player[0].set_volume(a.volume); screen.player[0].set_muted(a.muted) }
         .Close => while !screen.player.is_empty() { close_player(mut screen, mut r) }
-        .Forward => if screen.window is .Some(w) { w.come_forward() }
+        .Forward => bring_forward(screen)
         .Quit => r.request_quit()
     }
 }
 
-priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<Win, Msg>) needs { Mac } {
+/// A desktop on Linux lets no window come to the front by itself.
+priv fn bring_forward(screen: Screen) needs { Computer } { if std.os.target() is .MacOs { if screen.window is .Some(w) { w.come_forward() } } }
+
+priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<Win, Msg>) needs { Computer } {
     let .Some(p) = (try screen.player.pop()).ok() else { return }
-    if std.mem.take(mut screen.plane) is .Some(plane) { plane.close() }
+    close_plane(mut screen)
     p.close()
     screen.last = .None
     for id in [Win.Main, .Float] { let _ = r.with_window(id) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { w.clear_external(slot) } } }
 }
 
+priv fn close_plane(mut screen: Screen) needs { Computer } { if std.os.target() is .MacOs { if std.mem.take(mut screen.plane) is .Some(plane) { plane.close() } } }
+
 /// Has the ui draw a picture of the film in one of the windows. It stays good until the player hands out the next one.
-priv fn draw_picture(mut r: ui.app.Runner<Win, Msg>, id: Win, buffer: u64) needs { Mac } {
+priv fn draw_picture(mut r: ui.app.Runner<Win, Msg>, id: Win, player: bloodstream.player.Player, pic: bloodstream.player.Picture) needs { Computer } {
+    let buffer = pic.buffer
+    if !(std.os.target() is .MacOs) {
+        // The ui's own way for such pictures does nothing on Linux yet, though the part of it that draws has room for them. So they go there
+        // the way that posters go. See https://github.com/anomalyco/blood/issues/420.
+        let host = r.window_handle(id)
+        if host != 0 && ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { player.with_pixels({ px => let _ = ui.WindowHost.image(host, ui.ImageId.external(slot).raw.to_u64(), px, pic.width, pic.height) }) }
+        return
+    }
     let _ = r.with_window(id) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { let _ = w.bind_external(slot, .PixelBuffer, buffer, true) } }
 }
 
 /// Puts the film on a layer of its own in the window that shows it, and takes it along when that is another one. Until macOS has a
 /// picture of it there, the ui draws it, and also without a window, as in a rehearsal.
-priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Mac } {
+priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
+    if !(std.os.target() is .MacOs) { return false }
     let was = a.on_plane
     let wanted = if screen.player.is_empty() || !a.is_watching() || !(a.watch[0].stage is .Playing) { 0 } else { r.window_handle(if a.floats() { Win.Float } else { .Main }) }
     if screen.plane is .Some(p) && p.host != wanted {
         p.close()
         screen.plane = .None
     }
-    if screen.plane is .None && wanted != 0 { screen.plane = bloodstream.window.Plane.open(wanted, screen.player[0].raw()) }
+    if screen.plane is .None && wanted != 0 && screen.player[0].raw() is .Some(raw) { screen.plane = bloodstream.window.Plane.open(wanted, raw) }
     a.on_plane = screen.plane is .Some(p) && p.is_ready()
     a.on_plane != was
 }
 
 /// The small window: where it is, and how large. It is held by the pointer itself, wherever on the displays that is, since a window that
 /// moves under the pointer cannot say how far that went.
-priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Mac } {
+priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
+    if !(std.os.target() is .MacOs) { return false }
     if !a.floats() { screen.grabbed = .None; return false }
     let host = r.window_handle(Win.Float)
     let fresh = host != 0 && host != screen.dressed
@@ -380,9 +420,10 @@ priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
 }
 
 /// Puts each new picture of the film where the window draws it, and tells the app where the film is, four times a second.
-priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Mac } {
+priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Computer } {
     if screen.player.is_empty() { return false }
     screen.player[0].tend()
+    if WHOLE { screen.player[0].take(wanted_tracks(a)) }
     let changed = false
     if screen.player[0].picture() is .Some(pic) {
         screen.pictures += 1
@@ -398,7 +439,7 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     // the film, and again when that is another one, where a film that stands still has no new one.
     let here: Win = if a.floats() { .Float } else { .Main }
     if a.on_plane { screen.drawn_in = .None } else if screen.last is .Some(pic) && screen.drawn_in != .Some(here) && r.is_open(here) {
-        draw_picture(mut r, here, pic.buffer)
+        draw_picture(mut r, here, screen.player[0], pic)
         screen.drawn_in = .Some(here)
         changed = true
     }
@@ -411,13 +452,24 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     a.follow(p.state(), p.time(), p.length())
     if a.is_watching() { a.watch[0].ahead = p.ahead() }
     if a.is_watching() {
-        a.watch[0].said = said_now(a, relay)
+        a.watch[0].said = if WHOLE && a.watch[0].captions is .Inside(_) { screen.player[0].said() } else { said_now(a, relay) }
         if a.watch[0].last_lines.is_empty() && a.watch[0].playable is .Some(p) { a.watch[0].last_lines = relay.last_lines(p.key) }
         // No sound could be made of DTS or TrueHD, part after part: another source is better than a silent film.
         let deaf = match a.watch[0].playable { .Some(p) => relay.gives_up(p.key), .None => false }
         if deaf { a.give_up("That one’s sound didn’t play.") }
     }
     true
+}
+
+/// The sound and the subtitles of the film that plays, for a player that reads the file by itself.
+fn wanted_tracks(a: App) -> bloodstream.player.Tracks {
+    let none = bloodstream.player.Tracks {}
+    if !a.is_watching() { return none }
+    let w = a.watch[0]
+    let .Some(p) = w.playable else { return none }
+    let sound: Option<u64> = if p.sounds.find_index({ c => c.number == p.sound }) is .Some(i) { .Some(p.sounds[i].place) } else { .None }
+    let words: Option<u64> = match w.captions { .Inside(n) => if p.captions.find_index({ c => c.number == n }) is .Some(i) { .Some(p.captions[i].place) } else { .None }, _ => .None }
+    bloodstream.player.Tracks { sound, words, later: w.shift }
 }
 
 /// What the subtitles say now: from inside the film through the relay, or from a file of an add-on.

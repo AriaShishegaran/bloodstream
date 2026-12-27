@@ -78,6 +78,7 @@ priv fn ear_class() -> mackit.base.Ref needs { Net, mackit.base.Runtime } {
 }
 
 /// More bytes came. A thread of macOS's calls it, one time after the other.
+@target(os: "macos")
 @c_fn("bloodstream_web_came")
 pub fn on_came(me: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, _session: Option<mackit.base.Ref>, _task: Option<mackit.base.Ref>, data: Option<mackit.base.Ref>) needs { Net, mackit.base.Cf, mackit.base.Runtime } {
     let (.Some(ear), .Some(more)) = (me, data) else { return }
@@ -85,6 +86,7 @@ pub fn on_came(me: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, _ses
 }
 
 /// It is over, well or not. The signal comes last: after it, whoever waits takes everything away.
+@target(os: "macos")
 @c_fn("bloodstream_web_ended")
 pub fn on_ended(me: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, _session: Option<mackit.base.Ref>, _task: Option<mackit.base.Ref>, error: Option<mackit.base.Ref>) needs { Net, mackit.base.Cf, mackit.base.Runtime } {
     let .Some(ear) = me else { return }

@@ -1,4 +1,4 @@
-/// Plays films with AVFoundation, and hands out the pictures one by one for the app to draw.
+/// Plays films, with AVFoundation on a Mac and with libmpv on Linux, and hands out the pictures one by one for the app to draw.
 Package {
     name: "bloodstream.player"
     caps: []
@@ -10,8 +10,10 @@ Package {
             "endActivity:", "error", "hasNewPixelBufferForItemTime:", "initWithOutputSettings:", "pause", "play", "playImmediatelyAtRate:", "playerItemWithURL:"
             "playerWithPlayerItem:", "processInfo", "removeOutput:", "replaceCurrentItemWithPlayerItem:", "seekToTime:toleranceBefore:toleranceAfter:"
             "setMuted:", "setPreferredForwardBufferDuration:", "setRate:", "setVolume:", "status", "timeControlStatus"
+            "mpv_*", "strdup", "strlen", "free", "memcpy"
             "tracks", "loadedTimeRanges", "CMTimeRangeValue", "assetTrack", "mediaType", "isEnabled", "isPlayable"
         ]
+        linux: Link { libs: ["mpv"] }
         macos: Link { frameworks: ["AVFoundation", "CoreMedia", "CoreVideo", "Foundation"] }
     }
 }

@@ -1,0 +1,11 @@
+/// Reaches the web on Linux with libcurl, which every desktop there has. It speaks to servers old and new, trusts the certificates
+/// that the system trusts, and goes through the proxy that the person set up.
+Package {
+    name: "bloodstream.sources.linux"
+    caps: [.Clock, .Fs]
+    deps: [Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }]
+    ffi: Ffi {
+        symbols: ["curl_*", "fclose", "fflush", "free", "memcpy", "open_memstream"]
+        linux: Link { libs: ["curl"] }
+    }
+}

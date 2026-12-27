@@ -56,6 +56,8 @@ pub struct Order {
     pub sound: Option<u64> = .None
     /// For a television, which takes fewer kinds of sound than this Mac.
     pub abroad: bool = false
+    /// The player reads the file by itself, whatever it is, as mpv does: then nothing is repacked, and every sound can be heard.
+    pub whole: bool = false
 }
 
 /// A Matroska file that is being repacked.
@@ -144,7 +146,7 @@ fn choose_sound(h: bloodstream.media.Header, o: Order) -> Option<u64> {
     let most: u32 = 0
     for t in h.tracks {
         if !o.hears(t) { continue }
-        let score: u32 = if t.is_known() { 4 } else { 1 }
+        let score: u32 = if o.whole || t.is_known() { 4 } else { 1 }
         if o.sound == .Some(t.number) { score += 100 }
         if same_language(t.language, o.language) { score += 10 }
         if t.is_default { score += 2 }
@@ -221,6 +223,13 @@ fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.H
         outlets.push(made)
     }
     Film { key: "${o.hash}-${o.file}-${if wanted.len() > 1 { wanted[1] } else { 0 }}${if o.abroad { "-tv" } else { "" }}", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets, video, language: o.language.clone(), remake, mp4: place.1 }
+}
+
+/// The same for a player that reads the file by itself. It is kept for its chapters and the names of its tracks, and never cut.
+fn whole_film(o: Order, move h: bloodstream.media.Header) -> Film {
+    let (parts, video) = (h.parts(), match h.video() { .Some(v) => h.tracks[v].number, .None => 0 })
+    let sound = choose_sound(h, o) ?? 0
+    Film { key: "${o.hash}-${o.file}-$sound", hash: o.hash.clone(), file: o.file, size: o.size, header: h, parts, outlets: [], video, language: o.language.clone() }
 }
 
 /// The sound to play, or none for a film without any. A film whose sounds are all of kinds that macOS does not play, such as

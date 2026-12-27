@@ -36,6 +36,12 @@ pub fn television_track(t: bloodstream.media.Track) -> bloodstream.media.Track {
 /// The frames of AAC for one part, each with when it begins in ns of the film's clock: of what `r` names out of `units`, which lie in
 /// `bytes`, those that it keeps. Fewer than that is a failure, except in the `last` part, where the sound may end before the clock does.
 pub fn for_television(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r: bloodstream.media.Recoding, last: bool) -> Vec<(Vec<u8>, i64)> needs { Codecs } fails { Balk } {
+    // Only a Mac has the encoder, and only from there a film goes to a television so far.
+    if std.os.target() is .MacOs { return made_for_television(s, units, bytes, r, last)? }
+    fail .Missing
+}
+
+priv fn made_for_television(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r: bloodstream.media.Recoding, last: bool) -> Vec<(Vec<u8>, i64)> needs { Codecs } fails { Balk } {
     let mine = units[r.first..r.last]
     let (heard, places, rate) = match s.kind {
         .Flac => unpacked(s, mine, bytes)?

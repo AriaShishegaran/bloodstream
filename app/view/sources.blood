@@ -84,7 +84,7 @@ priv fn count_words(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" }
 priv fn count_caption(a: App, shown: u64, cut: bool) -> str {
     let desk: view Desk = a.desk[0]
     let all = desk.sources.len()
-    if cut { return "The best $FEW of $all, for what this Mac plays and the language you hear" }
+    if cut { return "The best $FEW of $all, for what $HERE plays and the language you hear" }
     if shown == all { return "${count_words(all, "source", "sources")}, the best first" }
     "$shown of $all, the best first"
 }

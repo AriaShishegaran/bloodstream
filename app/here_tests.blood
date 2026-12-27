@@ -1,0 +1,34 @@
+/// What a person reads and is offered on their own kind of computer.
+namespace bloodstream
+
+test "what cannot be done here is not offered, and its keys do nothing" {
+    let .Some(a) = sample("playing") else { assert false; return }
+    a.can = Can { float: false, cast: false, iina: false }
+    a.hear(.Float)
+    assert !a.floats()
+    a.hear(.OpenMenu(.Cast))
+    assert a.watch[0].menu == .Closed && !a.jobs.any({ j => j is .Devices })
+}
+
+test "another player gets the address as one word, whatever is in it" {
+    let (_, words) = opener("VLC", "http://127.0.0.1:1/a b;c")
+    assert words[words.len() - 1] == "http://127.0.0.1:1/a b;c"
+}
+
+test "on Linux files go where its desktops agreed to, and only to whole paths" {
+    let p = Places.linux("/home/x", "", "")
+    assert p.library() == "/home/x/.local/share/bloodstream/library.json" && p.films("") == "/home/x/.cache/bloodstream/films"
+    let q = Places.linux("/home/x", "/data", "cache")
+    assert q.support == "/data/bloodstream" && q.caches == "/home/x/.cache/bloodstream"
+}
+
+test "the player is told of tracks by their places among those of the file, with the ones that nobody can use counted" {
+    let .Some(a) = sample("playing") else { assert false; return }
+    let choice: fn(u64, u64) -> bloodstream.relay.Choice = { number, place => bloodstream.relay.Choice { number, language: "eng", place } }
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { key: "k", url: "u", sounds: [choice(2, 0), choice(4, 2)], sound: 4, captions: [choice(9, 3)] })
+    a.watch[0].captions = .Inside(9)
+    a.watch[0].shift = 0.5
+    assert wanted_tracks(a) == bloodstream.player.Tracks { sound: .Some(2), words: .Some(3), later: 0.5 }
+    a.watch[0].captions = .Off
+    assert wanted_tracks(a).words is .None
+}

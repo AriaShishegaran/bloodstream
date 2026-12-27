@@ -1,0 +1,32 @@
+/// What is not the same on every computer: how a person calls it, which keys they press, and what Bloodstream can do there so far.
+namespace bloodstream
+
+/// "Check that this Mac is online."
+pub const HERE: str = if std.os.macos() { "this Mac" } else { "this computer" }
+
+/// A key pressed together with the one that a computer uses for what apps do: "⌘S" on a Mac, "Ctrl S" elsewhere.
+pub fn with_command(key: str) -> str { if std.os.target() is .MacOs { "⌘$key" } else { "Ctrl $key" } }
+
+/// What Bloodstream can do on this computer. Nothing is offered that is not there. A test has all of it, wherever it runs.
+@derive(Copy)
+pub struct Can {
+    /// Play in a small window over other apps.
+    pub float: bool = true
+    /// Send a film to a television.
+    pub cast: bool = true
+    /// Hand a film to IINA, which is only made for the Mac.
+    pub iina: bool = true
+}
+
+/// What it can do here.
+pub fn Can.here() -> Can { if std.os.target() is .MacOs { Can {} } else { Can { float: false, cast: false, iina: false } } }
+
+/// Whether films are handed to the player as they are. mpv reads them all, and for macOS an MKV has to be repacked.
+pub const WHOLE: bool = !std.os.macos()
+
+/// The program that opens `url` in `app`, another player, and does not wait for it, with its arguments.
+pub fn opener(app: str, url: str) -> (str, Vec<str>) {
+    if std.os.target() is .MacOs { return ("/usr/bin/open", ["-a", app.clone(), url.clone()]) }
+    // The names go in as words of their own, so nothing in an address is read as a command.
+    ("/bin/sh", ["-c", "command -v \"$$1\" >/dev/null && exec setsid -f \"$$1\" \"$$2\" >/dev/null 2>&1", "sh", std.text.lower(app), url.clone()])
+}

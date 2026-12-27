@@ -1,0 +1,105 @@
+#!/bin/sh
+# Builds Bloodstream on Linux. It is new there, and not released: see "Mac and Linux" in AGENTS.md.
+#
+#   scripts/linux             build/bloodstream
+#   scripts/linux --install   and puts it into ~/.local, with its icon, where the menu of your desktop finds it
+#   scripts/linux --remove    takes that away again. Your library, settings and films stay
+#
+# It asks for no password and installs nothing by itself. What is missing, it names.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+bin=$HOME/.local/bin/bloodstream
+lib=$HOME/.local/lib/bloodstream
+entry=$HOME/.local/share/applications/app.bloodstream.Bloodstream.desktop
+icons=$HOME/.local/share/icons/hicolor
+install=
+case ${1:-} in
+  "") ;;
+  --install) install=1 ;;
+  --remove) rm -f "$bin" "$entry" "$icons"/*/apps/app.bloodstream.Bloodstream.png "$lib/libwgpu_native.so"; rmdir "$lib" 2>/dev/null || true; echo "Bloodstream is gone from ~/.local."; exit 0 ;;
+  -h|--help) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; exit 0 ;;
+  *) echo "linux: there is no option $1. Try scripts/linux --help" >&2; exit 2 ;;
+esac
+[ "$(uname -s)" = Linux ] || { echo "linux: this is for Linux. On a Mac, run scripts/bundle" >&2; exit 1; }
+
+# The compiler, the one that workspace.blood names.
+needs=$(sed -n 's|^ *toolchain: "\([0-9.]*\)".*|\1|p' workspace.blood | head -1)
+for at in "$HOME/.blood/toolchains/v$needs" "$HOME/.blood/bin" "$HOME/.local/blood"; do [ -x "$at/blood" ] && PATH="$at:$PATH" && break; done
+case $(blood --version 2>/dev/null) in
+  "blood $needs "*) ;;
+  *) echo "linux: this needs Blood $needs, from https://blood-lang.org. With another one here: blood toolchain install $needs" >&2; exit 1 ;;
+esac
+
+# The window needs clang 19 or newer.
+cc=
+for c in clang clang-22 clang-21 clang-20 clang-19; do
+  if command -v "$c" >/dev/null && [ "$("$c" -dumpversion | cut -d . -f 1)" -ge 19 ]; then cc=$c; break; fi
+done
+missing=
+[ -n "$cc" ] || missing=" clang"
+command -v pkg-config >/dev/null || missing="$missing pkg-config"
+for m in mpv libcurl wayland-client xcb xcb-randr xkbcommon freetype2 harfbuzz fontconfig; do pkg-config --exists "$m" 2>/dev/null || missing="$missing $m"; done
+if [ -n "$missing" ]; then
+  echo "linux: these are missing:$missing. Everything it needs comes with:" >&2
+  if command -v pacman >/dev/null; then echo "  sudo pacman -S --needed clang lld pkgconf mpv curl wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig vulkan-icd-loader unzip" >&2
+  elif command -v dnf >/dev/null; then echo "  sudo dnf install clang lld pkgconf mpv-devel libcurl-devel wayland-devel libxcb-devel libxkbcommon-devel freetype-devel harfbuzz-devel fontconfig-devel vulkan-loader unzip" >&2
+  else echo "  sudo apt install clang-19 lld-19 pkg-config libmpv-dev libcurl4-openssl-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers unzip" >&2; fi
+  exit 1
+fi
+
+# What the ui draws with. Few systems have it, so it is fetched once, and checked before anything is made with it.
+version=29.0.1.1
+case $(uname -m) in
+  x86_64) sum=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a ;;
+  aarch64) sum=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a ;;
+  *) echo "linux: Bloodstream is made for 64-bit Intel, AMD and ARM" >&2; exit 1 ;;
+esac
+wgpu=$root/build/wgpu/$version
+if [ ! -f "$wgpu/lib/libwgpu_native.so" ]; then
+  mkdir -p "$root/build/wgpu"
+  zip=$root/build/wgpu/$version.zip
+  curl -fL --max-time 600 -o "$zip" "https://github.com/gfx-rs/wgpu-native/releases/download/v$version/wgpu-linux-$(uname -m)-release.zip"
+  echo "$sum  $zip" | sha256sum -c --quiet - || { rm -f "$zip"; echo "linux: wgpu-native is not what was pinned, so nothing was made with it." >&2; exit 1; }
+  unzip -q -o "$zip" -d "$wgpu"
+fi
+# Where the program finds it later: beside this checkout, or where it was installed.
+where=$wgpu/lib
+[ -z "$install" ] || where=$lib
+# Blood lets a package read only the headers of the system and of the compiler, which are in the folder beside the compiler's own. So
+# this one stands there.
+mkdir -p "$wgpu/bin"
+cat > "$wgpu/bin/clang" <<CC
+#!/bin/sh
+exec $(command -v "$cc") -DUI_LINUX_HAS_WGPU=1 -I"$wgpu/include" -L"$wgpu/lib" -Wl,-rpath,"$where" "\$@"
+CC
+chmod +x "$wgpu/bin/clang"
+export BLOOD_CC="$wgpu/bin/clang"
+
+blood pkg fetch >/dev/null
+blood build bloodstream.main -o build/bloodstream
+[ -n "$install" ] || { echo "Built build/bloodstream. Run it, or scripts/linux --install"; exit 0; }
+
+blood build bloodstream.icon.main -o build/icon
+rm -rf build/icons
+build/icon build/icons
+mkdir -p "$(dirname "$bin")" "$lib" "$(dirname "$entry")"
+cp "$wgpu/lib/libwgpu_native.so" "$lib/"
+# Beside its place first, since a Bloodstream that runs cannot be written over.
+cp build/bloodstream "$bin.new"
+mv -f "$bin.new" "$bin"
+for size in 16 32 128 256 512; do
+  mkdir -p "$icons/${size}x$size/apps"
+  cp "build/icons/icon_${size}x$size.png" "$icons/${size}x$size/apps/app.bloodstream.Bloodstream.png"
+done
+cat > "$entry" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=Bloodstream
+Comment=Find a film or a show, press Play, and watch it while it comes in
+Exec=$bin
+Icon=app.bloodstream.Bloodstream
+Categories=AudioVideo;Video;Player;
+Terminal=false
+ENTRY
+echo "Installed $bin. You find Bloodstream in the menu of your desktop."

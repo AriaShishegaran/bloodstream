@@ -197,3 +197,12 @@ test "a worker whose clock is a hair behind another one's goes on" {
     let _ = s.step(1, 1, 1_000_000_198)
     assert s.may_ask(2, 5) && !s.still_full("a", 1000, 7)
 }
+
+test "a player that reads the file by itself hears every sound, and the best of the language is taken" {
+    let o = Order { hash: "a", file: 0, size: 1, whole: true }
+    let h = bloodstream.media.Header { tracks: [sound(1, "A_DTS", "eng", true), sound(2, "A_AC3", "eng", false), sound(3, "A_TRUEHD", "ger", false)] }
+    assert choose_sound(h, o) == .Some(1) && choose_sound(h, Order { language: "deu", ..o.clone() }) == .Some(3)
+    // It is kept to say which tracks there are, and has nothing to cut.
+    let film = whole_film(o, h)
+    assert film.key == "a-0-1" && film.outlets.is_empty() && film.remake is .None
+}

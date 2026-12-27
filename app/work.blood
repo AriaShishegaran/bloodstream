@@ -84,7 +84,8 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })
         .Outside { url, app } => {
-            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-a", app.clone(), url.clone()], ..std.sys.command("/usr/bin/open") })
+            let (program, args) = opener(app, url)
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args, ..std.sys.command(program) })
             .Some(.Outside { app: app.clone(), worked: ran.is_some() })
         }
         // The owner of the torrents, in `keeper.blood`, is the only one that lets go of films: it is asked, and says what it did.
@@ -183,7 +184,7 @@ priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, 
     let .Some(t) = move added else { fail .Away }
     let f = file_of(e, source, t, { => hands.wants(try_number) })?
     // The engine can wait a minute for each piece that nobody has. Somebody who tries another source meanwhile does not wait for it.
-    let o = bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: voice.0.clone(), sound: voice.1 }
+    let o = bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: voice.0.clone(), sound: voice.1, whole: WHOLE }
     let p = relay.prepare_while(o, { => hands.wants(try_number) })?
     (f.index, p)
 }
@@ -265,7 +266,7 @@ priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, jo
     let .Some(t) = move found else { return }
     let file: Option<bloodstream.engine.File> = (try file_of(e, source, t, { => hands.wants_coming(try_number) })).ok()
     let .Some(f) = file else { return }
-    let order = bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: language.clone() }
+    let order = bloodstream.relay.Order { hash: source.hash.clone(), file: f.index, size: f.size, language: language.clone(), whole: WHOLE }
     let _ = relay.fetch_ahead(order, AHEAD_SECONDS, { => hands.wants_coming(try_number) })
 }
 

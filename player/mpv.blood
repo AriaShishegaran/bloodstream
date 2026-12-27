@@ -1,0 +1,280 @@
+/// The film on Linux, with libmpv. It reads and decodes the film, plays its sound, and paints each picture into memory when its time has
+/// come. `Player` in `player.blood` hands everything on to it.
+namespace bloodstream.player
+
+@target(os: "linux")
+pub extern service Mpv {
+    priv fn create() -> u64 = "mpv_create"
+    priv fn start(m: u64) -> i32 = "mpv_initialize"
+    priv fn end(m: u64) = "mpv_terminate_destroy"
+    priv fn option(m: u64, name: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "mpv_set_option_string"
+    priv fn command(m: u64, reply: u64, @ptr words: [u64]) -> i32 = "mpv_command_async"
+    priv fn watch(m: u64, reply: u64, name: std.ffi.CStr, kind: i32) -> i32 = "mpv_observe_property"
+    priv fn news(m: u64, wait: f64) -> u64 = "mpv_wait_event"
+    priv fn says(error: i32) -> std.ffi.CStr = "mpv_error_string"
+    priv fn screen(@ptr mut out: [u64], m: u64, @ptr how: [u64]) -> i32 = "mpv_render_context_create"
+    priv fn is_due(screen: u64) -> u64 = "mpv_render_context_update"
+    priv fn paint(screen: u64, @ptr how: [u64]) -> i32 = "mpv_render_context_render"
+    priv fn shown(screen: u64) = "mpv_render_context_report_swap"
+    priv fn end_screen(screen: u64) = "mpv_render_context_free"
+    priv fn keep_text(text: std.ffi.CStr) -> u64 = "strdup"
+    priv fn text_len(at: u64) -> u64 = "strlen"
+    priv fn free(at: u64) = "free"
+    priv fn copy(@ptr mut to: [u8], from: u64, len: u64) -> u64 = "memcpy"
+    // `memcpy` of nothing says where its first argument is, which is how mpv is told of memory that is ours.
+    priv fn place(@ptr mut of: [u8], @ptr from: [u8], none: u64) -> u64 = "memcpy"
+    priv fn place_of(@ptr mut of: [u64], @ptr from: [u64], none: u64) -> u64 = "memcpy"
+}
+
+/// How mpv is set up, before it begins. It is ours alone: it reads no settings of the person's own mpv, opens no window, takes no keys,
+/// and runs no scripts. The app draws the words over the film, so it only says what they are, and it does not tell anybody who asks.
+priv const SET_UP: [(std.ffi.CStr, std.ffi.CStr); 24] = [
+    (c"config", c"no"), (c"terminal", c"no"), (c"load-scripts", c"no"), (c"ytdl", c"no"), (c"osc", c"no"), (c"osd-level", c"0")
+    (c"input-default-bindings", c"no"), (c"input-vo-keyboard", c"no"), (c"sid", c"no"), (c"sub-visibility", c"no"), (c"sub-auto", c"no"), (c"audio-file-auto", c"no")
+    (c"vo", c"libmpv"), (c"hwdec", c"auto-copy-safe"), (c"profile", c"sw-fast"), (c"video-timing-offset", c"0")
+    // The film stands still on its last picture, and is over only when the app says so.
+    (c"idle", c"yes"), (c"keep-open", c"always")
+    // Read as far ahead as on a Mac: more would have the swarm fetch what may never be watched. A part can take long to come.
+    (c"cache", c"yes"), (c"cache-secs", c"40"), (c"demuxer-readahead-secs", c"40"), (c"network-timeout", c"180")
+    (c"audio-client-name", c"Bloodstream"), (c"user-agent", c"Mozilla/5.0")
+]
+
+/// What mpv tells of by itself whenever it changes, and the number that its news come with, from 1.
+priv const TOLD: [(std.ffi.CStr, i32); 10] = [
+    (c"time-pos", REAL), (c"duration", REAL), (c"demuxer-cache-duration", REAL), (c"eof-reached", FLAG), (c"paused-for-cache", FLAG)
+    (c"core-idle", FLAG), (c"dwidth", WHOLE), (c"dheight", WHOLE), (c"aid", WHOLE), (c"sub-text", TEXT)
+]
+/// `MPV_FORMAT_STRING`, `_FLAG`, `_INT64` and `_DOUBLE`.
+priv const TEXT: i32 = 1
+priv const FLAG: i32 = 3
+priv const WHOLE: i32 = 4
+priv const REAL: i32 = 5
+
+// The events that matter here, from `mpv/client.h`.
+priv const NOTHING: u64 = 0
+priv const FILE_OVER: u64 = 7
+priv const FILE_HERE: u64 = 8
+priv const GOES_AGAIN: u64 = 21
+priv const CHANGED: u64 = 22
+/// `MPV_END_FILE_REASON_ERROR`
+priv const FAILED: u64 = 4
+
+/// A picture is painted no larger than this many pixels, whatever the film has. mpv does it with the processor, and the graphics card
+/// makes it as large as the window.
+priv const MOST_PIXELS: f64 = 1920.0 * 1080.0
+
+struct MpvPlayer {
+    priv mpv: u64
+    priv screen: u64
+    /// The words "rgb0", where mpv can read them.
+    priv colors: u64
+    /// What it said last of each thing in `TOLD`, as numbers, and 0 for what it does not know.
+    priv told: [f64; 10] = [0.0; 10]
+    /// What the subtitles say now.
+    said: str = ""
+    /// The sound and the subtitles that it was told to take, by their places among those of the file, and how much later the words come.
+    priv tracks: Option<Tracks> = .None
+    priv loaded: bool = false
+    priv failed: Option<str> = .None
+    priv wants_play: bool = true
+    /// The bar is held.
+    priv held: bool = false
+    /// Where it was sent, until it is there.
+    priv course: Course = Course {}
+    /// The picture that was painted last.
+    pixels: Vec<u8> = []
+    priv width: u64 = 0
+    priv height: u64 = 0
+}
+
+/// Opens what is at `url`, and plays it from `start` seconds on.
+fn MpvPlayer.open(url: str, start: f64) -> Option<MpvPlayer> needs { Mpv } {
+    let mpv = Mpv.create()
+    if mpv == 0 { return .None }
+    for (name, to) in SET_UP { let _ = Mpv.option(mpv, name, to) }
+    if start > 0.0 { provide { std.mem.Arena } { if (try std.ffi.CStr.from_str(seconds_word(start))) is .Ok(at) { let _ = Mpv.option(mpv, c"start", at) } } }
+    if Mpv.start(mpv) < 0 { Mpv.end(mpv); return .None }
+    for i in 0..TOLD.len() { let _ = Mpv.watch(mpv, i + 1, TOLD[i].0, TOLD[i].1) }
+    let (made, how, kind): ([u64; 1], [u64; 4], u64) = ([0], [0; 4], Mpv.keep_text(c"sw"))
+    // `MPV_RENDER_PARAM_API_TYPE`, and a 0 at the end.
+    how[0] = 1
+    how[1] = kind
+    let good = Mpv.screen(mut made, mpv, how) >= 0
+    Mpv.free(kind)
+    if !good { Mpv.end(mpv); return .None }
+    let p = MpvPlayer { mpv, screen: made[0], colors: Mpv.keep_text(c"rgb0") }
+    p.say(["loadfile", url.clone()])
+    .Some(p)
+}
+
+fn MpvPlayer.close(mut p: MpvPlayer) needs { Mpv } {
+    Mpv.end_screen(p.screen)
+    Mpv.end(p.mpv)
+    Mpv.free(p.colors)
+    p.pixels = []
+}
+
+/// Seconds as mpv reads them: "12.345".
+fn seconds_word(at: f64) -> str {
+    let ms = (std.num.max(at, 0.0) * 1000.0).round().to_u64()
+    let rest = "${ms % 1000}"
+    "${ms / 1000}.${"000"[rest.len()..]}$rest"
+}
+
+/// Tells mpv to do something, and does not wait until it has. The words are handed over one by one, so nothing in an address can be
+/// taken for another command.
+priv fn MpvPlayer.say(p: MpvPlayer, words: [str]) needs { Mpv } {
+    let all: Vec<u64> = []
+    provide { std.mem.Arena } { for w in words { if (try std.ffi.CStr.from_str(w)) is .Ok(c) { all.push(Mpv.keep_text(c)) } } }
+    if all.len() == words.len() {
+        all.push(0)
+        let _ = Mpv.command(p.mpv, 0, all)
+    }
+    for at in all { if at != 0 { Mpv.free(at) } }
+}
+
+priv fn MpvPlayer.tell(p: MpvPlayer, what: str, to: str) needs { Mpv } { p.say(["set", what.clone(), to.clone()]) }
+
+priv fn MpvPlayer.is_over(p: MpvPlayer) -> bool { p.told[3] != 0.0 }
+
+fn MpvPlayer.state(p: MpvPlayer) -> State {
+    if p.failed is .Some(why) { return .Failed(why.clone()) }
+    if !p.loaded { return .Loading }
+    if p.course.is_going() { return if p.wants_play { .Waiting } else { .Paused } }
+    if p.is_over() { return .Ended }
+    if !p.wants_play { return .Paused }
+    if p.told[4] != 0.0 || p.told[5] != 0.0 { .Waiting } else { .Playing }
+}
+
+/// Hears what mpv has to say, and sends it where the person wants to be, if that is due.
+fn MpvPlayer.tend(mut p: MpvPlayer) needs { Mpv } {
+    loop {
+        let raw: [u8; 24] = [0; 24]
+        let _ = Mpv.copy(mut raw, Mpv.news(p.mpv, 0.0), 24)
+        let (kind, whose, about) = (number_at(raw, 0, 4), number_at(raw, 8, 8), number_at(raw, 16, 8))
+        if kind == NOTHING { break }
+        match kind {
+            FILE_HERE => p.loaded = true
+            FILE_OVER => if about != 0 { p.hear_end(about) }
+            // The first sound and the first picture after a jump are there.
+            GOES_AGAIN => if p.course.saw(p.course.sent ?? 0.0) { p.settle() }
+            CHANGED => if about != 0 && whose >= 1 && whose <= TOLD.len() { p.hear_change(whose - 1, about) }
+            _ => {}
+        }
+    }
+    p.go()
+}
+
+/// `mpv_event_end_file`: why, and the number of what went wrong.
+priv fn MpvPlayer.hear_end(mut p: MpvPlayer, at: u64) needs { Mpv } {
+    let raw: [u8; 8] = [0; 8]
+    let _ = Mpv.copy(mut raw, at, 8)
+    // What went wrong is a number below 0, in four bytes.
+    if number_at(raw, 0, 4) == FAILED { p.failed = .Some(Mpv.says((number_at(raw, 4, 4).to_i64() - 0x1_0000_0000).to_i32()).to_str() ?? "") }
+}
+
+/// `mpv_event_property`: its name, what kind of number it is, and where that is. No kind means that mpv does not know it now.
+priv fn MpvPlayer.hear_change(mut p: MpvPlayer, which: u64, at: u64) needs { Mpv } {
+    let (raw, value): ([u8; 24], [u8; 8]) = ([0; 24], [0; 8])
+    let _ = Mpv.copy(mut raw, at, 24)
+    let (kind, from) = (number_at(raw, 8, 4), number_at(raw, 16, 8))
+    if TOLD[which].1 == TEXT { p.said = if kind == 0 || from == 0 { "" } else { text_from(from) }; return }
+    if kind == 0 || from == 0 { p.told[which] = 0.0; return }
+    let wide: u64 = if kind == FLAG.to_u64() { 4 } else { 8 }
+    let _ = Mpv.copy(mut value, from, wide)
+    let n = number_at(value, 0, wide)
+    p.told[which] = if kind == REAL.to_u64() { std.f64.from_bits(n) } else { n.to_f64() }
+}
+
+/// What is said where `at` says that it is: a `char **`.
+priv fn text_from(at: u64) -> str needs { Mpv } {
+    let raw: [u8; 8] = [0; 8]
+    let _ = Mpv.copy(mut raw, at, 8)
+    let from = number_at(raw, 0, 8)
+    if from == 0 { return "" }
+    let out: Vec<u8> = Vec.filled(std.num.min(Mpv.text_len(from), LONGEST_WORDS), 0)
+    if !out.is_empty() { let len = out.len(); let _ = Mpv.copy(mut out, from, len) }
+    std.text.from_utf8_lossy(out).trim().clone()
+}
+
+/// A file can say what it likes, and nobody reads more than this at once.
+priv const LONGEST_WORDS: u64 = 4096
+
+/// A number of `n` bytes at `at`, the smallest first.
+priv fn number_at(bytes: [u8], at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out = out | (bytes[at + i].to_u64() << (8 * i)) }
+    out
+}
+
+/// Sends mpv where the person wants to be, once the film is there at all, and not more often than it can follow.
+priv fn MpvPlayer.go(mut p: MpvPlayer) needs { Mpv } {
+    if !p.loaded { return }
+    let .Some(to) = p.course.step(p.clock(), std.perf.now_ns()) else { return }
+    p.say(["seek", seconds_word(to), if p.held { "absolute+keyframes" } else { "absolute+exact" }])
+}
+
+/// Has it take these tracks, if they are not the ones it has.
+fn MpvPlayer.take(mut p: MpvPlayer, tracks: Tracks) needs { Mpv } {
+    if !p.loaded || p.tracks == .Some(tracks) { return }
+    let before = p.tracks
+    p.tracks = .Some(tracks)
+    // mpv counts the tracks of each kind from 1.
+    if tracks.sound is .Some(n) && !(before is .Some(b) && b.sound == tracks.sound) { p.tell("aid", "${n + 1}") }
+    p.tell("sid", match tracks.words { .Some(n) => "${n + 1}", .None => "no" })
+    let ms = (tracks.later.abs() * 1000.0).round().to_u64()
+    p.tell("sub-delay", "${if tracks.later < 0.0 { "-" } else { "" }}${seconds_word(ms.to_f64() / 1000.0)}")
+    if tracks.words is .None { p.said = "" }
+}
+
+/// Plays or stands still, as it should now.
+priv fn MpvPlayer.settle(p: MpvPlayer) needs { Mpv } { p.tell("pause", if p.wants_play && !p.held { "no" } else { "yes" }) }
+
+fn MpvPlayer.play(mut p: MpvPlayer) needs { Mpv } { p.wants_play = true; p.settle() }
+fn MpvPlayer.pause(mut p: MpvPlayer) needs { Mpv } { p.wants_play = false; p.settle() }
+fn MpvPlayer.is_wanted(p: MpvPlayer) -> bool { p.wants_play }
+
+/// `held`: somebody holds the bar there, and it does not play until they let go.
+fn MpvPlayer.head_for(mut p: MpvPlayer, to: f64, held: bool) needs { Mpv } {
+    p.held = held
+    let _ = p.course.ask(std.num.max(to, 0.0), held, std.perf.now_ns())
+    p.settle()
+    p.go()
+}
+
+fn MpvPlayer.is_going(p: MpvPlayer) -> bool { p.course.is_going() }
+fn MpvPlayer.time(p: MpvPlayer) -> f64 { p.course.goal ?? p.clock() }
+fn MpvPlayer.clock(p: MpvPlayer) -> f64 { p.told[0] }
+fn MpvPlayer.length(p: MpvPlayer) -> f64 { p.told[1] }
+fn MpvPlayer.ahead(p: MpvPlayer) -> f64 { p.told[2] }
+fn MpvPlayer.hears(p: MpvPlayer) -> bool { p.loaded && p.told[8] > 0.0 }
+fn MpvPlayer.set_volume(p: MpvPlayer, volume: f64) needs { Mpv } { p.tell("volume", "${(std.num.clamp(volume, 0.0, 1.0) * 100.0).round().to_u64()}") }
+fn MpvPlayer.set_muted(p: MpvPlayer, on: bool) needs { Mpv } { p.tell("mute", if on { "yes" } else { "no" }) }
+
+/// The size to paint a film of `film` pixels in: its own, or as much smaller as `MOST_PIXELS` asks, in the same shape.
+fn painted_size(film: (f64, f64)) -> (u64, u64) {
+    let (w, h) = film
+    if w < 1.0 || h < 1.0 { return (0, 0) }
+    let less = std.num.min(1.0, std.f64.sqrt(MOST_PIXELS / (w * h)))
+    ((w * less).round().to_u64(), (h * less).round().to_u64())
+}
+
+/// The picture to show now, painted into `pixels`, if there is a new one.
+fn MpvPlayer.picture(mut p: MpvPlayer) -> Option<Picture> needs { Mpv } {
+    // `MPV_RENDER_UPDATE_FRAME`
+    if Mpv.is_due(p.screen) & 1 == 0 { return .None }
+    let (width, height) = painted_size((p.told[6], p.told[7]))
+    if width == 0 { return .None }
+    if p.width != width || p.height != height { p.width = width; p.height = height; p.pixels = Vec.filled(width * height * 4, 0) }
+    // Its numbers for: how large, in which order the colors are, how long a line is, where to, and that it shall not wait for the time of
+    // the picture, since the window has other things to do.
+    let (large, long, wait): ([u64; 1], [u64; 1], [u64; 1]) = ([width | (height << 32)], [width * 4], [0])
+    let how: [u64; 12] = [17, Mpv.place_of(mut large, [], 0), 18, p.colors, 19, Mpv.place_of(mut long, [], 0), 20, Mpv.place(mut p.pixels, [], 0), 12, Mpv.place_of(mut wait, [], 0), 0, 0]
+    let painted = Mpv.paint(p.screen, how) >= 0
+    Mpv.shown(p.screen)
+    // mpv was told of these by where they are, so they have to be there until now.
+    if large[0] + long[0] + wait[0] == 0 || !painted { return .None }
+    // It leaves the fourth byte as it was, and the window reads it as how solid the picture is.
+    for i in 0..width * height { p.pixels[i * 4 + 3] = 255 }
+    .Some(Picture { buffer: 0, width, height, time: p.clock() })
+}

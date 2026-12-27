@@ -80,7 +80,8 @@ pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable nee
     if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide" {
         // AVPlayer reads the same box before its first picture, so this costs it no time.
         let found = read_moov(r.engine, o, first, keep)?
-        let as_it_is = match found { .Some(m) => plays_sound(bloodstream.media.sounds_in(m)), .None => true }
+        // A player that reads the file by itself gets it whatever is in it.
+        let as_it_is = o.whole || match found { .Some(m) => plays_sound(bloodstream.media.sounds_in(m)), .None => true }
         if o.abroad || !as_it_is {
             let .Some(moov) = found else { fail .Format }
             let .Some(mp4) = bloodstream.media.Mp4.read(moov) else { fail .Format }
@@ -93,14 +94,20 @@ pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable nee
         let chapters: Vec<Chapter> = match found { .Some(m) => chapters_of(bloodstream.media.chapters_in(m), 0, length, o.language), .None => [] }
         return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4"), length, chapters }
     }
-    if !bloodstream.media.is_matroska(first) { fail .Format }
-    r.keep_film(open_film(r.engine, o, read_header(r.engine, o, keep)?, .None, keep)?, o)
+    if !bloodstream.media.is_matroska(first) {
+        // Such as an AVI. What is in it, only the player will know.
+        if o.whole { return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4") } }
+        fail .Format
+    }
+    let header = read_header(r.engine, o, keep)?
+    let film = if o.whole { whole_film(o, header) } else { open_film(r.engine, o, header, .None, keep)? }
+    r.keep_film(film, o)
 }
 
 /// Keeps `film`, to hand out its parts, and says how to play it.
 priv fn Relay.keep_film(r: Relay, film: Film, o: Order) -> Playable {
     let (sounds, captions) = choices(film.header, o)
-    let p = Playable { key: film.key.clone(), url: r.url(film.key, "film.m3u8"), length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters() }
+    let p = Playable { key: film.key.clone(), url: if o.whole { r.url("${o.hash}-${o.file}", "film.mp4") } else { r.url(film.key, "film.m3u8") }, length: bloodstream.media.seconds_of(film.parts, film.header.tick_ns), sounds, sound: choose_sound(film.header, o) ?? 0, captions, chapters: film.chapters() }
     let there = r.door.with_mutex { mut d => d.key.clone() }
     r.films.with_mutex { mut all =>
         all.retain({ f => f.key != film.key })

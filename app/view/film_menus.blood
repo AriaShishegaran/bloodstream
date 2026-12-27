@@ -88,7 +88,7 @@ priv fn cast_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
             }
         } else if w.devices.is_empty() {
             menu_note(mut v, "none", "No television was found.")
-            menu_note(mut v, "check", "Check that it is on, and on the same Wi-Fi as this Mac. Then open this again.")
+            menu_note(mut v, "check", "Check that it is on, and on the same Wi-Fi as $HERE. Then open this again.")
         }
     }
 }

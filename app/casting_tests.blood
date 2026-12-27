@@ -102,7 +102,7 @@ test "why a television has no film is said so that one can do something about it
         ("TV rejected Default Media Receiver (CANCELLED)", "Den would not start a film. End what plays there"), ("Chromecast receiver failed to start Default Media Receiver", "Den would not start"), ("Chromecast load failed (905)", "Den cannot play this source")
         ("Chromecast stayed idle and could not fetch the stream", "Den cannot play this source"), ("timed out waiting for Chromecast playback to start", "Den cannot play this source"), ("Chromecast playback was interrupted", "Somebody ended the film on Den")
         ("not buffer in time", "Too little of the film"), ("", "Den did not take the film."), ("something new", "Den did not take the film.")
-        ("never asked this Mac", "Den cannot reach this Mac. Let Bloodstream take connections"), ("no door", "The film could not be made ready for Den.")
+        ("never asked this Mac", "Den cannot reach $HERE. Let Bloodstream take connections"), ("no door", "The film could not be made ready for Den.")
     ] { assert "$why: ${cast_trouble(why, "Den")}".starts_with("$why: $words") }
     // It is said at once when the film was only just sent there, and the film goes on here.
     let a = started()

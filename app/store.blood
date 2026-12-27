@@ -1,7 +1,7 @@
 /// The files Bloodstream keeps: where they are, how they are read, and how they are written so that none is ever half there.
 namespace bloodstream
 
-/// Where everything is. On a Mac, under `~/Library`. A rehearsal has a home of its own.
+/// Where everything is. On a Mac, under `~/Library`, and on Linux where its desktops agreed to. A rehearsal has a home of its own.
 @derive(Eq, Show)
 pub struct Places {
     /// What has to stay: the library, the settings and the engine's home.
@@ -13,6 +13,12 @@ pub struct Places {
 /// The places of a Mac whose home is `home`.
 pub fn Places.mac(home: str) -> Places {
     Places { support: std.path.join(home, "Library/Application Support/Bloodstream"), caches: std.path.join(home, "Library/Caches/Bloodstream") }
+}
+
+/// The places on Linux. `data` and `cache` are what `XDG_DATA_HOME` and `XDG_CACHE_HOME` say, and count only as whole paths.
+pub fn Places.linux(home: str, data: str, cache: str) -> Places {
+    let (keeps, may_go) = (if data.starts_with("/") { data.clone() } else { std.path.join(home, ".local/share") }, if cache.starts_with("/") { cache.clone() } else { std.path.join(home, ".cache") })
+    Places { support: std.path.join(keeps, "bloodstream"), caches: std.path.join(may_go, "bloodstream") }
 }
 
 /// Everything in one folder, for a rehearsal. The paths stay short: the engine's socket has to fit in 103 bytes.
