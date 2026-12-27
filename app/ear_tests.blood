@@ -2,6 +2,6 @@
 namespace bloodstream
 
 test "what nobody says is not written, and what somebody says is" {
-    for t in ["[MUSIC PLAYING]", " (gasps) ", "♪ la la ♪", "[ eerie music", "♪"] { assert only_sounds(t) }
+    for t in ["[MUSIC PLAYING]", " (gasps) ", "♪ la la ♪", "[ eerie music", "♪", "--", "..."] { assert only_sounds(t) }
     for t in ["This blade has a dark past.", "(laughs) Yes.", "[Sintel] Come on!", ""] { assert !only_sounds(t) }
 }

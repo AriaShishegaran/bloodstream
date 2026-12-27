@@ -195,7 +195,8 @@ pub fn same_language(a: str, b: str) -> bool {
     !x.is_empty() && x == y
 }
 
-priv fn short_language(code: str) -> str {
+/// "en" for "eng" or "en-US", as add-ons and Whisper write languages. "" for one that nobody knows.
+fn short_language(code: str) -> str {
     let c = std.text.lower(code.split("-")[0].trim())
     match c {
         "eng" => "en", "fre" | "fra" => "fr", "ger" | "deu" => "de", "spa" => "es", "ita" => "it", "por" | "pob" => "pt", "dut" | "nld" => "nl"

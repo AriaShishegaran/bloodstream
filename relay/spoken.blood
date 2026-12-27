@@ -3,9 +3,9 @@
 namespace bloodstream.relay
 
 /// One channel of the sound of a part: from when to when it plays, in seconds of the film as the player counts them, and how many
-/// samples a second it has. `last` says that the film ends with it.
+/// samples a second it has. `last` says that the film ends with it, and `language` what the file says is spoken in it, as "en", or "".
 @derive(Eq)
-pub struct Spoken { pub from: f64, pub to: f64, pub rate: u32 = 0, pub samples: Vec<f32> = [], pub last: bool = false }
+pub struct Spoken { pub from: f64, pub to: f64, pub rate: u32 = 0, pub samples: Vec<f32> = [], pub last: bool = false, pub language: str = "" }
 
 /// The sound of the part of the film `key` that plays at `at` seconds, once it is here, for as long as `keep` says. Nothing when the
 /// relay has no such film, or the sound of that part did not come or could not be read.
@@ -55,7 +55,7 @@ fn heard_in(track: bloodstream.media.Track, frames: [bloodstream.media.Frame], b
     if units.is_empty() { return .None }
     let (samples, rate) = bloodstream.sound.spoken(source, units, bytes)?
     let from = std.f64.max(units[0].time_ns.to_f64() / 1_000_000_000.0, 0.0)
-    .Some(Spoken { from, to: std.f64.max(end.0, from), rate, samples, last: end.1 })
+    .Some(Spoken { from, to: std.f64.max(end.0, from), rate, samples, last: end.1, language: short_language(track.language) })
 }
 
 /// The sound of a whole Matroska file that is all here, a part at a time, as `spoken_at` gives it of a film that comes in: for

@@ -28,6 +28,7 @@ pub fn Ear.heard(e: Ear) -> f64 { e.base + e.listening.seek.to_f64() / 16_000.0 
 /// Takes the next part, and gives the lines that could be written down after it, on the film's clock.
 pub fn Ear.take(mut e: Ear, w: bloodstream.words.Whisper, piece: bloodstream.relay.Spoken) -> Vec<bloodstream.media.Line> needs { std.tasks.Tasks } {
     if piece.rate == 0 || piece.samples.is_empty() { return [] }
+    w.hint_language(mut e.listening, piece.language)
     if e.ears.is_empty() || e.rate != piece.rate {
         if !e.ears.is_empty() { e.finish_sound() }
         e.ears = [bloodstream.words.Ears.new(piece.rate)]
@@ -65,10 +66,12 @@ priv fn Ear.write(mut e: Ear, w: bloodstream.words.Whisper, ended: bool) -> Vec<
     out
 }
 
-/// "[MUSIC PLAYING]" or "(gasps)": what it hears in a film that nobody says. It hears that where there is music every few seconds, and
+/// "[MUSIC PLAYING]", "(gasps)" or "--": what it hears in a film that nobody says. It hears that where there is music every few seconds, and
 /// it is often wrong, so it is left out. "(laughs) Yes." stays.
 fn only_sounds(text: str) -> bool {
     let t = text.trim()
+    // "--" or "...": no word at all. Letters of other alphabets are more than one byte.
+    if !std.bytes.of_str(t).any({ b => (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 0x80 }) { return !t.is_empty() }
     if t.starts_with("♪") || t.ends_with("♪") { return true }
     let shut = if t.starts_with("[") { "]" } else if t.starts_with("(") { ")" } else { return false }
     // One that never ends was cut off at the end of a window.
