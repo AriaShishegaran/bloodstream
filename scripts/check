@@ -14,8 +14,10 @@ trap 'rm -rf "$said"' EXIT
 stores=${BLOOD_CACHE_DIR:-$HOME/.cache/blood}/bloodstream-check/$(pwd | cksum | cut -d ' ' -f 1)
 mkdir -p "$stores"
 
-# The packages with tests but app. Tested together with app, the tests that reach the program reach the engine's too.
-others() { for p in $OURS; do [ "$p" != app ] && ls "$p"/*_tests.blood >/dev/null 2>&1 && echo "$p"; done; }
+# The packages with tests but app. Tested together with app, the tests that reach the program reach the engine's too. What `window` and
+# `wishes` ask of macOS can only be tried there.
+only_mac() { [ "$(uname -s)" != Darwin ] && { [ "$1" = window ] || [ "$1" = wishes ]; }; }
+others() { for p in $OURS; do [ "$p" != app ] && ! only_mac "$p" && ls "$p"/*_tests.blood >/dev/null 2>&1 && echo "$p"; done; }
 
 types() { blood check $OURS && blood lint $LINTED; }
 test_app() { blood --db "$stores/app" test app; }
