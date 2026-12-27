@@ -7,7 +7,7 @@
 **Find a film or a show, press Play, and watch it while it comes in.**
 
 A native Mac app that looks like the services you know, with no browser inside and no account to make.<br>
-The download is 3.6 MB.
+The download is 3.8 MB.
 
 <a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="docs/images/download.svg" width="280" height="48" alt="Download for Mac"></a>
 
