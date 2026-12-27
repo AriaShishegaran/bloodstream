@@ -28,12 +28,16 @@ priv fn draw_version(a: App, mut v: ui.View<Msg>, wide: f32) {
                 let beside = button_width(mut v, word, false)
                 action_row(mut v, "this", (name, a.newer_words(n)), (wide, beside), ink) { mut v => button(mut v, "renew", .None, word, .Plain, ink, .Renew) }
             }
-            .None => action_row(mut v, "this", (name, if a.renewal.app.is_empty() { "You built this one yourself, so it does not look for new versions." } else { "" }), (wide, 0.0), ink) { _v => {} }
+            .None => if a.renewal.app.is_empty() { action_row(mut v, "this", (name, "You built this one yourself, so it does not look for new versions."), (wide, 0.0), ink) { _v => {} } } else {
+                let word = if a.renewal.looking { "Looking…" } else { "Look now" }
+                let beside = button_width(mut v, word, false)
+                action_row(mut v, "this", (name, a.renewal.said.clone()), (wide, beside), ink) { mut v => button(mut v, "look", .None, word, .Plain, ink, .LookForNew) }
+            }
         }
         if !a.renewal.app.is_empty() {
             divider(mut v, "1", ink)
             let on = a.settings.looks_for_new
-            action_row(mut v, "looks", ("Look for new versions", "Once a day it asks GitHub, where Bloodstream comes from. Nothing is changed until you press Update."), (wide, 40.0), ink) { mut v =>
+            action_row(mut v, "looks", ("Look for new versions", "It asks GitHub, where Bloodstream comes from, when you open it and every few hours. Nothing is changed until you press Update."), (wide, 40.0), ink) { mut v =>
                 switch(mut v, "on", "Look for new versions", on, ink, .Choose { which: .News, word: if on { "Off" } else { "On" } })
             }
         }

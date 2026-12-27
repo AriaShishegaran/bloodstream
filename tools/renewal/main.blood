@@ -62,7 +62,7 @@ priv fn once(to: bloodstream.renewal.Version, home: str) -> u8 needs { std.sys.F
 
 /// Asks at `from` for the newest version, and fetches it into `folder`.
 priv fn get_newest(from: bloodstream.renewal.Origin, folder: str) -> Option<(bloodstream.renewal.Version, str)> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
-    let asked = bloodstream.renewal.ask(from, folder, NONE)
+    let asked = bloodstream.renewal.ask(from, folder, NONE, bloodstream.renewal.HOUR)
     let .News(n) = asked else { return .None }
     let image = n.image?
     let place = (try bloodstream.renewal.fetch_image(image, folder)).ok()?

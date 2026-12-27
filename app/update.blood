@@ -103,6 +103,7 @@ pub enum Msg {
     EmptyFolder
     /// To the newer version, or to its page: see `renewal.blood`.
     Renew
+    LookForNew
     // The keys: see `pick.blood`
     Step(Way)
     Press
@@ -135,7 +136,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
     if msg.is_press() && !(msg is .Sure(_)) { a.sure = .Nothing }
     if a.is_watching() && msg.wakes_film() { a.watch[0].moved = a.now }
     if a.is_from_keys(msg) { a.pointed = false }
-    if msg.is_press() || msg.wakes_film() || msg is .Step(_) | .Press { a.alone = 0 }
+    if msg.is_press() || msg.wakes_film() || msg is .Step(_) | .Press { a.alone = 0; a.touched = a.now }
     match msg {
         .Woke | .Ready | .Frame => {}
         .Second => { a.tick_watch(); a.tend_together(); a.remember(); if a.now > a.notice_until { a.notice = "" } }
@@ -233,6 +234,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .ForgetHistory => { a.library.forget_history(); a.save_library(); a.tell("Your history is empty.") }
         .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films are being removed.") }
         .Renew => a.renew()
+        .LookForNew => a.look_for_new()
         .Sure(s) => a.sure = s
         .Shelve(s) => a.shelf = s
         .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }

@@ -1,4 +1,4 @@
-/// Asks for the newest version, once a day at most, and fetches its disk image.
+/// Asks for the newest version, once an hour at most unless somebody wants to know now, and fetches its disk image.
 namespace bloodstream.renewal
 
 /// Why a newer version is not in place. The one that runs is as it was.
@@ -28,8 +28,10 @@ pub enum Asked {
     Away
 }
 
-/// It is not asked again before so many seconds went by, whatever the answer was.
-pub const DAY: i64 = 86_400
+/// It is not asked again before so many seconds went by, whatever the answer was. The second is for somebody who wants to know now, and
+/// may press more than once.
+pub const HOUR: i64 = 3_600
+pub const MOMENT: i64 = 20
 /// No answer is longer, with everything that is said about a version.
 priv const MOST_ANSWER: u64 = 2 * 1024 * 1024
 
@@ -37,17 +39,18 @@ priv const MOST_ANSWER: u64 = 2 * 1024 * 1024
 priv fn answer_in(folder: str) -> str { std.path.join(folder, "newest.json") }
 priv fn image_in_folder(folder: str) -> str { std.path.join(folder, "Bloodstream.dmg") }
 
-/// Whether there is a version newer than `mine`. The answer is kept, and so is when it was asked, so that opening the app often does not ask often.
-pub fn ask(from: Origin, folder: str, mine: Version) -> Asked needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+/// Whether there is a version newer than `mine`. The answer is kept, and so is when it was asked, so that opening the app often does not ask often: one
+/// that is younger than `lasts` seconds still counts.
+pub fn ask(from: Origin, folder: str, mine: Version, lasts: i64) -> Asked needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
     let place = answer_in(folder)
     let kept: std.bytes.Bytes = (try std.sys.Fs.read_regular_bounded_nofollow(place, MOST_ANSWER)).ok() ?? std.bytes.Bytes.new()
     let known = match read_news(kept.view_of(), mine, from) { .Some(n) => Asked.News(n), .None => Asked.Nothing }
-    if seconds_since(place) is .Some(age) && age >= 0 && age < DAY { return known }
+    if seconds_since(place) is .Some(age) && age >= 0 && age < lasts { return known }
     let said: Result<Vec<u8>, bloodstream.sources.Trouble> = try bloodstream.sources.Web.get(from.asks, MOST_ANSWER)
     match said {
         .Ok(body) => { keep_answer(folder, body); if read_news(body, mine, from) is .Some(n) { .News(n) } else { .Nothing } }
         .Err(.Offline) => if known is .News(_) { known } else { .Away }
-        // It was asked, and that counts for today.
+        // It was asked, and that counts.
         .Err(_) => { keep_answer(folder, kept.view_of()); known }
     }
 }

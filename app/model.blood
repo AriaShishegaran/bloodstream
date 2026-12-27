@@ -322,6 +322,8 @@ pub struct App {
     pub beam_out: bool = false
     pub beam_again: bool = false
     /// A newer Bloodstream: see `renewal.blood`.
+    /// When somebody last pressed something.
+    pub touched: u64 = 0
     pub renewal: Renewal = Renewal {}
     /// The televisions that did not play the own sound of a film, and get stereo since: see `surround.blood`.
     pub plain: Vec<str> = []

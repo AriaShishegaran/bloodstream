@@ -243,6 +243,7 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, desktop: i32,
         if a.controls() is .Until(at) { sh.at("controls", host_time(a, at), .Frame) }
     }
     if a.keeping_wakes() is .Some(at) { sh.at("keeping", host_time(a, at), .Second) }
+    if a.renewal_wakes() is .Some(at) { sh.at("renewal", host_time(a, at), .Woke) }
     if !a.notice.is_empty() { sh.at("notice", host_time(a, a.notice_until), .Second) }
     if look_at is .Some(at) { sh.at("rehearsal", host_time(a, at), .Woke) }
 }

@@ -31,6 +31,12 @@ The download is 4.7 MB.
 
 The first time it looks for televisions, macOS may ask whether Bloodstream may find devices on your network. Say yes if you want to send films to one. You can change your mind in **System Settings › Privacy & Security › Local Network**.
 
+### Not in the download yet
+
+This page describes the newest code. The download is version 0.1.5, and this came after it. To have it now, build it yourself.
+
+- **It hears of a new version sooner:** when you open it, and every few hours, and not only once a day. **Look now** in Settings asks at once.
+
 ### Linux
 
 This is a first version, and you build it yourself. You need [Blood](https://blood-lang.org) 0.0.25. The script names whatever else is missing, and puts Bloodstream into the menu of your desktop.
@@ -154,7 +160,7 @@ Press **Keep** on a film or an episode, and all of it comes to your computer whi
 - **Dark or light,** with more or fewer posters on each row.
 - **Films tidy up after themselves.** They stay within the room you give them, 20 GB to begin with, and the oldest go first.
 - **No network?** What the add-ons said before is still there.
-- **Updates with one press.** When a new version is out, Home says so. Nothing changes until you press **Update**, and never during a film. On Linux, the button leads to the page of the new version.
+- **Updates with one press.** When a new version is out, Home says so. Nothing changes until you press **Update**, and never during a film. **Look now** in **Settings** asks at once. On Linux, the button leads to the page of the new version.
 - **Watch in IINA, VLC or mpv** instead, if you like one of them better.
 - **Live channels and events,** if you add an add-on that has them. Bloodstream brings none.
 
@@ -239,7 +245,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
 - **To IntroDB,** when you watch a show, and no more than once a week: the whole list of where intros and credits are is fetched, so nobody hears which show it is for. **Never** under “Skip intros and credits” in **Settings** turns that off.
-- **To GitHub,** once a day: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.
+- **To GitHub,** when you open Bloodstream, and every few hours while it is open: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.
 
 The add-ons are asked over an encrypted connection, without cookies, and are not told who you are, which languages you use, or which app asks.
 

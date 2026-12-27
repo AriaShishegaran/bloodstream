@@ -27,12 +27,19 @@ pub struct Renewal {
     pub tidied: bool = false
     /// What somebody was looking for when the one before this closed, until there is an add-on to ask.
     pub words: str = ""
+    /// Somebody wants to know now, in the settings: whether they wait for the answer, and what came of it.
+    pub looking: bool = false
+    pub by_hand: bool = false
+    pub said: str = ""
+    /// What came while somebody was busy on the first page, until they are not.
+    priv waits: Option<bloodstream.renewal.News> = .None
 }
 
 /// What a worker does for it.
 @derive(Eq)
 pub enum RenewalJob {
-    Ask
+    /// Whether somebody wants to know now.
+    Ask(bool)
     Fetch(bloodstream.renewal.Image)
     Check(bloodstream.renewal.Version)
     /// Opens the page of a version in the browser.
@@ -61,12 +68,14 @@ priv fn this_version() -> bloodstream.renewal.Version { bloodstream.renewal.Vers
 
 // ---- what the app does about it
 
-/// A little more than a day, so that the answer that was kept is old by then.
-priv const NEXT_TIME: i64 = 86_400 + 600
+/// It is asked when the app opens, and so often while it stays open, in seconds.
+priv const NEXT_TIME: i64 = 4 * 3600
+/// Whoever pressed nothing for so long, in nanoseconds, is not about to press what is under the line on the first page.
+priv const QUIET: u64 = 30_000_000_000
 /// Nobody was reached.
 priv const SOON: i64 = 3600
 
-/// After every turn: asks when it is time to. The line on the first page moves what is under it, so after the first time it is asked while another page is open.
+/// After every turn: asks when it is time to. The line on the first page moves what is under it, so what came later waits until nobody is busy there.
 pub fn App.tend_renewal(mut a: App) {
     if a.renewal.app.is_empty() { return }
     // This one has started well, engine and all, so the one before it is not needed any more.
@@ -75,13 +84,35 @@ pub fn App.tend_renewal(mut a: App) {
         let words = std.mem.take(mut a.renewal.words)
         if a.page == .Section(.Search) && a.typed.value == words { a.hear(.Search(words)) }
     }
-    if !a.settings.looks_for_new || a.renewal.step != .Offered || a.wall < a.renewal.due || a.renewal.due > 0 && a.page == .Section(.Home) { return }
+    if a.renewal.waits is .Some(_) && !a.is_busy_at_home() { a.renewal.news = std.mem.take(mut a.renewal.waits) }
+    if !a.settings.looks_for_new || a.renewal.step != .Offered || a.wall < a.renewal.due { return }
     a.renewal.due = a.wall + NEXT_TIME
-    a.jobs.push(.Renewal(.Ask))
+    a.jobs.push(.Renewal(.Ask(false)))
+}
+
+/// Somebody is on the first page and pressed something a moment ago.
+priv fn App.is_busy_at_home(a: App) -> bool { a.page == .Section(.Home) && !a.shows_film() && a.touched > 0 && a.now < a.touched + QUIET }
+
+/// When it has its turn although nobody touches the app, for the clock of the window.
+pub fn App.renewal_wakes(a: App) -> Option<u64> {
+    if a.renewal.app.is_empty() { return .None }
+    if a.renewal.waits is .Some(_) { return if a.is_busy_at_home() { .Some(a.touched + QUIET) } else { .None } }
+    if !a.settings.looks_for_new || a.renewal.step != .Offered || a.renewal.due <= a.wall { return .None }
+    .Some(a.now + (a.renewal.due - a.wall).to_u64() * 1_000_000_000)
+}
+
+/// Somebody wants to know now.
+pub fn App.look_for_new(mut a: App) {
+    if a.renewal.app.is_empty() || a.renewal.looking || a.renewal.step != .Offered { return }
+    a.renewal.looking = true
+    a.renewal.by_hand = true
+    a.renewal.said = ""
+    a.renewal.due = a.wall + NEXT_TIME
+    a.jobs.push(.Renewal(.Ask(true)))
 }
 
 /// What is newer than this one, for whoever wants to hear of it.
-pub fn App.newer(a: App) -> Option<bloodstream.renewal.News> { if a.settings.looks_for_new || a.renewal.step != .Offered { a.renewal.news.clone() } else { .None } }
+pub fn App.newer(a: App) -> Option<bloodstream.renewal.News> { if a.settings.looks_for_new || a.renewal.by_hand || a.renewal.step != .Offered { a.renewal.news.clone() } else { .None } }
 
 /// Somebody pressed the button, whatever it says at the time.
 pub fn App.renew(mut a: App) {
@@ -102,10 +133,12 @@ priv fn App.go_over(mut a: App) { if a.is_watching() { a.renewal.step = .Ready }
 
 /// What the workers bring.
 pub fn App.take_renewal(mut a: App, done: RenewalDone) {
+    let looked = done is .Asked(_) && std.mem.take(mut a.renewal.looking)
     match done {
-        .Asked(.News(n)) => if a.renewal.step == .Offered { a.renewal.news = .Some(n.clone()) }
-        .Asked(.Nothing) => if a.renewal.step == .Offered { a.renewal.news = .None }
-        .Asked(.Away) => a.renewal.due = a.wall + SOON
+        // What was there already stays where it is, and so may what replaces it.
+        .Asked(.News(n)) => if a.renewal.step == .Offered { if a.renewal.news is .None && a.is_busy_at_home() { a.renewal.waits = .Some(n.clone()) } else { a.renewal.news = .Some(n.clone()) } }
+        .Asked(.Nothing) => { if a.renewal.step == .Offered { a.renewal.news = .None; a.renewal.waits = .None }; if looked { a.renewal.said = "This is the newest one." } }
+        .Asked(.Away) => { a.renewal.due = a.wall + SOON; if looked { a.renewal.said = "GitHub could not be reached. Try again later." } }
         .Fetched(.Some(why)) | .Checked(.Some(why)) => a.renewal_failed(why)
         .Fetched(.None) => if a.renewal.news is .Some(n) { a.renewal.step = .Checking; a.jobs.push(.Renewal(.Check(n.version))) }
         .Checked(.None) => a.go_over()
@@ -203,8 +236,8 @@ pub fn App.end_renewal(a: App, p: Places) needs { std.sys.Fs } { if a.renewal.st
 priv fn do_renewal(job: RenewalJob, places: Places, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let folder = places.renewal()
     match job {
-        .Ask => {
-            let asked = bloodstream.renewal.ask(bloodstream.renewal.Origin.github(), folder, this_version())
+        .Ask(now) => {
+            let asked = bloodstream.renewal.ask(bloodstream.renewal.Origin.github(), folder, this_version(), if now { bloodstream.renewal.MOMENT } else { bloodstream.renewal.HOUR })
             // One that cannot be replaced from inside says so before anybody presses the button.
             if asked is .News(n) && n.image is .Some(_) && !bloodstream.renewal.can_replace(places.app) { return .Some(.Renewal(.Asked(.News(bloodstream.renewal.News { image: .None, ..n.clone() })))) }
             .Some(.Renewal(.Asked(asked)))

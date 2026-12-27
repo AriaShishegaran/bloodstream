@@ -22,3 +22,12 @@ test "the settings have the same button, and a switch that is on to begin with" 
     a.renewal = Renewal {}
     assert !shows_on(a, draw_settings, rows.child("looks").child("on").child("action"))
 }
+
+test "the settings have a button to look now, which says what came of it, and is not there once there is news" {
+    let look = ui.key("settings").child("page").child("version").child("rows").child("this").child("look")
+    let a = sampled("settings-version")
+    press_on(mut a, draw_settings, look)
+    assert a.renewal.looking && a.jobs.any({ j => j is .Renewal(.Ask(true)) })
+    a.land(.Renewal(.Asked(.Nothing)))
+    assert shows_on(a, draw_settings, look) && !shows_on(sampled("settings-update"), draw_settings, look)
+}

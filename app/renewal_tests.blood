@@ -88,19 +88,61 @@ test "a copy that cannot replace itself leads to the page at once" {
     assert renewal_jobs(mut a) == [RenewalJob.Page(news(false).page)] && a.renewal.step == .Offered
 }
 
-test "it is asked for once a day, never on the first page after the first time, and not at all when it is off" {
+test "it is asked for when the app opens and every few hours, on any page, and not at all when it is off" {
     let a = sample("home") ?? App {}
     a.renewal.tidied = true
-    let day: i64 = 86_400
-    assert after_turn_at(mut a, 1000, .Home) == [RenewalJob.Ask] && after_turn_at(mut a, 1001, .Films).is_empty()
-    assert after_turn_at(mut a, 1000 + day, .Films).is_empty()
-    assert after_turn_at(mut a, 2000 + day, .Home).is_empty() && after_turn_at(mut a, 2001 + day, .Films) == [RenewalJob.Ask]
+    let hours: i64 = 3600
+    assert after_turn_at(mut a, 1000, .Home) == [RenewalJob.Ask(false)] && after_turn_at(mut a, 1001, .Films).is_empty()
+    assert after_turn_at(mut a, 1000 + 3 * hours, .Films).is_empty()
+    // The window wakes for it by itself.
+    assert a.renewal_wakes() == .Some(a.now + 3600 * 1_000_000_000)
+    assert after_turn_at(mut a, 1000 + 4 * hours, .Home) == [RenewalJob.Ask(false)]
     // Nobody was reached, and nobody is told. An hour later it is tried again.
     a.land(.Renewal(.Asked(.Away)))
-    assert a.notice.is_empty() && after_turn_at(mut a, 2100 + day, .Films).is_empty() && after_turn_at(mut a, 6000 + day, .Films) == [RenewalJob.Ask]
+    assert a.notice.is_empty() && after_turn_at(mut a, 1100 + 4 * hours, .Films).is_empty() && after_turn_at(mut a, 1000 + 5 * hours, .Films) == [RenewalJob.Ask(false)]
     a.hear(.Choose { which: .News, word: "Off" })
     let _ = renewal_jobs(mut a)
-    assert !a.settings.looks_for_new && after_turn_at(mut a, 9 * day, .Films).is_empty()
+    assert !a.settings.looks_for_new && after_turn_at(mut a, 900 * hours, .Films).is_empty() && a.renewal_wakes() is .None
+}
+
+test "on the first page the line does not come while somebody is pressing things there" {
+    let a = sample("home") ?? App {}
+    a.now = 100_000_000_000
+    a.hear(.Step(.Down))
+    a.land(.Renewal(.Asked(.News(news(true)))))
+    assert a.newer() is .None && a.renewal_wakes() == .Some(a.touched + 30_000_000_000)
+    a.now += 29_000_000_000
+    a.tend_renewal()
+    assert a.newer() is .None
+    a.now += 1_000_000_000
+    a.tend_renewal()
+    assert button_of(a) == "Update"
+    // On another page it moves nothing, so it does not wait.
+    let b = sample("home") ?? App {}
+    b.now = 100_000_000_000
+    b.hear(.Step(.Down))
+    b.land(.Renewal(.Asked(.News(news(true)))))
+    b.page = .Section(.Settings)
+    b.tend_renewal()
+    assert button_of(b) == "Update"
+}
+
+test "whoever wants to know now is told, also when it does not look by itself" {
+    let a = sample("home") ?? App {}
+    a.page = .Section(.Settings)
+    a.hear(.Choose { which: .News, word: "Off" })
+    let _ = renewal_jobs(mut a)
+    a.hear(.LookForNew)
+    a.hear(.LookForNew)
+    assert a.renewal.looking && renewal_jobs(mut a) == [RenewalJob.Ask(true)]
+    a.land(.Renewal(.Asked(.Nothing)))
+    assert !a.renewal.looking && a.renewal.said == "This is the newest one."
+    a.hear(.LookForNew)
+    a.land(.Renewal(.Asked(.Away)))
+    assert a.renewal.said.starts_with("GitHub could not be reached.")
+    a.hear(.LookForNew)
+    a.land(.Renewal(.Asked(.News(news(true)))))
+    assert button_of(a) == "Update" && a.renewal.said.is_empty()
 }
 
 test "a program that is in no app never asks, and has no line" {

@@ -9,7 +9,7 @@ priv fn try_shop(shop: Shop) -> str needs { std.sys.Host, std.tasks.Tasks, blood
     defer std.test.TempDir.close_quiet(move dir)
     let folder = dir.path().clone()
     let told = shop.serve_while({ port =>
-        match bloodstream.renewal.ask(origin_at(port), folder, MINE) {
+        match bloodstream.renewal.ask(origin_at(port), folder, MINE, bloodstream.renewal.HOUR) {
             .Away => "nobody there"
             .Nothing => "nothing new"
             .News(n) => match n.image {
@@ -65,7 +65,7 @@ test "when nobody listens, nothing was asked" {
         let dir = std.test.TempDir.with_prefix("shop")?
         defer std.test.TempDir.close_quiet(move dir)
         let port = Shop {}.serve_while({ p => p })?
-        assert bloodstream.renewal.ask(origin_at(port), dir.path(), MINE) is .Away
+        assert bloodstream.renewal.ask(origin_at(port), dir.path(), MINE, bloodstream.renewal.HOUR) is .Away
         assert !std.sys.Fs.exists(std.path.join(dir.path(), "newest.json"))?
     }
 }

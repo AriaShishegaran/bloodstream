@@ -37,7 +37,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Settings.** One page. A few choices show side by side, many of them once they are asked for.
 
-**A new version.** One quiet line on Home, under the title at the top, and the pick stays on Play. The button says how far it is. It never updates by itself, and waits while a film is open.
+**A new version.** It is looked for when the app opens and every few hours, and at once when somebody presses Look now in Settings, which says what came of it. The line moves what is under it, so it does not come while somebody presses things on Home: it waits until they have not for half a minute, or went elsewhere. One quiet line on Home, under the title at the top, and the pick stays on Play. The button says how far it is. It never updates by itself, and waits while a film is open.
 
 **The film.** Nothing over it while it plays. Every control has a key, and a menu that is open takes the arrows until it closes. The pointer brings the controls, and what it is on stays lit. They go 2.8 seconds after it rests, or 8 when it rests on one of them. The pointer goes with them. Full screen belongs to the film: F takes the window there, Escape brings it back before it closes the film, the next episode stays there, and closing the film brings the window back too. A window that was in full screen before the film stays as it was. All that is at the bottom stands on the lines of the bar, with Play in the middle of the window. What a button does, and its key, stands over the bar while it is lit.
 
