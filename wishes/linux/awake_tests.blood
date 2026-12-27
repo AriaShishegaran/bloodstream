@@ -1,0 +1,67 @@
+/// The screen that stays on, with a desktop that is played here: GNOME's, and one without anybody who keeps the screen.
+namespace bloodstream.wishes.linux
+
+priv fn cookie(serial: u32, n: u32) -> Vec<u8> {
+    let body = Out {}
+    body.word(n)
+    Message { kind: ANSWER, answers: serial, signature: "u", body: body.bytes }.framed(100 + serial)
+}
+
+test "the screen stays on with the one that keeps it here, and is let go" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let .Some((line, theirs)) = move open_line() else { assert false; return }
+        let w = Awake {}
+        w.want(mut line, true)
+        let asked = heard(theirs)
+        assert asked.len() == 1 && asked[0].to == "org.freedesktop.ScreenSaver" && asked[0].member == "Inhibit" && asked[0].signature == "ss"
+        // Not here: GNOME's session is asked next.
+        let no = Message { kind: MISTAKE, answers: asked[0].serial, error: "org.freedesktop.DBus.Error.ServiceUnknown" }
+        w.hear(mut line, no)
+        let next = heard(theirs)
+        assert next.len() == 1 && next[0].to == "org.gnome.SessionManager" && next[0].signature == "susu"
+        let reader = next[0].reader()
+        let _ = reader.text()
+        let _ = reader.word()
+        let _ = reader.text()
+        assert reader.word() == .Some(8)
+        say(theirs, cookie(next[0].serial, 77))
+        for m in line.take() { w.hear(mut line, m) }
+        assert w.held == .Some((Keeper.Session, 77))
+        // Asked again, it is held already.
+        w.want(mut line, true)
+        assert heard(theirs).is_empty()
+        w.want(mut line, false)
+        let gone = heard(theirs)
+        assert gone.len() == 1 && gone[0].member == "Uninhibit" && gone[0].quiet && w.held is .None
+        let r = gone[0].reader()
+        assert r.word() == .Some(77)
+        line.close()
+        std.sys.Net.close_quiet(move theirs)
+    }
+}
+
+test "the screen is let go at once when the yes comes too late, and nobody is asked twice where nobody does it" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let .Some((line, theirs)) = move open_line() else { assert false; return }
+        let w = Awake {}
+        w.want(mut line, true)
+        let asked = heard(theirs)
+        w.want(mut line, false)
+        say(theirs, cookie(asked[0].serial, 5))
+        for m in line.take() { w.hear(mut line, m) }
+        let gone = heard(theirs)
+        assert w.held is .None && gone.len() == 1 && gone[0].member == "UnInhibit"
+        // Neither is here.
+        w.want(mut line, true)
+        let first = heard(theirs)
+        w.hear(mut line, Message { kind: MISTAKE, answers: first[0].serial, error: "org.freedesktop.DBus.Error.ServiceUnknown" })
+        let second = heard(theirs)
+        w.hear(mut line, Message { kind: MISTAKE, answers: second[0].serial, error: "org.freedesktop.DBus.Error.ServiceUnknown" })
+        assert w.nobody
+        w.want(mut line, false)
+        w.want(mut line, true)
+        assert heard(theirs).is_empty()
+        line.close()
+        std.sys.Net.close_quiet(move theirs)
+    }
+}
