@@ -118,7 +118,7 @@ macOS does not play DTS and Dolby TrueHD. Bloodstream reads them itself, and han
 
 Bloodstream is new, and some of it has only been tried in parts: films in IINA, VLC or mpv, AV1 on a Mac with an M1 or M2 chip, and DTS and Dolby TrueHD, which were tried with 5.1 sound made for the test and not yet with a film from a disc. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues).
 
-**Films on a television are new.** There is a button for a Chromecast or a television with Google TV. It sends an MP4 or an MKV, also while the film is still coming in, and the next episode follows there. The sound arrives in stereo, and the sound and the subtitles that you chose go along. That has been tried with a stand-in, and not with a real television yet. A film in AV1 cannot go there.
+**Films on a television are new.** There is a button for a Chromecast or a television with Google TV. It sends an MP4 or an MKV, also while the film is still coming in, and the next episode follows there. The sound arrives in stereo, and the sound and the subtitles that you chose go along. A film has played on one real television so far, and the rest was tried with a stand-in: if something does not work with yours, please [say so](https://github.com/erik-kroon/bloodstream/issues). A film in AV1 cannot go there.
 
 ## Where films come from
 
