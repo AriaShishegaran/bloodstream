@@ -92,7 +92,6 @@ pub struct Together { pub on: bool = false, pub peers: u32 = 0, pub heard: Vec<H
 @derive(std.Json) priv struct TogetherOn { on: bool }
 @derive(std.Json) priv struct TogetherSays { says: str }
 @derive(std.Json) priv struct NewPeers { peers: Vec<str> }
-@derive(std.Json) priv struct Listening { listen_port: u64 = 0 }
 
 /// Lets the others who share torrent `hash` and watch it together hear this one, or not any more.
 pub fn Engine.together(e: Engine, hash: str, on: bool) needs { Sockets, std.sys.Net } fails { Trouble } {
@@ -115,8 +114,8 @@ pub fn Engine.meet(e: Engine, hash: str, peers: Vec<str>) needs { Sockets, std.s
 
 /// The port at which others in a swarm reach this computer, or 0 before the engine listens.
 pub fn Engine.port(e: Engine) -> u64 needs { Sockets, std.sys.Net } fails { Trouble } {
-    let s: Listening = decoded(e.ask("GET", "/api/v1/stats", "")?)?
-    s.listen_port
+    let s: Stats = decoded(e.ask("GET", "/api/v1/stats", "")?)?
+    s.network.listen_port.to_u64()
 }
 
 /// The kinds of film that the relay knows how to hand on.
