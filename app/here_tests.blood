@@ -32,3 +32,14 @@ test "the player is told of tracks by their places among those of the file, with
     a.watch[0].captions = .Off
     assert wanted_tracks(a).words is .None
 }
+
+test "a small window is as large as the desktop makes it" {
+    let .Some(a) = sample("float") else { assert false; return }
+    a.hear(.FloatSized { width: 600.0, height: 338.0 })
+    assert a.floats() && a.float.at == .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: 600.0, h: 338.0 })
+}
+
+test "a film floats on Linux only where the desktop keeps it over the others" {
+    if std.os.macos() { assert Can.here("").float; return }
+    assert Can.here("Hyprland").float && !Can.here("GNOME").float && !Can.here("").float
+}
