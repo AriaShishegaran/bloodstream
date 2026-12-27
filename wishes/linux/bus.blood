@@ -1,0 +1,60 @@
+/// Bloodstream on the bus of the person's session: a player that the desktop can see and press, and a screen that stays on while a film
+/// plays. Everything is done when the window wakes: nothing here waits, and nothing runs on another thread.
+namespace bloodstream.wishes.linux
+
+pub struct Bus {
+    priv line: Line
+    priv shown: Shown = Shown {}
+    priv awake: Awake = Awake {}
+}
+
+/// "Replace nobody, and wait for nobody": a name that is taken stays the other's.
+priv const DO_NOT_QUEUE: u32 = 4
+
+/// Opens the line to the bus that `address` names, `DBUS_SESSION_BUS_ADDRESS`, or else the one in `runtime`, `XDG_RUNTIME_DIR`. Then it
+/// takes Bloodstream's name. Nothing when there is no bus.
+pub fn Bus.open(address: str, runtime: str) -> Option<Bus> needs { std.sys.Unix, std.sys.Net } {
+    let place = place_of(address, runtime)?
+    let line = Line.open(place)?
+    .Some(Bus.over(move line))
+}
+
+/// The same over a line that is open already.
+pub fn Bus.over(move line: Line) -> Bus needs { std.sys.Net } {
+    let _ = line.send(Message.call(Callee.named("org.freedesktop.DBus"), "Hello"))
+    let body = Out {}
+    body.text(NAME)
+    body.word(DO_NOT_QUEUE)
+    let _ = line.send(Message { signature: "su", body: body.bytes, ..Message.call(Callee.named("org.freedesktop.DBus"), "RequestName") })
+    Bus { line }
+}
+
+/// What the window waits on, for what the desktop says.
+pub fn Bus.socket(b: Bus) -> i32 { b.line.socket() }
+
+/// Whether the bus is still there.
+pub fn Bus.is_open(b: Bus) -> bool { !(b.line.stage is .Gone) }
+
+/// Whether the screen is kept on now.
+pub fn Bus.keeps_awake(b: Bus) -> bool { b.awake.held is .Some(_) }
+
+/// Hears the desktop and answers it, tells it what plays, `told`, at `now` in nanoseconds, and keeps the screen on while `awake`. Says
+/// what the person asked for.
+pub fn Bus.tend(mut b: Bus, told: Option<bloodstream.wishes.Told>, awake: bool, now: u64) -> Vec<bloodstream.wishes.Wish> needs { std.sys.Net } {
+    let wishes: Vec<bloodstream.wishes.Wish> = []
+    for m in b.line.take() {
+        if m.kind == CALL {
+            let (answer, wish) = b.shown.answer(m, now)
+            if move answer is .Some(a) { let _ = b.line.send(a) }
+            if wish is .Some(w) { wishes.push(w) }
+        } else {
+            b.awake.hear(mut b.line, m)
+        }
+    }
+    for m in b.shown.tell(told, now) { let _ = b.line.send(m) }
+    b.awake.want(mut b.line, awake)
+    wishes
+}
+
+/// Hangs up. The desktop forgets the player, and the screen may go to sleep again.
+pub fn Bus.close(mut b: Bus) needs { std.sys.Net } { b.line.close() }

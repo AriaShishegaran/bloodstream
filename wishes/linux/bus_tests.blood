@@ -1,0 +1,22 @@
+/// All of it together, with a bus that is played here.
+namespace bloodstream.wishes.linux
+
+test "the bus takes Bloodstream's name, answers the desktop, and says what the desktop asked for" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let .Some((line, theirs)) = move open_line() else { assert false; return }
+        let b = Bus.over(move line)
+        let first = heard(theirs)
+        assert first.len() == 2 && first[0].member == "Hello" && first[1].member == "RequestName"
+        let r = first[1].reader()
+        assert r.text() == .Some("org.mpris.MediaPlayer2.bloodstream")
+        say(theirs, call("org.mpris.MediaPlayer2.Player", "PlayPause", "", Out {}).framed(5))
+        let wishes = b.tend(.Some(film()), true, 0)
+        assert wishes == [bloodstream.wishes.Wish.Toggle]
+        let said = heard(theirs)
+        // The answer, what plays, and the call that keeps the screen on.
+        assert said.len() == 3 && said[0].kind == ANSWER && said[0].answers == 5 && said[1].member == "PropertiesChanged" && said[2].member == "Inhibit"
+        assert b.is_open() && !b.keeps_awake()
+        b.close()
+        std.sys.Net.close_quiet(move theirs)
+    }
+}
