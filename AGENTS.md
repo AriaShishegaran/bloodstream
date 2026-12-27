@@ -9,6 +9,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `core` | Titles, release names, ranking, the library, the settings. Pure |
 | `media` | Reads Matroska and MP4, writes fragmented MP4 and playlists, reads subtitles. Pure |
 | `sound` | Makes one kind of sound into another: DTS and TrueHD into FLAC for this Mac, and nearly all into AAC for a television. On a Mac with macOS's own codecs (`codec.blood`), and on Linux with blood-media's (`blood.blood`) |
+| `words` | Hears what is said in a sound and writes it down, with the times it is said: OpenAI's Whisper, in Blood, reading the model file of whisper.cpp. Pure, and fast because of `maths.blood`, which shares rows of sums between the cores. `scripts/listen` fetches what its tests listen to |
 | `sources` | Asks add-ons (Stremio's protocol) and keeps their answers. `sources/mac` reaches them, with URLSession, and `sources/linux` with libcurl |
 | `renewal` | A newer Bloodstream: asks GitHub once a day, fetches it, checks that it is ours, and puts it in the place of this one in one step. What only reads and compares is in `news.blood` |
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |

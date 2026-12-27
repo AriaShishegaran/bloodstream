@@ -1,0 +1,57 @@
+/// What the network hears: sound at 16 kHz made into how loud each band of pitches is, 100 times a second. It is Whisper's
+/// log-mel spectrogram, 25 ms at a time, and the bands are those that the model file brings.
+namespace bloodstream.words
+
+/// Samples a second.
+pub const RATE: u64 = 16_000
+/// The samples that one look takes, and how far the next one is: 25 and 10 ms.
+priv const LOOK: u64 = 400
+priv const HOP: u64 = 160
+
+/// How loud each band is in each hundredth of a second of the `count` samples of `sound` from `from`: `filters.len() / bins` rows,
+/// one for each band, of one number for each 160 samples. The loudest is about 2, and quiet is at most 2 below it. What is
+/// around them is heard too, as whisper.cpp hears the whole sound at once: before the start is the start in a mirror, and after
+/// the end is quiet. Quiet is counted from the loudest that is heard here or was `loudest` before, which comes back too: so a
+/// window where nobody speaks is as quiet as it sounds after a loud one.
+pub fn hear(sound: [f32], from: u64, count: u64, filters: [f32], bins: u64, loudest: f32) -> (Vec<f32>, f32) needs { std.tasks.Tasks } {
+    let bands = filters.len() / bins
+    let frames = count / HOP
+    if frames == 0 || bins != LOOK / 2 + 1 { return (Vec.filled(bands * frames, 0.0), loudest) }
+    let edge = LOOK / 2
+    let padded: Vec<f32> = Vec.filled(count + 2 * edge, 0.0)
+    for i in 0..count + 2 * edge {
+        let at = from.to_i64() + i.to_i64() - edge.to_i64()
+        let q = if at < 0 { -at } else { at }
+        if q.to_u64() < sound.len() { padded[i] = sound[q.to_u64()] }
+    }
+    // Each look, softened at its edges, so that its ends do not sound like a click.
+    let shade = [(0.5 - 0.5 * (2.0 * std.f64.PI * n.to_f64() / LOOK.to_f64()).cos()).to_f32() for n in 0..LOOK]
+    let looks: Vec<f32> = Vec.filled(frames * LOOK, 0.0)
+    for t in 0..frames { for n in 0..LOOK { looks[t * LOOK + n] = padded[t * HOP + n] * shade[n] } }
+    // How much of each pitch: the look against waves of each pitch, both ways round.
+    let waves: Vec<f32> = Vec.filled(2 * bins * LOOK, 0.0)
+    for b in 0..bins {
+        for n in 0..LOOK {
+            let turn = 2.0 * std.f64.PI * ((b * n) % LOOK).to_f64() / LOOK.to_f64()
+            waves[b * LOOK + n] = turn.cos().to_f32()
+            waves[(bins + b) * LOOK + n] = turn.sin().to_f32()
+        }
+    }
+    let both = times(looks, frames, waves, 2 * bins, LOOK)
+    let power: Vec<f32> = Vec.filled(frames * bins, 0.0)
+    for t in 0..frames {
+        for b in 0..bins {
+            let (re, im) = (both[t * 2 * bins + b], both[t * 2 * bins + bins + b])
+            power[t * bins + b] = re * re + im * im
+        }
+    }
+    let banded = times(power, frames, filters, bands, bins)
+    let top = loudest
+    for v in mut banded {
+        v = std.f32.log10(std.f32.max(v, 0.0000000001))
+        if v > top { top = v }
+    }
+    let out: Vec<f32> = Vec.filled(bands * frames, 0.0)
+    for t in 0..frames { for m in 0..bands { out[m * frames + t] = (std.f32.max(banded[t * bands + m], top - 8.0) + 4.0) / 4.0 } }
+    (out, top)
+}

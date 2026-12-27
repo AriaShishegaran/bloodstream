@@ -249,7 +249,8 @@ scripts/pictures                             # the pictures on this page, taken 
 - [BloodTorrent](https://github.com/Illyism/bloodtorrent), the torrent engine, by Ilias Ism. MIT license. Until [a change for faster skipping](https://github.com/Illyism/bloodtorrent/pull/1) and those for televisions and Linux are in it, Bloodstream uses [a copy that has them](https://github.com/erik-kroon/bloodtorrent/tree/cast-address).
 - [Blood](https://github.com/anomalyco/blood) and its packages: `ui` for the window, `image` for the posters and the icon, and `flac`. MIT license.
 - [mackit](https://github.com/erik-kroon/mackit), for talking to macOS. MIT license.
-- [blood-media](https://github.com/mweinbach/blood-media), which reads DTS and Dolby TrueHD.
+- [blood-media](https://github.com/mweinbach/blood-media), which reads DTS and Dolby TrueHD, and changes how fast a sound goes.
+- [Whisper](https://github.com/openai/whisper), by OpenAI, which hears what is said. Bloodstream does what it does in Blood, in `words`, with its weights as [whisper.cpp](https://github.com/ggml-org/whisper.cpp) keeps them, and decodes as whisper.cpp does. Both under the MIT license.
 - Two tables of numbers for DTS from [FFmpeg](https://ffmpeg.org), under the LGPL 2.1 or later: [licenses/FFmpeg.txt](licenses/FFmpeg.txt) says which.
 - On Linux, [mpv](https://mpv.io) and [libcurl](https://curl.se), as your system has them.
 - The add-ons above, which are services of their own, with their own terms.

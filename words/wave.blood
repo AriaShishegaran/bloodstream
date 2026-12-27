@@ -1,0 +1,116 @@
+/// Sound for listening: a WAV file read, and any sound made into what Whisper hears, one channel at 16 kHz.
+namespace bloodstream.words
+
+/// The sound of a WAV file: `channels` samples side by side, `rate` times a second, each between -1 and 1.
+pub struct Wave { pub rate: u32, pub channels: u64, pub samples: Vec<f32> }
+
+/// Reads a WAV file of whole numbers of 8, 16, 24 or 32 bits, or of floats. What is not one of those is refused, and a file
+/// that ends too soon has what is there.
+pub fn Wave.read(bytes: [u8]) -> Wave fails { std.Malformed } {
+    if bytes.len() < 12 || !bytes[..4].eq(b"RIFF") || !bytes[8..12].eq(b"WAVE") { fail std.Malformed { at: 0 } }
+    let at: u64 = 12
+    let format: Option<(u32, u64, u64, bool)> = .None
+    while bytes.len() - at >= 8 {
+        let size = std.bytes.load_u32_le(bytes, at + 4).to_u64()
+        let from = at + 8
+        let to = std.num.min(from + size, bytes.len())
+        if bytes[at..at + 4].eq(b"fmt ") {
+            if to - from < 16 { fail std.Malformed { at } }
+            let kind = bytes[from].to_u64() | (bytes[from + 1].to_u64() << 8)
+            let channels = bytes[from + 2].to_u64() | (bytes[from + 3].to_u64() << 8)
+            let rate = std.bytes.load_u32_le(bytes, from + 4)
+            let bits = bytes[from + 14].to_u64() | (bytes[from + 15].to_u64() << 8)
+            // 0xFFFE says what it is further on, where only whether it is floats matters here.
+            let floats = kind == 3 || (kind == 0xFFFE && to - from >= 26 && bytes[from + 24] == 3)
+            if !(kind == 1 || kind == 3 || kind == 0xFFFE) || channels == 0 || channels > 64 || rate == 0 || rate > 768_000 { fail std.Malformed { at } }
+            if !(bits == 8 || bits == 16 || bits == 24 || bits == 32) || (floats && bits != 32) { fail std.Malformed { at } }
+            format = .Some((rate, channels, bits / 8, floats))
+        } else if bytes[at..at + 4].eq(b"data") {
+            let .Some((rate, channels, width, floats)) = format else { fail std.Malformed { at } }
+            let count = (to - from) / width / channels * channels
+            let samples = [sample(bytes, from + i * width, width, floats) for i in 0..count]
+            return Wave { rate, channels, samples }
+        }
+        // Each part is an even number of bytes long.
+        at = from + size + size % 2
+        if at > bytes.len() { break }
+    }
+    fail std.Malformed { at: bytes.len() }
+}
+
+priv fn sample(bytes: [u8], at: u64, width: u64, floats: bool) -> f32 {
+    if floats { return std.f32.clamp(std.f32.from_bits(std.bytes.load_u32_le(bytes, at)), -1.0, 1.0) }
+    match width {
+        1 => (bytes[at].to_f32() - 128.0) / 128.0
+        2 => (bytes[at].to_u16() | (bytes[at + 1].to_u16() << 8)).to_i16().to_f32() / 32_768.0
+        3 => ((bytes[at].to_u32() << 8) | (bytes[at + 1].to_u32() << 16) | (bytes[at + 2].to_u32() << 24)).to_i32().to_f32() / 2_147_483_648.0
+        _ => std.bytes.load_u32_le(bytes, at).to_i32().to_f32() / 2_147_483_648.0
+    }
+}
+
+/// The channels of `w` as one, at 16 kHz.
+pub fn Wave.heard(w: Wave) -> Vec<f32> {
+    let one: Vec<f32> = Vec.with_capacity(w.samples.len() / w.channels)
+    for i in 0..w.samples.len() / w.channels {
+        let sum: f32 = 0.0
+        for c in 0..w.channels { sum += w.samples[i * w.channels + c] }
+        one.push(sum / w.channels.to_f32())
+    }
+    let ears = Ears.new(w.rate)
+    let out: Vec<f32> = []
+    ears.take(one, mut out)
+    ears.finish(mut out)
+    out
+}
+
+/// Makes sound of one channel at any rate into sound at 16 kHz, a piece at a time, as it comes.
+pub struct Ears {
+    /// A list of at most one: what is in an `Option` cannot be changed where it is.
+    priv change: Vec<media.resample.Resampler>
+    /// How many samples that come out are only the filter filling up, and are left out so that nothing is late.
+    priv late: u64
+    /// How many went in, how fast, and how many came out: the filter's tail after the end is left out too.
+    priv taken: u64 = 0
+    priv rate: u64 = 16_000
+    priv given: u64 = 0
+}
+
+pub fn Ears.new(rate: u32) -> Ears {
+    if rate.to_u64() == RATE { return Ears { change: [], late: 0 } }
+    let made: Result<media.resample.Resampler, media.core.Error> = try media.resample.Resampler.new(rate, RATE.to_u32(), 1, .High, .Linear, media.core.Limits {})
+    match move made {
+        .Ok(r) => { let late = r.latency_samples(); Ears { change: [r], late, rate: rate.to_u64() } }
+        .Err(_) => Ears { change: [], late: 0 }
+    }
+}
+
+/// Adds `piece` to `out`, at 16 kHz.
+pub fn Ears.take(mut e: Ears, piece: [f32], mut out: Vec<f32>) {
+    e.taken += piece.len()
+    if e.change.is_empty() { for v in piece { out.push(v) }; return }
+    let made: Vec<Vec<f64>> = []
+    let input: Vec<Vec<f64>> = [[v.to_f64() for v in piece]]
+    let worked = true
+    for r in mut e.change { worked = (try r.process(input, mut made)).is_ok() }
+    // What could not be changed is quiet, as long as it was, so that what comes after it is still on time.
+    if !worked { made = [Vec.filled(piece.len() * RATE / e.rate, 0.0)] }
+    e.keep(made, mut out)
+}
+
+/// Adds what is still in the filter to `out`, when no more comes.
+pub fn Ears.finish(mut e: Ears, mut out: Vec<f32>) {
+    let made: Vec<Vec<f64>> = []
+    for r in mut e.change { if (try r.flush(mut made)).is_err() { made = [] } }
+    e.keep(made, mut out)
+}
+
+priv fn Ears.keep(mut e: Ears, made: [Vec<f64>], mut out: Vec<f32>) {
+    if made.is_empty() { return }
+    let most = (e.taken * RATE + e.rate - 1) / e.rate
+    for v in made[0] {
+        if e.late > 0 { e.late -= 1; continue }
+        if e.given >= most { break }
+        out.push(v.to_f32())
+        e.given += 1
+    }
+}

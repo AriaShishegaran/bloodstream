@@ -1,0 +1,156 @@
+/// Reads the file that whisper.cpp keeps Whisper in, the old kind that begins with "ggml": the sizes of the network, the
+/// filters that make sound into what it hears, the words it knows, and its weights. The file comes from the internet, so
+/// every length in it is checked before it is believed, and a file that lies is refused, never read past its end.
+namespace bloodstream.words
+
+/// "ggml", as the first four bytes read.
+priv const MAGIC: u32 = 0x67676D6C
+
+/// More than any Whisper has, so that a damaged size cannot ask for all the memory there is.
+priv const MOST_WORDS: u64 = 1_000_000
+priv const MOST_TENSORS: u64 = 10_000
+
+/// How the numbers of a tensor are kept.
+@derive(Copy, Eq, Show)
+pub enum Kind { F32, F16 }
+
+/// Where a tensor lies in the file, and its size: `cols` numbers to a row, and `rows` rows.
+@derive(Copy, Eq, Show)
+pub struct Tensor { pub at: u64, pub kind: Kind, pub cols: u64, pub rows: u64 }
+
+/// How big each part of the network is.
+@derive(Eq, Show)
+pub struct Shape {
+    pub vocab: u64
+    pub audio_ctx: u64
+    pub audio_state: u64
+    pub audio_head: u64
+    pub audio_layer: u64
+    pub text_ctx: u64
+    pub text_state: u64
+    pub text_head: u64
+    pub text_layer: u64
+    pub mels: u64
+}
+
+/// A whole model file, read. The weights stay where they are in `bytes`, and are used from there.
+pub struct Model {
+    pub shape: Shape
+    /// `mels` rows of `bins` numbers.
+    pub filters: Vec<f32>
+    pub bins: u64
+    /// The bytes of each word it knows. The special ones that come after them are not in the file.
+    pub words: Vec<Vec<u8>>
+    pub bytes: Vec<u8>
+    priv tensors: Map<str, Tensor>
+}
+
+/// Reads through the bytes, and fails with where it was when something is not there.
+@derive(Copy)
+priv struct Reader { at: u64 = 0 }
+
+priv fn Reader.u32(mut r: Reader, bytes: [u8]) -> u32 fails { std.Malformed } {
+    if r.at > bytes.len() || bytes.len() - r.at < 4 { fail std.Malformed { at: bytes.len() } }
+    let v = std.bytes.load_u32_le(bytes, r.at)
+    r.at += 4
+    v
+}
+
+/// A size, which is never below 0 nor above `most`.
+priv fn Reader.size(mut r: Reader, bytes: [u8], most: u64) -> u64 fails { std.Malformed } {
+    let at = r.at
+    let n = r.u32(bytes)?.to_u64()
+    if n > most { fail std.Malformed { at } }
+    n
+}
+
+/// Moves past `n` bytes that are there.
+priv fn Reader.skip(mut r: Reader, bytes: [u8], n: u64) fails { std.Malformed } {
+    if r.at > bytes.len() || bytes.len() - r.at < n { fail std.Malformed { at: bytes.len() } }
+    r.at += n
+}
+
+/// Reads a model file. It keeps the bytes: the weights are used where they lie.
+pub fn Model.read(move bytes: Vec<u8>) -> Model fails { std.Malformed } {
+    let r = Reader {}
+    if r.u32(bytes)? != MAGIC { fail std.Malformed { at: 0 } }
+    let sizes: Vec<u64> = []
+    for _ in 0..11u64 { sizes.push(r.size(bytes, 1_000_000)?) }
+    let shape = Shape {
+        vocab: sizes[0], audio_ctx: sizes[1], audio_state: sizes[2], audio_head: sizes[3], audio_layer: sizes[4]
+        text_ctx: sizes[5], text_state: sizes[6], text_head: sizes[7], text_layer: sizes[8], mels: sizes[9]
+    }
+    // sizes[10] says how the big weights are kept. Each tensor says it again, and that is what counts.
+    let mels = r.size(bytes, 1024)?
+    let bins = r.size(bytes, 4096)?
+    let filters_at = r.at
+    r.skip(bytes, mels * bins * 4)?
+    let filters = [std.f32.from_bits(std.bytes.load_u32_le(bytes, filters_at + i * 4)) for i in 0..mels * bins]
+    let count = r.size(bytes, MOST_WORDS)?
+    let words: Vec<Vec<u8>> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let n = r.size(bytes, 1024)?
+        let from = r.at
+        r.skip(bytes, n)?
+        words.push(bytes[from..from + n].to_vec())
+    }
+    let tensors: Map<str, Tensor> = Map.new()
+    while r.at < bytes.len() {
+        if tensors.len() >= MOST_TENSORS { fail std.Malformed { at: r.at } }
+        let (name, t) = tensor(mut r, bytes)?
+        tensors.insert(name, t)
+    }
+    if mels != shape.mels || words.len() > shape.vocab { fail std.Malformed { at: filters_at } }
+    Model { shape, filters, bins, words, bytes, tensors }
+}
+
+/// The head of one tensor, and its numbers skipped.
+priv fn tensor(mut r: Reader, bytes: [u8]) -> (str, Tensor) fails { std.Malformed } {
+    let at = r.at
+    let dims = r.size(bytes, 4)?
+    let length = r.size(bytes, 256)?
+    let kind: Kind = match r.u32(bytes)? { 0 => .F32, 1 => .F16, _ => fail std.Malformed { at } }
+    if dims == 0 { fail std.Malformed { at } }
+    let cols = r.size(bytes, 1_000_000)?
+    let rows: u64 = 1
+    for _ in 1..dims { rows = rows.checked_mul(r.size(bytes, 1_000_000)?) ?? fail std.Malformed { at } }
+    let from = r.at
+    r.skip(bytes, length)?
+    let name = std.text.from_utf8_slice(bytes[from..from + length]) catch { std.Malformed { .. } => fail std.Malformed { at: from } }
+    // Sizes that multiply past where numbers end would wrap around to a small one.
+    let size = (cols.checked_mul(rows) ?? fail std.Malformed { at }).checked_mul(if kind is .F32 { 4u64 } else { 2u64 }) ?? fail std.Malformed { at }
+    let data = r.at
+    r.skip(bytes, size)?
+    (name, Tensor { at: data, kind, cols, rows })
+}
+
+/// The tensor called `name`, when it is there with the size that is asked for.
+pub fn Model.tensor(m: Model, name: str, cols: u64, rows: u64) -> Tensor fails { std.Malformed } {
+    let .Some(t) = m.tensors.get_view(name) else { fail std.Malformed { at: m.bytes.len() } }
+    if t.cols != cols || t.rows != rows { fail std.Malformed { at: t.at } }
+    t
+}
+
+/// A weight that is used where it lies: it has to be kept in half floats.
+pub fn Model.weight(m: Model, name: str, cols: u64, rows: u64) -> Tensor fails { std.Malformed } {
+    let t = m.tensor(name, cols, rows)?
+    if t.kind is .F32 { fail std.Malformed { at: t.at } }
+    t
+}
+
+/// The same numbers, `cols` to a row. A layer that looks at three moments keeps three numbers to a row, and is used with all
+/// that it sees of one moment to a row.
+pub fn Tensor.rows_of(t: Tensor, cols: u64) -> Tensor { Tensor { cols, rows: t.cols * t.rows / cols, ..t } }
+
+/// The numbers of a small tensor, read out as floats.
+pub fn Model.floats(m: Model, name: str, cols: u64, rows: u64) -> Vec<f32> fails { std.Malformed } {
+    let t = m.tensor(name, cols, rows)?
+    let n = cols * rows
+    match t.kind {
+        .F32 => [std.f32.from_bits(std.bytes.load_u32_le(m.bytes, t.at + i * 4)) for i in 0..n]
+        .F16 => [half(m.bytes, t.at + i * 2) for i in 0..n]
+    }
+}
+
+/// The half float at byte `at`.
+pub fn half(bytes: [u8], at: u64) -> f32 { std.f16.from_bits(bytes[at].to_u16() | (bytes[at + 1].to_u16() << 8)).to_f32() }

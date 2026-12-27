@@ -1,0 +1,169 @@
+/// Model files as whisper.cpp writes them, made here, small, with noise for weights: read whole, cut short, and damaged. What
+/// comes from the internet never makes Whisper read past the end of the file, however it lies.
+namespace bloodstream.words
+
+/// Numbers that look like noise, the same each time.
+@derive(Copy)
+priv struct Noise { state: u64 = 12345 }
+
+@overflow(wrap)
+priv fn Noise.next(mut n: Noise) -> f32 {
+    n.state = n.state * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407
+    ((n.state >> 33) % 2001).to_f32() / 1000.0 - 1.0
+}
+
+/// One tensor: its sizes, its name, and its numbers, kept as half floats when `half`.
+priv fn put_tensor(mut b: std.bytes.Bytes, mut noise: Noise, name: str, dims: [u64], half: bool, one: bool) {
+    b.push_u32_le(dims.len().to_u32())
+    b.push_u32_le(name.len().to_u32())
+    b.push_u32_le(if half { 1 } else { 0 })
+    let count: u64 = 1
+    for d in dims { b.push_u32_le(d.to_u32()); count = count * d }
+    b.push_str(name)
+    for _ in 0..count {
+        let v: f32 = if one { 1.0 } else { noise.next() * 0.2 }
+        if half { b.push_u16_le(v.to_f16().to_bits()) } else { b.push_u32_le(v.to_bits()) }
+    }
+}
+
+/// The tensors of one layer of attention, called `kind`, with `n` numbers to a moment.
+priv fn put_attention(mut b: std.bytes.Bytes, mut noise: Noise, at: str, kind: str, n: u64) {
+    put_tensor(mut b, mut noise, "$at.${kind}_ln.weight", [n], false, true)
+    put_tensor(mut b, mut noise, "$at.${kind}_ln.bias", [n], false, false)
+    for part in ["query", "key", "value", "out"] {
+        put_tensor(mut b, mut noise, "$at.$kind.$part.weight", [n, n], true, false)
+        if part != "key" { put_tensor(mut b, mut noise, "$at.$kind.$part.bias", [n], false, false) }
+    }
+}
+
+priv fn put_thinking(mut b: std.bytes.Bytes, mut noise: Noise, at: str, n: u64) {
+    put_tensor(mut b, mut noise, "$at.mlp_ln.weight", [n], false, true)
+    put_tensor(mut b, mut noise, "$at.mlp_ln.bias", [n], false, false)
+    put_tensor(mut b, mut noise, "$at.mlp.0.weight", [n, 4 * n], true, false)
+    put_tensor(mut b, mut noise, "$at.mlp.0.bias", [4 * n], false, false)
+    put_tensor(mut b, mut noise, "$at.mlp.2.weight", [4 * n, n], true, false)
+    put_tensor(mut b, mut noise, "$at.mlp.2.bias", [n], false, false)
+}
+
+priv const LETTERS: str = "abcdefghijklmnopqrstuvwxyz"
+
+/// Where the words end in `made_model`, and the tensors begin.
+priv fn words_end() -> u64 {
+    let at: u64 = 64_380
+    for i in 0..50_257u64 { at += 4 + (if i == 220 { 1 } else if i < 26 { 1 } else { 2 + "$i".len() }) }
+    at
+}
+
+/// A whole Whisper of one layer each, 8 numbers to a moment, and room for 16 words, which knows the words that the real ones
+/// know, each as a letter and its number.
+priv fn made_model() -> Vec<u8> {
+    let (n, words, written) = (8u64, 51_865u64, 16u64)
+    let noise = Noise {}
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(0x67676D6C)
+    for v in [words, 1500, n, 2, 1, written, n, 2, 1, 80, 1] { b.push_u32_le(v.to_u32()) }
+    b.push_u32_le(80)
+    b.push_u32_le(201)
+    for m in 0..80u64 { for k in 0..201u64 { b.push_u32_le((if k == m * 2 + 1 { 1.0f32 } else { 0.0f32 }).to_bits()) } }
+    b.push_u32_le(50_257)
+    for i in 0..50_257u64 {
+        let word: str = if i == 220 { " " } else if i < 26 { LETTERS[i..i + 1].clone() } else { " w$i" }
+        b.push_u32_le(word.len().to_u32())
+        b.push_str(word)
+    }
+    put_tensor(mut b, mut noise, "encoder.positional_embedding", [n, 1500], false, false)
+    put_tensor(mut b, mut noise, "encoder.conv1.weight", [3, 80, n], true, false)
+    put_tensor(mut b, mut noise, "encoder.conv1.bias", [1, n], false, false)
+    put_tensor(mut b, mut noise, "encoder.conv2.weight", [3, n, n], true, false)
+    put_tensor(mut b, mut noise, "encoder.conv2.bias", [1, n], false, false)
+    put_attention(mut b, mut noise, "encoder.blocks.0", "attn", n)
+    put_thinking(mut b, mut noise, "encoder.blocks.0", n)
+    put_tensor(mut b, mut noise, "encoder.ln_post.weight", [n], false, true)
+    put_tensor(mut b, mut noise, "encoder.ln_post.bias", [n], false, false)
+    put_tensor(mut b, mut noise, "decoder.positional_embedding", [n, written], false, false)
+    put_tensor(mut b, mut noise, "decoder.token_embedding.weight", [n, words], true, false)
+    put_attention(mut b, mut noise, "decoder.blocks.0", "attn", n)
+    put_attention(mut b, mut noise, "decoder.blocks.0", "cross_attn", n)
+    put_thinking(mut b, mut noise, "decoder.blocks.0", n)
+    put_tensor(mut b, mut noise, "decoder.ln.weight", [n], false, true)
+    put_tensor(mut b, mut noise, "decoder.ln.bias", [n], false, false)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// What became of a file: refused, read but not a Whisper, or a Whisper.
+priv fn verdict(bytes: [u8]) -> str {
+    let read: Result<Model, std.Malformed> = try Model.read(bytes.to_vec())
+    let .Ok(m) = move read else { return "refused" }
+    let whole: Result<Whisper, std.Malformed> = try Whisper.of(move m)
+    if whole is .Ok(_) { "whisper" } else { "no whisper" }
+}
+
+test "a model file is read with its sizes, its filters and its words, and the weights are found where they lie" {
+    let m = Model.read(made_model())?
+    assert m.shape.vocab == 51_865 && m.shape.audio_state == 8 && m.shape.text_ctx == 16 && m.bins == 201
+    assert m.filters.len() == 80 * 201 && m.filters[1] == 1.0 && m.filters[0] == 0.0 && m.filters[201 + 3] == 1.0
+    assert m.words.len() == 50_257 && m.words[220] == [' '] && m.words[1] == ['b']
+    let t = m.tensor("decoder.token_embedding.weight", 8, 51_865)?
+    assert t.kind == .F16 && m.floats("encoder.ln_post.weight", 8, 1)? == Vec.filled(8, 1.0)
+    // A size that is not the one asked for, and a name that is not there, are both refused.
+    assert verdict_of_tensor(m, "decoder.token_embedding.weight", 8, 51_864) == "refused"
+    assert verdict_of_tensor(m, "decoder.nothing", 8, 1) == "refused"
+    assert verdict(made_model()) == "whisper"
+}
+
+priv fn verdict_of_tensor(m: Model, name: str, cols: u64, rows: u64) -> str {
+    let t: Result<Tensor, std.Malformed> = try m.tensor(name, cols, rows)
+    if t is .Ok(_) { "found" } else { "refused" }
+}
+
+test "a model file cut short anywhere is refused, or is read as far as it goes and is then no Whisper" {
+    let whole = made_model()
+    let cuts: Vec<u64> = [0, 3, 4, 20, 47, 48, 52, 56, 64_376, 64_380, 64_381, words_end(), words_end() + 3]
+    for i in 0..200u64 { cuts.push(whole.len() * i / 200) }
+    for i in 1..40u64 { cuts.push(whole.len() - i) }
+    for cut in cuts { assert verdict(whole.view_of()[..cut]) != "whisper" }
+}
+
+test "sizes in a model file that are nearly as large as numbers go are refused, and never make it ask for all the memory" {
+    let whole = made_model()
+    for at in [4u64, 8, 12, 40, 48, 52, 64_376, 64_380, words_end(), words_end() + 4] {
+        let bad = whole.clone()
+        for i in 0..4u64 { bad[at + i] = 0xFF }
+        assert verdict(bad) != "whisper"
+    }
+    // A tensor that says that it has four sides of a million each, which multiply past where numbers end.
+    let b = std.bytes.Bytes.from_vec(whole.view_of()[..words_end()].to_vec())
+    b.push_u32_le(4)
+    b.push_u32_le(1)
+    b.push_u32_le(0)
+    for _ in 0..4u64 { b.push_u32_le(1_000_000) }
+    b.push_str("x")
+    assert verdict(b.view_of()) == "refused"
+    let other = whole.clone()
+    other[0] = 'G'
+    assert verdict(other) == "refused"
+}
+
+test "a model file with damaged bytes anywhere is refused, or listens and writes nonsense, and never reads past its end" {
+    let whole = made_model()
+    let noise = Noise { state: 99 }
+    let sound = [noise.next() * 0.3 for _ in 0..16_000u64]
+    provide { std.tasks.PoolTasks } {
+        let listened: u64 = 0
+        for i in 0..12u64 {
+            let bad = whole.clone()
+            // The head, the words, and the weights, which are most of it.
+            let at = if i < 4 { 4 + i * 11 } else if i < 8 { 64_381 + i * 977 } else { whole.len() - 1 - (i - 8) * 50_000 }
+            bad[at] = bad[at] ^ 0x5A
+            let read: Result<Model, std.Malformed> = try Model.read(move bad)
+            let .Ok(m) = move read else { continue }
+            let made: Result<Whisper, std.Malformed> = try Whisper.of(move m)
+            let .Ok(w) = move made else { continue }
+            let lines = w.transcribe(sound, .Same, "")
+            assert lines.all({ l => l.from >= 0.0 && l.to <= 1.0 })
+            listened += 1
+        }
+        // Damage in the weights is not found, and is listened with.
+        assert listened >= 4
+    }
+}

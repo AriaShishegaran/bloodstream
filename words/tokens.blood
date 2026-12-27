@@ -1,0 +1,68 @@
+/// The words that Whisper writes, which are bits of words, and the special ones after them that say where a line begins, in
+/// which language, whether to write it down or in English, and when in the window something is said.
+namespace bloodstream.words
+
+/// The languages that Whisper knows, in the order of their special words. The last one only the third large model has.
+pub const LANGUAGES: [str; 100] = [
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it", "id", "hi", "fi", "vi"
+    "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur", "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk"
+    "te", "fa", "lv", "bn", "sr", "az", "sl", "kn", "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw"
+    "gl", "mr", "pa", "si", "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo"
+    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su", "yue"
+]
+
+/// Where the special words are, which depends on how many words the model knows.
+@derive(Copy, Eq, Show)
+pub struct Specials {
+    /// The end of what is said in a window.
+    pub end: u32
+    pub start: u32
+    pub english: u32
+    pub same: u32
+    pub turn: u32
+    pub before: u32
+    pub silence: u32
+    pub untimed: u32
+    /// The first word that is a time: 0.00 s, and then one more for each 20 ms.
+    pub times: u32
+    /// How many languages it knows, from `start + 1`. None for a model that only knows English.
+    pub languages: u64
+}
+
+/// The special words of a model that knows `vocab` words, as whisper.cpp places them.
+pub fn Specials.of(vocab: u64) -> Specials {
+    let many = vocab >= 51_865
+    let languages: u64 = if many { std.num.min(vocab - 51_765 - 1, LANGUAGES.len()) } else { 0 }
+    let (end, start): (u32, u32) = if many { (50_257, 50_258) } else { (50_256, 50_257) }
+    let more = if many { languages.to_u32() - 98 } else { 0 }
+    Specials {
+        end, start, english: 50_357 + more, same: 50_358 + more, turn: 50_359 + more, before: 50_360 + more, silence: 50_361 + more
+        untimed: 50_362 + more, times: 50_363 + more, languages
+    }
+}
+
+/// The special word for `code`, such as "fr", when the model knows it.
+pub fn Specials.language(s: Specials, code: str) -> Option<u32> {
+    for i in 0..s.languages { if LANGUAGES[i] == code { return .Some(s.start + 1 + i.to_u32()) } }
+    .None
+}
+
+/// The code of a language's special word, such as "fr".
+pub fn Specials.code(s: Specials, token: u32) -> str {
+    if token <= s.start || (token - s.start - 1).to_u64() >= s.languages { return "" }
+    LANGUAGES[(token - s.start - 1).to_u64()].clone()
+}
+
+/// What `tokens` say, the special ones left out. Bits of a letter that are cut in two are made whole first, and what is not
+/// UTF-8 at all is replaced.
+pub fn text_of(words: [Vec<u8>], s: Specials, tokens: [u32]) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for t in tokens { if t < s.end && t.to_u64() < words.len() { bytes.push_bytes(words[t.to_u64()]) } }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// The word that is only a space, which a line never begins with.
+pub fn space_of(words: [Vec<u8>]) -> Option<u32> {
+    let i = words.find_index({ w => w.len() == 1 && w[0] == ' ' }) ?? return .None
+    .Some(i.to_u32())
+}

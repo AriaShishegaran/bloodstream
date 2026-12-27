@@ -1,0 +1,98 @@
+/// The sums under Whisper, against the same sums done slowly, and what it hears, against numbers that numpy worked out the same
+/// way: a tone of 440 Hz and one of 3000 Hz, in three bands that each take what is near one pitch.
+namespace bloodstream.words
+
+/// `m` rows of `k` numbers that are not all alike.
+priv fn rows(m: u64, k: u64, seed: u64) -> Vec<f32> { [((i * 7 + seed) % 13).to_f32() / 13.0 - 0.4 for i in 0..m * k] }
+
+/// Each row of `a` with each row of `b`, one number at a time.
+priv fn slowly(a: [f32], m: u64, b: [f32], n: u64, k: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(m * n, 0.0)
+    for i in 0..m { for j in 0..n { for p in 0..k { out[i * n + j] += a[i * k + p] * b[j * k + p] } } }
+    out
+}
+
+priv fn near(a: [f32], b: [f32], by: f32) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= by) { return false } }
+    true
+}
+
+test "rows times rows come to the same as when it is done slowly, for sizes that four does not go into, alone and shared" {
+    provide { std.tasks.PoolTasks } {
+        for (m, n, k) in [(1u64, 1u64, 1u64), (3, 5, 7), (5, 7, 9), (1, 70, 33), (2, 9, 130), (37, 50, 130), (64, 3, 1000)] {
+            let (a, b) = (rows(m, k, 1), rows(n, k, 5))
+            assert near(times(a, m, b, n, k), slowly(a, m, b, n, k), 0.001)
+        }
+    }
+}
+
+test "weights that are half floats in the bytes of a file are used where they lie" {
+    provide { std.tasks.PoolTasks } {
+        for (m, n, k) in [(1u64, 9u64, 12u64), (6, 5, 7), (40, 33, 200), (1, 600, 400)] {
+            let (a, b) = (rows(m, k, 2), rows(n, k, 3))
+            let bytes = std.bytes.Bytes.new()
+            bytes.push_byte(7)
+            for v in b { bytes.push_u16_le(v.to_f16().to_bits()) }
+            let bias = rows(1, n, 4)
+            let want = slowly(a, m, [v.to_f16().to_f32() for v in b], n, k)
+            add_rows(mut want.view_of_mut(), bias)
+            assert near(times_weight(a, m, bytes.view_of(), Tensor { at: 1, kind: .F16, cols: k, rows: n }, bias), want, 0.001)
+        }
+    }
+}
+
+test "a row made even has a mean of 0 and a spread of 1, softened it sums to 1, and bent it is as GELU has it" {
+    let x = normalize([1.0, 2.0, 3.0, 4.0], 4, [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0])
+    assert near(x, [-1.3416, -0.4472, 0.4472, 1.3416], 0.001)
+    let p: Vec<f32> = [1.0, 2.0, -std.f32.INFINITY, 3.0]
+    soften(mut p.view_of_mut())
+    assert near(p, [0.0900, 0.2447, 0.0, 0.6652], 0.001)
+    let g: Vec<f32> = [-1.0, 0.0, 1.0, 3.0]
+    bend(mut g.view_of_mut())
+    assert near(g, [-0.15866, 0.0, 0.84134, 2.99595], 0.0001)
+}
+
+/// Three bands: 440 Hz, about 3000 Hz, and 6000 Hz where nothing is.
+priv fn bands() -> Vec<f32> {
+    let f: Vec<f32> = Vec.filled(3 * 201, 0.0)
+    f[11] = 1.0
+    f[201 + 74] = 0.5
+    f[201 + 75] = 1.0
+    f[201 + 76] = 0.5
+    f[402 + 150] = 1.0
+    f
+}
+
+priv fn two_tones() -> Vec<f32> {
+    [(0.5 * (2.0 * std.f64.PI * 440.0 * n.to_f64() / 16_000.0).sin() + 0.25 * (2.0 * std.f64.PI * 3000.0 * n.to_f64() / 16_000.0).sin()).to_f32() for n in 0..1600u64]
+}
+
+test "what it hears of two tones is what numpy hears: loud where they are, quiet elsewhere, and softer at the edges" {
+    provide { std.tasks.PoolTasks } {
+        let (heard, top) = hear(two_tones(), 0, 1600, bands(), 201, -std.f32.INFINITY)
+        assert heard.len() == 30 && (top - 3.39794).abs() < 0.001
+        // Band by band, ten hundredths each. The first is half in the mirror, the last half in the quiet after the end.
+        assert near(heard.view_of()[0..10], [1.129906, 1.846743, 1.849485, 1.849485, 1.849485, 1.849485, 1.849485, 1.849485, 1.849485, 1.848118], 0.002)
+        assert near(heard.view_of()[10..12], [1.600881, 1.721966], 0.002)
+        assert near(heard.view_of()[20..23], [0.709763, 0.199534, -0.150515], 0.002)
+        // Further on in the same sound, where what came before is heard instead of a mirror.
+        let (later, _) = hear(two_tones(), 800, 1600, bands(), 201, -std.f32.INFINITY)
+        assert near(later.view_of()[4..8], [1.848118, 1.699114, 0.756254, -0.150515], 0.002)
+        assert near(later.view_of()[24..27], [0.049019, 0.559248, 0.049019], 0.002)
+        // After something louder, the same tones are as loud, and what is far below that is all as quiet as the rest.
+        let (after, loudest) = hear(two_tones(), 0, 1600, bands(), 201, 5.0)
+        assert loudest == 5.0 && (after[2] - heard[2]).abs() < 0.002 && after[22] == 0.25 && after[21] == 0.25
+    }
+}
+
+test "hearing nothing, or less than a hundredth, makes no frames and does not fail" {
+    provide { std.tasks.PoolTasks } {
+        let (none, _) = hear([], 0, 0, bands(), 201, 0.0)
+        assert none.is_empty()
+        let (short, _) = hear([0.5], 0, 159, bands(), 201, 0.0)
+        assert short.is_empty()
+        let (quiet, top) = hear([], 0, 320, bands(), 201, -std.f32.INFINITY)
+        assert quiet.len() == 6 && top == -10.0
+    }
+}

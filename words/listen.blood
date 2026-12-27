@@ -1,0 +1,249 @@
+/// Listening to a whole film, 30 seconds at a time: the network writes what it hears with the times that it is said, and the
+/// next window begins where the last line it was sure of ended. As whisper.cpp does it, word by word with the likeliest word,
+/// and again a little less sure of itself when what came out repeats itself or makes no sense.
+namespace bloodstream.words
+
+/// Write down what is said in its own language, or in English.
+@derive(Copy, Eq, Show)
+pub enum Task { Same, English }
+
+/// A window is 30 seconds: 3000 hundredths.
+pub const WINDOW: u64 = 480_000
+priv const WINDOW_FRAMES: u64 = 3000
+/// How sure it has to be: what whisper.cpp asks for.
+priv const SURE: f32 = -1.0
+priv const QUIET: f32 = 0.6
+priv const VARIED: f64 = 2.4
+
+/// How far it has listened, and what it has written.
+pub struct Listening {
+    pub task: Task
+    /// The language's special word, or 0 until it is known.
+    pub language: u32
+    /// Where the next window begins, in samples at 16 kHz from the start.
+    pub seek: u64
+    pub lines: Vec<bloodstream.media.Line>
+    /// What was written in the windows before, which helps the next one along.
+    priv past: Vec<u32>
+    /// The loudest that was heard so far, from which quiet is counted: see `hear`.
+    priv loudest: f32
+}
+
+/// Ready to listen from the start. `language` is a code such as "fr", or empty to find out by listening.
+pub fn Whisper.listening(w: Whisper, task: Task, language: str) -> Listening {
+    let s = Specials.of(w.model.shape.vocab)
+    Listening { task, language: s.language(language) ?? 0, seek: 0, lines: [], past: [], loudest: -std.f32.INFINITY }
+}
+
+/// Writes down all of `sound`, 16 kHz and one channel.
+pub fn Whisper.transcribe(w: Whisper, sound: [f32], task: Task, language: str) -> Vec<bloodstream.media.Line> needs { std.tasks.Tasks } {
+    let l = w.listening(task, language)
+    while w.step(mut l, sound, true) {}
+    std.mem.take(mut l.lines)
+}
+
+/// Listens to one more window of `sound`, which is all there is so far, when it is all there or `ended` says that no more will
+/// come. Says whether it did.
+pub fn Whisper.step(w: Whisper, mut l: Listening, sound: [f32], ended: bool) -> bool needs { std.tasks.Tasks } {
+    if l.seek >= sound.len() || (!ended && sound.len() - l.seek < WINDOW) { return false }
+    let s = Specials.of(w.model.shape.vocab)
+    let (bands, loudest) = hear(sound, l.seek, WINDOW, w.model.filters, w.model.bins, l.loudest)
+    l.loudest = loudest
+    let heard = w.listen(bands)
+    // Music, as many films begin with, is in no language. So it is found out anew for each window, until one has words in it.
+    let language = if l.language != 0 || s.languages == 0 { l.language } else { w.language_of(heard) }
+    let seek = l.seek / 160
+    let end = if ended { sound.len() / 160 } else { std.u64.MAX / 2 }
+    let d = w.decode(heard, l, language, Bounds { seek, end })
+    let quiet = d.silence > QUIET && d.sureness < SURE
+    if !quiet {
+        l.past.append_copy(d.tokens)
+        // No more of it than fits before the words of a window.
+        let most = w.model.shape.text_ctx / 2
+        if l.past.len() > most { l.past = l.past.view_of()[l.past.len() - most..].to_vec() }
+        let before = l.lines.len()
+        for line in move lines_of(w.model.words, s, d.tokens, seek, d.seek_delta, sound.len() / 160) { l.lines.push(line) }
+        if l.lines.len() > before { l.language = language }
+    }
+    let ahead = std.num.max(if single_ending(d.tokens, s) { std.num.min(end - seek, WINDOW_FRAMES) } else { d.seek_delta }, 1)
+    l.seek = std.num.min((seek + ahead) * 160, std.num.max(sound.len(), l.seek + 1))
+    true
+}
+
+/// The language that is likeliest in what was heard.
+pub fn Whisper.language_of(w: Whisper, heard: [f32]) -> u32 needs { std.tasks.Tasks } {
+    let s = Specials.of(w.model.shape.vocab)
+    let wr = w.writing(heard)
+    let odds = w.next(mut wr, [s.start])
+    let best: u32 = s.start + 1
+    for i in 0..s.languages {
+        let t = s.start + 1 + i.to_u32()
+        if odds[t.to_u64()] > odds[best.to_u64()] { best = t }
+    }
+    best
+}
+
+/// Where a window begins and where the sound ends, in hundredths of a second.
+@derive(Copy)
+priv struct Bounds { seek: u64, end: u64 }
+
+/// What was written for one window: the words up to the last time that it was sure of, how far that is, how sure it was, and
+/// how likely it thought it that nobody speaks.
+priv struct Decoded { tokens: Vec<u32>, seek_delta: u64, sureness: f32, silence: f32 }
+
+/// Writes one window, and again warmer and warmer while what comes out looks wrong.
+priv fn Whisper.decode(w: Whisper, heard: [f32], l: Listening, language: u32, b: Bounds) -> Decoded needs { std.tasks.Tasks } {
+    let s = Specials.of(w.model.shape.vocab)
+    let start: Vec<u32> = [s.start]
+    if s.languages > 0 {
+        start.push(if language == 0 { s.start + 1 } else { language })
+        start.push(if l.task is .English { s.english } else { s.same })
+    }
+    let warmth: [f32; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+    let best = Decoded { tokens: [], seek_delta: WINDOW_FRAMES, sureness: 0.0, silence: 1.0 }
+    for i in 0..warmth.len() {
+        let prompt: Vec<u32> = []
+        // What was written before only leads it astray once it has had to guess.
+        if warmth[i] < 0.5 && !l.past.is_empty() {
+            let most = w.model.shape.text_ctx / 2 - 1
+            prompt.push(s.before)
+            for t in l.past.view_of()[l.past.len() - std.num.min(l.past.len(), most)..] { prompt.push(t) }
+        }
+        prompt.append_copy(start)
+        let (d, failed) = w.attempt(heard, prompt, warmth[i], b)
+        let last = i + 1 == warmth.len()
+        best = d
+        if last || !(failed || (best.sureness < SURE && best.silence < QUIET)) { break }
+    }
+    best
+}
+
+/// One try at a window, at `warmth`: 0 always takes the likeliest word. Says too whether it went wrong.
+priv fn Whisper.attempt(w: Whisper, heard: [f32], prompt: [u32], warmth: f32, b: Bounds) -> (Decoded, bool) needs { std.tasks.Tasks } {
+    let s = Specials.of(w.model.shape.vocab)
+    let space = space_of(w.model.words) ?? s.end
+    let wr = w.writing(heard)
+    let odds = w.next(mut wr, prompt)
+    let silence: f32 = if odds.is_empty() { 0.0 } else { let p = odds.clone(); soften(mut p.view_of_mut()); p[s.silence.to_u64()] }
+    let tokens: Vec<u32> = []
+    let chances: Vec<f32> = []
+    let (seek_delta, timed, kept, failed) = (WINDOW_FRAMES, false, 0u64, false)
+    let most = w.model.shape.text_ctx / 2 - 4
+    let dice = Dice { state: 0x9E37_79B9_7F4A_7C15 ^ b.seek }
+    for i in 0..most {
+        if odds.is_empty() { failed = kept == 0; break }
+        let sure = sift(mut odds, tokens, s, Sift { warmth, timed, seek_delta, space })
+        let t = if warmth <= 0.0 { likeliest(odds) } else { dice.pick(odds) }
+        tokens.push(t)
+        chances.push(sure[t.to_u64()])
+        if t > s.times {
+            let delta = 2 * (t - s.times).to_u64()
+            // Time does not go back.
+            if timed && seek_delta > delta && kept < i { failed = true; break }
+            seek_delta = delta
+            kept = i + 1
+            timed = true
+        }
+        if t == s.end || (timed && b.seek + seek_delta + 10 >= b.end) {
+            if kept == 0 { if b.seek + seek_delta + 10 >= b.end { kept = i + 1 } else { failed = true } }
+            break
+        }
+        // A window that is never done, or that does not get past its first half, is caught in a loop.
+        if i + 1 == most && (kept == 0 || seek_delta < WINDOW_FRAMES / 2) { failed = true; break }
+        odds = w.next(mut wr, [t])
+    }
+    tokens.truncate(kept)
+    let sum: f64 = 0.0
+    for c in chances.view_of()[..std.num.min(kept, chances.len())] { sum += c.to_f64() }
+    let sureness = if kept == 0 { 0.0 } else { (sum / kept.to_f64()).to_f32() }
+    if kept > 32 && variety(tokens.view_of()[kept - 32..]) < VARIED { failed = true }
+    (Decoded { tokens, seek_delta, sureness, silence }, failed)
+}
+
+/// How varied the words are: the entropy of how often each one comes.
+priv fn variety(tokens: [u32]) -> f64 {
+    let counts: Map<u32, u64> = Map.new()
+    for t in tokens { counts.insert(t, (counts.lookup(t) ?? 0) + 1) }
+    let all = tokens.len().to_f64()
+    let out: f64 = 0.0
+    counts.for_each { _t, c =>
+        let p = c.to_f64() / all
+        out -= p * p.ln()
+    }
+    out
+}
+
+/// The likeliest word.
+priv fn likeliest(odds: [f32]) -> u32 {
+    let best: u64 = 0
+    for i in 0..odds.len() { if odds[i] > odds[best] { best = i } }
+    best.to_u32()
+}
+
+/// Chance, the same each time for the same window, so that the same film is always written the same.
+@derive(Copy)
+priv struct Dice { state: u64 }
+
+/// A word, each as often as `odds` says once they are softened.
+priv fn Dice.pick(mut d: Dice, odds: [f32]) -> u32 {
+    let p = odds.to_vec()
+    soften(mut p.view_of_mut())
+    d.state = d.state ^ (d.state << 13)
+    d.state = d.state ^ (d.state >> 7)
+    d.state = d.state ^ (d.state << 17)
+    let r = (d.state >> 11).to_f64() / 9_007_199_254_740_992.0
+    let sum: f64 = 0.0
+    for i in 0..p.len() {
+        sum += p[i].to_f64()
+        if r < sum { return i.to_u32() }
+    }
+    likeliest(odds)
+}
+
+/// The lines that `tokens` make in the window that begins at `seek`: each from one time to the next. What is after the last time
+/// lasts until `seek + seek_delta`. Nothing goes past `end`, where the sound ends. All in hundredths.
+pub fn lines_of(words: [Vec<u8>], s: Specials, tokens: [u32], seek: u64, seek_delta: u64, end: u64) -> Vec<bloodstream.media.Line> {
+    let out: Vec<bloodstream.media.Line> = []
+    if tokens.is_empty() { return out }
+    let at: fn(u64, u32, u32) -> u64 = { seek, t, times => seek + 2 * (t - times).to_u64() }
+    let from = if tokens[0] >= s.times { at(seek, tokens[0], s.times) } else { seek }
+    let said: Vec<u32> = []
+    let i: u64 = 0
+    while i < tokens.len() {
+        let t = tokens[i]
+        if t < s.end { said.push(t) }
+        if t > s.times {
+            let to = std.num.min(at(seek, t, s.times), end)
+            push_line(mut out, words, s, said, from, to)
+            said.clear()
+            from = to
+            while i + 1 < tokens.len() && tokens[i + 1] > s.times {
+                i += 1
+                from = at(seek, tokens[i], s.times)
+            }
+        }
+        i += 1
+    }
+    push_line(mut out, words, s, said, from, std.num.min(seek + seek_delta, end))
+    out
+}
+
+priv fn push_line(mut out: Vec<bloodstream.media.Line>, words: [Vec<u8>], s: Specials, said: [u32], from: u64, to: u64) {
+    let text = text_of(words, s, said).trim()
+    if text.is_empty() || to <= from || says_nothing(text) { return }
+    out.push(bloodstream.media.Line { from: from.to_f64() / 100.0, to: to.to_f64() / 100.0, text })
+}
+
+/// What Whisper writes where it hears nobody, such as "[BLANK_AUDIO]" or "(silence)". What it writes for music stays: that is
+/// what subtitles for those who do not hear say too.
+priv fn says_nothing(text: str) -> bool {
+    let low = std.text.lower(text)
+    let wrapped = (low.starts_with("[") && low.ends_with("]")) || (low.starts_with("(") && low.ends_with(")"))
+    wrapped && (low.contains("blank") || low.contains("silen") || low.contains("no speech"))
+}
+
+/// Whether the window ended on one time alone: then nothing was said after it, and the whole window is done.
+priv fn single_ending(tokens: [u32], s: Specials) -> bool {
+    let n = tokens.len()
+    n > 1 && tokens[n - 2] < s.times && tokens[n - 1] > s.times
+}

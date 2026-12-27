@@ -1,0 +1,101 @@
+/// WAV files of each kind there is, written here, and damaged ones, and sound at 48 kHz made into the 16 kHz that Whisper hears:
+/// the same tone, as loud, and on time.
+namespace bloodstream.words
+
+/// A WAV file of `samples`, which are `channels` side by side, as `kind` (1 whole numbers, 3 floats) of `bits` each.
+priv fn wav(samples: [f32], channels: u64, rate: u32, kind: u16, bits: u64) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    for v in samples {
+        if kind == 3 { data.push_u32_le(v.to_bits()); continue }
+        let whole = (v.to_f64() * 2_147_483_647.0).to_i64()
+        match bits {
+            8 => data.push_byte((whole / 16_777_216 + 128).to_u8())
+            16 => data.push_u16_le((whole / 65_536).to_u16())
+            24 => data.push_u24_le((whole / 256).to_u32())
+            _ => data.push_u32_le(whole.to_u32())
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le((36 + data.len()).to_u32())
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(kind)
+    b.push_u16_le(channels.to_u16())
+    b.push_u32_le(rate)
+    b.push_u32_le(rate * (channels * bits / 8).to_u32())
+    b.push_u16_le((channels * bits / 8).to_u16())
+    b.push_u16_le(bits.to_u16())
+    b.push_str("data")
+    b.push_u32_le(data.len().to_u32())
+    b.push_bytes(data.view_of())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn tone(hz: f64, rate: f64, count: u64) -> Vec<f32> { [(0.5 * (2.0 * std.f64.PI * hz * n.to_f64() / rate).sin()).to_f32() for n in 0..count] }
+
+/// How loud `hz` is in `pcm` at 16 kHz, away from both ends.
+priv fn loudness(pcm: [f32], hz: f64) -> f64 {
+    let (re, im): (f64, f64) = (0.0, 0.0)
+    let (from, to) = (pcm.len() / 5, pcm.len() * 4 / 5)
+    for i in from..to {
+        let turn = 2.0 * std.f64.PI * hz * i.to_f64() / 16_000.0
+        re += pcm[i].to_f64() * turn.cos()
+        im += pcm[i].to_f64() * turn.sin()
+    }
+    2.0 * (re * re + im * im).sqrt() / (to - from).to_f64()
+}
+
+test "WAV files of 8, 16, 24 and 32 bits and of floats read the same sound" {
+    let sound: Vec<f32> = [0.0, 0.5, -0.5, 0.25, -1.0, 0.75]
+    for (kind, bits, by) in [(1u16, 8u64, 0.01f32), (1, 16, 0.0001), (1, 24, 0.00001), (1, 32, 0.00001), (3, 32, 0.0)] {
+        let w = Wave.read(wav(sound, 2, 44_100, kind, bits))?
+        assert w.rate == 44_100 && w.channels == 2 && w.samples.len() == 6
+        for i in 0..6u64 { assert (w.samples[i] - sound[i]).abs() <= by }
+    }
+}
+
+test "sound at 48 kHz in two ears is heard at 16 kHz in one: the same tone, as loud, and a click comes when it came" {
+    let left = tone(1000.0, 48_000.0, 48_000)
+    let both: Vec<f32> = []
+    for i in 0..48_000u64 { both.push(if i == 24_000 { 1.0 } else { left[i] * 0.5 }); both.push(if i == 24_000 { 1.0 } else { left[i] * 1.5 }) }
+    let heard = Wave.read(wav(both, 2, 48_000, 3, 32))?.heard()
+    assert heard.len() >= 15_990 && heard.len() <= 16_010
+    assert (loudness(heard, 1000.0) - 0.5).abs() < 0.02 && loudness(heard, 3000.0) < 0.01
+    // The click is the loudest sample, a third as far in, give or take a quarter of a millisecond.
+    let top: u64 = 0
+    for i in 0..heard.len() { if heard[i].abs() > heard[top].abs() { top = i } }
+    assert top >= 7_996 && top <= 8_004
+    // Sound that is already at 16 kHz stays as it is.
+    let same = Wave.read(wav(tone(500.0, 16_000.0, 1600), 1, 16_000, 3, 32))?.heard()
+    assert same == tone(500.0, 16_000.0, 1600)
+}
+
+/// What became of a file: refused, or how many samples it had.
+priv fn read_wave(bytes: [u8]) -> str {
+    let w: Result<Wave, std.Malformed> = try Wave.read(bytes)
+    match move w { .Ok(w) => "${w.samples.len()}", .Err(_) => "refused" }
+}
+
+test "damaged WAV files are refused, or read as far as they go" {
+    let good = wav(tone(500.0, 16_000.0, 100), 1, 16_000, 1, 16)
+    assert read_wave(good) == "100"
+    // Cut short anywhere: refused before the sound begins, and after that as much of it as is there.
+    for cut in 0..good.len() { assert read_wave(good.view_of()[..cut]) == (if cut < 44 { "refused" } else { "${(cut - 44) / 2}" }) }
+    // A part that says it is far longer than the file.
+    let long = good.clone()
+    for i in 40..44u64 { long[i] = 0xFF }
+    assert read_wave(long) == "100"
+    let huge_fmt = good.clone()
+    for i in 16..20u64 { huge_fmt[i] = 0xFF }
+    assert read_wave(huge_fmt) == "refused"
+    // No channels, no speed, or a kind of sound that is not numbers.
+    for (at, count, v) in [(22u64, 2u64, 0u8), (24, 4, 0), (20, 1, 2), (34, 1, 12)] {
+        let bad = good.clone()
+        for i in at..at + count { bad[i] = v }
+        assert read_wave(bad) == "refused"
+    }
+    let other = good.clone()
+    other[8] = 'A'
+    assert read_wave(other) == "refused"
+}

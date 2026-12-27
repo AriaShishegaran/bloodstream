@@ -1,0 +1,63 @@
+/// The half of Whisper that writes: given what the ear made of 30 seconds and the words so far, how likely each word is to come
+/// next. What it worked out for the words before is kept, so that each new one costs only itself.
+namespace bloodstream.words
+
+/// What the writing half keeps while it writes about one window of sound.
+pub struct Writing {
+    /// For each layer, the keys and values of what was heard, as `heads_of` and `turned_heads` gave them.
+    priv heard_keys: Vec<Vec<f32>>
+    priv heard_values: Vec<Vec<f32>>
+    /// For each layer, the keys and values of every word so far, as rows.
+    priv keys: Vec<Vec<f32>>
+    priv values: Vec<Vec<f32>>
+    /// How many words it has taken.
+    pub count: u64
+}
+
+/// Ready to write about `heard`, which `listen` gave.
+pub fn Whisper.writing(w: Whisper, heard: [f32]) -> Writing needs { std.tasks.Tasks } {
+    let s = w.model.shape
+    let (hk, hv): (Vec<Vec<f32>>, Vec<Vec<f32>>) = ([], [])
+    for layer in w.writing {
+        let .Some(cross) = layer.cross else { continue }
+        let (k, v) = cross.keys(heard, s.audio_ctx, w.model.bytes, false)
+        hk.push(heads_of(k, s.audio_ctx, s.text_head))
+        hv.push(turned_heads(v, s.audio_ctx, s.text_head))
+    }
+    let none: Vec<Vec<f32>> = [[] for _ in 0..s.text_layer]
+    Writing { heard_keys: hk, heard_values: hv, keys: none.clone(), values: none, count: 0 }
+}
+
+/// Takes `tokens` after those it has, and says how likely each word is to come after the last of them, before it is softened:
+/// one number for each word that the model knows. Nothing when there is no room left for them.
+pub fn Whisper.next(w: Whisper, mut wr: Writing, tokens: [u32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let s = w.model.shape
+    let (n, t, past) = (s.text_state, tokens.len(), wr.count)
+    if t == 0 || past + t > s.text_ctx { return [] }
+    let bytes = w.model.bytes.view_of()
+    let x: Vec<f32> = Vec.filled(t * n, 0.0)
+    for i in 0..t {
+        let id = std.num.min(tokens[i].to_u64(), s.vocab - 1)
+        for j in 0..n { x[i * n + j] = half(bytes, w.words.at + (id * n + j) * 2) + w.written_places[(past + i) * n + j] }
+    }
+    let l: u64 = 0
+    for layer in w.writing {
+        let q = layer.look.ask(x, t, bytes, s.text_head)
+        let (k, v) = layer.look.keys(x, t, bytes, true)
+        wr.keys[l].append_copy(k)
+        wr.values[l].append_copy(v)
+        let all = past + t
+        let seen = attend(heads_of(q, t, s.text_head), heads_of(wr.keys[l], all, s.text_head), turned_heads(wr.values[l], all, s.text_head), Sizes { asked: t, seen: all, heads: s.text_head, before: .Some(past) })
+        layer.look.answer(mut x, seen, t, bytes)
+        if layer.cross is .Some(cross) {
+            let cq = cross.ask(x, t, bytes, s.text_head)
+            let heard = attend(heads_of(cq, t, s.text_head), wr.heard_keys[l], wr.heard_values[l], Sizes { asked: t, seen: s.audio_ctx, heads: s.text_head, before: .None })
+            cross.answer(mut x, heard, t, bytes)
+        }
+        layer.think.apply(mut x, t, bytes)
+        l += 1
+    }
+    wr.count = past + t
+    let last = normalize(x[(t - 1) * n..t * n], n, w.written_gain, w.written_shift)
+    times_weight(last, 1, bytes, w.words, [])
+}

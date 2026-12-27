@@ -1,0 +1,75 @@
+/// The words that Whisper writes made into lines: the special words where whisper.cpp has them, letters cut in two made whole,
+/// times made into when a line begins and ends, and the rules of what may come next.
+namespace bloodstream.words
+
+test "the special words are where whisper.cpp has them, for a model of many languages, one of English, and the newest" {
+    let many = Specials.of(51_865)
+    assert many.end == 50_257 && many.start == 50_258 && many.english == 50_358 && many.same == 50_359 && many.silence == 50_362 && many.times == 50_364
+    assert many.languages == 99 && many.language("en") == .Some(50_259) && many.language("de") == .Some(50_261) && many.language("yue") is .None
+    assert many.code(50_261) == "de" && many.code(50_257) == "" && many.code(50_358) == ""
+    let english = Specials.of(51_864)
+    assert english.end == 50_256 && english.times == 50_363 && english.languages == 0 && english.language("en") is .None
+    let newest = Specials.of(51_866)
+    assert newest.times == 50_365 && newest.language("yue") == .Some(50_358)
+}
+
+/// Words as a model has them: bits of words, two halves of an é, and a space.
+priv fn few_words() -> Vec<Vec<u8>> { [b"Hello".to_vec(), b" world".to_vec(), b".".to_vec(), b" Bye".to_vec(), [0xC3], [0xA9], b" caf".to_vec(), b" ".to_vec()] }
+
+test "what the words say, with a letter cut in two made whole and the special words left out" {
+    let s = Specials.of(51_865)
+    assert text_of(few_words(), s, [6, 4, 5, s.times, s.end]) == " café"
+    // Half a letter alone is not text, and is said so.
+    assert text_of(few_words(), s, [6, 4]) == " caf\u{FFFD}"
+    assert text_of(few_words(), s, [99_999, 0]) == "Hello"
+    assert space_of(few_words()) == .Some(7) && space_of([]) is .None
+}
+
+test "each line is between two times, said in hundredths after where the window begins" {
+    let s = Specials.of(51_865)
+    // At 10 s: "Hello world." from 0.00 to 2.00 in the window, and "Bye" from 2.00 to 3.00.
+    let lines = lines_of(few_words(), s, [s.times, 0, 1, 2, s.times + 100, s.times + 100, 3, s.times + 150], 1000, 300, 100_000)
+    assert lines == [bloodstream.media.Line { from: 10.0, to: 12.0, text: "Hello world." }, bloodstream.media.Line { from: 12.0, to: 13.0, text: "Bye" }]
+    // What has begun and not ended lasts as far as the window got, but not past the end of the sound.
+    let open = lines_of(few_words(), s, [s.times + 50, 3], 0, 3000, 2500)
+    assert open == [bloodstream.media.Line { from: 1.0, to: 25.0, text: "Bye" }]
+    // Times with nothing between them make no line.
+    assert lines_of(few_words(), s, [s.times, s.times + 10, s.times + 10, s.times + 20], 0, 40, 100_000).is_empty()
+    assert lines_of(few_words(), s, [], 0, 3000, 100_000).is_empty()
+}
+
+/// The words that may come next after `tokens`, of a model of many languages where each is as likely as the next but `likely`,
+/// which is far likelier.
+priv fn allowed(tokens: [u32], timed: bool, seek_delta: u64, likely: u32) -> Vec<u64> {
+    let s = Specials.of(51_865)
+    let odds: Vec<f32> = Vec.filled(51_865, 0.0)
+    odds[likely.to_u64()] = 20.0
+    let chances = sift(mut odds, tokens, s, Sift { warmth: 0.0, timed, seek_delta, space: 220 })
+    [i for i in 0..51_865u64 if chances[i] > -std.f32.INFINITY]
+}
+
+test "a window begins with a time in its first second, a line ends at a time, and time goes forward" {
+    let s = Specials.of(51_865)
+    let t = s.times.to_u64()
+    // At first, a time, even when a word is likelier than any one time: one of the first 51.
+    assert allowed([], false, 3000, 5) == [i for i in t..t + 51]
+    // After a word, no time before the last one, and no special word but the end.
+    let after_word = allowed([s.times + 10, 5], true, 20, 5)
+    assert !after_word.contains(t + 9)
+    assert !after_word.contains(s.start.to_u64())
+    assert !after_word.contains(s.english.to_u64())
+    assert after_word.contains(5)
+    // After a line has ended at a time: another time, where the next begins, or the end, but no word however likely.
+    let ended = allowed([s.times + 10, 5, s.times + 20], true, 40, s.end)
+    assert ended.contains(s.end.to_u64()) && ended.contains(t + 20) && !ended.contains(5) && !ended.contains(t + 19)
+    // After two times, a word, and never a third time.
+    let begun = allowed([s.times + 10, 5, s.times + 20, s.times + 20], true, 40, 5)
+    assert begun.contains(5) && !begun.any({ i => i >= t })
+}
+
+test "a window that says the same few words over and over is told from one that says many" {
+    assert variety([7, 7, 7, 7, 7, 7, 7, 7]) == 0.0
+    assert (variety([i for i in 0..32u32]) - 3.4657).abs() < 0.001
+    let s = Specials.of(51_865)
+    assert single_ending([5, s.times + 20], s) && !single_ending([s.times + 10, s.times + 20], s) && !single_ending([s.times + 20], s)
+}

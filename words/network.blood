@@ -1,0 +1,145 @@
+/// Whisper's network, found in a model file: what hears (the encoder) and what writes (the decoder), each a few layers of
+/// attention and thinking. Every weight is looked up once, with the size it must have, so that a file with a wrong one is refused
+/// here and nothing later reads past what is there.
+namespace bloodstream.words
+
+/// Where to look, and how much to make of what is seen: a layer of attention, with the norm before it.
+pub struct Attention {
+    priv gain: Vec<f32>
+    priv shift: Vec<f32>
+    priv query: Tensor
+    priv query_bias: Vec<f32>
+    priv key: Tensor
+    priv value: Tensor
+    priv value_bias: Vec<f32>
+    priv out: Tensor
+    priv out_bias: Vec<f32>
+}
+
+/// A layer that thinks over each moment on its own: wider, bent, and narrow again.
+pub struct Thinking {
+    priv gain: Vec<f32>
+    priv shift: Vec<f32>
+    priv up: Tensor
+    priv up_bias: Vec<f32>
+    priv down: Tensor
+    priv down_bias: Vec<f32>
+}
+
+/// One layer of either half. What hears has no `cross`.
+pub struct Layer { priv look: Attention, priv cross: Option<Attention>, priv think: Thinking }
+
+/// Whisper, ready to hear and to write.
+pub struct Whisper {
+    pub model: Model
+    priv first: Tensor
+    priv first_bias: Vec<f32>
+    priv second: Tensor
+    priv second_bias: Vec<f32>
+    priv heard_places: Vec<f32>
+    priv hearing: Vec<Layer>
+    priv heard_gain: Vec<f32>
+    priv heard_shift: Vec<f32>
+    priv words: Tensor
+    priv written_places: Vec<f32>
+    priv writing: Vec<Layer>
+    priv written_gain: Vec<f32>
+    priv written_shift: Vec<f32>
+}
+
+/// Finds the whole network in `model`, or says where it is not as it should be.
+pub fn Whisper.of(move model: Model) -> Whisper fails { std.Malformed } {
+    let s = model.shape
+    let (n, w) = (s.audio_state, s.text_state)
+    // A head of 64 numbers each is what every Whisper has, and the sound has to fit the window that it was made for.
+    // And the special words, with a time for each 20 ms of a window, have to be words that it knows.
+    let enough = Specials.of(s.vocab).times.to_u64() + 1501
+    if n == 0 || w == 0 || s.audio_head == 0 || s.text_head == 0 || n % s.audio_head != 0 || w % s.text_head != 0 || s.audio_ctx * 2 * 160 != 480_000 || s.mels == 0 || s.text_ctx < 8 || s.vocab < enough {
+        fail std.Malformed { at: 4 }
+    }
+    let hearing: Vec<Layer> = []
+    for i in 0..s.audio_layer {
+        let at = "encoder.blocks.$i"
+        hearing.push(Layer { look: attention(model, at, "attn", n)?, cross: .None, think: thinking(model, at, n)? })
+    }
+    let writing: Vec<Layer> = []
+    for i in 0..s.text_layer {
+        let at = "decoder.blocks.$i"
+        writing.push(Layer { look: attention(model, at, "attn", w)?, cross: .Some(attention(model, at, "cross_attn", w)?), think: thinking(model, at, w)? })
+    }
+    Whisper {
+        first: model.weight("encoder.conv1.weight", 3, s.mels * n)?.rows_of(3 * s.mels)
+        first_bias: model.floats("encoder.conv1.bias", 1, n)?
+        second: model.weight("encoder.conv2.weight", 3, n * n)?.rows_of(3 * n)
+        second_bias: model.floats("encoder.conv2.bias", 1, n)?
+        heard_places: model.floats("encoder.positional_embedding", n, s.audio_ctx)?
+        hearing
+        heard_gain: model.floats("encoder.ln_post.weight", n, 1)?
+        heard_shift: model.floats("encoder.ln_post.bias", n, 1)?
+        words: model.weight("decoder.token_embedding.weight", w, s.vocab)?
+        written_places: model.floats("decoder.positional_embedding", w, s.text_ctx)?
+        writing
+        written_gain: model.floats("decoder.ln.weight", w, 1)?
+        written_shift: model.floats("decoder.ln.bias", w, 1)?
+        model
+    }
+}
+
+priv fn attention(m: Model, at: str, kind: str, n: u64) -> Attention fails { std.Malformed } {
+    Attention {
+        gain: m.floats("$at.${kind}_ln.weight", n, 1)?
+        shift: m.floats("$at.${kind}_ln.bias", n, 1)?
+        query: m.weight("$at.$kind.query.weight", n, n)?
+        query_bias: m.floats("$at.$kind.query.bias", n, 1)?
+        key: m.weight("$at.$kind.key.weight", n, n)?
+        value: m.weight("$at.$kind.value.weight", n, n)?
+        value_bias: m.floats("$at.$kind.value.bias", n, 1)?
+        out: m.weight("$at.$kind.out.weight", n, n)?
+        out_bias: m.floats("$at.$kind.out.bias", n, 1)?
+    }
+}
+
+priv fn thinking(m: Model, at: str, n: u64) -> Thinking fails { std.Malformed } {
+    Thinking {
+        gain: m.floats("$at.mlp_ln.weight", n, 1)?
+        shift: m.floats("$at.mlp_ln.bias", n, 1)?
+        up: m.weight("$at.mlp.0.weight", n, 4 * n)?
+        up_bias: m.floats("$at.mlp.0.bias", 4 * n, 1)?
+        down: m.weight("$at.mlp.2.weight", 4 * n, n)?
+        down_bias: m.floats("$at.mlp.2.bias", n, 1)?
+    }
+}
+
+/// `x`, `t` rows of `n`, after a layer of thinking, which is added to it.
+pub fn Thinking.apply(th: Thinking, mut x: Vec<f32>, t: u64, bytes: [u8]) needs { std.tasks.Tasks } {
+    let h = normalize(x, th.gain.len(), th.gain, th.shift)
+    let wide = times_weight(h, t, bytes, th.up, th.up_bias)
+    bend(mut wide.view_of_mut())
+    let back = times_weight(wide, t, bytes, th.down, th.down_bias)
+    add_into(mut x.view_of_mut(), back)
+}
+
+/// What `x` asks of each moment it looks at: its queries, made from its norm, and scaled by the square root of the numbers of
+/// a head, so that their sums with the keys do not grow with the heads.
+pub fn Attention.ask(a: Attention, x: [f32], t: u64, bytes: [u8], heads: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let h = normalize(x, a.gain.len(), a.gain, a.shift)
+    let q = times_weight(h, t, bytes, a.query, a.query_bias)
+    let by = 1.0 / (a.gain.len() / heads).to_f32().sqrt()
+    for v in mut q { v = v * by }
+    q
+}
+
+/// The keys and the values of `t` rows of `x`, which is normed first when it is the layer's own input.
+pub fn Attention.keys(a: Attention, x: [f32], t: u64, bytes: [u8], own: bool) -> (Vec<f32>, Vec<f32>) needs { std.tasks.Tasks } {
+    if own {
+        let h = normalize(x, a.gain.len(), a.gain, a.shift)
+        return (times_weight(h, t, bytes, a.key, []), times_weight(h, t, bytes, a.value, a.value_bias))
+    }
+    (times_weight(x, t, bytes, a.key, []), times_weight(x, t, bytes, a.value, a.value_bias))
+}
+
+/// What was seen, `t` rows split in heads, made into the layer's answer and added to `x`.
+pub fn Attention.answer(a: Attention, mut x: Vec<f32>, seen: [f32], t: u64, bytes: [u8]) needs { std.tasks.Tasks } {
+    let back = times_weight(seen, t, bytes, a.out, a.out_bias)
+    add_into(mut x.view_of_mut(), back)
+}

@@ -1,0 +1,14 @@
+/// Hears what is said in a film, and writes it down as lines of subtitles: in the language it is said in, or in English. It runs on
+/// this computer alone, with OpenAI's Whisper in the file that whisper.cpp keeps it in. It opens no file and no connection:
+/// whoever uses it hands over the file and the sound.
+Package {
+    name: "bloodstream.words"
+    caps: []
+    test_caps: [.Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bloodstream.media" }
+        // blood-media changes how fast the sound goes, to the 16 kHz that Whisper hears.
+        Dep { name: "media.resample", source: .Git { url: "https://github.com/mweinbach/blood-media.git", rev: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce", path: "pkg/media/resample" } }
+        Dep { name: "media.core", source: .Git { url: "https://github.com/mweinbach/blood-media.git", rev: "a44e0f8f9bbf1e4da4dbcd01ff1e6efcf51f15ce", path: "pkg/media/core" } }
+    ]
+}
