@@ -39,6 +39,7 @@ This page describes the newest code. The download is version 0.1.6, and this cam
 - **Channels that come as one endless stream,** as television itself sends them, play on a Mac too.
 - **MP2,** the sound of much of Europe’s television, plays on a Mac, also in an MKV.
 - **Channels and films from a web address** that want to be asked in a certain way, as some add-ons say, now play.
+- **Dragging over a film** no longer pauses it. Only a press does.
 
 ### Linux
 
