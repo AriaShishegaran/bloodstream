@@ -48,7 +48,7 @@ cd bloodstream
 scripts/linux --install
 ```
 
-It finds, plays and keeps your films and shows as on a Mac, and plays more kinds of files. It sends films to a Chromecast too, which has been tried with a stand-in, and not with a real television yet. If your television does not get the film, a firewall is in the way: `sudo ufw allow 47810/tcp` lets it in, on Omarchy for one. There is no AirPlay. It tells your desktop what plays, by MPRIS, so the media keys, the desktop’s own controls and `playerctl` reach the film, and it keeps the screen on while one plays. That was tried with `playerctl`, and not on a desktop yet. **It was tried on Debian 13 in a virtual machine, on Wayland and X11, without sound, and not on a real computer yet.** If you run it on one, please [tell how it went](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml).
+It finds, plays and keeps your films and shows as on a Mac, and plays more kinds of files. It sends films to a Chromecast too, which has been tried with a stand-in, and not with a real television yet. If your television does not get the film, a firewall is in the way: `sudo ufw allow 47810/tcp` lets it in, on Omarchy for one. There is no AirPlay. It tells your desktop what plays, once it plays, by MPRIS, so the media keys, the desktop’s own controls and `playerctl` reach the film, and it keeps the screen on while one plays. That was tried with `playerctl`, and not on a desktop yet. **It was tried on Debian 13 in a virtual machine, on Wayland and X11, without sound, and not on a real computer yet.** If you run it on one, please [tell how it went](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml).
 
 ### Build it yourself on a Mac
 

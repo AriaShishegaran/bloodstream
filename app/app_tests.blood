@@ -280,6 +280,17 @@ test "a media key does what the key in the player does, and Control Center hears
     assert a.told() is .None && !a.is_watching()
 }
 
+test "a desktop on Linux hears of a film only once it plays" {
+    for name in ["finding", "opening"] {
+        let a = sample(name) ?? App {}
+        assert "$name ${a.told() is .Some(_)} ${a.shown() is .Some(_)}" == "$name true false"
+    }
+    let a = sample("playing") ?? App {}
+    assert a.shown() is .Some(t) && t.playing && t.title == a.watch[0].title.name
+    a.close_film()
+    assert a.shown() is .None
+}
+
 test "Settings in the menu opens them, and a film floats meanwhile" {
     let a = sample("playing") ?? App {}
     a.grant_wish(.Settings)

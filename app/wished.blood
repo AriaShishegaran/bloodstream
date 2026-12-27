@@ -33,3 +33,10 @@ pub fn App.told(a: App) -> Option<bloodstream.wishes.Told> {
     let line = if w.detail is .Some(d) && d.episode(w.video) is .Some(i) && !d.episodes[i].name.is_empty() { "${w.label} · ${d.episodes[i].name}" } else { w.label.clone() }
     .Some(bloodstream.wishes.Told { title: w.title.name.clone(), line, length: w.length, time: w.time, playing: !w.paused, moves: w.stage is .Playing && !w.paused && !w.stalled && !w.going && !w.held, next: a.next_episode() is .Some(_), before: a.episode_before() is .Some(_), poster: w.title.poster.clone(), volume: if a.muted { 0.0 } else { a.volume } })
 }
+
+/// What a desktop on Linux is told: only a film that plays. One that is still looked for may never come, and the desktop would show it
+/// as playing meanwhile.
+pub fn App.shown(a: App) -> Option<bloodstream.wishes.Told> {
+    if !a.is_watching() || !(a.watch[0].stage is .Playing) { return .None }
+    a.told()
+}
