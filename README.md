@@ -18,14 +18,11 @@ A Mac app for films and shows that looks like the services you know. It is made 
 
 **[Download Bloodstream](https://github.com/erik-kroon/bloodstream/releases/latest)**, open the disk image, and drag Bloodstream to Applications. You need a Mac with Apple silicon and macOS 15 or later.
 
-The download has no certificate from Apple yet, so macOS stops it the first time you open it. To allow it, open **System Settings › Privacy & Security**, scroll down to the line about Bloodstream, and choose **Open Anyway**. You do this once for each version. If you would rather not, build it yourself: then macOS does not ask.
+It is signed by Drastic AB and checked by Apple, so it opens like any other app.
 
 ### Not in the download yet
 
-This page describes the newest code. The download is version 0.1.2, and these came after it. To have them now, build it yourself.
-
-- A film whose sound is DTS or Dolby TrueHD plays. Version 0.1.2 takes another source for such a film.
-- The subtitles that are on go along to a television.
+Nothing at the moment: the download is version 0.1.3, and that is the newest code.
 
 ### Build it yourself
 
