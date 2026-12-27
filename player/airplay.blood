@@ -60,19 +60,3 @@ pub fn Beam.change(mut b: Beam, url: str, start: f64) -> bool needs { Native } {
 
 /// Takes the film back from the television, and lets go of it.
 pub fn Beam.close(mut b: Beam) needs { Native } { if std.os.target() is .MacOs { b.mac[0].close() } }
-
-// ---- on a Mac
-
-/// To be written.
-priv struct MacBeam { start: f64 }
-priv fn MacBeam.open(_url: str, start: f64) -> Option<MacBeam> { .Some(MacBeam { start }) }
-priv fn MacBeam.ask(mut b: MacBeam, _host: u64, _at: (f64, f64, f64, f64)) -> bool { b.start < 0.0 }
-priv fn MacBeam.is_asking(_b: MacBeam) -> bool { false }
-priv fn MacBeam.tend(mut b: MacBeam) { b.start += 0.0 }
-priv fn MacBeam.there(_b: MacBeam) -> There { There {} }
-priv fn MacBeam.play(mut b: MacBeam) { b.start += 0.0 }
-priv fn MacBeam.pause(mut b: MacBeam) { b.start += 0.0 }
-priv fn MacBeam.seek(mut b: MacBeam, to: f64) { b.start = to }
-priv fn MacBeam.set_volume(mut b: MacBeam, _volume: f64, _muted: bool) { b.start += 0.0 }
-priv fn MacBeam.close(mut b: MacBeam) { b.start += 0.0 }
-priv fn MacBeam.change(mut b: MacBeam, _url: str, start: f64) -> bool { b.start = start; false }

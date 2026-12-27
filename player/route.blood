@@ -1,0 +1,85 @@
+/// Whether a television has the film. macOS says only whether it plays there at this moment, and that is not the same: the word drops for a
+/// moment when the film jumps or another one takes its place, and nobody has written down whether it comes at all before something
+/// plays. So this says when to try, and how long to wait before either answer is believed.
+namespace bloodstream.player
+
+/// What there is to know in one turn.
+@derive(Copy)
+struct Glance {
+    /// macOS says that the film plays on a television.
+    abroad: bool = false
+    /// It shall not play now.
+    rests: bool = false
+    /// The film is still being fetched, so nothing can be expected yet.
+    fetches: bool = false
+    /// Apple's list is open, or the film has ended and the next one is still to come.
+    waits: bool = false
+}
+
+/// What is to be done now.
+@derive(Copy, Eq, Show)
+enum Turn {
+    Nothing
+    /// Let it play here without a sound, for only then may macOS say that a television has it.
+    Try
+    /// No television was chosen.
+    GiveUp
+    /// A television has it, or has it again.
+    Take
+    /// It has it no more.
+    Lose
+}
+
+/// Every time that is passed in here is of one clock, in nanoseconds.
+@derive(Copy)
+struct Route {
+    /// Whether a television has it.
+    has: bool = false
+    /// Without a word from macOS that it plays there: since when, and since when that could be otherwise.
+    priv quiet: Option<Quiet> = .None
+    /// Since when it rests on the television.
+    priv rested: Option<u64> = .None
+    /// The word was seen to stay while the film rested there, so it tells something then too.
+    priv stays: bool = false
+}
+
+@derive(Copy)
+priv struct Quiet { since: u64, calm: u64 }
+
+/// How long after the choice a television has to begin.
+priv const CHOICE_NS: u64 = 10_000_000_000
+/// How long the word may be gone before the television counts as gone too.
+priv const GONE_NS: u64 = 5_000_000_000
+/// A film that is still being fetched is waited for, but no longer than this.
+priv const LATE_NS: u64 = 40_000_000_000
+
+/// Whether it plays here without a sound, to find out whether a television was chosen.
+fn Route.is_trying(r: Route) -> bool { !r.has && r.quiet is .Some(_) }
+
+fn Route.step(mut r: Route, g: Glance, now: u64) -> Turn {
+    if g.abroad { return r.hear(g.rests, now) }
+    r.rested = .None
+    // While somebody chooses, or nothing is left to play, all is open. And whether the word stays while a film rests there is known only once it was seen to.
+    if g.waits || r.has && g.rests && !r.stays {
+        let begins = !r.has && r.quiet is .None
+        r.quiet = .Some(Quiet { since: now, calm: now })
+        return if begins { .Try } else { .Nothing }
+    }
+    let q = match r.quiet { .Some(q) => q, .None => if r.has { Quiet { since: now, calm: now } } else { return .Nothing } }
+    let calm = if g.fetches && now - q.since < LATE_NS { now } else { q.calm }
+    r.quiet = .Some(Quiet { since: q.since, calm })
+    if now - calm < if r.has { GONE_NS } else { CHOICE_NS } { return .Nothing }
+    let had = r.has
+    r.has = false
+    r.quiet = .None
+    if had { .Lose } else { .GiveUp }
+}
+
+/// macOS says that it plays there.
+priv fn Route.hear(mut r: Route, rests: bool, now: u64) -> Turn {
+    if !rests { r.rested = .None } else if r.rested is .Some(since) { r.stays = r.stays || now - since > GONE_NS } else { r.rested = .Some(now) }
+    let news = !r.has || r.quiet is .Some(_)
+    r.has = true
+    r.quiet = .None
+    if news { .Take } else { .Nothing }
+}

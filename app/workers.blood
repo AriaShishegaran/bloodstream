@@ -19,6 +19,8 @@ priv struct Now {
     try_number: u64 = 0
     hash: str = ""
     coming: u64 = 0
+    /// Somebody still waits for the film that is got ready for a television with AirPlay.
+    beam: bool = false
     ahead_try: u64 = 0
     ahead: str = ""
     /// The sources that were begun with lately, to add them again as they were when the engine fell.
@@ -67,6 +69,11 @@ pub fn Hands.tell_coming(h: Hands, try_number: u64) { h.now.with_mutex { mut n =
 
 /// Whether the next episode of the try `try_number` is still wanted, and the app goes on.
 pub fn Hands.wants_coming(h: Hands, try_number: u64) -> bool { !h.is_stopping() && h.now.with_mutex { mut n => n.coming == try_number } }
+
+/// Says whether anybody still waits for the film that is got ready for a television with AirPlay.
+pub fn Hands.tell_beam(h: Hands, wanted: bool) { h.now.with_mutex { mut n => n.beam = wanted } }
+
+pub fn Hands.wants_beam(h: Hands) -> bool { !h.is_stopping() && h.now.with_mutex { mut n => n.beam } }
 
 /// Says that the `Ahead` of the try `try_number` fetches the torrent `hash` now, or "" when it is through.
 pub fn Hands.fetch_ahead(h: Hands, try_number: u64, hash: str) {

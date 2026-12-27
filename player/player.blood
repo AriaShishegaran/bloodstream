@@ -5,7 +5,7 @@
 namespace bloodstream.player
 
 /// Everything this package asks of the computer.
-pub bundle Native = { Av, mackit.base.Cf, Mpv }
+pub bundle Native = { Av, mackit.base.Cf, mackit.base.Runtime, Mpv }
 
 @derive(Eq, Show)
 pub enum State {

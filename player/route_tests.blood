@@ -1,0 +1,94 @@
+/// When a television counts as having the film, and when not.
+namespace bloodstream.player
+
+priv const S: u64 = 1_000_000_000
+
+/// Steps four times a second from `from` to `to` seconds, and says all that was to be done, with the second it came in.
+priv fn pass(mut r: Route, g: Glance, from: u64, to: u64) -> Vec<(Turn, u64)> {
+    let out: Vec<(Turn, u64)> = []
+    for i in from * 4..to * 4 {
+        let turn = r.step(g, i * (S / 4))
+        if turn != .Nothing { out.push((turn, i / 4)) }
+    }
+    out
+}
+
+/// A film that plays on a television since the first second.
+priv fn abroad() -> Route {
+    let r = Route {}
+    let _ = pass(mut r, Glance { waits: true }, 0, 1)
+    let _ = pass(mut r, Glance { abroad: true }, 1, 2)
+    r
+}
+
+test "nothing plays before somebody was asked" {
+    let r = Route {}
+    assert pass(mut r, Glance {}, 0, 60).is_empty() && !r.has && !r.is_trying()
+}
+
+test "it is tried as soon as the list opens, and the film is there when macOS says so, while the list is open or after it" {
+    let r = Route {}
+    assert pass(mut r, Glance { waits: true }, 0, 30) == [(.Try, 0)] && r.is_trying() && !r.has
+    let later = r
+    assert pass(mut r, Glance { waits: true, abroad: true }, 30, 31) == [(.Take, 30)] && r.has && !r.is_trying()
+    assert pass(mut later, Glance {}, 30, 36).is_empty()
+    assert pass(mut later, Glance { abroad: true }, 36, 40) == [(.Take, 36)] && later.has
+}
+
+test "a list that was closed without a choice ends the trial, and it can be opened again" {
+    let r = Route {}
+    let _ = pass(mut r, Glance { waits: true }, 0, 5)
+    assert pass(mut r, Glance {}, 5, 60) == [(.GiveUp, 14)] && !r.has && !r.is_trying()
+    assert pass(mut r, Glance { waits: true }, 60, 61) == [(.Try, 60)]
+}
+
+test "a film that is still being fetched gets more time, but not for ever" {
+    let r = Route {}
+    let _ = pass(mut r, Glance { waits: true }, 0, 1)
+    assert pass(mut r, Glance { fetches: true }, 1, 20).is_empty() && pass(mut r, Glance {}, 20, 28).is_empty()
+    assert pass(mut r, Glance { abroad: true }, 28, 29) == [(.Take, 28)]
+    let never = Route {}
+    let _ = pass(mut never, Glance { waits: true }, 0, 1)
+    assert pass(mut never, Glance { fetches: true }, 1, 120) == [(.GiveUp, 50)]
+}
+
+test "a moment without the word is not the end, and the film goes on after it" {
+    let r = abroad()
+    assert pass(mut r, Glance {}, 2, 6).is_empty() && r.has
+    assert pass(mut r, Glance { abroad: true }, 6, 20) == [(.Take, 6)]
+    // Each such moment counts for itself.
+    assert pass(mut r, Glance {}, 20, 24).is_empty() && r.has
+}
+
+test "a television that stays away is gone" {
+    let r = abroad()
+    assert pass(mut r, Glance {}, 2, 60) == [(.Lose, 7)] && !r.has && !r.is_trying()
+}
+
+test "a far jump or the next film may take its time to come" {
+    let r = abroad()
+    assert pass(mut r, Glance { fetches: true }, 2, 30).is_empty() && r.has
+    assert pass(mut r, Glance {}, 30, 60) == [(.Lose, 34)]
+    let stuck = abroad()
+    assert pass(mut stuck, Glance { fetches: true }, 2, 120) == [(.Lose, 46)]
+}
+
+test "a pause does not lose the television when the word goes with it" {
+    let r = abroad()
+    assert pass(mut r, Glance { rests: true }, 2, 600).is_empty() && r.has
+    // It has its time again to come back when the film goes on.
+    assert pass(mut r, Glance {}, 600, 604).is_empty()
+    assert pass(mut r, Glance { abroad: true }, 604, 610) == [(.Take, 604)]
+}
+
+test "a television that kept its word through a pause is missed in one" {
+    let r = abroad()
+    assert pass(mut r, Glance { abroad: true, rests: true }, 2, 10).is_empty()
+    assert pass(mut r, Glance { rests: true }, 10, 60) == [(.Lose, 15)]
+}
+
+test "whoever chooses another television, or waits for the next film, has all the time for it" {
+    let r = abroad()
+    assert pass(mut r, Glance { waits: true }, 2, 90).is_empty() && r.has
+    assert pass(mut r, Glance { waits: true, abroad: true }, 90, 91) == [(.Take, 90)]
+}

@@ -1,0 +1,342 @@
+/// A film on a television with AirPlay, with AVFoundation, and Apple's list of televisions, with AVKit. `Beam` in `airplay.blood` hands
+/// everything on to it.
+///
+/// The film has a player of its own, which plays aloud only while macOS says that a television has it. In between it can run here too, for
+/// macOS may not say so before something plays, but never with a sound.
+namespace bloodstream.player
+
+struct MacBeam {
+    priv player: mackit.base.Ref
+    priv item: mackit.base.Ref
+    /// An `AVPlayerLayer` that is in no window. A player whose pictures nobody wants could send a television the sound alone.
+    priv layer: mackit.base.Ref
+    /// Hears from macOS. Its memory has two numbers: how often Apple's list opened, and how often it closed.
+    priv ear: mackit.base.Ref
+    /// Apple's button, once somebody was asked. The televisions they chose stay with the player and not with it.
+    priv picker: Option<mackit.base.Ref> = .None
+    /// Whether that is in a window.
+    priv shown: bool = false
+    /// When the list was asked for, and how often it had opened by then.
+    priv asked: Option<(u64, u64)> = .None
+    priv route: Route = Route {}
+    /// Where the film is to go on once a television has it.
+    priv start: f64
+    /// Whether it was known what the film is, and whether it was then put at `start` on the television.
+    priv begun: bool = false
+    priv placed: bool = false
+    priv wants_play: bool = true
+    priv muted: bool = false
+    /// Where it was sent, until it is there, and when anything about it was last changed from here.
+    priv goal: Option<f64> = .None
+    priv changed: u64 = 0
+    /// Where it was on the television when that was last known, and how long it is.
+    priv time: f64
+    priv length: f64 = 0.0
+}
+
+/// Apple's list comes a moment after it was asked for, from a program of its own. After this it does not come any more.
+priv const OPENS_NS: u64 = 5_000_000_000
+/// The film is where it was sent when it is this near, and nobody waits longer than this for it to say so.
+priv const NEAR_GOAL: f64 = 2.0
+priv const ARRIVES_NS: u64 = 10_000_000_000
+/// So long after a change from here, what the film does is a consequence of that, and not somebody with the remote control.
+priv const SETTLES_NS: u64 = 3_000_000_000
+/// While nobody has chosen, it does not run further than this from where it is to begin.
+priv const LEASH: f64 = 20.0
+/// The end, as a film that plays says it, and as one does that has stopped: a television tells the time only about each second.
+priv const END: f64 = 0.3
+priv const STOPPED_END: f64 = 2.0
+/// `NSWindowBelow`.
+priv const BELOW: i64 = -1
+priv const ABROAD: str = "externalPlaybackActive"
+
+fn MacBeam.open(url: str, start: f64) -> Option<MacBeam> needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let item = item_at(url)?
+    let player = mackit.base.Cf.retain(Av.player(Av.c_player(), item))
+    Av.set_muted(player, 1)
+    Av.allow_abroad(player, 1)
+    // The display of this Mac may go dark meanwhile.
+    Av.keep_display(player, 0)
+    let ear = mackit.base.class(c"BloodstreamBeamEar", mackit.base.Runtime.c_object()) { made =>
+        for name in [OPENS, CLOSES] { made.answer(name, c"v@:@", Av.list_work()) }
+        made.answer(c"observeValueForKeyPath:ofObject:change:context:", c"v@:@@@^v", Av.abroad_work())
+    }.object(16)
+    Av.watch(player, ear, mackit.base.pooled(ABROAD), 0, .None)
+    let layer = mackit.base.Cf.retain(Av.layer(Av.c_layer(), player))
+    let from = std.num.max(start, 0.0)
+    .Some(MacBeam { player, item, layer, ear, start: from, time: from })
+}
+
+/// The film at `url`. It is yours to release.
+priv fn item_at(url: str) -> Option<mackit.base.Ref> needs { Native } {
+    let item = mackit.base.Cf.retain(Av.item(Av.c_item(), mackit.base.url(mackit.base.pooled(url))?))
+    Av.read_ahead(item, AHEAD_SECONDS)
+    .Some(item)
+}
+
+/// Takes the film back from the television, and lets go of all that belongs to it.
+fn MacBeam.close(mut b: MacBeam) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    Av.set_muted(b.player, 1)
+    Av.pause(b.player)
+    Av.unwatch(b.player, b.ear, mackit.base.pooled(ABROAD))
+    Av.allow_abroad(b.player, 0)
+    if b.picker is .Some(view) {
+        // Pressed once more, the button closes its list.
+        if b.is_open() && button_of(view) is .Some(button) { Av.click(button, .None) }
+        Av.tell(view, .None)
+        Av.give(view, .None)
+        Av.remove(view)
+        mackit.base.Cf.release(view)
+    }
+    b.picker = .None
+    Av.give(b.layer, .None)
+    Av.replace(b.player, .None)
+    for o in [b.layer, b.item, b.player, b.ear] { mackit.base.Cf.release(o) }
+}
+
+// ---- Apple's list
+
+/// What macOS says when the list opens, and when it closes.
+priv const OPENS: std.ffi.CStr = c"routePickerViewWillBeginPresentingRoutes:"
+priv const CLOSES: std.ffi.CStr = c"routePickerViewDidEndPresentingRoutes:"
+
+fn MacBeam.ask(mut b: MacBeam, host: u64, at: (f64, f64, f64, f64)) -> bool needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(window) = Av.window_of(host) else { return false }
+    let .Some(root) = Av.content(window) else { return false }
+    // Pressed once more, the button would close its list.
+    if b.is_asking() { return true }
+    b.press(root, at)
+}
+
+/// Puts Apple's button at the bottom of all that is in the view `root`, and presses it. There nobody sees it, and it takes neither clicks
+/// nor keys from the app: the ui gives those away to every view that lies over its own. Hidden, it would open nothing.
+priv fn MacBeam.press(mut b: MacBeam, root: mackit.base.Ref, at: (f64, f64, f64, f64)) -> bool needs { Native } {
+    let view = b.picker ?? picker_for(b.player, b.ear)
+    b.picker = .Some(view)
+    let .Some(button) = button_of(view) else { return false }
+    Av.put(view, place_in(Av.bounds(root), Av.is_flipped(root) != 0, at))
+    Av.add(root, view, BELOW, .None)
+    b.shown = true
+    // The list points to where the button is, and that has no place before this.
+    Av.arrange(view)
+    b.asked = .Some((std.perf.now_ns(), mackit.base.Runtime.memory(b.ear).number()))
+    Av.click(button, .None)
+    true
+}
+
+/// Where a place counted from the left and the top is in a view that begins at `all`.
+fn place_in(all: Place, flipped: bool, at: (f64, f64, f64, f64)) -> Place {
+    let (left, top, w, h) = at
+    Place { x: all.x + left, y: if flipped { all.y + top } else { all.y + all.h - top - h }, w, h }
+}
+
+/// Apple's button for `player`, without anything to see. It is yours to release.
+fn picker_for(player: mackit.base.Ref, ear: mackit.base.Ref) -> mackit.base.Ref needs { Native } {
+    let view = Av.framed(mackit.base.Cf.alloc(Av.c_picker()), Place { x: 0.0, y: 0.0, w: 32.0, h: 32.0 })
+    Av.give(view, .Some(player))
+    Av.tell(view, .Some(ear))
+    Av.frame_button(view, 0)
+    // As it is, pressed, with a television, and pressed with one.
+    for state in 0..4i64 { Av.paint_button(view, Av.clear(Av.c_color()), state) }
+    view
+}
+
+/// The button inside, which Apple does not promise.
+fn button_of(view: mackit.base.Ref) -> Option<mackit.base.Ref> needs { Native } {
+    let all = Av.views(view)
+    for i in 0..all.count() { if Av.is_kind(all.at(i), Av.c_button()) != 0 { return .Some(all.at(i)) } }
+    .None
+}
+
+/// Whether macOS says that it is open.
+priv fn MacBeam.is_open(b: MacBeam) -> bool needs { Native } {
+    let memory = mackit.base.Runtime.memory(b.ear)
+    memory.number() > memory.offset(8).number()
+}
+
+/// It counts as open from when it was asked for, so that the moment until it is there does not look like a list that was closed.
+fn MacBeam.is_asking(b: MacBeam) -> bool needs { Native } {
+    if b.is_open() { return true }
+    let .Some((when, opened)) = b.asked else { return false }
+    mackit.base.Runtime.memory(b.ear).number() == opened && std.perf.now_ns() - when < OPENS_NS
+}
+
+/// Apple's list opened, or closed.
+@target(os: "macos")
+@c_fn("bloodstream_player_list")
+pub fn on_list(me: Option<mackit.base.Ref>, selector: Option<mackit.base.Ref>, _view: Option<mackit.base.Ref>) {
+    let (.Some(ear), .Some(what)) = (me, selector) else { return }
+    provide { mackit.base.Native } {
+        let count = mackit.base.Runtime.memory(ear).offset(if what == mackit.base.Runtime.selector(OPENS) { 0 } else { 8 })
+        count.set_number(count.number() + 1)
+    }
+}
+
+/// A television took the film, or has it no more. Then this Mac plays on by itself, so the sound goes off here and now, and not when the
+/// app has its next turn. macOS hands over two more things, which nobody needs here.
+@target(os: "macos")
+@c_fn("bloodstream_player_abroad")
+pub fn on_abroad(_me: Option<mackit.base.Ref>, _selector: Option<mackit.base.Ref>, _what: Option<mackit.base.Ref>, player: Option<mackit.base.Ref>) {
+    provide { Av } { if player is .Some(p) && Av.is_abroad(p) == 0 { Av.set_muted(p, 1) } }
+}
+
+// ---- the film
+
+fn MacBeam.tend(mut b: MacBeam) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let now = std.perf.now_ns()
+    let abroad = Av.is_abroad(b.player) != 0
+    let quiet = !abroad || b.muted
+    if (Av.is_muted(b.player) != 0) != quiet { Av.set_muted(b.player, if quiet { 1 } else { 0 }) }
+    if !b.begun && Av.status(b.item) == 1 { b.begin(now) }
+    let fetches = Av.status(b.item) == 0 || Av.control(b.player) == 1
+    match b.route.step(Glance { abroad, rests: !b.wants_play, fetches, waits: b.is_asking() || b.route.has && b.has_ended() }, now) {
+        .Try => b.run()
+        .GiveUp | .Lose => b.rest(now)
+        .Take => { b.changed = now; if b.wants_play { b.run() } else { Av.pause(b.player) } }
+        .Nothing => {}
+    }
+    if b.begun { if abroad { b.follow(now) } else { b.hold(now) } }
+    if b.shown && !b.is_asking() {
+        if b.picker is .Some(view) { Av.remove(view) }
+        b.shown = false
+    }
+}
+
+/// It is known what the film is.
+priv fn MacBeam.begin(mut b: MacBeam, now: u64) needs { Native } {
+    b.begun = true
+    b.length = Av.length(b.item).seconds()
+    b.show_words()
+    if b.start > 0.0 { b.send(b.start, now) }
+    // A film that rests on the television runs too, unless it is there already: here nobody hears it.
+    if b.route.is_trying() || b.route.has && (b.wants_play || Av.is_abroad(b.player) == 0) { b.run() }
+}
+
+/// Turns the subtitles on that the list has. macOS goes by what the person set for all apps, and there most have them off.
+priv fn MacBeam.show_words(b: MacBeam) needs { Native } {
+    let .Some(choices) = Av.choices(Av.asset(b.item), mackit.base.pooled("AVMediaCharacteristicLegible")) else { return }
+    let all = Av.options(choices)
+    let first: Option<mackit.base.Ref> = if all.count() > 0 { .Some(all.at(0)) } else { .None }
+    if first is .None { return }
+    Av.choose(b.item, if Av.usual(choices) is .Some(usual) { .Some(usual) } else { first }, choices)
+}
+
+priv fn MacBeam.run(b: MacBeam) needs { Native } { if b.begun { Av.play(b.player) } }
+
+priv fn MacBeam.send(mut b: MacBeam, to: f64, now: u64) needs { Native } {
+    b.goal = .Some(to)
+    b.time = to
+    b.changed = now
+    Av.seek(b.player, moment(to), moment(0.0), moment(0.0))
+}
+
+/// No television has it. It waits, silent, for the next choice, where it was last.
+priv fn MacBeam.rest(mut b: MacBeam, now: u64) needs { Native } {
+    Av.pause(b.player)
+    b.start = b.time
+    b.placed = false
+    if b.begun { b.send(b.start, now) }
+}
+
+/// Follows the film on the television.
+priv fn MacBeam.follow(mut b: MacBeam, now: u64) needs { Native } {
+    let clock = Av.now(b.player).seconds()
+    b.arrive(clock, now)
+    if b.goal is .Some(_) { return }
+    if !b.placed {
+        b.placed = true
+        // It ran on here until the television had it, or began there at the beginning.
+        if (clock - b.start).abs() > NEAR_GOAL { b.send(b.start, now) }
+        if !b.wants_play { Av.pause(b.player) }
+        return
+    }
+    b.time = clock
+    if Av.length(b.item).seconds() > 0.0 { b.length = Av.length(b.item).seconds() }
+    // Somebody with the remote control has a say too.
+    if now - b.changed > SETTLES_NS && !b.has_ended() { b.wants_play = Av.control(b.player) != 0 }
+}
+
+/// Holds it near its beginning while it runs here only so that macOS says whether a television has it.
+priv fn MacBeam.hold(mut b: MacBeam, now: u64) needs { Native } {
+    let clock = Av.now(b.player).seconds()
+    b.arrive(clock, now)
+    if !b.placed && b.goal is .None && clock > b.start + LEASH { b.send(b.start, now) }
+}
+
+/// Whether it is where it was sent, now that it is at `clock`.
+priv fn MacBeam.arrive(mut b: MacBeam, clock: f64, now: u64) {
+    if b.goal is .Some(to) && ((clock - to).abs() <= NEAR_GOAL || now - b.changed >= ARRIVES_NS) { b.goal = .None }
+}
+
+/// Whether it has come to its end there. A television that then shows something else of its own does not change that.
+priv fn MacBeam.has_ended(b: MacBeam) -> bool needs { Native } {
+    let stopped = b.wants_play && Av.control(b.player) == 0
+    b.placed && b.goal is .None && b.length > 0.0 && b.time >= b.length - if stopped { STOPPED_END } else { END }
+}
+
+fn MacBeam.there(b: MacBeam) -> There needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    There { active: b.route.has, state: b.state(), time: b.time, length: b.length }
+}
+
+priv fn MacBeam.state(b: MacBeam) -> State needs { Native } {
+    let still: State = if b.wants_play && (b.route.has || b.route.is_trying()) { .Waiting } else { .Paused }
+    if Av.status(b.item) == 2 { return .Failed(why_failed(b.item)) }
+    if b.has_ended() { return .Ended }
+    if !b.begun { return .Loading }
+    if !b.placed || b.goal is .Some(_) || Av.is_abroad(b.player) == 0 { return still }
+    match Av.control(b.player) { 2 => .Playing, 1 => .Waiting, _ => .Paused }
+}
+
+fn MacBeam.play(mut b: MacBeam) needs { Native } {
+    b.wants_play = true
+    b.changed = std.perf.now_ns()
+    if b.route.has { b.run() }
+}
+
+fn MacBeam.pause(mut b: MacBeam) needs { Native } {
+    b.wants_play = false
+    b.changed = std.perf.now_ns()
+    // One that only looks for its television runs on, or it would never find it.
+    if b.placed { Av.pause(b.player) }
+}
+
+fn MacBeam.seek(mut b: MacBeam, to: f64) needs { Native } {
+    let place = std.num.max(to, 0.0)
+    if !b.placed { b.start = place; b.time = place }
+    if b.begun { b.send(place, std.perf.now_ns()) }
+}
+
+fn MacBeam.set_volume(mut b: MacBeam, volume: f64, muted: bool) needs { Native } {
+    b.muted = muted
+    Av.set_volume(b.player, volume.to_f32())
+    Av.set_muted(b.player, if muted || Av.is_abroad(b.player) == 0 { 1 } else { 0 })
+}
+
+fn MacBeam.change(mut b: MacBeam, url: str, start: f64) -> bool needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(item) = item_at(url) else { return false }
+    // The next film plays, also after one that was at its end.
+    b.wants_play = b.wants_play || b.has_ended()
+    Av.replace(b.player, .Some(item))
+    mackit.base.Cf.release(b.item)
+    b.item = item
+    b.start = std.num.max(start, 0.0)
+    b.time = b.start
+    b.length = 0.0
+    b.goal = .None
+    b.begun = false
+    b.placed = false
+    b.changed = std.perf.now_ns()
+    true
+}

@@ -3,12 +3,12 @@ namespace bloodstream.player
 
 /// `CMTime`: a time as a fraction.
 @repr(C) @derive(Copy)
-priv struct Moment { value: i64, scale: i32, flags: u32, epoch: i64 }
+struct Moment { value: i64, scale: i32, flags: u32, epoch: i64 }
 
-priv fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 1000.0).to_i64(), scale: 1000, flags: 1, epoch: 0 } }
+fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 1000.0).to_i64(), scale: 1000, flags: 1, epoch: 0 } }
 
 /// In seconds. 0 for a time that is none, or that nobody knows.
-priv fn Moment.seconds(m: Moment) -> f64 { if (m.flags & 1) == 0 || (m.flags & 0x1C) != 0 || m.scale <= 0 { 0.0 } else { m.value.to_f64() / m.scale.to_f64() } }
+fn Moment.seconds(m: Moment) -> f64 { if (m.flags & 1) == 0 || (m.flags & 0x1C) != 0 || m.scale <= 0 { 0.0 } else { m.value.to_f64() / m.scale.to_f64() } }
 
 /// `CMTimeRange`: from when, and for how long.
 @repr(C) @derive(Copy)
@@ -16,28 +16,28 @@ priv struct Stretch { from: Moment, length: Moment }
 
 @target(os: "macos")
 pub extern service Av {
-    @objc_class("AVPlayer") priv fn c_player() -> mackit.base.Ref
-    @objc_class("AVPlayerItem") priv fn c_item() -> mackit.base.Ref
+    @objc_class("AVPlayer") fn c_player() -> mackit.base.Ref
+    @objc_class("AVPlayerItem") fn c_item() -> mackit.base.Ref
     @objc_class("AVPlayerItemVideoOutput") priv fn c_output() -> mackit.base.Ref
-    @objc("playerItemWithURL:") priv fn item(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
-    @objc("playerWithPlayerItem:") priv fn player(c: mackit.base.Ref, item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("playerItemWithURL:") fn item(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
+    @objc("playerWithPlayerItem:") fn player(c: mackit.base.Ref, item: mackit.base.Ref) -> mackit.base.Ref
     @objc("initWithOutputSettings:") priv fn init_output(o: mackit.base.Ref, settings: Option<mackit.base.Ref>) -> mackit.base.Ref
     @objc("addOutput:") priv fn add_output(item: mackit.base.Ref, o: mackit.base.Ref)
     @objc("removeOutput:") priv fn remove_output(item: mackit.base.Ref, o: mackit.base.Ref)
-    @objc("setPreferredForwardBufferDuration:") priv fn read_ahead(item: mackit.base.Ref, seconds: f64)
-    @objc("replaceCurrentItemWithPlayerItem:") priv fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
-    @objc("play") priv fn play(p: mackit.base.Ref)
+    @objc("setPreferredForwardBufferDuration:") fn read_ahead(item: mackit.base.Ref, seconds: f64)
+    @objc("replaceCurrentItemWithPlayerItem:") fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
+    @objc("play") fn play(p: mackit.base.Ref)
     @objc("playImmediatelyAtRate:") priv fn play_now(p: mackit.base.Ref, rate: f32)
-    @objc("pause") priv fn pause(p: mackit.base.Ref)
+    @objc("pause") fn pause(p: mackit.base.Ref)
     @objc("setRate:") priv fn set_rate(p: mackit.base.Ref, rate: f32)
-    @objc("setVolume:") priv fn set_volume(p: mackit.base.Ref, volume: f32)
-    @objc("setMuted:") priv fn set_muted(p: mackit.base.Ref, on: u8)
-    @objc("timeControlStatus") priv fn control(p: mackit.base.Ref) -> i64
-    @objc("currentTime") priv fn now(p: mackit.base.Ref) -> Moment
-    @objc("duration") priv fn length(item: mackit.base.Ref) -> Moment
-    @objc("status") priv fn status(item: mackit.base.Ref) -> i64
+    @objc("setVolume:") fn set_volume(p: mackit.base.Ref, volume: f32)
+    @objc("setMuted:") fn set_muted(p: mackit.base.Ref, on: u8)
+    @objc("timeControlStatus") fn control(p: mackit.base.Ref) -> i64
+    @objc("currentTime") fn now(p: mackit.base.Ref) -> Moment
+    @objc("duration") fn length(item: mackit.base.Ref) -> Moment
+    @objc("status") fn status(item: mackit.base.Ref) -> i64
     @objc("error") priv fn error(item: mackit.base.Ref) -> Option<mackit.base.Ref>
-    @objc("seekToTime:toleranceBefore:toleranceAfter:") priv fn seek(p: mackit.base.Ref, move to: Moment, move before: Moment, move after: Moment)
+    @objc("seekToTime:toleranceBefore:toleranceAfter:") fn seek(p: mackit.base.Ref, move to: Moment, move before: Moment, move after: Moment)
     @objc("hasNewPixelBufferForItemTime:") priv fn has_new(o: mackit.base.Ref, move at: Moment) -> u8
     @objc("copyPixelBufferForItemTime:itemTimeForDisplay:") priv fn copy(o: mackit.base.Ref, move at: Moment, shown: Option<mackit.base.Ref>) -> Option<mackit.base.Ref>
     priv fn width(b: mackit.base.Ref) -> u64 = "CVPixelBufferGetWidth"
@@ -54,7 +54,49 @@ pub extern service Av {
     @objc("mediaType") priv fn media_type(track: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("isEnabled") priv fn is_enabled(track: mackit.base.Ref) -> u8
     @objc("isPlayable") priv fn is_playable(track: mackit.base.Ref) -> u8
+    // On a television: see `beam.blood`.
+    @objc("setAllowsExternalPlayback:") fn allow_abroad(p: mackit.base.Ref, on: u8)
+    @objc("isExternalPlaybackActive") fn is_abroad(p: mackit.base.Ref) -> u8
+    @objc("isMuted") fn is_muted(p: mackit.base.Ref) -> u8
+    @objc("setPreventsDisplaySleepDuringVideoPlayback:") fn keep_display(p: mackit.base.Ref, on: u8)
+    @objc("asset") fn asset(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("mediaSelectionGroupForMediaCharacteristic:") fn choices(asset: mackit.base.Ref, kind: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("options") fn options(choices: mackit.base.Ref) -> mackit.base.Ref
+    @objc("defaultOption") fn usual(choices: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("selectMediaOption:inMediaSelectionGroup:") fn choose(item: mackit.base.Ref, option: Option<mackit.base.Ref>, choices: mackit.base.Ref)
+    @objc_class("AVPlayerLayer") fn c_layer() -> mackit.base.Ref
+    @objc("playerLayerWithPlayer:") fn layer(c: mackit.base.Ref, player: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setPlayer:") fn give(o: mackit.base.Ref, player: Option<mackit.base.Ref>)
+    @objc("addObserver:forKeyPath:options:context:") fn watch(o: mackit.base.Ref, who: mackit.base.Ref, what: mackit.base.Ref, options: u64, context: Option<mackit.base.Ref>)
+    @objc("removeObserver:forKeyPath:") fn unwatch(o: mackit.base.Ref, who: mackit.base.Ref, what: mackit.base.Ref)
+    @c_symbol("bloodstream_player_list") fn list_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+    @c_symbol("bloodstream_player_abroad") fn abroad_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+    // Apple's list of televisions, and its button in the app's window.
+    @objc_class("AVRoutePickerView") fn c_picker() -> mackit.base.Ref
+    @objc("initWithFrame:") fn framed(view: mackit.base.Ref, move at: Place) -> mackit.base.Ref
+    @objc("setFrame:") fn put(view: mackit.base.Ref, move at: Place)
+    @objc("bounds") fn bounds(view: mackit.base.Ref) -> Place
+    @objc("isFlipped") fn is_flipped(view: mackit.base.Ref) -> u8
+    @objc("setDelegate:") fn tell(view: mackit.base.Ref, who: Option<mackit.base.Ref>)
+    @objc("setRoutePickerButtonBordered:") fn frame_button(view: mackit.base.Ref, on: u8)
+    @objc("setRoutePickerButtonColor:forState:") fn paint_button(view: mackit.base.Ref, color: mackit.base.Ref, state: i64)
+    @objc_class("NSColor") fn c_color() -> mackit.base.Ref
+    @objc("clearColor") fn clear(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc_class("NSButton") fn c_button() -> mackit.base.Ref
+    @objc("isKindOfClass:") fn is_kind(o: mackit.base.Ref, class: mackit.base.Ref) -> u8
+    @objc("subviews") fn views(view: mackit.base.Ref) -> mackit.base.Ref
+    @objc("layoutSubtreeIfNeeded") fn arrange(view: mackit.base.Ref)
+    @objc("performClick:") fn click(button: mackit.base.Ref, from: Option<mackit.base.Ref>)
+    @objc("contentView") fn content(window: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("addSubview:positioned:relativeTo:") fn add(view: mackit.base.Ref, new: mackit.base.Ref, where_: i64, other: Option<mackit.base.Ref>)
+    @objc("removeFromSuperview") fn remove(view: mackit.base.Ref)
+    /// The `NSWindow` of a window of the ui, which every program that has one brings along.
+    fn window_of(host: u64) -> Option<mackit.base.Ref> = "blood_mac_nswindow"
 }
+
+/// `NSRect`: from the lower left, or from the upper left in a view that says it is flipped.
+@derive(Copy, Eq, Show) @repr(C)
+struct Place { x: f64, y: f64, w: f64, h: f64 }
 
 struct MacPlayer {
     priv player: mackit.base.Ref
@@ -80,7 +122,7 @@ struct MacPlayer {
 }
 
 /// A film is read this far ahead. More would have the swarm fetch what may never be watched.
-priv const AHEAD_SECONDS: f64 = 40.0
+const AHEAD_SECONDS: f64 = 40.0
 /// `NSActivityUserInitiated` and `NSActivityIdleDisplaySleepDisabled`.
 priv const STAY_AWAKE: u64 = 0xFF_FFFF | (1u64 << 40)
 
@@ -113,7 +155,7 @@ fn MacPlayer.state(p: MacPlayer) -> State needs { Av, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     match Av.status(p.item) {
-        2 => .Failed(match Av.error(p.item) { .Some(why) => mackit.base.text_of(mackit.base.Cf.says(why)) ?? "", .None => "" })
+        2 => .Failed(why_failed(p.item))
         1 => {
             let length = p.length()
             if length > 0.0 && !p.course.is_going() && p.clock() >= length - 0.3 { return .Ended }
@@ -123,6 +165,9 @@ fn MacPlayer.state(p: MacPlayer) -> State needs { Av, mackit.base.Cf } {
         _ => .Loading
     }
 }
+
+/// In macOS's words.
+fn why_failed(item: mackit.base.Ref) -> str needs { Av, mackit.base.Cf } { match Av.error(item) { .Some(why) => mackit.base.text_of(mackit.base.Cf.says(why)) ?? "", .None => "" } }
 
 /// Goes on with what could not be done before it was known what the film is. Call it now and then.
 fn MacPlayer.tend(mut p: MacPlayer) needs { Av, mackit.base.Cf } {

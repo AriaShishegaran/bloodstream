@@ -212,7 +212,9 @@ priv fn draw_casting(a: App, w: Watching, mut v: ui.View<Msg>) {
         draw_small_poster(a, w, mut v)
         symbol(mut v, "tv", .Screen, CINEMA.soft)
         v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
-        v.text("where", if state == "LOADING" { "On its way to $device" } else { "Playing on $device" }, v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
+        // Apple does not say which television it is.
+        let where_to = if a.is_on_airplay() { if state == "LOADING" { "On its way to the television" } else { "Playing with AirPlay" } } else if state == "LOADING" { "On its way to $device" } else { "Playing on $device" }
+        v.text("where", where_to, v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
         let how = match state { "PAUSED" => "Paused", "BUFFERING" | "LOADING" => "Getting ready there", "IDLE" => "The television stopped", _ => "" }
         if !how.is_empty() { v.text("how", how, v.style(ui.Style { color: .Some(CINEMA.soft), font: BODY })) }
         v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 14.0 })

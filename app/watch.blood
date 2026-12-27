@@ -78,10 +78,14 @@ pub fn App.watch_video(mut a: App, title: bloodstream.core.Title, video: str) {
     let detail: Option<bloodstream.core.Detail> = .None
     if a.watch.any({ w => w.title.id == title.id }) { detail = a.watch[0].detail.clone() }
     // Another episode of what is on a television goes there too, and takes the place of the one before without an end in between.
-    let there: Option<bloodstream.engine.Device> = if a.watch.any({ w => w.title.id == title.id && w.stage is .Casting }) { a.watch[0].there.clone() } else { .None }
-    a.leave(there is .None)
+    let on = a.is_casting() && a.watch[0].title.id == title.id
+    let there: Option<bloodstream.engine.Device> = if on { a.watch[0].there.clone() } else { .None }
+    // With AirPlay, how loud it is there is known only here.
+    let casting: Option<bloodstream.engine.Casting> = if on && a.is_on_airplay() { a.watch[0].casting.clone() } else { .None }
+    let air: Air = if casting is .Some(_) { .There } else { .No }
+    a.leave(there is .None && air is .No)
     a.tries += 1
-    let w = Watching { title: title.clone(), detail, video: video.clone(), try_number: a.tries, since: a.now, moved: a.now, start: a.library.resume_at(title.id, video), followed: there is .Some(_), there }
+    let w = Watching { title: title.clone(), detail, video: video.clone(), try_number: a.tries, since: a.now, moved: a.now, start: a.library.resume_at(title.id, video), followed: there is .Some(_) || air is .There, there, air, casting }
     if a.desk.any({ d => d.title.id == title.id }) {
         w.detail = a.desk[0].detail.clone()
         // The page of the title has often asked already.
@@ -219,11 +223,11 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.jobs.push(.Open { source: source.clone(), language: a.wants_sound(), sound, try_number: n })
 }
 
-/// Closes the player, and remembers where it was for the next one.
+/// Closes the player, and remembers where it was for the next one. What plays on a television goes on there until that comes.
 priv fn App.leave_player(mut a: App) {
-    if !(a.watch[0].stage is .Playing) { return }
+    if !(a.watch[0].stage is .Playing | .Casting) { return }
     a.watch[0].start = std.num.max(a.watch[0].time, 0.0)
-    a.orders.push(.Close)
+    if a.watch[0].stage is .Playing { a.orders.push(.Close) } else if a.is_on_airplay() { a.watch[0].air = .There }
 }
 
 /// This source is no good. The next one, unless enough were tried.
@@ -283,16 +287,16 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             a.watch[0].since = a.now
             a.watch[0].moved = a.now
             let there = std.mem.take(mut a.watch[0].there)
-            if there is .Some(d) {
+            if there is .Some(_) || a.watch[0].air is .There {
                 a.choose_captions()
                 // Its subtitles come a moment later, and to begin with them is better than to begin twice.
-                if a.awaits_words() {
+                if a.awaits_words() && a.can_be_sent() {
                     a.watch[0].stage = .Opening
-                    a.watch[0].there = .Some(d)
+                    a.watch[0].there = there
                     a.watch[0].words_due = .Some(a.now + WORDS_WAIT)
                     return
                 }
-                a.cast_to(d)
+                if there is .Some(d) { a.cast_to(d) } else { a.send_on() }
                 if a.watch[0].stage is .Casting { return }
                 // This one cannot go there, and has said so. Nobody sits here to hear it.
                 a.watch[0].paused = true
@@ -382,8 +386,7 @@ pub fn App.pick_captions(mut a: App, which: Captions) {
 /// A film that waited for its subtitles goes to the television with them, or without them when they do not come.
 pub fn App.go_there(mut a: App) {
     if !a.is_watching() || !(a.watch[0].stage is .Opening) || !(a.watch[0].words_due is .Some(at) && (a.now >= at || !a.awaits_words())) { return }
-    let .Some(d) = a.watch[0].there.clone() else { return }
-    a.cast_to(d)
+    if a.watch[0].air is .There { a.send_on() } else if a.watch[0].there.clone() is .Some(d) { a.cast_to(d) }
 }
 
 /// What the player says of itself, a few times each second.
@@ -541,7 +544,7 @@ pub fn App.stop_watching(mut a: App) { a.leave(true) }
 priv fn App.leave(mut a: App, ends: bool) {
     if !a.is_watching() { return }
     if a.watch[0].stage is .Playing | .Casting { a.note_place() }
-    if ends && a.watch[0].stage is .Casting { a.jobs.push(.CastOrder { action: "stop", value: 0.0 }) }
+    if ends { a.cast_order("stop", 0.0) }
     a.let_go()
     a.watch.clear()
 }
@@ -578,7 +581,7 @@ pub fn App.tick_watch(mut a: App) {
         .Finding => a.choose()
         .Opening => if a.watch[0].words_due is .Some(_) { a.go_there() } else if a.now - a.watch[0].since > (if a.has_nobody() { NOBODY } else { GIVE_UP }) { a.give_up("Nobody had that one.") } else { a.ask_status() }
         .Playing => if !(a.watch[0].torrent is .Some(t) && t.finished) { a.ask_status() }
-        .Casting => { a.tend_words_there(); a.jobs.push(.CastStatus) }
+        .Casting => { a.tend_words_there(); if !a.is_on_airplay() { a.jobs.push(.CastStatus) } }
         .Failed(_) | .Over => {}
     }
 }

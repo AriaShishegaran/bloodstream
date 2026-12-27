@@ -1,0 +1,49 @@
+/// A film that no television ever gets: what may never happen on this Mac then, and that Apple's button is still made as this knows it. No
+/// window is opened here, and no list.
+namespace bloodstream.player
+
+/// Nobody answers there.
+priv const NOWHERE: str = "http://127.0.0.1:9/tv.m3u8"
+
+test "a place in the window is counted from its top, whichever way macOS counts" {
+    let all = Place { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }
+    assert place_in(all, false, (100.0, 50.0, 240.0, 44.0)) == Place { x: 100.0, y: 626.0, w: 240.0, h: 44.0 }
+    assert place_in(all, true, (100.0, 50.0, 240.0, 44.0)) == Place { x: 100.0, y: 50.0, w: 240.0, h: 44.0 }
+}
+
+test "Apple's picker has a button to press, also without a window" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { Native } {
+        let pool = mackit.base.Cf.push()
+        defer mackit.base.Cf.pop(pool)
+        let beam = MacBeam.open(NOWHERE, 0.0)
+        assert beam is .Some(_)
+        let .Some(b) = move beam else { return }
+        let view = picker_for(b.player, b.ear)
+        assert button_of(view) is .Some(_)
+        mackit.base.Cf.release(view)
+        b.close()
+    }
+}
+
+test "without a window nothing is asked, and nothing plays" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { Native } {
+        let beam = Beam.open(NOWHERE, 120.0)
+        assert beam is .Some(_)
+        let .Some(b) = move beam else { return }
+        assert !b.ask(0, (100.0, 50.0, 240.0, 44.0)) && !b.is_asking()
+        b.play()
+        b.set_volume(1.0, false)
+        for _ in 0..5 { b.tend(); idle(0.02) }
+        let there = b.there()
+        assert !there.active && there.time == 120.0 && there.state != .Playing
+        b.seek(300.0)
+        b.pause()
+        b.tend()
+        assert b.there().time == 300.0
+        assert b.change(NOWHERE, 7.0) && b.there().time == 7.0 && !b.there().active
+        b.tend()
+        b.close()
+    }
+}

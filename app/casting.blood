@@ -7,28 +7,41 @@ priv const MISSES: u32 = 3
 pub fn App.cast_to(mut a: App, d: bloodstream.engine.Device) {
     if !a.is_watching() { return }
     a.watch[0].menu = .Closed
-    let hash = match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }
-    if hash.is_empty() { a.tell("A film from a web address cannot be sent to a television yet. Another source may do."); return }
+    if !a.can_be_sent() { a.tell(NOT_FROM_THE_WEB); return }
     let away = a.away(d)
     let start = away.start
     a.watch[0].words_due = .None
     a.note_place()
     if a.watch[0].stage is .Playing { a.orders.push(.Close) }
     a.watch[0].stage = .Casting
+    // One with AirPlay gives it back.
+    a.watch[0].air = .No
+    a.watch[0].stalled = false
     a.watch[0].there = .Some(d.clone())
     a.watch[0].misses = 0
     a.watch[0].casting = .Some(bloodstream.engine.Casting { device: d.name.clone(), state: "LOADING", current_time: start, duration: a.watch[0].length })
     a.jobs.push(.Cast(away))
 }
 
+/// Whether a television can have it. One from a web address does not go through this computer, so there is nothing to hand on.
+pub fn App.can_be_sent(a: App) -> bool { a.watch[0].source is .Some(s) && !s.hash.is_empty() }
+
+pub const NOT_FROM_THE_WEB: str = "A film from a web address cannot be sent to a television yet. Another source may do."
+
 /// The film as it plays here, for the television `d`.
-priv fn App.away(a: App, d: bloodstream.engine.Device) -> Away {
+pub fn App.away(a: App, d: bloodstream.engine.Device) -> Away {
     let w = a.watch[0]
     Away { hash: match w.source { .Some(s) => s.hash.clone(), .None => "" }, file: w.file, to: d.clone(), title: w.title.name.clone(), start: w.time, language: a.settings.speech.clone(), sound: a.sound_there(), caption: a.words_there() }
 }
 
 /// Asks something of the television that has the film.
-pub fn App.cast_order(mut a: App, action: str, value: f64) { if a.watch.any({ w => w.stage is .Casting }) { a.jobs.push(.CastOrder { action: action.clone(), value }) } }
+pub fn App.cast_order(mut a: App, action: str, value: f64) {
+    if !a.is_casting() { return }
+    if a.is_on_airplay() { a.order_beam(action, value) } else { a.jobs.push(.CastOrder { action: action.clone(), value }) }
+}
+
+/// Whether it plays there, so that the next press pauses it.
+pub fn App.plays_there(a: App) -> bool { if a.is_on_airplay() { !a.watch[0].paused } else { a.watch[0].casting is .Some(c) && c.state == "PLAYING" } }
 
 // ---- its subtitles and its sound
 
@@ -68,6 +81,7 @@ pub fn App.tend_words_there(mut a: App) {
     if !a.is_casting() || !(a.watch[0].words_due is .Some(at) && a.now >= at) || a.awaits_words() { return }
     a.watch[0].words_due = .None
     // A television knows only what it was given with the film, so that is sent once more, from where it is now.
+    if a.is_on_airplay() { a.ready_beam(); return }
     let .Some(d) = a.watch[0].there.clone() else { return }
     let paused = a.watch[0].casting is .Some(c) && c.state == "PAUSED"
     let away = a.away(d)
@@ -96,6 +110,8 @@ pub fn App.turn_television(mut a: App, level: f64, muted: bool, now: bool) {
     a.watch[0].casting = .Some(next)
     a.watch[0].louder_at = a.now
     if !now { return }
+    // Both at once there.
+    if a.is_on_airplay() { a.cast_order("volume", to); return }
     if was != muted { a.cast_order("mute", if muted { 1.0 } else { 0.0 }) }
     if !muted { a.cast_order("volume", to) }
 }
@@ -116,6 +132,7 @@ priv fn App.come_back(mut a: App, quiet: bool) {
     a.watch[0].start = a.watch[0].time
     a.watch[0].casting = .None
     a.watch[0].there = .None
+    a.watch[0].air = .No
     let .Some(p) = a.watch[0].playable.clone() else { a.close_film(); return }
     a.watch[0].stage = .Playing
     a.watch[0].since = a.now
@@ -127,9 +144,10 @@ priv fn App.come_back(mut a: App, quiet: bool) {
 /// What the engine says of the television. `begins` when it is the answer to a film that was sent there, and else it was only asked how
 /// that goes.
 pub fn App.take_casting(mut a: App, begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble>) {
-    if !a.watch.any({ w => w.stage is .Casting }) { return }
+    // A Chromecast that had it before can still say something.
+    if !a.is_casting() || a.is_on_airplay() { return }
     // By the name that somebody picked it by. The engine may only know its address.
-    let device = match a.watch[0].there { .Some(d) if !d.name.is_empty() => d.name.clone(), _ => "The television" }
+    let device = match a.watch[0].there { .Some(d) if !d.name.is_empty() => d.name.clone(), _ => TELEVISION.clone() }
     match now {
         .Ok(c) => {
             a.watch[0].misses = 0
@@ -170,23 +188,27 @@ priv fn App.finish_cast(mut a: App) {
     a.finish()
 }
 
-priv fn App.end_cast(mut a: App, words: str, quiet: bool) {
+/// It does not go on there. It is here again, and `words` say why.
+pub fn App.end_cast(mut a: App, words: str, quiet: bool) {
     a.cast_order("stop", 0.0)
     a.come_back(quiet)
     a.tell(words)
 }
 
 /// The Mac hands the film to the television, so it may not go to sleep. Its display may.
-pub fn App.feeds_television(a: App) -> bool { a.is_watching() && (a.watch[0].stage is .Casting || a.watch[0].there is .Some(_) && a.watch[0].stage is .Finding | .Opening) }
+pub fn App.feeds_television(a: App) -> bool { a.is_watching() && (a.watch[0].stage is .Casting || (a.watch[0].there is .Some(_) || a.watch[0].air is .There) && a.watch[0].stage is .Finding | .Opening) }
 
 /// What a person can do about it, by the reason that the engine or `cast_job` gives. That one is for telling the cases apart, and not to be read.
 pub fn cast_trouble(why: str, device: str) -> str {
-    for (sign, words) in TROUBLES { if why.contains(sign) { return words.replace("TV", device) } }
+    // One without a name is “the television” in the middle of a sentence.
+    let inside = if device == TELEVISION { "the television" } else { device.clone() }
+    for (sign, words) in TROUBLES { if why.contains(sign) { return words.replace("TV", if words.starts_with("TV") { device.clone() } else { inside }) } }
     "$device did not take the film."
 }
 
 /// A part of the engine's reason, and what it means, with TV for the name of the television. The first that fits counts.
-priv const TROUBLES: [(str, str); 18] = [
+priv const TROUBLES: [(str, str); 19] = [
+    ("no network", "Connect $HERE to the network that the television is in, and try again.")
     ("never asked this Mac", "TV cannot reach $HERE. Let Bloodstream take connections in System Settings › Network › Firewall, and try again.")
     ("not for a television", "This source cannot be sent to a television. Another one may do.")
     ("no door", "The film could not be made ready for TV. Try again.")

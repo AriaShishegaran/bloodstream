@@ -63,6 +63,8 @@ pub enum Msg {
     PickCaptions(Captions)
     PickSound(u64)
     CastTo(bloodstream.engine.Device)
+    /// To a television that somebody chooses in Apple's own list: see `airplay.blood`.
+    AirPlay
     StopCast
     NextEpisode
     EpisodeBefore
@@ -188,6 +190,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PickCaptions(c) => { a.keep_captions(c); a.pick_captions(c); if c == .Off && a.is_watching() { a.watch[0].menu = .Closed } }
         .PickSound(n) => a.pick_sound(n)
         .CastTo(d) => a.cast_to(d)
+        .AirPlay => a.ask_airplay()
         .StopCast => a.stop_cast()
         .NextEpisode => if a.next_episode() is .Some(v) { a.learn_ending(); let t = a.watch[0].title.clone(); a.watch_video(t, v) }
         .EpisodeBefore => if a.episode_before() is .Some(v) { let t = a.watch[0].title.clone(); a.watch_video(t, v) }
@@ -217,6 +220,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .AllSources => if !a.desk.is_empty() { a.desk[0].everything = true }
         .Part(n) => if !a.desk.is_empty() { a.desk[0].part = .Some(n) }
     }
+    a.settle_airplay()
 }
 
 // ---- finding titles
@@ -410,8 +414,7 @@ priv fn App.play_pause(mut a: App) {
     if !a.is_watching() { return }
     a.watch[0].moved = a.now
     if a.watch[0].stage is .Casting {
-        let playing = a.watch[0].casting is .Some(c) && c.state == "PLAYING"
-        a.cast_order(if playing { "pause" } else { "resume" }, 0.0)
+        a.cast_order(if a.plays_there() { "pause" } else { "resume" }, 0.0)
         return
     }
     if !(a.watch[0].stage is .Playing) { return }
@@ -462,8 +465,6 @@ priv fn App.pick_sound(mut a: App, n: u64) {
     // The next episode begins with the same language.
     let (title, language) = (a.watch[0].title.clone(), match a.watch[0].playable { .Some(p) => language_of(p.sounds, n), .None => "" })
     if !language.is_empty() { a.library.keep_sound(title, language); a.save_library() }
-    // On a television too it begins anew with another sound, from where it is. The old one plays there until then.
-    if a.is_casting() { a.watch[0].start = a.watch[0].time; a.watch[0].casting = .None }
     a.open_with(source, .Some(n))
 }
 
@@ -499,37 +500,6 @@ pub fn App.remember(mut a: App) {
     a.save_settings()
 }
 
-/// What was asked for with a media key, a headset, in Control Center or in the menu, as if it had been pressed here.
-pub fn App.grant_wish(mut a: App, w: bloodstream.wishes.Wish) {
-    match w {
-        .Settings => { a.hear(if a.is_watching() { .FloatTo(.Settings) } else { .Go(.Settings) }); return }
-        .Pages => { a.show_pages(); return }
-        .Quit => { a.orders.push(.Quit); return }
-        _ => {}
-    }
-    if !a.is_watching() || !(a.watch[0].stage is .Playing | .Casting) { return }
-    let paused = a.watch[0].paused
-    match w {
-        .Play => if paused { a.hear(.PlayPause) }
-        .Pause => if !paused { a.hear(.PlayPause) }
-        .Toggle => a.hear(.PlayPause)
-        .Skip(by) => a.hear(.Skip(by))
-        .Seek(to) => a.hear(.SeekTo(to.to_f32()))
-        .Next => a.hear(.NextEpisode)
-        .Before => a.hear(.EpisodeBefore)
-        .Settings | .Pages | .Quit => {}
-    }
-}
-
-/// What Control Center says of the film. One that is still opening is there too, so that the media keys stay the film's between two
-/// episodes.
-pub fn App.told(a: App) -> Option<bloodstream.wishes.Told> {
-    if !a.is_watching() || !(a.watch[0].stage is .Finding | .Opening | .Playing) { return .None }
-    let w = a.watch[0]
-    let line = if w.detail is .Some(d) && d.episode(w.video) is .Some(i) && !d.episodes[i].name.is_empty() { "${w.label} · ${d.episodes[i].name}" } else { w.label.clone() }
-    .Some(bloodstream.wishes.Told { title: w.title.name.clone(), line, length: w.length, time: w.time, playing: !w.paused, moves: w.stage is .Playing && !w.paused && !w.stalled && !w.going && !w.held, next: a.next_episode() is .Some(_), before: a.episode_before() is .Some(_) })
-}
-
 priv fn App.save_settings(mut a: App) { a.jobs.push(.SaveSettings(std.json.encode(a.settings))) }
 
 priv fn App.addons_changed(mut a: App) {
@@ -560,12 +530,12 @@ pub fn App.land(mut a: App, done: Done) {
         .Status { try_number, torrent } => a.take_status(try_number, torrent)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting { begins, now } => a.take_casting(begins, now)
-        // To be written.
-        .Beam(_) => {}
+        .Beam(got) => a.take_address(got)
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on $HERE. You can choose another player in Settings.") }
         .Engine { up } => a.take_engine(up)
         .Trouble(why) => a.tell(why)
     }
+    a.settle_airplay()
 }
 
 /// How long nothing is asked for again after it was.

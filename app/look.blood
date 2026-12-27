@@ -70,7 +70,7 @@ pub fn sample(name: str) -> Option<App> {
             a.desk[0].listing = true
         }
         "show" => a.open_sample(show)
-        "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "failed" => a.watch_sample(film, name)
+        "finding" | "opening" | "playing" | "captions" | "cast" | "casting" | "airplay" | "failed" => a.watch_sample(film, name)
         // After it: a film, and an episode that another one could follow.
         "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }
         // Right after a far jump.
@@ -154,10 +154,12 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     w.said = if t.kind is .Series { "How long will I live?\nUntil the break of dawn." } else { "They’re coming to get you, Barbara.\nStop it! You’re ignorant." }
     w.offered = [bloodstream.sources.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.sources.Caption { language: "swe", url: "https://b" }]
     w.devices = [bloodstream.engine.Device { name: "Living Room TV", model: "Chromecast" }, bloodstream.engine.Device { name: "Bedroom", model: "Google TV", busy: true }]
-    w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
+    w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" | "airplay" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
     if name == "captions" { w.menu = .Captions }
     if name == "cast" { w.menu = .Cast }
     if name == "casting" { w.casting = .Some(bloodstream.engine.Casting { active: true, device: "Living Room TV", state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 0.35 }) }
+    // On a television whose name nobody knows, with the menu open, where one takes another one or gives the film back.
+    if name == "airplay" { w.air = .There; w.menu = .Cast; w.casting = .Some(bloodstream.engine.Casting { active: true, state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 1.0 }) }
     a.watch = [w]
 }
 

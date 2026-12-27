@@ -37,6 +37,8 @@ priv const FRAME_NS: i64 = 16_666_667
 pub struct Screen {
     /// The film that plays. Never more than one.
     pub player: Vec<bloodstream.player.Player> = []
+    /// What hands the film to a television with AirPlay, from when its address is known until nobody wants it there. One at most, too.
+    priv beam: Vec<bloodstream.player.Beam> = []
     pub followed: u64 = 0
     /// When the last film was opened, and when its first picture came, for whoever measures.
     pub opened_at: u64 = 0
@@ -154,6 +156,7 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     // The place is kept, and the films rest.
     a.stop_watching()
     while !screen.player.is_empty() { close_player(mut screen, mut r) }
+    close_beam(mut screen)
     leave_window(screen)
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     status
@@ -217,7 +220,8 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, look_at: Opti
     if a.is_watching() {
         let playing = a.watch[0].stage is .Playing
         if playing && (!a.watch[0].paused || a.watch[0].going) { sh.every("film", std.time.nanos(FRAME_NS.to_u64()), .Frame) }
-        if playing { sh.every("follow", std.time.nanos(FOLLOW_NS), .Frame) }
+        // Nobody rings for a television with AirPlay, so it is looked after as often.
+        if playing || a.is_on_airplay() { sh.every("follow", std.time.nanos(FOLLOW_NS), .Frame) }
         if !(a.watch[0].stage is .Failed(_)) { sh.every("second", std.time.seconds(1), .Second) }
         // Only for as long as they are there: a time that has passed would wake the loop again and again.
         if a.controls() is .Until(at) { sh.at("controls", host_time(a, at), .Frame) }
@@ -243,13 +247,15 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     // After the orders: only a window that is there can be told to fill the screen, and one of them is to bring it back.
     if tend_window(mut a, mut r, mut screen, lanes.ringer()) { changed = true }
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }
+    if tend_beam(mut a, mut screen) { changed = true }
     if tend_plane(mut a, r, mut screen) { changed = true }
     if show_pictures(mut a, mut r) { changed = true }
     tend_sleep(a, mut screen)
-    // Nothing of this computer is open to the network but the film that a television plays.
-    if !a.is_casting() { relay.shut_door() }
+    // Nothing of this computer is open to the network but the film that a television plays, or is about to.
+    if !a.opens_door() { relay.shut_door() }
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
+    hands.tell_beam(a.wants_beam())
     hands.tell_coming(if a.is_watching() && a.goes_on() && !a.coming.is_empty() { a.coming[0].try_number } else { 0 })
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     changed
@@ -345,6 +351,12 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
         .Look(at) => if !screen.player.is_empty() { screen.player[0].look(at) }
         .Volume => if !screen.player.is_empty() { screen.player[0].set_volume(a.volume); screen.player[0].set_muted(a.muted) }
         .Close => while !screen.player.is_empty() { close_player(mut screen, mut r) }
+        .Beam { url, start } => if !hand_over(mut screen, url, start) { a.refuse_film() }
+        .AskBeam => if !ask_where(mut r, mut screen) { a.refuse_list() }
+        .BeamPlay => if !screen.beam.is_empty() { screen.beam[0].play() }
+        .BeamPause => if !screen.beam.is_empty() { screen.beam[0].pause() }
+        .BeamSeek(to) => if !screen.beam.is_empty() { screen.beam[0].seek(to) }
+        .BeamVolume => if !screen.beam.is_empty() && a.is_on_airplay() { let (level, muted) = a.loudness(); screen.beam[0].set_volume(level, muted) }
         .Forward => bring_forward(screen)
         .Quit => r.request_quit()
     }
@@ -362,6 +374,38 @@ priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<Win, Msg>) needs {
 }
 
 priv fn close_plane(mut screen: Screen) needs { Computer } { if std.os.target() is .MacOs { if std.mem.take(mut screen.plane) is .Some(plane) { plane.close() } } }
+
+// ---- a television with AirPlay
+
+/// Makes the film at `url` ready for a television, or has the one that is chosen already go on with it. Whether that went well.
+priv fn hand_over(mut screen: Screen, url: str, start: f64) -> bool needs { Computer } {
+    if !screen.beam.is_empty() { return screen.beam[0].change(url, start) }
+    let .Some(b) = bloodstream.player.Beam.open(url, start) else { return false }
+    screen.beam.push(b)
+    true
+}
+
+/// Opens Apple's list beside the row that was pressed, as the window shows it. Whether it opened. A film that was refused has none.
+priv fn ask_where(mut r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
+    if screen.beam.is_empty() { return true }
+    let .Some(ix) = r.find_slot(Win.Main) else { return false }
+    let .Some(slot) = move r.take_slot(ix) else { return false }
+    let place = slot.session.scene.rect_of(airplay_id())
+    r.restore_slot(ix, move slot)
+    let .Some(at) = place else { return false }
+    screen.beam[0].ask(r.window_handle(Win.Main), (at.x.to_f64(), at.y.to_f64(), at.w.to_f64(), at.h.to_f64()))
+}
+
+/// Tells the app how it goes there, and lets go of the television once the app wants it there no more.
+priv fn tend_beam(mut a: App, mut screen: Screen) -> bool needs { Computer } {
+    a.settle_airplay()
+    if !a.keeps_beam() { close_beam(mut screen); return false }
+    if screen.beam.is_empty() { return false }
+    screen.beam[0].tend()
+    a.take_beam(screen.beam[0].is_asking(), screen.beam[0].there())
+}
+
+priv fn close_beam(mut screen: Screen) needs { Computer } { while (try screen.beam.pop()).ok() is .Some(b) { b.close() } }
 
 /// Has the ui draw a picture of the film in one of the windows. It stays good until the player hands out the next one.
 priv fn draw_picture(mut r: ui.app.Runner<Win, Msg>, id: Win, player: bloodstream.player.Player, pic: bloodstream.player.Picture) needs { Computer } {

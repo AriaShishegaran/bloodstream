@@ -1,0 +1,255 @@
+/// AirPlay: a film on an Apple TV, or on a television that takes films the same way. macOS tells no app which ones there are, so somebody
+/// chooses theirs in Apple's own list, and nobody hears its name. What hands the film over belongs to the thread that has the window, so
+/// all that is asked of it is an `Order`: see `tend_beam` in `run.blood`. What is the same for every television is in `casting.blood`.
+namespace bloodstream
+
+/// How far the film is on its way to a television with AirPlay.
+@derive(Copy, Eq, Show)
+pub enum Air {
+    /// Nobody asked for that.
+    No
+    /// It is being got ready: for whoever pressed the row in the menu, or, once a television has films from here, for that one.
+    Readying
+    /// Apple's list of televisions is open.
+    Asking
+    /// The list has closed, or the television was given another film. Since then it is waited for to begin there.
+    Waiting(u64)
+    /// A television has it, and gets the one after it too.
+    There
+}
+
+/// So long after the list has closed a television may still begin. After that nobody chose one. macOS tells only once it plays there, and
+/// `player` looks for that for ten seconds, so this is a little more.
+priv const CHOSEN: u64 = 12_000_000_000
+/// A film that still loads cannot begin anywhere, so that time does not count, but for no longer than this.
+priv const LOADS: u64 = 40_000_000_000
+/// So long a film that was sent to another place there may still say that it is at the old one.
+priv const ARRIVES: u64 = 5_000_000_000
+
+/// What a television is called of which nobody knows the name.
+pub const TELEVISION: str = "The television"
+
+/// Whether the film can go to a television with AirPlay from here, so that the menu says so.
+pub fn App.offers_airplay(a: App) -> bool { a.can.airplay && a.is_watching() && !a.watch[0].is_live() && a.can_be_sent() }
+
+/// It plays on a television that has it by AirPlay, or is on its way from one film there to the next.
+pub fn App.is_on_airplay(a: App) -> bool { a.is_casting() && !(a.watch[0].air is .No) }
+
+/// The film gets ready, or the television is waited for, and the menu shows that it takes a moment.
+pub fn App.awaits_airplay(a: App) -> bool { a.is_watching() && !a.is_casting() && a.watch[0].air is .Readying | .Waiting(_) }
+
+/// What the row in the menu says under its name.
+pub fn App.airplay_words(a: App) -> str {
+    if a.is_on_airplay() { return "The film is there now" }
+    match a.watch[0].air { .Readying => "Getting the film ready…", .Waiting(_) => "Waiting for the television…", _ => "Choose yours in Apple’s list" }
+}
+
+/// Whether anybody on the network may fetch the film from here: a television that has it, or one that somebody is about to choose.
+pub fn App.opens_door(a: App) -> bool { a.is_casting() || a.is_watching() && !(a.watch[0].air is .No) }
+
+/// Whether the window's thread still needs what hands the film over.
+pub fn App.keeps_beam(a: App) -> bool { a.is_watching() && !(a.watch[0].air is .No) && !(a.watch[0].air is .Readying && a.watch[0].stage is .Playing) }
+
+/// Whether the film that a worker gets ready now is still the one that is wanted.
+pub fn App.wants_beam(a: App) -> bool { a.beam_out && !a.beam_again && a.takes_address() }
+
+// ---- there
+
+/// Somebody pressed “Apple TV or AirPlay…”.
+pub fn App.ask_airplay(mut a: App) {
+    if !a.offers_airplay() { return }
+    // Another television can have it, and the list knows how to give it back too.
+    if a.is_on_airplay() { a.orders.push(.AskBeam); return }
+    // There is one door, and it leads to one television. So a Chromecast gives the film back first.
+    if a.is_casting() { a.stop_cast() }
+    if !(a.watch[0].stage is .Playing) { return }
+    match a.watch[0].air {
+        .No => { a.watch[0].air = .Readying; a.ready_beam() }
+        // They closed the list and want it again. The film is ready.
+        .Waiting(_) => { a.watch[0].air = .Asking; a.orders.push(.AskBeam) }
+        _ => {}
+    }
+}
+
+/// Has the film got ready with the sound and the subtitles that are on. One at a time, since the door leads to what was got ready last.
+pub fn App.ready_beam(mut a: App) {
+    if a.beam_out { a.beam_again = true; return }
+    a.beam_out = true
+    a.jobs.push(.Beam(a.away(bloodstream.engine.Device {})))
+}
+
+/// Whether anybody waits for the address of a film.
+priv fn App.takes_address(a: App) -> bool { a.is_watching() && (a.watch[0].air is .Readying && a.watch[0].stage is .Playing || a.is_on_airplay()) }
+
+/// A film is ready for a television, at an address, or is not, and why.
+pub fn App.take_address(mut a: App, got: Result<str, str>) {
+    a.beam_out = false
+    let again = std.mem.take(mut a.beam_again)
+    if !a.takes_address() { return }
+    if again { a.ready_beam(); return }
+    let asks = !a.is_casting()
+    match got {
+        .Ok(url) => {
+            a.orders.push(.Beam { url: url.clone(), start: a.watch[0].time })
+            if asks { a.watch[0].air = .Asking; a.orders.push(.AskBeam); return }
+            a.watch[0].air = .Waiting(a.now)
+            a.watch[0].sent = .Some((a.watch[0].time, a.now))
+            a.say_there("LOADING")
+            // Whoever paused it still has it paused.
+            if a.watch[0].paused { a.orders.push(.BeamPause) }
+        }
+        .Err(why) => {
+            if asks { a.watch[0].air = .No; a.tell(cast_trouble(why, TELEVISION)) } else if a.watch[0].air is .Readying { a.end_cast(cast_trouble(why, TELEVISION), true) } else { a.tell("The subtitles could not be changed on the television. Try again.") }
+        }
+    }
+}
+
+/// The film that has just opened goes to the television that had the one before it, or the same one with another sound. Nobody is asked.
+pub fn App.send_on(mut a: App) {
+    a.watch[0].words_due = .None
+    if !a.can_be_sent() { a.watch[0].air = .No; a.tell(NOT_FROM_THE_WEB); return }
+    let before = a.watch[0].casting.clone() ?? bloodstream.engine.Casting { volume: 1.0 }
+    a.watch[0].stage = .Casting
+    a.watch[0].stalled = false
+    a.watch[0].air = .Readying
+    a.watch[0].casting = .Some(bloodstream.engine.Casting { active: true, state: "LOADING", current_time: a.watch[0].time, duration: a.watch[0].length, ..before })
+    a.ready_beam()
+}
+
+/// It could not be handed over.
+pub fn App.refuse_film(mut a: App) {
+    let words = cast_trouble("no door", TELEVISION)
+    if a.is_on_airplay() { a.end_cast(words, true); return }
+    if a.is_watching() { a.watch[0].air = .No }
+    a.tell(words)
+}
+
+/// Apple's list did not open. What plays on a television goes on there.
+pub fn App.refuse_list(mut a: App) {
+    if a.is_watching() && !a.is_casting() { a.watch[0].air = .No }
+    a.tell("The list of televisions did not open. Try again.")
+}
+
+/// Gives up what nobody waits for any more: the menu was closed before the film was ready, or the film is over, or none would play.
+pub fn App.settle_airplay(mut a: App) {
+    if !a.is_watching() { return }
+    let (air, stage) = (a.watch[0].air, a.watch[0].stage.clone())
+    let holds = match air {
+        .No => true
+        .Readying => stage is .Casting || stage is .Playing && a.watch[0].menu == .Cast
+        .Asking => stage is .Playing
+        .Waiting(_) => stage is .Playing | .Casting
+        .There => stage is .Finding | .Opening | .Casting
+    }
+    if !holds { a.watch[0].air = .No }
+}
+
+// ---- how it goes there
+
+/// What the window's thread sees of it, every turn. `asking` while Apple's list is open. Says whether there is anything new to show.
+pub fn App.take_beam(mut a: App, asking: bool, now: bloodstream.player.There) -> bool {
+    if !a.is_watching() { return false }
+    let before = a.shown_there()
+    if a.watch[0].stage is .Casting { a.follow_beam(now) } else if a.watch[0].stage is .Playing { a.await_choice(asking, now) }
+    a.settle_airplay()
+    a.shown_there() != before
+}
+
+/// All that the window shows of it.
+priv fn App.shown_there(a: App) -> Option<(Air, bool, str, u64)> {
+    if !a.is_watching() { return .None }
+    let w = a.watch[0]
+    .Some((w.air, w.stage is .Casting, match w.casting { .Some(c) => c.state.clone(), .None => "" }, w.time.to_u64()))
+}
+
+/// Until a television begins, the film goes on here as if nothing were.
+priv fn App.await_choice(mut a: App, asking: bool, now: bloodstream.player.There) {
+    if !(a.watch[0].air is .Asking | .Waiting(_)) { return }
+    if now.state is .Failed(_) { a.refuse_film(); return }
+    if now.active { a.begin_there(now); return }
+    match a.watch[0].air {
+        _ if asking => a.watch[0].air = .Asking
+        // It went on here while they chose, so it begins there where it is by now.
+        .Asking => { a.watch[0].air = .Waiting(a.now); a.watch[0].sent = .Some((a.watch[0].time, a.now)); a.orders.push(.BeamSeek(a.watch[0].time)) }
+        .Waiting(_) if now.state is .Loading && a.watch[0].sent is .Some((_, at)) && a.now < at + LOADS => a.watch[0].air = .Waiting(a.now)
+        .Waiting(since) => if a.now >= since + CHOSEN { a.watch[0].air = .No }
+        _ => {}
+    }
+}
+
+/// A television has it. So it closes here.
+priv fn App.begin_there(mut a: App, now: bloodstream.player.There) {
+    a.note_place()
+    a.orders.push(.Close)
+    a.float.on = false
+    a.watch[0].stage = .Casting
+    a.watch[0].air = .There
+    a.watch[0].menu = .Closed
+    a.watch[0].moved = a.now
+    a.watch[0].words_due = .None
+    a.watch[0].stalled = false
+    a.watch[0].followed = false
+    a.watch[0].paused = false
+    a.watch[0].paused_at = a.now
+    a.watch[0].sent = .None
+    a.watch[0].casting = .Some(bloodstream.engine.Casting { active: true, state: "LOADING", current_time: a.watch[0].time, duration: a.watch[0].length, volume: 1.0 })
+    a.follow_beam(now)
+}
+
+/// So long the television has to do what it was told, before its own word counts again.
+priv const OBEYS: u64 = 1_000_000_000
+
+/// The same for a television as `App.follow` is for this Mac.
+priv fn App.follow_beam(mut a: App, now: bloodstream.player.There) {
+    // What it says while the next one gets ready is about the one before.
+    if a.watch[0].air is .No | .Readying { return }
+    let fresh = a.watch[0].casting is .Some(c) && c.state == "LOADING"
+    if now.state is .Failed(_) { a.end_cast(cast_trouble("could not load", TELEVISION), a.watch[0].followed); return }
+    if now.state is .Ended && !fresh { a.finish_beam(); return }
+    if now.active { a.watch[0].air = .There } else {
+        if a.watch[0].air is .Waiting(since) && a.now < since + CHOSEN { return }
+        // Some let go of a film as soon as it is over.
+        if !fresh && a.watch[0].length - a.watch[0].time < LAST { a.finish_beam() } else { a.end_cast("The television does not have the film any more. It waits here.", true) }
+        return
+    }
+    if now.length > a.watch[0].length { a.watch[0].length = now.length }
+    if now.state is .Loading | .Ended { return }
+    if a.watch[0].sent is .Some((to, at)) && (now.time > to - 2.0 && now.time < to + 5.0 || a.now >= at + ARRIVES) { a.watch[0].sent = .None }
+    if a.watch[0].sent is .None { a.watch[0].time = now.time }
+    // Whoever holds the remote control pauses it too.
+    if a.now >= a.watch[0].paused_at + OBEYS { a.watch[0].paused = now.state is .Paused }
+    a.say_there(if a.watch[0].paused { "PAUSED" } else if now.state is .Waiting { "BUFFERING" } else { "PLAYING" })
+    a.keep_place()
+    a.tend_coming()
+}
+
+/// What the page says of the television, in the engine's words for it.
+priv fn App.say_there(mut a: App, state: str) {
+    let next = a.watch[0].casting.clone() ?? return
+    next.state = state.clone()
+    a.watch[0].casting = .Some(next)
+}
+
+/// It is over there: on to the next episode on the same television, or the end, and the television is let go of.
+priv fn App.finish_beam(mut a: App) {
+    if !(a.next_episode() is .Some(_) && a.goes_on()) { a.watch[0].air = .No }
+    a.finish()
+}
+
+/// Asks something of the television, as `App.cast_order` does of a Chromecast.
+pub fn App.order_beam(mut a: App, action: str, value: f64) {
+    match action {
+        "pause" | "resume" => {
+            let paused = action == "pause"
+            a.watch[0].paused = paused
+            a.watch[0].paused_at = a.now
+            // One that is still on its way there says so until it is there.
+            if !(a.watch[0].casting is .Some(c) && c.state == "LOADING") { a.say_there(if paused { "PAUSED" } else { "PLAYING" }) }
+            a.orders.push(if paused { .BeamPause } else { .BeamPlay })
+        }
+        "seek" => { a.watch[0].sent = .Some((value, a.now)); a.orders.push(.BeamSeek(value)) }
+        "volume" | "mute" => a.orders.push(.BeamVolume)
+        // It gives the film back once nobody keeps it: see `App.keeps_beam`.
+        _ => {}
+    }
+}

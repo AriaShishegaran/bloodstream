@@ -182,7 +182,7 @@ priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 /// after, its place stays free, so that Play is always in the middle.
 priv fn moving_tools(a: App, w: Watching, next: bool) -> Vec<Option<Tool>> {
     let casting = w.stage is .Casting
-    let playing = if casting { w.casting is .Some(c) && c.state == "PLAYING" } else { !w.paused }
+    let playing = if casting { a.plays_there() } else { !w.paused }
     let show = w.title.kind is .Series
     let out: Vec<Option<Tool>> = []
     let play = Tool { key: "play", mark: if playing { .Pause } else { .Play }, name: if playing { "Pause" } else { "Play" }, cap: "Space", msg: .PlayPause }

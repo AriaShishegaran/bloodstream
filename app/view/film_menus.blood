@@ -87,9 +87,13 @@ priv fn cast_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
                 v.text("words", if w.devices.is_empty() { "Looking for televisions…" } else { "Looking for more…" }, v.style(ui.Style { color: .Some(CINEMA.soft), font: NAME }))
             }
         } else if w.devices.is_empty() {
-            menu_note(mut v, "none", "No television was found.")
+            // Those with AirPlay are in Apple's list, whether they are here or not.
+            menu_note(mut v, "none", if a.offers_airplay() { "No Chromecast was found." } else { "No television was found." })
             menu_note(mut v, "check", "Check that it is on, and on the same Wi-Fi as $HERE. Then open this again.")
+            // What is lit keeps clear of the words.
+            if a.offers_airplay() { v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 }) }
         }
+        if a.offers_airplay() { airplay_row(a, mut v) }
     }
 }
 
@@ -105,6 +109,21 @@ priv fn device_row(mut v: ui.View<Msg>, ix: u64, d: bloodstream.engine.Device, o
             if !about.is_empty() { line(mut v, "about", about, (SMALL, CINEMA.faint), MENU_W - 70.0) }
         }
         if on { symbol(mut v, "on", .Check, CINEMA.text) }
+    }
+}
+
+/// The way to Apple's own list of televisions, for those that only macOS can reach. It is the last one, so it stays where it is while
+/// others are found above it.
+priv fn airplay_row(a: App, mut v: ui.View<Msg>) {
+    let look = menu_row(mut v, a.cinema().lights(v, "airplay"))
+    v.row("airplay", ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+        v.on_click(.AirPlay)
+        symbol(mut v, "tv", .Screen, CINEMA.text)
+        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+            line(mut v, "name", "Apple TV or AirPlay…", (NAME, CINEMA.text), MENU_W - 70.0)
+            line(mut v, "about", a.airplay_words(), (SMALL, CINEMA.faint), MENU_W - 70.0)
+        }
+        if a.is_on_airplay() { symbol(mut v, "on", .Check, CINEMA.text) } else if a.awaits_airplay() { ui.kit.spinner(mut v, "turning", 13.0, CINEMA.soft) }
     }
 }
 

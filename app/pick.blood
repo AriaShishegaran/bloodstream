@@ -57,6 +57,9 @@ priv fn sheet_id() -> ui.Id { page_id().child("title").child("sources").child("p
 priv fn menu_id() -> ui.Id { ui.key("root").child("film").child("menus").child("panel") }
 priv fn section_id(s: Section) -> ui.Id { side_id().child(match s { .Home => "Home", .Films => "Films", .Shows => "Shows", .Library => "Library", .Live => "Live", .Settings => "Settings", .Search => "search" }) }
 
+/// The row in the menu of televisions that opens Apple's list.
+priv fn airplay_id() -> ui.Id { menu_id().child("televisions").child("airplay") }
+
 /// The posters of row `i` of the first page.
 priv fn row_posters(i: u64) -> ui.Id { page_id().child("home").child("rows").index(i).child("posters") }
 
@@ -100,7 +103,8 @@ priv fn App.likely_in_menu(a: App) -> Vec<ui.Id> {
             [list.index(match w.captions { .Off => 0, .Inside(n) => 1 + (inside.find_index({ x => x == n }) ?? 0), .Outside(n) => 1000 + n })]
         }
         .Sources => { let now = match w.source { .Some(s) => s.key(), .None => "" }; [menu_id().child("sources").child("list").index(w.sources.find_index({ s => s.key() == now }) ?? 0)] }
-        .Cast | .Closed => []
+        .Cast => if a.is_on_airplay() { [airplay_id()] } else { [] }
+        .Closed => []
     }
 }
 
@@ -303,6 +307,8 @@ priv fn App.likeliest(a: App, spots: [Target]) -> ui.Id {
     if spots.is_empty() || a.is_film_bare() || a.pick_room() == ui.key("root").child("window") { return ui.Id.none() }
     // While a film is on its way there is only the way out, and nobody means that by pressing Return once more. Escape does, or an arrow first.
     if a.is_on_its_way() { return ui.Id.none() }
+    // Whoever opens the menu and presses Return at once means the first Chromecast, which is found a moment later.
+    if a.awaits_devices() { return ui.Id.none() }
     // What a sheet waits for comes later, and then the pick goes there.
     if likely.is_empty() && !a.shows_film() { ui.Id.none() } else { spots[0].id }
 }
@@ -310,10 +316,13 @@ priv fn App.likeliest(a: App, spots: [Target]) -> ui.Id {
 /// A film was asked for and does not play yet.
 priv fn App.is_on_its_way(a: App) -> bool { a.shows_film() && a.watch[0].menu == .Closed && a.watch[0].stage is .Finding | .Opening }
 
+/// The menu of televisions is open, and none was found yet. What is in it already, an arrow leads to.
+priv fn App.awaits_devices(a: App) -> bool { a.shows_film() && a.watch[0].menu == .Cast && a.watch[0].looking && a.watch[0].devices.is_empty() && !a.is_on_airplay() }
+
 /// One step of an arrow.
 priv fn App.stepped(mut a: App, w: ui.Scene<Msg>, spots: [Target], way: Way) -> Errand {
     let .Some(from) = spots.find_index({ s => s.id == a.pick }) else {
-        if a.is_on_its_way() && !spots.is_empty() { a.pick = spots[0].id; a.wants_nothing() }
+        if (a.is_on_its_way() || a.awaits_devices()) && !spots.is_empty() { a.pick = spots[0].id; a.wants_nothing() }
         return .Lit
     }
     let at = spots[from].at

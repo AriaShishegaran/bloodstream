@@ -28,8 +28,9 @@ struct Door {
     came: bool = false
 }
 
-/// As many as a television asks at once.
-const GUESTS: u64 = 4
+/// As many as a television asks at once, and as many again: with AirPlay this Mac's own player reads the film by the same door until a
+/// television has it, and a slow part that it waits for may not keep the television out.
+const GUESTS: u64 = 8
 /// How long a guest waits at the door before it looks whether that is still open.
 priv const AT_THE_DOOR_NS: u64 = 250_000_000
 /// How often it looks whether there is a door.

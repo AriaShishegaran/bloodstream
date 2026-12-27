@@ -116,18 +116,18 @@ Press **P**, and the film floats over all your apps, in every space, while you l
 ### On your television
 
 <p align="center">
-<img src="docs/images/cast.png" width="49%" alt="Choosing a television over a film: the one in the living room, and one in the bedroom that is in use">
+<img src="docs/images/cast.png" width="49%" alt="Choosing a television over a film: the one in the living room, one in the bedroom that is in use, and the way to Apple TV and AirPlay">
 <img src="docs/images/casting.png" width="49%" alt="A film that plays on the television in the living room, with a button to watch it here again">
 </p>
 
-Press **T** to send a film to a **Chromecast, or a television with Google TV**. It goes on there from where it was, also while it is still coming in, and comes back to where it is there.
+Press **T** to send a film to a **Chromecast, a television with Google TV, an Apple TV, or a television with AirPlay**. The last two you choose in Apple’s own list, which the last row opens. It goes on there from where it was, also while it is still coming in, and comes back to where it is there.
 
 - **The subtitles and the sound that are on go along,** and you change them from here.
 - **The volume is the television’s own.** Your Mac’s stays as it was.
 - **The next episode follows there,** and your Mac stays awake for it.
 - **When it does not work, it says why,** and the film is here again.
 
-This is new. A film has played on one real television so far, and the rest was tried with a stand-in: please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there. **Apple TV, and televisions that only have AirPlay, do not show up yet.**
+This is new. A film has played on one real television so far, as on a Chromecast, and the rest was tried with a stand-in. **AirPlay has not been tried on a real television yet.** Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there.
 
 ### Your library
 
