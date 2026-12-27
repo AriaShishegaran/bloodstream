@@ -195,7 +195,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 - macOS does not play DTS and Dolby TrueHD. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
-**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, and AV1 on an M1 or M2. Subtitles that it makes were tried with a whole film on the disk, with Dolby Digital in 5.1, and not yet while one comes in, or with the other sounds. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
+**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, and AV1 on an M1 or M2. Subtitles that it makes were tried with one film, Sintel, whose sound is Dolby Digital in 5.1: as it came in, with jumps, and from the disk. Not yet with the other sounds. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
 
 ## Where films come from
 
