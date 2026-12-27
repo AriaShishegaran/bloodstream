@@ -23,6 +23,7 @@ pub fn sample(name: str) -> Option<App> {
     let _ = a.library.toggle_saved(titles(.Movie, 0)[4], a.wall)
     match name {
         "home" => {}
+        "home-new" => a.sample_following()
         // The first seconds: no add-on answered, and the engine is not up yet.
         "home-waiting" => { a.engine_up = false; for r in mut a.rows { r.titles = []; r.load = .Waiting } }
         "home-failed" => for r in mut a.rows { r.titles = []; r.load = .Failed }
@@ -70,6 +71,7 @@ pub fn sample(name: str) -> Option<App> {
             a.desk[0].listing = true
         }
         "show" => a.open_sample(show)
+        "show-waiting" => { a.open_sample(show); a.sample_waiting() }
         "finding" | "opening" | "playing" | "captions" | "cast" | "cast-none" | "casting" | "airplay" | "failed" => a.watch_sample(film, name)
         // After it: a film, and an episode that another one could follow.
         "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }

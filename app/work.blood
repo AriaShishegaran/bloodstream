@@ -94,6 +94,8 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Empty => { hands.ask_empty(); .None }
         .SaveLibrary(_) => write_unsaved(tools, hands, .Library)
         .SaveSettings(_) => write_unsaved(tools, hands, .Settings)
+        // It can be asked for again, so nobody has to hear when it could not be written.
+        .SaveAirings(text) => { let _ = save_whole(tools.places.airings(), text); .None }
     }
 }
 

@@ -1,0 +1,21 @@
+/// What `look` shows of the shows that are followed: see `look.blood`.
+namespace bloodstream
+
+/// Home with a new episode of one show, another whose next one comes on Monday, and one that waits until spring. The film somebody is in
+/// the middle of stays at the top.
+pub fn App.sample_following(mut a: App) {
+    let day: i64 = 86_400
+    for (k, name, released) in [(6u64, "new", "2026-12-24"), (7, "soon", "2026-12-28"), (10, "spring", "2027-04-02")] {
+        let t = titles(.Series, k)[0].clone()
+        a.library.mark_seen(t, bloodstream.core.Watch { video: "$name:7", label: "S2 E7", at: a.wall - (k.to_i64()) * day })
+        let episodes: Vec<bloodstream.core.Slot> = [bloodstream.core.Slot { id: "$name:7", season: 2, number: 7, released: "2026-12-10" }, bloodstream.core.Slot { id: "$name:8", season: 2, number: 8, released: released.clone() }]
+        a.following.airings.push(bloodstream.core.Airing { id: t.id.clone(), asked: a.wall, episodes })
+    }
+}
+
+/// The page of a show that somebody has seen as far as it goes, with the day of the next episode.
+pub fn App.sample_waiting(mut a: App) {
+    let t = a.desk[0].title.clone()
+    for s in 1..=3u32 { for n in 1..=8u32 { if s < 3 || n < 5 { a.library.mark_seen(t, bloodstream.core.Watch { video: "${t.id}:$s:$n", label: "S$s E$n", at: a.wall - 86_400 * 9 + (s * 10 + n).to_i64() }) } } }
+    a.desk[0].season = 3
+}

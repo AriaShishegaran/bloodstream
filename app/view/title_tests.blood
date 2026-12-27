@@ -64,7 +64,7 @@ test "an episode that is not out yet cannot be played, and says when it comes" {
     assert shows_on(a, draw_title, episode_mark(19)) && shows_on(a, draw_title, episode_row(20)) && !shows_on(a, draw_title, episode_mark(20))
     press_on(mut a, draw_title, episode_row(20))
     assert !a.is_watching()
-    assert out_words(a.desk[0].detail.clone().unwrap_or(bloodstream.core.Detail { title: a.desk[0].title.clone() }).episodes[20], "Comes out") == "Comes out 5 Feb 2027"
+    assert out_words(a.desk[0].detail.clone().unwrap_or(bloodstream.core.Detail { title: a.desk[0].title.clone() }).episodes[20], "Comes out", a.today) == "Comes out 5 Feb 2027"
 }
 
 test "a seen episode can be marked as not seen, and one not seen as seen" {

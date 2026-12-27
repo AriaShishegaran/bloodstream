@@ -88,7 +88,9 @@ pub fn App.likely(a: App) -> Vec<ui.Id> {
         .Section(.Settings) => [p.child("settings").child("page").child("watching").child("rows").child("quality").child("choices").child("0")]
         .Title(_) => {
             if a.desk.any({ d => d.listing }) { return match best_source(a) { .Some(i) => [sheet_id().child("list").child("rows").index(i)], .None => [] } }
-            [p.child("title").child("scroll").child("head").child("over").child("about").child("facts").child("buttons").child("play")]
+            // Where there is nothing to play yet, the pick goes to what stands beside it.
+            let b = p.child("title").child("scroll").child("head").child("over").child("about").child("facts").child("buttons")
+            [b.child("play"), b.child("save"), b.child("save").child("action")]
         }
     }
 }
@@ -125,7 +127,7 @@ pub fn App.other(a: App) -> Option<(str, Msg)> {
     if a.shows_film() { return .None }
     if a.desk.any({ d => d.listing }) { return .Some(("Close", .CloseSources)) }
     match a.means {
-        .Some(.Open(t)) => .Some(("Play", a.play_soon(t)))
+        .Some(.Open(t)) => if a.has_seen_all(t) { .None } else { .Some(("Play", a.play_soon(t))) }
         .Some(.PlayOn(t)) => .Some(("Open", .Open(t.clone())))
         .Some(.Play { title, .. }) if title.kind.is_live() && !(a.page is .Title(_)) => .Some(("Open", .Open(title.clone())))
         .Some(.Play { title, video }) if a.page == .Title(title.clone()) => .Some(("Choose a source", .Sources { video: video.clone() }))

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Bloodstream on Linux. It is new there, and not released: see "Mac and Linux" in AGENTS.md.
+# Builds Bloodstream on Linux, where it is released since 0.1.3, as this script: see "Mac and Linux" in AGENTS.md.
 #
 #   scripts/linux             build/bloodstream
 #   scripts/linux --install   and puts it into ~/.local, with its icon, where the menu of your desktop finds it

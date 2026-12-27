@@ -34,6 +34,8 @@ pub enum Job {
     Outside { url: str, app: str }
     SaveLibrary(str)
     SaveSettings(str)
+    /// What is known of the shows that are followed.
+    SaveAirings(str)
 }
 
 /// A film for a television: a file of a torrent, what it is called, from where it begins, its sound by its number in the file, or the one
@@ -90,7 +92,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Open { .. } | .Ahead { .. } | .Cast(_) | .Beam(_) | .Devices => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
         .CastOrder { .. } => .Remote
-        .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) => .Disk
+        .Rest { .. } | .Empty | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) => .Disk
         _ => .Web
     }
 }

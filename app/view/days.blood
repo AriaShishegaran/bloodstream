@@ -37,6 +37,16 @@ pub fn release_words(day: str) -> str {
     date_words(date, true)
 }
 
+/// The same for a day that is still to come, as one says it on `today`: "tomorrow", "on Friday", or "3 Feb 2027".
+pub fn coming_words(day: str, today: str) -> str {
+    let just: str = if day.len() > 10 && day.is_char_boundary(10) { day[..10].clone() } else { day.clone() }
+    let (.Ok(date), .Ok(now)) = (try std.time.parse_date(just), try std.time.parse_date(today)) else { return release_words(day) }
+    let far = std.time.days_from_civil(date) - std.time.days_from_civil(now)
+    if far == 1 { return "tomorrow" }
+    if far > 1 && far < 7 { return "on ${std.time.weekday_long(std.time.weekday(date))}" }
+    date_words(date, date.year != now.year)
+}
+
 /// "07", for a clock.
 priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 

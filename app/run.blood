@@ -111,6 +111,7 @@ priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock, std.
     let (library, library_aside) = load_json(places.library(), bloodstream.core.Library {}, a.wall)
     a.settings = settings
     a.library = library
+    a.following.airings = load_json(places.airings(), Airings {}, a.wall).0.shows
     if library_aside { a.tell("Your library could not be read. It was kept beside the new one, as library.json.unreadable.") }
     a.recall()
     if settings_aside { a.tell("Your settings could not be read, so Bloodstream starts as it did the first time.") }

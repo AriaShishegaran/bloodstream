@@ -125,14 +125,14 @@ pub fn play_now(a: App) -> (str, Option<Msg>) {
     }
     let .Some(i) = a.next_up(d) else { return ("No episodes yet", .None) }
     let e = d.episodes[i].clone()
-    if !e.is_out(a.today) { return (out_words(e, "${e.short()} comes out"), .None) }
+    if !e.is_out(a.today) { return (out_words(e, "${e.short()} comes out", a.today), .None) }
     let words = if a.library.resume_at(t.id, e.id) > 0.0 { "Go on with ${e.short()}" } else { "Play ${e.short()}" }
     (words, .Some(.Play { title: t.clone(), video: e.id.clone() }))
 }
 
-/// "S3 E5 comes out 3 Feb 2027", or "… soon" without a day.
-pub fn out_words(e: bloodstream.core.Episode, lead: str) -> str {
-    let day = release_words(e.released)
+/// "S3 E5 comes out on Friday", "… 3 Feb 2027" when that is further away, or "… soon" without a day.
+pub fn out_words(e: bloodstream.core.Episode, lead: str, today: str) -> str {
+    let day = coming_words(e.released, today)
     if day.is_empty() { "$lead soon" } else { "$lead $day" }
 }
 
@@ -150,13 +150,16 @@ priv fn draw_title_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
     let seen = a.library.watch(t.id, t.id) is .Some(w) && w.finished
     let film = t.kind is .Movie
     let (save_words, seen_words) = (if saved { "Saved" } else { "Save" }, if seen { "Seen" } else { "Mark as seen" })
+    let follows = a.library.entry(t.id) is .Some(i) && a.library.entries[i].is_followed()
+    let follow_words = if follows { "Stop following" } else if a.library.entry(t.id) is .Some(i) && a.library.entries[i].given_up { "Follow again" } else { "" }
     // When all the words do not fit, Save and Seen keep only their symbols, and then the sources do too.
-    let quiet: [str; 3] = [save_words.clone(), if film { seen_words.clone() } else { "" }, "Choose a source"]
+    let quiet: [str; 3] = [save_words.clone(), if film { seen_words.clone() } else { follow_words.clone() }, "Choose a source"]
     let main = button_width(mut v, words, true) + TAIL
     let all = main
     for w in quiet { if !w.is_empty() { all += 10.0 + button_width(mut v, w, true) } }
     let wide = all <= room
-    let named = wide || main + (if film { 2.0 } else { 1.0 }) * (10.0 + BUTTON) + 10.0 + button_width(mut v, quiet[2], true) <= room
+    let named = wide || main + (if film || !follow_words.is_empty() { 2.0 } else { 1.0 }) * (10.0 + BUTTON) + 10.0 + button_width(mut v, quiet[2], true) <= room
+    let plays = play is .Some(_)
     v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
         match play {
             .Some(m) => button(mut v, "play", .Some(.Play), words, .Main, ink, m)
@@ -166,11 +169,13 @@ priv fn draw_title_buttons(a: App, mut v: ui.View<Msg>, room: f32) {
         let mark: Msg = .Seen { title: t.clone(), video: t.id.clone(), label: "", seen: !seen }
         if wide {
             button(mut v, "save", .Some(if saved { .Check } else { .Plus }), save_words, .Plain, ink, save)
-            if film { button(mut v, "seen", .Some(if seen { .EyeOn } else { .Eye }), seen_words, .Plain, ink, mark) }
+            if film { button(mut v, "seen", .Some(if seen { .EyeOn } else { .Eye }), seen_words, .Plain, ink, mark) } else if !follow_words.is_empty() { button(mut v, "follow", .Some(if follows { .Close } else { .Again }), follow_words, .Plain, ink, .Follow(t.clone())) }
         } else {
             icon_button(mut v, "save", if saved { .Check } else { .Plus }, if saved { "Saved. Press to remove it from your library" } else { "Save to your library" }, .Plain, ink, save)
-            if film { icon_button(mut v, "seen", if seen { .EyeOn } else { .Eye }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, .Plain, ink, mark) }
+            if film { icon_button(mut v, "seen", if seen { .EyeOn } else { .Eye }, if seen { "Seen. Press to mark it as not seen" } else { "Mark as seen" }, .Plain, ink, mark) } else if !follow_words.is_empty() { icon_button(mut v, "follow", if follows { .Close } else { .Again }, follow_words, .Plain, ink, .Follow(t.clone())) }
         }
+        // What is not out has no sources yet.
+        if !plays { return }
         let other: Msg = .Sources { video: video_now(a) }
         if named { button(mut v, "sources", .Some(.List), quiet[2], .Quiet, ink, other) } else { icon_button(mut v, "sources", .List, quiet[2], .Quiet, ink, other) }
     }

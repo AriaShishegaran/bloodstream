@@ -288,6 +288,8 @@ pub struct App {
     pub notice_until: u64 = 0
     pub addon: ui.TextField = ui.TextField {}
     pub shelf: Shelf = Shelf {}
+    /// The shows that somebody follows, and what comes next in them.
+    pub following: Following = Following {}
     pub sure: Sure = .Nothing
     /// A film is being got ready for a television with AirPlay, and once that has come back, it is wanted anew.
     pub beam_out: bool = false

@@ -1,0 +1,185 @@
+/// New episodes as somebody who follows a show meets them: on Home, on the page of the show, and in what the add-ons are asked.
+namespace bloodstream
+
+priv fn a_series(id: str) -> bloodstream.core.Title { bloodstream.core.Title { id: id.clone(), kind: .Series, name: "Show $id" } }
+
+/// Episodes 1 and 2, out long ago and seen, and the third, which comes out on `third`.
+priv fn told_of(id: str, third: str) -> bloodstream.core.Detail {
+    let days: [str; 3] = ["2026-11-01", "2026-11-08", third.clone()]
+    bloodstream.core.Detail { title: a_series(id), episodes: [bloodstream.core.Episode { id: "$id:1:${i + 1}", season: 1, number: (i + 1).to_u32(), name: "Part ${i + 1}", released: days[i].clone() } for i in 0..3u64] }
+}
+
+/// Home with everything there. Today is 26 December 2026.
+priv fn at_home() -> App {
+    let a = sample("home") ?? App {}
+    for r in mut a.rows { r.load = .Here }
+    a.library = bloodstream.core.Library {}
+    a.jobs = []
+    a
+}
+
+/// Somebody saw the first two episodes, so many days ago.
+priv fn App.saw_two(mut a: App, id: str, days: i64) {
+    for n in 1..3i64 { a.library.mark_seen(a_series(id), bloodstream.core.Watch { video: "$id:1:$n", label: "S1 E$n", at: a.wall - days * 86_400 + n }) }
+}
+
+/// All that is asked about shows comes in, one after the other. Says for which it was asked.
+priv fn App.answer_all(mut a: App, third: str) -> Vec<str> {
+    let asked: Vec<str> = []
+    a.tend_following()
+    for _ in 0..200u64 {
+        let ids: Vec<str> = []
+        for j in move std.mem.take(mut a.jobs) { if j is .Detail { id, .. } { ids.push(id.clone()) } }
+        assert ids.len() <= 1
+        if ids.is_empty() { break }
+        asked.push(ids[0].clone())
+        a.land(.Detail { id: ids[0].clone(), detail: .Ok(told_of(ids[0], third)) })
+    }
+    asked
+}
+
+priv fn in_order(a: App) -> Vec<str> { [o.title.id.clone() for o in a.onward()] }
+
+test "a new episode goes before the rest, what somebody is in the middle of stays first, and Return plays either" {
+    let a = at_home()
+    let film = bloodstream.core.Title { id: "film", name: "Film" }
+    a.library.note(film, bloodstream.core.Watch { video: "film", position: 900.0, length: 6000.0, at: a.wall - 40 * 86_400 })
+    a.library.note(bloodstream.core.Title { id: "older", name: "Older" }, bloodstream.core.Watch { video: "older", position: 900.0, length: 6000.0, at: a.wall - 50 * 86_400 })
+    a.saw_two("a", 10)
+    a.land(.Detail { id: "a", detail: .Ok(told_of("a", "2026-12-24")) })
+    // The show was watched last. All the same the film keeps its place.
+    assert in_order(a) == ["film", "a", "older"]
+    assert a.hero() is .Some(t) && t.id == "film" && a.going_first() is .Some(g) && g.press() is .Play { video, .. } && video == "film"
+    let o = a.onward()[1].clone()
+    assert o.is_new() && going_words(o, a.today) == "New episode  ·  S1 E3" && o.press() is .Play { video, .. } && video == "a:1:3"
+    // With nothing to go on with, the new episode is what one opens the app for.
+    a.library.mark_unseen("film", "film")
+    a.library.mark_unseen("older", "older")
+    assert a.hero() is .Some(t) && t.id == "a" && a.going_first() is .Some(g) && g.is_new()
+}
+
+test "a show that waits says when, is offered to nobody to play, and one that was seen whole is not there" {
+    let a = at_home()
+    for id in ["soon", "late", "over"] { a.saw_two(id, 10) }
+    a.land(.Detail { id: "late", detail: .Ok(told_of("late", "2027-03-05")) })
+    a.land(.Detail { id: "soon", detail: .Ok(told_of("soon", "2026-12-27")) })
+    let whole = told_of("over", "2026-12-01")
+    whole.episodes.truncate(2)
+    a.land(.Detail { id: "over", detail: .Ok(whole) })
+    let all = a.onward()
+    assert all.len() == 2 && !all[0].plays() && !all[1].plays() && all[0].press() is .Open(_)
+    let said = [going_words(o, a.today) for o in all]
+    assert said.contains("S1 E3 tomorrow") && said.contains("S1 E3  ·  5 Mar 2027")
+    // Return on Home has something to discover then, and does not lead to an episode that is not there.
+    assert a.going_first() is .None && a.hero() is .Some(t) && t.id == a.rows[0].titles[a.wall.to_u64() / 86_400 % 7].id
+    a.means = .Some(.Open(a_series("soon")))
+    assert a.other() is .None
+    // On its day it is new, though nobody was asked again.
+    a.today = "2026-12-27"
+    assert a.onward()[0].is_new() && a.onward()[0].title.id == "soon"
+}
+
+test "the page of a show says when the next episode comes, and going on with it says so too" {
+    let a = at_home()
+    a.saw_two("a", 10)
+    a.hear(.PlayOn(a_series("a")))
+    a.land(.Detail { id: "a", detail: .Ok(told_of("a", "2026-12-30")) })
+    assert !a.is_watching() && a.notice == "S1 E3 comes out on Wednesday."
+    let (words, press) = play_now(a)
+    assert words == "S1 E3 comes out on Wednesday" && press is .None
+    // The arrows and Return have a place to begin all the same.
+    assert !shows_on(a, draw_title, top_button("play").child("none")) && a.likely().len() > 1
+    let done = told_of("a", "2026-12-01")
+    done.episodes.truncate(2)
+    assert a.nothing_new(done) == "You have seen all of Show a that is out." && play_now_of(a, done) == "Play S1 E1"
+}
+
+priv fn play_now_of(a: App, d: bloodstream.core.Detail) -> str {
+    let b = App { library: a.library.clone(), today: a.today.clone(), desk: [Desk { title: d.title.clone(), detail: .Some(d.clone()), load: .Here }] }
+    play_now(b).0
+}
+
+test "add-ons are asked about thirty shows at most, one after the other, not before the page is there, and not again for half a day" {
+    let a = at_home()
+    for i in 0..40i64 { a.saw_two("s$i", 10 + i) }
+    a.rows[1].load = .Waiting
+    a.tend_following()
+    assert a.jobs.is_empty()
+    a.rows[1].load = .Here
+    let asked = a.answer_all("2026-12-24")
+    assert asked.len() == 30 && asked[0] == "s0" && asked[29] == "s29"
+    a.now += 3_600_000_000_000
+    a.wall += 3600
+    assert a.answer_all("2026-12-24").is_empty()
+    a.now += 43_200_000_000_000
+    a.wall += 43_200
+    assert a.answer_all("2026-12-24").len() == 30
+}
+
+test "without a network what was said before counts, and nobody is asked for a while" {
+    let a = at_home()
+    a.saw_two("a", 10)
+    a.saw_two("b", 11)
+    let _ = a.answer_all("2026-12-29")
+    a.wall += 50_000
+    a.now += 50_000_000_000_000
+    a.today = "2026-12-29"
+    a.tend_following()
+    assert a.jobs.any({ j => j is .Detail { id, .. } && id == "a" })
+    a.jobs = []
+    a.land(.Detail { id: "a", detail: .Err(.Offline) })
+    assert !a.jobs.any({ j => j is .Detail { .. } }) && a.onward().len() == 2 && a.onward()[0].is_new()
+    a.now += 601_000_000_000
+    a.tend_following()
+    assert a.jobs.any({ j => j is .Detail { id, .. } && id == "a" })
+    // A server that says no is left alone until its next turn, and the other show has its own.
+    a.jobs = []
+    a.land(.Detail { id: "a", detail: .Err(.Refused(404)) })
+    assert a.jobs.any({ j => j is .Detail { id, .. } && id == "b" }) && a.onward().len() == 2
+}
+
+test "what comes while somebody chooses on Home waits until they come back to it" {
+    let a = at_home()
+    a.library.note(bloodstream.core.Title { id: "film", name: "Film" }, bloodstream.core.Watch { video: "film", position: 900.0, length: 6000.0, at: a.wall })
+    a.library.note(bloodstream.core.Title { id: "older", name: "Older" }, bloodstream.core.Watch { video: "older", position: 900.0, length: 6000.0, at: a.wall - 9 })
+    a.saw_two("a", 10)
+    let before = in_order(a)
+    a.pick = row_posters(1).index(2)
+    a.land(.Detail { id: "a", detail: .Ok(told_of("a", "2026-12-24")) })
+    assert in_order(a) == before && !a.onward().any({ o => o.is_new() })
+    a.hear(.Go(.Library))
+    a.hear(.Back)
+    assert in_order(a) == ["film", "a", "older"]
+}
+
+test "what is known of the shows is there again after the app was closed, and a damaged file is only forgotten" {
+    provide { std.sys.MemFs } {
+        let a = at_home()
+        a.saw_two("a", 10)
+        a.land(.Detail { id: "a", detail: .Ok(told_of("a", "2026-12-24")) })
+        let saved: str = ""
+        for j in a.jobs { if j is .SaveAirings(text) { saved = text.clone() } }
+        let p = Places.inside("/b")
+        p.ensure()?
+        assert save_whole(p.airings(), saved)
+        let b = at_home()
+        b.library = a.library.clone()
+        b.following.airings = load_json(p.airings(), Airings {}, 1).0.shows
+        assert b.onward()[0].is_new()
+        assert save_whole(p.airings(), "{\"shows\":[{\"id\":")
+        assert load_json(p.airings(), Airings {}, 1).0.shows.is_empty()
+    }
+}
+
+test "a show can be let be on its page, and is followed again when it is played" {
+    let a = sampled("show")
+    let id = a.desk[0].title.id.clone()
+    assert a.library.followed().any({ t => t.id == id })
+    press_on(mut a, draw_title, top_button("follow"))
+    assert !a.library.followed().any({ t => t.id == id }) && !a.onward().any({ o => o.title.id == id }) && a.notice.contains("no longer")
+    press_on(mut a, draw_title, top_button("follow"))
+    assert a.library.followed().any({ t => t.id == id })
+    // One that nobody has begun has nothing to let be.
+    a.library = bloodstream.core.Library {}
+    assert !shows_on(a, draw_title, top_button("follow"))
+}

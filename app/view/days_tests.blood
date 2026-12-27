@@ -16,6 +16,13 @@ test "days are said the way people say them" {
     assert day_words(0, NOW) == ""
 }
 
+test "a day that is still to come is said by how near it is" {
+    let today = "2026-12-26"
+    assert coming_words("2026-12-27", today) == "tomorrow" && coming_words("2026-12-28", today) == "on Monday" && coming_words("2027-01-01T20:00:00Z", today) == "on Friday"
+    assert coming_words("2027-01-02", today) == "2 Jan 2027" && coming_words("2026-12-26", "2026-03-01") == "26 Dec"
+    assert coming_words("soon", today) == "" && coming_words("2027-01-02", "") == "2 Jan 2027"
+}
+
 test "a day an add-on gives is read, and a damaged one says nothing" {
     assert release_words("1959-10-02") == "2 Oct 1959" && release_words("1959-10-02T00:00:00.000Z") == "2 Oct 1959"
     assert release_words("2027-02-30") == "" && release_words("10/02/1959") == "" && release_words("") == "" && release_words("1959-1é-02xx") == ""

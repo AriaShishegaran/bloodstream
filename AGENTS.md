@@ -1,6 +1,6 @@
 # Bloodstream
 
-A native Mac app in Blood: find a film or a show, press Play, and watch it while it downloads. It also builds and plays on Linux, which is new and not released.
+A native Mac app in Blood: find a film or a show, press Play, and watch it while it downloads. It also builds and plays on Linux, which is new, and released since 0.1.3 for whoever builds it there.
 
 ## How it fits together
 
@@ -42,7 +42,7 @@ scripts/linux --install                                 # on Linux: builds it, a
 
 A bare `blood check` also checks the program inside the engine's package, which only its own repository can. Name our packages, as `scripts/check` does.
 
-`look` knows: `home home-waiting home-failed films films-years films-all-years search library settings film sources many show finding opening playing captions cast cast-none casting airplay failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
+`look` knows: `home home-new home-waiting home-failed films films-years films-all-years search library settings film sources many show show-waiting finding opening playing captions cast cast-none casting airplay failed episode ending float float-edge float-failed beside intro live watching-live over over-show jumped`. Look at the picture after each change to a view, dark and light, large and `--small`. `--point:X,Y` takes it with the pointer there.
 
 ## Rules
 
