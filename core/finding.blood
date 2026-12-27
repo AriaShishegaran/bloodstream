@@ -21,8 +21,10 @@ pub struct Query {
     priv words: Vec<str>
     /// All of them with one space between.
     priv phrase: str
-    /// "s2e5" or "2x05" among them.
+    /// The season and the episode among them, as "s2e5", "2x05" or "episode 5 season 2", and 0 for the one that was not said.
     pub code: Option<(u32, u32)>
+    /// That may be wrong, since "episode 4" can be a part of a name too. `Query.literal` has all words as they are.
+    pub loose: bool = false
 }
 
 /// What a card says, ready to be compared. Lines are people or episodes, one after the other.
@@ -43,6 +45,7 @@ priv const MOST_WORDS: u64 = 10
 priv const MOST_HITS: u64 = 80
 /// So many episodes of one show at most, when nothing says which of them is meant.
 priv const MOST_OF_ONE: u64 = 4
+priv const MOST_OF_SEASON: u32 = 26
 
 // ---- words
 
@@ -101,14 +104,56 @@ priv fn read_code(word: str) -> Option<(u32, u32)> {
     if digits[0] > 0 && digits[0] < 3 && digits[1] > 0 { .Some((n[0], n[1])) } else { .None }
 }
 
+/// "2", "02" and "two" as a number.
+priv fn said_number(word: str) -> Option<u32> {
+    if word == "one" { return .Some(1) }
+    if word == "ten" { return .Some(10) }
+    if NUMBERS.find_index({ n => n[1] == word }) is .Some(i) { return .Some(i.to_u32() + 2) }
+    if word.is_empty() || word.len() > 3 || !std.bytes.of_str(word).all({ b => b >= '0' && b <= '9' }) { return .None }
+    let n = (try std.num.parse_u64(word)).ok() ?? 0
+    if n > 0 { .Some(n.to_u32()) } else { .None }
+}
+
+/// "season 2", "s2", "episode five" and "ep5" at word `i`: whether it is the season, which number, and how many words that takes.
+priv fn read_part(words: [str], i: u64) -> Option<(bool, u32, u64)> {
+    for (name, season) in [("season", true), ("episode", false), ("ep", false), ("s", true), ("e", false)] {
+        // A letter alone is a word of too many names.
+        if words[i] == name && name.len() > 1 && i + 1 < words.len() && said_number(words[i + 1]) is .Some(n) { return .Some((season, n, 2)) }
+        if words[i].starts_with(name) && words[i].len() > name.len() && words[i].byte(name.len()) <= '9' && said_number(words[i][name.len()..].clone()) is .Some(n) { return .Some((season, n, 1)) }
+    }
+    .None
+}
+
+/// Whether `word` is the beginning of "season" or "episode", which somebody is still typing.
+priv fn is_begun_part(word: str, sure: bool) -> bool { "season".starts_with(word) && (sure || word.len() > 2) || "episode".starts_with(word) && (sure || word.len() > 1) }
+
 /// What somebody typed.
 pub fn Query.read(typed: str) -> Query {
-    let (words, code): (Vec<str>, Option<(u32, u32)>) = ([], .None)
-    for w in move std.text.split_whitespace(plain_words(typed)) {
-        if read_code(w) is .Some(c) { code = .Some(c); continue }
-        if words.len() < MOST_WORDS { words.push(w) }
+    let all = std.text.split_whitespace(plain_words(typed))
+    let (words, season, number, parted, i): (Vec<str>, u32, u32, bool, u64) = ([], 0, 0, false, 0)
+    while i < all.len() {
+        if read_code(all[i]) is .Some(c) { season = c.0; number = c.1; i += 1; continue }
+        if read_part(all, i) is .Some((is_season, n, took)) {
+            if is_season { season = n } else { number = n }
+            i += took
+            // "episode 2 of house of cards"
+            if i < all.len() && (all[i] == "of" || all[i] == "from" || all[i] == "in") { i += 1 }
+            continue
+        }
+        if i + 1 == all.len() && !words.is_empty() && is_begun_part(all[i], season + number > 0) { parted = true; break }
+        if words.len() < MOST_WORDS { words.push(all[i].clone()) }
+        i += 1
     }
-    Query { phrase: std.text.join(words, " "), words, code }
+    // "season 1" alone is a name, or nothing yet.
+    if words.is_empty() { return Query.literal(typed) }
+    Query { phrase: std.text.join(words, " "), words, code: if season + number > 0 { .Some((season, number)) } else { .None }, loose: parted || (season > 0) != (number > 0) }
+}
+
+/// The same with every word as it is.
+pub fn Query.literal(typed: str) -> Query {
+    let words = std.text.split_whitespace(plain_words(typed))
+    words.truncate(MOST_WORDS)
+    Query { phrase: std.text.join(words, " "), words, code: .None }
 }
 
 /// The words alone, for somebody else to look for.
@@ -242,16 +287,24 @@ pub fn Finder.find(f: Finder, q: Query) -> Vec<Hit> {
     out
 }
 
-/// How well one title fits that is on no card, or 0. Which episodes it has nobody knows then.
+/// How well one title fits that is on no card, or 0, also with a wrong letter. Which episodes it has nobody knows then.
 pub fn Query.fits(q: Query, t: Title) -> u32 {
-    if q.is_empty() { return 0 }
-    let out: Vec<Hit> = []
-    fit(spoken_of(Card { title: t.clone() }), [], Query { words: q.words.clone(), phrase: q.phrase.clone(), code: .None }, 0, mut out)
-    if out.is_empty() { 0 } else { out[0].score }
+    let hits = Finder.new([Card { title: t.clone() }]).find(Query { words: q.words.clone(), phrase: q.phrase.clone(), code: .None })
+    if hits.is_empty() { 0 } else { hits[0].score - wanted(0) }
+}
+
+/// Whether the whole name of `t` was typed, give or take a letter.
+pub fn Query.names(q: Query, t: Title) -> bool {
+    let (name, said) = (plain_words(t.name), q.phrase.clone())
+    for (a, b) in [(name.clone(), said.clone()), (std.text.from_utf8_lossy(bare(std.bytes.of_str(name))), std.text.from_utf8_lossy(bare(std.bytes.of_str(said))))] {
+        if a == b && !a.is_empty() { return true }
+        if b.len() >= 5 && std.text.damerau_levenshtein(a, b, if b.len() < 9 { 1 } else { 2 }) is .Some(_) { return true }
+    }
+    false
 }
 
 /// What is far up in the lists is wanted by more people: from 60 for the first card to 0 for the thousandth and those after it.
-priv fn wanted(place: u64) -> u32 {
+pub fn wanted(place: u64) -> u32 {
     let (n, less): (u64, u32) = (place / 16 + 1, 0)
     while n > 1 && less < 60 { n = n / 2; less += 10 }
     60 - less
@@ -299,7 +352,14 @@ priv fn fit(s: Spoken, episodes: [Named], q: Query, card: u64, mut out: Vec<Hit>
     }
     if q.code is .Some((season, number)) {
         if !rest.is_empty() || in_name.is_empty() { return }
-        if episodes.find_index({ e => e.season == season && e.number == number }) is .Some(i) { out.push(Hit { card, episode: .Some(i), score: name_score(name, in_name) }) }
+        let (score, n) = (name_score(name, in_name), 0u32)
+        for i in 0..episodes.len() {
+            if season > 0 && episodes[i].season != season || number > 0 && episodes[i].number != number { continue }
+            // In their order, and a whole season is more than anybody looks through.
+            out.push(Hit { card, episode: .Some(i), score: score.saturating_sub(n) })
+            n += 1
+            if n == (if season > 0 { MOST_OF_SEASON } else { MOST_OF_ONE.to_u32() }) { return }
+        }
         return
     }
     if rest.is_empty() {

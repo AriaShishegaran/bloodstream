@@ -123,7 +123,7 @@ priv fn quick_foot(mut v: ui.View<Msg>, a: App, ink: Ink) {
     v.rect("foot line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ink.line) }) })
     v.row("foot", ui.Box { h: .Fixed { pt: QUICK_FOOT - 1.0 }, gap: 18.0, align: .Center, pad: ui.Insets { left: 20.0, right: 14.0 } }) { mut v =>
         let more = a.bar.answers.len().saturating_sub(a.bar.from + QUICK_LINES)
-        let said = if a.bar.answers.is_empty() { "" } else if a.bar.typed.value.trim().is_empty() { "Go on watching" } else if a.bar.is_asking() { "Asking your add-ons…" } else if more > 0 { "$more more below" } else { "" }
+        let said = if !a.bar.said.is_empty() { a.bar.said.clone() } else if a.bar.answers.is_empty() { "" } else if a.bar.typed.value.trim().is_empty() { "Go on watching" } else if a.bar.is_asking() { "Asking your add-ons…" } else if more > 0 { "$more more below" } else { "" }
         v.text("said", said, v.style(ui.Style { color: .Some(ink.faint), font: SMALL }))
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
         if a.bar.pick < a.bar.answers.len() {

@@ -133,10 +133,10 @@ Or let **the whole window stay on top** of your other apps, as large as it is an
 
 On a Mac, turn on **Search from any app** in **Settings**. From then on, **Option-Shift-Space** brings a small search bar over whatever you are doing. Type, press Return, and it plays.
 
-- **Whatever you remember of it will do:** the name of a film, a show or an episode, who is in it, a year, `tom hanks 1994` or `breaking bad s5e14`. A wrong letter is no trouble, and neither are accents.
-- **Half seen? It goes on where you stopped,** in the quality you chose in **Settings**. A show goes on with its next episode. Before you type, the bar shows what you were in the middle of.
+- **Whatever you remember of it will do:** the name of a film, a show or an episode, who is in it, a year, `tom hanks 1994`, `breaking bad s5e14` or `breaking bad season 5 episode 14`. A wrong letter is no trouble, and neither are accents.
+- **Half seen? It goes on where you stopped,** in the quality you chose in **Settings**. A show goes on with its next episode, or begins with its first, and the ones after that stand under it. Before you type, the bar shows what you were in the middle of.
 - **Command-Return** opens the page instead, and Escape puts the bar away.
-- **It answers from your computer.** Bloodstream gathers the lists of your add-ons, whichever ones you have, and looks in those while you type. That takes about two minutes the first time. What only an add-on can find comes in a moment later.
+- **It answers from your computer.** Bloodstream gathers the lists of your add-ons, whichever ones you have, and looks in those while you type. The first time that takes a while, since it asks slowly and leaves an add-on alone that has had enough. What only an add-on can find comes in a moment later, a show with its episodes.
 - **Other keys?** Press the button beside **Keys** in **Settings**, and then the ones you want.
 - **It is there without the window.** Close Bloodstream’s window, and it stays in the menu bar and waits. You can take it out of the menu bar, or have it open when you log in.
 
@@ -268,7 +268,7 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 
 Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
 
-- **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer. With the quick search on, they are also asked for their lists once a week, and for the episodes of the shows in your library and of the 200 at the top of a list, and they get what you type there once you stop for a moment.
+- **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer. With the quick search on, they are also asked for their lists once a week, and for the episodes of the shows in your library and of the 60 at the top of a list, and they get what you type there once you stop for a moment, and are asked for the episodes of up to three shows that go by that name.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.

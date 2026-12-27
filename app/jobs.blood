@@ -115,7 +115,7 @@ pub enum Done {
     Copy(Result<bloodstream.core.Carried, BringTrouble>)
     Marks { show: str, marks: Option<Vec<bloodstream.core.Mark>> }
     /// All of it that is here by now, and whether there is more to ask for.
-    Catalog { finder: bloodstream.core.Finder, more: bool }
+    Catalog { finder: bloodstream.core.Finder, rest: Rest }
     Small { url: str, pixels: Option<Pixels> }
     Renewal(RenewalDone)
     /// The party can talk, and where this computer can be reached. Nothing when this source cannot be watched together.

@@ -57,7 +57,7 @@ test "a season and an episode of a show that only an add-on knows can be played"
     // Without the code, which no add-on understands.
     assert row.asked.search == "nobody knows"
     a.land(.List { spot: .Quick, list: row.list, asked: row.asked, titles: .Ok([series("nk", "Nobody Knows", []).title, carded("f", "Nobody Knows", "2004").title]) })
-    assert a.bar.answers.len() == 1 && a.answer_plays(a.bar.answers[0]) is .Play { video, .. } && video == "nk:2:3"
+    assert a.bar.answers.len() == 1 && a.answer_plays(a.bar.answers[0]) is .Some(.Play { video, .. }) && video == "nk:2:3"
 }
 
 test "add-ons are asked once somebody stops typing, and never for one letter" {
@@ -89,7 +89,7 @@ test "what somebody went to stays picked when more is found, and else the best o
         if moved { a.hear(.Quick(.Step(true))) }
         a.now += 200_000_000
         a.tend_bar()
-        a.take_catalog(bloodstream.core.Finder.new([carded("c", "Heat", "1986"), carded("a", "Heat", "1995"), carded("b", "Heat Wave", "2009")]), false)
+        a.take_catalog(bloodstream.core.Finder.new([carded("c", "Heat", "1986"), carded("a", "Heat", "1995"), carded("b", "Heat Wave", "2009")]), .Done)
         assert a.bar.answers[a.bar.pick].title.id == (if moved { "b" } else { "c" })
     }
 }
@@ -125,13 +125,72 @@ test "Escape empties the field and then puts the bar away, and so do the key and
     assert !a.bar.open
 }
 
-test "a show plays its next episode, also while a film plays" {
-    let a = called([series("s", "Some Show", [(1, 1, "Pilot")])])
+test "a show that nobody saw yet begins with its first episode, at once and without its page" {
+    let a = called([series("s", "Some Show", [(1, 1, "Pilot"), (1, 2, "The Second")])])
     a.watch = sampled("playing").watch
     write_in(mut a, "some show")
+    // Its episodes stand under it, to take another one.
+    assert [x.name() for x in a.bar.answers] == ["Some Show", "Pilot", "The Second"]
     a.hear(.Quick(.PressPicked))
-    // Its page finds the episode, and plays it once it knows them.
-    assert !a.is_watching() && !a.desk.is_empty() && a.desk[0].title.id == "s" && a.desk[0].plays
+    assert !a.bar.open && a.is_watching() && a.watch[0].video == "s:1:1" && a.desk.is_empty()
+}
+
+/// The show that an add-on finds, with nothing known of it here.
+priv fn found_live(typed: str) -> App {
+    let a = called([])
+    write_in(mut a, typed)
+    a.now += 300_000_000
+    a.tend_bar()
+    let row = a.bar.asked[0].clone()
+    a.land(.List { spot: .Quick, list: row.list, asked: row.asked, titles: .Ok([series("hc", "House of Cards", []).title, series("ot", "The Spiders", []).title]) })
+    a.jobs = []
+    a.tend_bar()
+    a
+}
+
+priv fn its_episodes() -> bloodstream.core.Detail { bloodstream.core.Detail { title: series("hc", "House of Cards", []).title, episodes: [bloodstream.core.Episode { id: "hc:${1 + n / 2}:${1 + n % 2}", season: 1 + n / 2, number: 1 + n % 2, name: "Chapter ${n + 1}" } for n in 0..4u32] } }
+
+test "a show that only an add-on knows is asked for its episodes, once, and they show, also with a wrong letter" {
+    for (typed, first, many) in [("hosue of cards", "House of Cards", 5u64), ("hosue of cards episode 2 season 1", "Chapter 2", 1), ("house of cards season 2", "Chapter 3", 2)] {
+        let a = found_live(typed)
+        assert a.jobs.len() == 1 && a.jobs[0] is .Detail { id, .. } && id == "hc"
+        a.tend_bar()
+        assert a.jobs.len() == 1
+        a.land(.Detail { id: "hc", detail: .Ok(its_episodes()) })
+        assert "$typed ${a.bar.answers[0].name()} ${[x.name() for x in a.bar.answers if x.title.id == "hc" && (x.episode is .Some(_) || many == 5)].len()}" == "$typed $first $many"
+        // What has nothing of these words in its name is of no use beside it.
+        assert !a.bar.answers.any({ x => x.title.id == "ot" })
+    }
+}
+
+test "of two shows with one name the one comes first that the add-on names first, whichever answers sooner" {
+    let a = called([])
+    write_in(mut a, "house of cards s1e2")
+    a.now += 300_000_000
+    a.tend_bar()
+    let row = a.bar.asked[0].clone()
+    a.land(.List { spot: .Quick, list: row.list, asked: row.asked, titles: .Ok([series("hc", "House of Cards", []).title, series("old", "House of Cards", []).title]) })
+    a.tend_bar()
+    a.land(.Detail { id: "old", detail: .Ok(bloodstream.core.Detail { title: series("old", "House of Cards", []).title, episodes: [bloodstream.core.Episode { id: "old:1:2", season: 1, number: 2, name: "Old" }] }) })
+    a.land(.Detail { id: "hc", detail: .Ok(its_episodes()) })
+    assert [x.name() for x in a.bar.answers][..2].to_vec() == ["Chapter 2", "Old"]
+}
+
+test "Return before the episodes are here waits in the bar and then plays, and says so when none come" {
+    for comes in [true, false] {
+        let a = found_live("house of cards")
+        a.hear(.Quick(.PressPicked))
+        assert a.bar.open && !a.is_watching() && a.bar.said == "Finding where to begin…"
+        // An add-on that had enough of being asked says that there are none.
+        a.land(.Detail { id: "hc", detail: .Ok(if comes { its_episodes() } else { bloodstream.core.Detail { title: its_episodes().title } }) })
+        assert a.is_watching() == comes && a.bar.open != comes
+        if comes { assert a.watch[0].video == "hc:1:1"; continue }
+        a.jobs = []
+        a.tend_bar()
+        assert a.jobs.is_empty() && a.bar.said == "Its episodes did not come. Return tries again."
+        a.hear(.Quick(.PressPicked))
+        assert a.jobs.len() == 1
+    }
 }
 
 test "the page of an answer opens in the window, and the film stays in the small one" {

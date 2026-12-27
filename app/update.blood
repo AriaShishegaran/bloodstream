@@ -585,7 +585,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Renewal(d) => a.take_renewal(d)
         .Marks { show, marks } => a.take_marks(show, marks)
         .Small { url, pixels } => a.take_small(url, pixels)
-        .Catalog { finder, more } => a.take_catalog(finder.clone(), more)
+        .Catalog { finder, rest } => a.take_catalog(finder.clone(), rest)
         .Trouble(why) => a.tell(why)
     }
     a.settle_airplay()
@@ -696,6 +696,7 @@ priv fn fill(mut r: Row, titles: Result<Vec<bloodstream.core.Title>, bloodstream
 
 priv fn App.take_detail(mut a: App, id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble>) {
     if detail is .Ok(d) { a.learn_episodes(d) }
+    a.take_show(id, detail)
     a.learn_airing(id, detail)
     if !a.desk.any({ d => d.title.id == id }) { return }
     match detail {

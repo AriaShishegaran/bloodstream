@@ -152,14 +152,21 @@ priv fn fetch_manifest(s: bloodstream.sources.Shelf, base: str) -> bloodstream.s
 priv fn fetch_titles(s: bloodstream.sources.Shelf, list: bloodstream.sources.Shown, asked: bloodstream.sources.Asked) -> Vec<bloodstream.core.Title> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     if bloodstream.core.Addon.is_list(list.base) { return list_titles(s, list.base, asked)? }
     let live = list.kind.is_live()
-    let all = bloodstream.sources.read_list(s.fetch(bloodstream.sources.list_url(list, asked), if live { bloodstream.sources.MINUTES } else { bloodstream.sources.HOURS })?)?
+    let url = bloodstream.sources.list_url(list, asked)
+    let all = bloodstream.sources.read_list(s.fetch(url, if live { bloodstream.sources.MINUTES } else { bloodstream.sources.HOURS })?)?
+    // Some add-ons say this when they could not look. It is no reason to find nothing for hours.
+    if all.is_empty() && asked.skip == 0 { let _ = s.forget(url) }
     if live { for t in mut all { t.from = list.base.clone() } }
     all
 }
 
 priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, id: str) -> bloodstream.core.Detail needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     if bloodstream.core.Addon.is_list(base) { return list_detail(s, base, id)? }
-    let d = bloodstream.sources.read_detail(s.fetch(bloodstream.sources.detail_url(base, kind, id), bloodstream.sources.HOURS)?)?
+    let url = bloodstream.sources.detail_url(base, kind, id)
+    let said: Result<bloodstream.core.Detail, bloodstream.sources.Trouble> = try bloodstream.sources.read_detail(s.fetch(url, bloodstream.sources.HOURS)?)
+    // The same with a page that has nothing on it.
+    if match said { .Ok(d) => kind is .Series && d.episodes.is_empty(), .Err(why) => why is .Strange } { let _ = s.forget(url) }
+    let d = said?
     if kind.is_live() { d.title.from = base.clone() }
     d
 }
@@ -167,7 +174,11 @@ priv fn fetch_detail(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.
 /// `addon` is where it is, and what it is called.
 priv fn fetch_streams(s: bloodstream.sources.Shelf, addon: (str, str), kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.core.Source> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     if bloodstream.core.Addon.is_list(addon.0) { return list_sources(s, addon, video)? }
-    bloodstream.sources.read_streams(addon.1, s.fetch(bloodstream.sources.streams_url(addon.0, kind, video), if kind.is_live() { 0 } else { bloodstream.sources.MINUTES })?)?
+    let url = bloodstream.sources.streams_url(addon.0, kind, video)
+    let all = bloodstream.sources.read_streams(addon.1, s.fetch(url, if kind.is_live() { 0 } else { bloodstream.sources.MINUTES })?)?
+    // Whoever presses Play again wants it asked again.
+    if all.is_empty() { let _ = s.forget(url) }
+    all
 }
 
 priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.sources.Caption> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
