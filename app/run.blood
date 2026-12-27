@@ -267,6 +267,8 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     if !a.opens_door() { relay.shut_door() }
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
+    a.listen_on()
+    hands.tell_listen(if a.is_watching() && a.watch[0].captions is .Made(_) { a.watch[0].making.round } else { 0 })
     hands.tell_beam(a.wants_beam())
     a.tell_kept(hands)
     hands.tell_coming(if a.is_watching() && a.goes_on() && !a.coming.is_empty() { a.coming[0].try_number } else { 0 })
@@ -566,7 +568,7 @@ priv fn said_now(a: App, relay: bloodstream.relay.Relay) -> str {
     match w.captions {
         .Off => ""
         .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, w.time - w.shift), .None => "" }
-        .Outside(_) => bloodstream.media.text_at(w.lines, w.time - w.shift)
+        .Outside(_) | .Made(_) => bloodstream.media.text_at(w.lines, w.time - w.shift)
     }
 }
 

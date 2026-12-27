@@ -37,6 +37,7 @@ This page describes the newest code. The download is version 0.1.3, and these ca
 
 - **Every poster shows,** in a long list and in a large library. After about 250 of them, the rest stayed empty.
 - **It takes less memory:** what a download needed is given back once the film is here, and posters far out of sight are put away.
+- **Subtitles it makes itself,** for a film that has none in your language: it listens to the film a little ahead of you, and writes down what is said, in that language or in English.
 
 ### Linux
 
@@ -96,6 +97,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 - **Undo a jump.** Command-Z goes back to where a far one began.
 - **Chapters** show on the bar with their names. Skip the intro or the recap with Return, when the file says where it is.
 - **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Early or late? `[` and `]` move them by a quarter of a second.
+- **None in your language?** Bloodstream can make them: choose **Make subtitles** or **Make them in English** in the menu. It listens to the film on your computer, a minute or so ahead of you, and keeps what it wrote for the next time. It is quick, but not perfect: words can be wrong, and music can come out as words.
 - **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD.
 - **Full screen, media keys, headphones and Control Center** work as you expect them to.
 
@@ -186,13 +188,14 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 | Picture | H.264, H.265 (HEVC), AV1, HDR10 and HLG | VP9, XviD and DivX, Dolby Vision with no picture for other screens |
 | Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3 | Vorbis |
 | Subtitles | SRT and WebVTT files, and text subtitles inside a film (ASS and SSA as plain text) | Subtitles that are pictures, such as those from a DVD or a Blu-ray |
+| Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
 - An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.
 - macOS does not play DTS and Dolby TrueHD. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
-**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, and AV1 on an M1 or M2. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
+**Not tried yet:** DTS and Dolby TrueHD from a disc, since they were tried only with 5.1 sound made for the test, films in IINA, VLC or mpv, and AV1 on an M1 or M2. Subtitles that it makes were tried with a whole film on the disk, with Dolby Digital in 5.1, and not yet while one comes in, or with the other sounds. If one of these does not work for you, please [say so](https://github.com/erik-kroon/bloodstream/issues/new?template=problem.yml).
 
 ## Where films come from
 
@@ -217,6 +220,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 
 - **To the add-ons that are on:** what you search for, and the id of each title whose page you open. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
+- **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
 
 The add-ons are asked over an encrypted connection, without cookies, and are not told who you are, which languages you use, or which app asks.
@@ -225,6 +229,7 @@ The add-ons are asked over an encrypted connection, without cookies, and are not
 
 - **Films** that are being watched: `~/Library/Caches/Bloodstream/films`
 - **What the add-ons answered:** `~/Library/Caches/Bloodstream/answers`
+- **Subtitles it made, and what it listens with:** `~/Library/Caches/Bloodstream/listening`
 - **Your library and settings:** `~/Library/Application Support/Bloodstream`
 
 To remove Bloodstream completely, move it to the Bin, along with those folders.

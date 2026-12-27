@@ -23,6 +23,9 @@ pub enum Job {
     /// Makes pictures of the subtitles of a film from `at` seconds of it on, for a film so `wide`, after a look `behind` that place: see
     /// `drawn.blood`.
     Paint { key: str, track: u64, at: f64, wide: u32, behind: bool }
+    /// Listens to the film `key` from `at` seconds of it on, for a while, and writes down what is said: see `hearing.blood`. `round`
+    /// is the listening that the window wants, and it ends once another is wanted.
+    Listen { key: str, at: f64, task: bloodstream.words.Task, round: u64 }
     /// Has the first minute of the next episode here before the one that plays is over: see `App.may_fetch_next`. What the relay
     /// makes of it depends on the language of the person, and what is left of the episode that plays comes first.
     Ahead { source: bloodstream.core.Source, video: str, language: str, playing: Played, try_number: u64 }
@@ -87,6 +90,7 @@ pub enum Done {
     Opened { try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble> }
     Status { try_number: u64, torrent: bloodstream.engine.Torrent }
     Painted { of: (str, u64, u32), at: f64, made: bloodstream.relay.Painted }
+    Heard { round: u64, news: Heard }
     Devices(Vec<bloodstream.engine.Device>)
     /// `begins` when it is the answer to a film that was sent there, and not to a question how that goes.
     Casting { begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> }
@@ -106,7 +110,7 @@ pub enum Done {
 /// Which workers a job is for. A slow swarm holds up no poster, and a poster no press of Play. `Remote` is what somebody tells the
 /// television, which never waits behind a question about how it is: a television that does not answer takes seconds for each.
 @derive(Copy, Eq, Show)
-pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk }
+pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk, Listen }
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
@@ -114,6 +118,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
         .CastOrder { .. } => .Remote
+        .Listen { .. } => .Listen
         .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) | .SaveCopy { .. } | .BringCopy { .. } => .Disk
         _ => .Web
     }

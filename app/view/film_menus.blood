@@ -5,6 +5,8 @@ priv const MENU_W: f32 = 250.0
 /// The televisions have short names, and Apple's list opens under theirs, so that menu is no wider than its words need.
 priv const CAST_W: f32 = 212.0
 priv const ROW_H: f32 = 34.0
+/// Where the rows for subtitles that Bloodstream makes are in the menu's list, after those from add-ons.
+pub const MADE: u64 = 2000
 /// The menus stand on the bar's line, above the buttons.
 priv const MENU_ABOVE: f32 = 88.0
 
@@ -63,7 +65,13 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
                 menu_heading(mut v, "outside", "From add-ons")
                 for i in 0..w.offered.len() { choice(mut v, 1000 + i, (language_name(w.offered[i].language), w.offered[i].name.clone()), on == .Outside(i), ink, .PickCaptions(.Outside(i))) }
             }
-            if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", MENU_W - 4.0) }
+            if a.can_make_captions() {
+                menu_heading(mut v, "made", if inside.is_empty() && w.offered.is_empty() { "None in this film" } else { "None in your language" })
+                choice(mut v, MADE, ("Make subtitles", "By listening"), on == .Made(.Same), ink, .PickCaptions(.Made(.Same)))
+                choice(mut v, MADE + 1, ("Make them in English", ""), on == .Made(.English), ink, .PickCaptions(.Made(.English)))
+                let said = w.making_words()
+                if !said.is_empty() { menu_note(mut v, "making", said, MENU_W - 24.0) }
+            } else if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", MENU_W - 4.0) }
             if there && inside.any({ c => c.pictures }) { v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 }); menu_note(mut v, "pictures", "This film also has subtitles that are pictures. A television cannot show those.", MENU_W - 24.0) }
         }
         if sizes { letters_row(a, mut v) }
