@@ -132,8 +132,9 @@ priv fn Source.is_smooth(s: Source, wants: Wants) -> bool {
 /// The same by the line alone.
 priv fn Source.is_light(s: Source, wants: Wants) -> bool { s.rate(wants) * SPARE <= (if wants.speed > 0.0 { wants.speed } else { LINE }) }
 
-/// How many bytes in H.264 one of its bytes is worth.
-fn Source.thrift(s: Source) -> f64 { match s.facts.picture { .H265 => 1.7, .Av1 => 2.0, .Vp9 => 1.5, _ => 1.0 } }
+/// How many bytes in H.264 one of its bytes is worth. Those who sell the newer formats say twice as many, and Apple recommends a third less
+/// for the same picture.
+fn Source.thrift(s: Source) -> f64 { match s.facts.picture { .H265 => 1.4, .Av1 => 1.6, .Vp9 => 1.3, _ => 1.0 } }
 
 /// How good the picture is for its size on the screen, in tenths. More bytes for each second are a better one up to a point, and the
 /// newer formats need fewer of them. Beyond that point nobody sees a difference.
