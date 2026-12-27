@@ -23,7 +23,7 @@ test "each part has the frames that begin in it, and together they are the whole
     let borders: Vec<i64> = [0, 4_171_000_000, 8_342_000_000, 13_013_000_000, 17_017_000_000]
     for late in [0i64, -83, 7, 21, -5] {
         let units = dolby_units(700, late)
-        let s = Slots.of(units[..24])
+        let s = Slots.from_units(units[..24])
         let (seen, next): (Vec<u64>, Option<i64>) = ([], .None)
         for i in 0..borders.len() {
             let to: Option<i64> = if i + 1 < borders.len() { .Some(borders[i + 1]) } else { .None }
@@ -43,7 +43,7 @@ test "each part has the frames that begin in it, and together they are the whole
 
 test "two parts find the same border, though each has read only what is around it" {
     let units = dolby_units(300, 11)
-    let s = Slots.of(units[..24])
+    let s = Slots.from_units(units[..24])
     let (a, b) = (s.row(units[0..150], 0, .Some(4_200_000_000)), s.row(units[120..300], 4_200_000_000, .Some(8_000_000_000)))
     assert a is .Some(x) && b is .Some(y) && x.first + x.units.len().to_i64() == y.first && !x.lacks_last && !y.lacks_first
     // One that has read too little says on which side.
@@ -53,7 +53,7 @@ test "two parts find the same border, though each has read only what is around i
 
 test "a frame that is missing, or there twice, moves none of the others" {
     let units = dolby_units(12, 0)
-    let s = Slots.of(units)
+    let s = Slots.from_units(units)
     let holes = [units[i] for i in 0..12u64 if i != 4 && i != 5]
     assert drawn(s.row(holes, 0, .Some(384_000_000))) == "0 1 2 3 . . 4 5 6 7 8 9"
     let twice = all_units(units[..6], units[5..])
@@ -84,7 +84,7 @@ test "a hole is filled with silence, or for a moment with the frame before it" {
 
 test "a sound that begins late begins with silence, and stays where it was" {
     let units = dolby_units(60, 1_500)
-    let s = Slots.of(units[..24])
+    let s = Slots.from_units(units[..24])
     let .Some(r) = s.row(units, 0, .None) else { assert false; return }
     // The film begins with a slot, and the first frame is in the one that begins when it does.
     assert s.begins(r.first) >= 0 && s.begins(r.first) < 1536 && r.units[46] == .Some(0) && r.units[45] is .None && s.begins(r.first + 46) == 72_000

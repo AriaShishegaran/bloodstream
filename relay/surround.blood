@@ -1,0 +1,171 @@
+/// The sound of a film as it is, for a television that takes Dolby: in a list of its own beside that of the picture, whose parts are cut out
+/// of the film when they are asked for, and only then. Every frame goes out as it came. Which frames belong to which part is decided in
+/// `media/slots.blood`. A television that does not take it has the film with the sound made into stereo, as every other sound is.
+namespace bloodstream.relay
+
+/// That sound: its track in the MP4, its clock, what its first frame says, and a silent frame of it when the film has one.
+struct Surround { outlet: bloodstream.media.Outlet, slots: bloodstream.media.Slots, frame: bloodstream.media.DolbyFrame, quiet: Vec<u8> = [] }
+
+fn Surround.copied(s: Surround) -> Surround { Surround { outlet: s.outlet.clone(), slots: s.slots, frame: s.frame, quiet: s.quiet.clone() } }
+
+/// What has become of it since the door was opened: whether the film there has it at all, how many parts of it went to the television, and
+/// whether one of them could not be had. Then it has to go on in stereo.
+@derive(Copy, Eq, Show)
+pub struct Taken { pub offered: bool = false, pub parts: u64 = 0, pub broken: bool = false }
+
+/// The parts of the picture alone are called by this and their number, and those of the sound by the other.
+const PICTURE: str = "p"
+const SOUND: str = "s"
+
+/// A picture that begins before a frame of the sound does needs that frame from the bytes before its part. So far before it is looked.
+priv const BEFORE_NS: u64 = 500_000_000
+/// No more is read for that.
+priv const MOST_BEFORE: u64 = 64 * 1024 * 1024
+
+/// What the frame of `u` says, when it is a good one.
+priv fn frame_of(t: bloodstream.media.Track, u: bloodstream.media.Unit, bytes: [u8]) -> Option<bloodstream.media.DolbyFrame> {
+    if u.samples != bloodstream.media.DOLBY_SAMPLES || u.rate != bloodstream.media.DOLBY_RATE || u.to > bytes.len() || u.from > u.to { return .None }
+    bloodstream.media.dolby_frame(t.codec == "A_EAC3", bytes[u.from..u.to])
+}
+
+/// The sound `t` as a television can have it as it is, by its first `units`, which lie in `bytes`. Nothing when it is not Dolby, when it is of
+/// a sort that is not handed on, or when it begins so late that there is nothing to fill the time before it with: then it goes in stereo.
+fn surround_of(t: bloodstream.media.Track, source: bloodstream.sound.Source, units: [bloodstream.media.Unit], bytes: [u8]) -> Option<Surround> needs { bloodstream.sound.Codecs } {
+    if t.packed || !t.prefix.is_empty() || !bloodstream.media.is_dolby(t.codec) || units.is_empty() { return .None }
+    let first = frame_of(t, units[0], bytes)?
+    // One damaged frame says nothing about a film, and many do.
+    let good: u64 = 0
+    for u in units { if frame_of(t, u, bytes) is .Some(f) && f.fits(first) { good += 1 } }
+    if good * 4 < units.len() * 3 { return .None }
+    let slots = bloodstream.media.Slots.from_units(units)
+    let quiet: Vec<u8> = match bloodstream.sound.quiet_unit(source, units, bytes) { .Some(i) if frame_of(t, units[i], bytes) is .Some(f) && f.fits(first) => bytes[units[i].from..units[i].to].to_vec(), _ => [] }
+    let missing = 0 - slots.slot_from(0)
+    if quiet.is_empty() && missing > bloodstream.media.MOST_REPEATED.to_i64() { return .None }
+    .Some(Surround { outlet: bloodstream.media.Outlet.from_dolby(t, first), slots, frame: first, quiet })
+}
+
+/// What making a part of it needs to know of the film. It is a copy, as `Plan` is.
+struct Slice { order: Order, tick_ns: u64, zero: u64, track: bloodstream.media.Track, own: bloodstream.media.Outlet, sound: Surround, part: bloodstream.media.Part, next: Option<u64>, before: Option<u64>, frames: Option<Vec<bloodstream.media.Frame>> }
+
+fn Film.slice(f: Film, i: u64) -> Option<Slice> {
+    if i >= f.parts.len() { return .None }
+    let sound = f.surround()?
+    let (track, own) = match f.remake { .Some(m) => (m.track.clone(), m.own.clone()?), .None => return .None }
+    let (part, next): (bloodstream.media.Part, Option<u64>) = (f.parts[i], if i + 1 < f.parts.len() { .Some(f.parts[i + 1].start) } else { .None })
+    let reach = BEFORE_NS / std.num.max(f.header.tick_ns, 1)
+    let before: Option<u64> = .None
+    for c in f.header.cues { if c.cluster < part.from && c.time.saturating_add(reach) <= part.start { before = .Some(std.num.max(before ?? 0, c.cluster)) } }
+    let frames: Option<Vec<bloodstream.media.Frame>> = match f.mp4 {
+        // Its frames can be found by their time, and some around the part come along.
+        .Some(mp4) => .Some(mp4.frames(bloodstream.media.Part { start: part.start.saturating_sub(reach), ..part }, next, [track.number], .Some(track.number)))
+        .None => .None
+    }
+    .Some(Slice { order: Order { hash: f.hash.clone(), file: f.file, size: f.size }, tick_ns: f.header.tick_ns, zero: f.parts[0].start, track, own, sound, part, next, before, frames })
+}
+
+/// A time of the file in ns of the film's clock.
+priv fn Slice.ns(s: Slice, tick: u64) -> i64 { tick.to_i64().saturating_sub(s.zero.to_i64()).saturating_mul(s.tick_ns.to_i64()) }
+
+/// The good frames of the sound among `frames`, and the slots that the part has for them.
+priv fn Slice.row(s: Slice, frames: [bloodstream.media.Frame], bytes: [u8]) -> Option<(Vec<bloodstream.media.Unit>, bloodstream.media.Row)> {
+    let units = bloodstream.media.track_units(s.track, .Some(s.own.clone()), frames, bytes, (s.tick_ns, s.zero))
+    units.retain({ u => frame_of(s.track, u, bytes) is .Some(f) && f.plus == s.sound.frame.plus })
+    // The last part goes on for as long as the sound does, or, when that has ended before it, for as long as the picture.
+    let to: Option<i64> = match s.next { .Some(n) => .Some(s.ns(n)), .None => if units.is_empty() { .Some(s.ns(s.part.start.saturating_add(s.part.length))) } else { .None } }
+    let row = s.sound.slots.row(units, s.ns(s.part.start), to)?
+    .Some((units, row))
+}
+
+/// The part as an MP4 with nothing but the sound. Nothing when the sound is not there, or so damaged that it would not be the sound of the
+/// film any more: a television that hears that asks again, gives up, and gets the film in stereo.
+fn Slice.cut(s: Slice, e: bloodstream.engine.Engine, number: u32, keep: () -> bool) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    if s.frames is .Some(all) {
+        let (frames, bytes) = gather(e, s.order, all, keep)?
+        let (units, row) = s.row(frames, bytes)?
+        return s.written(number, (units, row), bytes)
+    }
+    let from = s.part.from
+    let end = s.part.to ?? s.order.size
+    let bytes = piece_while(e, s.order, (from, std.num.min(end.saturating_add(LEAD), from.saturating_add(MOST_PART))), keep)?
+    let .Some(skip) = bloodstream.media.cluster_at(bytes) else { fail .Damaged }
+    if skip > 0 { bytes = bytes.view_of()[skip..].to_vec(); from += skip }
+    let (units, row) = s.row(frames_in(bytes, from)?, bytes)?
+    // What a picture is shown with can lie a little after it in the file, or before it.
+    let (grown, more): (u64, u64) = (0, LEAD)
+    while row.lacks_last && grown < MOST_PAST && from + bytes.len() < s.order.size {
+        let next = piece_while(e, s.order, (from + bytes.len(), from + bytes.len() + more), keep)?
+        if next.is_empty() { break }
+        grown += next.len()
+        more *= 2
+        bytes.push_bytes(next)
+        let (u, r) = s.row(frames_in(bytes, from)?, bytes)?
+        units = u
+        row = r
+    }
+    if row.lacks_first && s.before is .Some(b) && b < from && from - b <= MOST_BEFORE {
+        let all = piece_while(e, s.order, (b, from), keep)?
+        if all.len() == from - b {
+            all.push_bytes(bytes)
+            let read: Option<Vec<bloodstream.media.Frame>> = try frames_in(all, b)
+            if read is .Some(frames) && s.row(frames, all) is .Some((u, r)) { return s.written(number, (u, r), all) }
+        }
+    }
+    s.written(number, (units, row), bytes)
+}
+
+priv fn frames_in(bytes: [u8], from: u64) -> Vec<bloodstream.media.Frame> fails { Trouble } { try { bloodstream.media.read_frames(bytes, from)?.0 } catch { std.Malformed { .. } => fail Trouble.Damaged } }
+
+priv fn Slice.written(s: Slice, number: u32, what: (Vec<bloodstream.media.Unit>, bloodstream.media.Row), move bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let (units, row) = what
+    let fills = row.filled(!s.sound.quiet.is_empty())?
+    let quiet = bytes.len()
+    bytes.push_bytes(s.sound.quiet)
+    let frames: Vec<bloodstream.media.Frame> = Vec.with_capacity(fills.len())
+    for f in fills {
+        let (from, to) = match f { .Unit(i) => (units[i].from, units[i].to), .Quiet => (quiet, bytes.len()) }
+        frames.push(bloodstream.media.Frame { track: s.track.number, time: 0, length: 0, key: true, at: 0, from, to })
+    }
+    let clock = bloodstream.media.Timing { tick_ns: s.tick_ns, zero: s.zero, end: 0, sound_at: .Some(s.sound.slots.begins(row.first)) }
+    .Some(bloodstream.media.write_part(number, bytes, frames, [s.sound.outlet.clone()], clock))
+}
+
+/// Whether the film has it.
+fn Film.surround(f: Film) -> Option<Surround> { match f.remake { .Some(m) => match m.surround { .Some(s) => .Some(s.copied()), .None => .None }, .None => .None } }
+
+/// The lists and the openings of the picture and of the sound by themselves: what kind of thing `name` is, and its bytes. Nothing for another name,
+/// and for a film that has no such sound.
+fn Film.apart(f: Film, name: str) -> Option<(str, Vec<u8>)> {
+    let s = f.surround()?
+    match name {
+        "picture.m3u8" => .Some((LIST, std.bytes.of_str(bloodstream.media.list_apart(f.parts, f.header.tick_ns, PICTURE, "picture.mp4"))))
+        "surround.m3u8" => .Some((LIST, std.bytes.of_str(bloodstream.media.list_apart(f.parts, f.header.tick_ns, SOUND, "surround.mp4"))))
+        "picture.mp4" => .Some(("video/mp4", bloodstream.media.opening([o.clone() for o in f.outlets if o.kind == .Video])))
+        "surround.mp4" => .Some(("audio/mp4", bloodstream.media.opening([s.outlet.clone()])))
+        _ => .None
+    }
+}
+
+/// The number of the part that `name` asks for, and what of the film it wants: "p12.m4s" is the picture of part 12.
+fn part_named(name: str) -> Option<(str, u64)> {
+    if !name.ends_with(".m4s") { return .None }
+    let kind: str = if name.starts_with(PICTURE) { PICTURE } else if name.starts_with(SOUND) { SOUND } else { "" }
+    let n: Option<u64> = try std.num.parse_u64(name[kind.len()..name.len() - 4].clone())
+    .Some((kind, n?))
+}
+
+/// Answers a television that wants part `i` of the sound of the film `key`.
+fn Relay.answer_sound(r: Relay, caller: std.os.Fd, key: str, i: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let slice: Option<Slice> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].slice(i) } else { .None } }
+    let .Some(s) = slice else { return tell(caller, 404, ("", true), []) }
+    let cut: Result<Option<Vec<u8>>, Trouble> = try s.cut(r.engine, i.to_u32(), { => r.wanted(caller) })
+    let .Ok(.Some(bytes)) = cut else {
+        // What nobody has yet can still come, and then the television asks again.
+        if !(cut is .Err(.Away)) { r.door.with_mutex { mut d => if d.key == key { d.surround.broken = true } } }
+        return tell(caller, 503, ("", true), [])
+    }
+    tell(caller, 200, ("audio/mp4", true), bytes)
+    r.door.with_mutex { mut d => if d.key == key { d.surround.parts += 1 } }
+}
+
+/// Whether the film that the door leads to goes with its own sound, and how much of that went out: see `Taken`.
+pub fn Relay.surround_taken(r: Relay) -> Taken { r.door.with_mutex { mut d => if d.open { d.surround } else { Taken {} } } }

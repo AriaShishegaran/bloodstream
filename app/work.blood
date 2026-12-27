@@ -232,7 +232,7 @@ priv fn door_job(tools: Tools, relay: bloodstream.relay.Relay, away: Away, keep:
         .Err(_) => return .Err("not buffer in time")
     }
     if !keep() { return .Err("given up") }
-    match relay.open_door(p.key, away.caption, away.to.ip) { .Some(at) => .Ok((at, p.length)), .None => .Err("no door") }
+    match relay.open_door(p.key, away.caption, bloodstream.relay.Guest { ip: away.to.ip.clone(), airplay: away.to.ip.is_empty() }) { .Some(at) => .Ok((at, p.length)), .None => .Err("no door") }
 }
 
 /// Sends a film to a Chromecast: the engine tells it the address.

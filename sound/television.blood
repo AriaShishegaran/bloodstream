@@ -66,24 +66,36 @@ priv fn floating(u: Option<Unpacked>) -> (Vec<f32>, Vec<Place>, u32) fails { Bal
     ([s.to_f32() / 8_388_608.0 for s in x.pcm], x.places.clone(), x.rate)
 }
 
-/// The samples of `units`, as macOS decodes them, where their channels stand, and how many a second has.
+/// The samples of `units`, as macOS decodes them, where their channels stand, and how many a second has. A frame that it refuses is silent,
+/// and decoding begins anew after it. When it refuses most of them there is no sound.
 priv fn decoded(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> (Vec<f32>, Vec<Place>, u32) needs { Codecs } fails { Balk } {
-    let reader = Codec.from(s.kind, s.rate, s.channels, s.cookie)?
-    defer Codec.close(move reader)
-    let heard: Vec<f32> = []
-    let whole: u64 = 0
-    for u in units {
-        reader.decode(bytes[u.from..u.to], mut heard)?
-        whole += u.samples.to_u64() * s.channels.to_u64()
+    let (heard, places): (Vec<f32>, Option<Vec<Place>>) = ([], .None)
+    let (at, bad): (u64, u64) = (0, 0)
+    // Without any there is still something to say: whether it can be decoded at all.
+    while at < units.len() || places is .None {
+        let reader = Codec.from(s.kind, s.rate, s.channels, s.cookie)?
+        let (run, whole): (Vec<f32>, u64) = ([], 0)
+        let why: Option<Balk> = .None
+        while at < units.len() && why is .None {
+            let u = units[at]
+            let before = run.len()
+            let took: Result<(), Balk> = try reader.decode(bytes[u.from..u.to], mut run)
+            if took is .Err(b) { why = .Some(b); run.truncate(before) } else { whole += u.samples.to_u64() * s.channels.to_u64(); at += 1 }
+        }
+        if places is .None { places = if s.kind == .Aac { places_of_aac(s.channels) } else { reader.places() } }
+        Codec.close(move reader)
+        // A decoder that needs a little before it can begin leaves that out, and everything after it would come too early.
+        for _ in run.len()..whole { heard.push(0.0) }
+        heard.append_copy(run)
+        if places is .None { fail .Refused(0) }
+        if why is .Some(b) {
+            bad += 1
+            if bad * 2 > units.len() { fail b }
+            for _ in 0..units[at].samples.to_u64() * s.channels.to_u64() { heard.push(0.0) }
+            at += 1
+        }
     }
-    // A decoder that needs a little before it can begin leaves that out, and everything after it would come too early.
-    if heard.len() < whole {
-        let all: Vec<f32> = Vec.filled(whole - heard.len(), 0.0)
-        all.append_copy(heard)
-        heard = all
-    }
-    let places = (if s.kind == .Aac { places_of_aac(s.channels) } else { reader.places() }) ?? fail .Refused(0)
-    (heard, places, s.rate)
+    (heard, places ?? fail .Refused(0), s.rate)
 }
 
 /// The same for FLAC, which Blood unpacks by itself. A frame that is damaged is silent.

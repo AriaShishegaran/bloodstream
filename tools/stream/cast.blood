@@ -13,7 +13,7 @@ fn cast_trial(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, orde
     let tv = bloodstream.engine.Device { name: "stand-in", ip: "127.0.0.1", port: port.to_u32() }
     let p = try { relay.prepare(bloodstream.relay.Order { abroad: true, ..order.clone() })? } catch { why => fail Stop { why: "the relay said $why" } }
     let caption: Option<bloodstream.relay.Caption> = if p.captions.is_empty() { .None } else { .Some(bloodstream.relay.Caption { language: p.captions[0].language.clone(), track: .Some(p.captions[0].number) }) }
-    let .Some(at) = relay.open_door(p.key, caption, tv.ip) else { fail Stop { why: "the door to the film did not open" } }
+    let .Some(at) = relay.open_door(p.key, caption, bloodstream.relay.Guest { ip: tv.ip.clone() }) else { fail Stop { why: "the door to the film did not open" } }
     defer relay.shut_door()
     log.say("ready for a television at http://127.0.0.1:${at.port}${at.path}")
     let asked_at = std.perf.now_ns()
@@ -33,6 +33,21 @@ fn cast_trial(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, orde
         let done = try e.order(action, value)
         log.say("$action ${if action == "seek" || action == "volume" { tenths(value) } else { "" }} after ${tenths_ms((std.perf.now_ns() - told_at) / 1_000_000)} s: ${said_cast(done)}")
     }
+    true
+}
+
+/// With `--door SECONDS`: opens the door to the film for a television on this Mac, as for a Chromecast or with `--airplay` for one with AirPlay, and
+/// keeps it open so long, for whoever looks at what comes out of it. Only this Mac can. With `--stereo` as for one that did not play Dolby.
+fn door_trial(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.sound.Codecs } fails { Stop } {
+    let p = try { relay.prepare(bloodstream.relay.Order { abroad: true, stereo: log.stereo, ..order.clone() })? } catch { why => fail Stop { why: "the relay said $why" } }
+    let caption: Option<bloodstream.relay.Caption> = if p.captions.is_empty() { .None } else { .Some(bloodstream.relay.Caption { language: p.captions[0].language.clone(), track: .Some(p.captions[0].number) }) }
+    let .Some(at) = relay.open_door(p.key, caption, bloodstream.relay.Guest { ip: "127.0.0.1", airplay: log.airplay }) else { fail Stop { why: "the door to the film did not open" } }
+    defer relay.shut_door()
+    log.say("the door is open for ${log.door} s at http://127.0.0.1:${at.port}${at.path}")
+    let until = std.perf.now_ns() + log.door * 1_000_000_000
+    while std.perf.now_ns() < until && e.is_up() { std.time.sleep(std.time.millis(250)) }
+    let t = relay.surround_taken()
+    log.say("${if t.offered { "its own sound was offered" } else { "it was offered in stereo alone" }}, and ${t.parts} parts of its own sound went out")
     true
 }
 

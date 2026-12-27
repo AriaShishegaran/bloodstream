@@ -33,7 +33,7 @@ pub struct Row {
 }
 
 /// The clock of the sound whose first units these are.
-pub fn Slots.of(units: [Unit]) -> Slots {
+pub fn Slots.from_units(units: [Unit]) -> Slots {
     let s = Slots { phase: (phase_of(units).to_f64() * DOLBY_RATE.to_f64() / 1_000_000_000.0).round().to_i64() }
     // The film begins with a slot, and none begins before 0.
     let early = s.begins(s.slot_from(0))

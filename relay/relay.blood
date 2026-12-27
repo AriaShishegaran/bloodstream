@@ -207,18 +207,19 @@ priv fn Relay.answer(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Soc
 
 /// The list `name`, or the part, of the film `key`. `abroad` when a television asks.
 fn Relay.answer_film(r: Relay, caller: std.os.Fd, key: str, name: str, abroad: bool) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
-    let part: Option<u64> = if name.ends_with(".m4s") { try std.num.parse_u64(name[..name.len() - 4].clone()) } else { .None }
+    let named = part_named(name)
     let (kind, body): (str, Option<Vec<u8>>) = r.films.with_mutex { mut all =>
         let .Some(i) = all.find_index({ f => f.key == key }) else { return ("", .None) }
         match name {
             "film.m3u8" => (LIST, .Some(std.bytes.of_str(bloodstream.media.playlist(all[i].parts, all[i].header.tick_ns))))
             "init.mp4" => ("video/mp4", .Some(bloodstream.media.opening(all[i].outlets)))
-            _ => ("", .None)
+            _ => if abroad && all[i].apart(name) is .Some((kind, b)) { (kind, .Some(b)) } else { ("", .None) }
         }
     }
     if body is .Some(b) { return tell(caller, 200, (kind, abroad), b) }
-    let .Some(i) = part else { return tell(caller, 404, ("", abroad), []) }
-    let plan: Option<Plan> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].asked = i; all[k].plan(i) } else { .None } }
+    let .Some((what, i)) = named else { return tell(caller, 404, ("", abroad), []) }
+    if what == SOUND && abroad { return r.answer_sound(caller, key, i) }
+    let plan: Option<Plan> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].asked = i; if what == PICTURE { all[k].picture_plan(i) } else { all[k].plan(i) } } else { .None } }
     let .Some(p) = plan else { return tell(caller, 404, ("", abroad), []) }
     match (try p.cut(r.engine, i.to_u32(), { => r.wanted(caller) })) {
         .Ok(cut) => {

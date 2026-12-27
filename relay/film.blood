@@ -56,6 +56,8 @@ pub struct Order {
     pub sound: Option<u64> = .None
     /// For a television, which takes fewer kinds of sound than this Mac.
     pub abroad: bool = false
+    /// And for one that did not play the sound of a film as it is: then it is only offered in stereo.
+    pub stereo: bool = false
     /// The player reads the file by itself, whatever it is, as mpv does: then nothing is repacked, and every sound can be heard.
     pub whole: bool = false
 }

@@ -5,11 +5,13 @@
 namespace bloodstream.relay
 
 /// The sound that is made anew: its track, what it is, how macOS would be handed it when it plays that, how many channels come out,
-/// whether it is for a television, and when the sound begins.
-struct Remake { track: bloodstream.media.Track, source: bloodstream.sound.Source, own: Option<bloodstream.media.Outlet>, channels: u32, abroad: bool, phase: i64 }
+/// whether it is for a television, and when the sound begins. And the same sound as it is, when a television can have that too: see
+/// `surround.blood`.
+struct Remake { track: bloodstream.media.Track, source: bloodstream.sound.Source, own: Option<bloodstream.media.Outlet>, channels: u32, abroad: bool, phase: i64, surround: Option<Surround> = .None }
 
 fn Remake.beat(m: Remake) -> bloodstream.media.Beat { bloodstream.media.Beat { phase: .Some(m.phase), ..if m.abroad { bloodstream.media.AAC_BEAT } else { bloodstream.media.FLAC_BEAT } } }
 
+/// For making it anew, which needs nothing of the sound as it is.
 fn Remake.copied(m: Remake) -> Remake { Remake { track: m.track.clone(), source: m.source.clone(), own: m.own.clone(), channels: m.channels, abroad: m.abroad, phase: m.phase } }
 
 /// So many of the first frames of the sound are tried before the film begins. A few would do.
@@ -51,7 +53,8 @@ fn remade_outlet(e: bloodstream.engine.Engine, o: Order, t: bloodstream.media.Tr
         let made: Option<Vec<(Vec<u8>, i64)>> = try bloodstream.sound.for_television(source, tried, bytes, all, true)
         if made is .None { fail .Format }
         let out = try { bloodstream.media.Outlet.from_track(bloodstream.sound.television_track(t), [])? } catch { _ => fail Trouble.Format }
-        return (out, Remake { track: t.clone(), source, own, channels: 2, abroad: true, phase })
+        let surround: Option<Surround> = if o.stereo { .None } else { surround_of(t, source, tried, bytes) }
+        return (out, Remake { track: t.clone(), source, own, channels: 2, abroad: true, phase, surround })
     }
     let .Some(sound) = bloodstream.sound.mac_track(t, tried, bytes) else { fail .Format }
     let out = try { bloodstream.media.Outlet.from_track(sound, [])? } catch { _ => fail Trouble.Format }
