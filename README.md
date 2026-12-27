@@ -7,7 +7,7 @@
 **Find a film or a show, press Play, and watch it while it comes in.**
 
 A native Mac app that looks like the services you know, with no browser inside and no account to make.<br>
-The download is 3.5 MB.
+The download is 3.6 MB.
 
 <a href="https://github.com/erik-kroon/bloodstream/releases/latest"><img src="docs/images/download.svg" width="280" height="48" alt="Download for Mac"></a>
 
@@ -127,7 +127,7 @@ Press **T** to send a film to a **Chromecast, a television with Google TV, an Ap
 - **The next episode follows there,** and your Mac stays awake for it.
 - **When it does not work, it says why,** and the film is here again.
 
-This is new. A film has played on one Chromecast so far, and with AirPlay on one Samsung television. **No Apple TV has played one yet:** the one that was tried, an Apple TV HD, took the film and did not start it. The rest was tried with a stand-in. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there.
+This is new. A film has played on one Chromecast so far, and with AirPlay on one Samsung television and one Apple TV HD. The rest was tried with a stand-in. **That Apple TV, which is from 2015, played H.264 and did not start a film in H.265.** If yours does the same, pick a source that says H.264. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with yours. The television has to be on, and in the same network. The sound arrives in stereo, and a film in AV1 cannot go there.
 
 ### Your library
 
