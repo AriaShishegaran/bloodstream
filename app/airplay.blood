@@ -18,9 +18,13 @@ pub enum Air {
     There
 }
 
-/// So long after the list has closed a television may still begin. After that nobody chose one. macOS tells only once it plays there, and
-/// `player` looks for that for ten seconds, so this is a little more.
+/// So long after the list has closed the row says that a television is waited for. When none has begun by then, mostly nobody chose one.
 priv const CHOSEN: u64 = 12_000_000_000
+/// But one that does not know this Mac shows a code first, which somebody has to read and type, and macOS tells nobody of that. So a
+/// television may still begin this long after. `player` looks for it for two minutes, so this is a little more.
+priv const TYPED: u64 = 122_000_000_000
+/// How often it is told meanwhile where the film is by now, since that goes on here.
+priv const GOES_ON: u64 = 10_000_000_000
 /// A film that still loads cannot begin anywhere, so that time does not count, but for no longer than this.
 priv const LOADS: u64 = 40_000_000_000
 /// So long a film that was sent to another place there may still say that it is at the old one.
@@ -36,12 +40,15 @@ pub fn App.offers_airplay(a: App) -> bool { a.can.airplay && a.is_watching() && 
 pub fn App.is_on_airplay(a: App) -> bool { a.is_casting() && !(a.watch[0].air is .No) }
 
 /// The film gets ready, or the television is waited for, and the menu shows that it takes a moment.
-pub fn App.awaits_airplay(a: App) -> bool { a.is_watching() && !a.is_casting() && a.watch[0].air is .Readying | .Waiting(_) }
+pub fn App.awaits_airplay(a: App) -> bool {
+    if !a.is_watching() || a.is_casting() { return false }
+    match a.watch[0].air { .Readying => true, .Waiting(since) => a.now < since + CHOSEN, _ => false }
+}
 
 /// What the row in the menu says under its name.
 pub fn App.airplay_words(a: App) -> str {
     if a.is_on_airplay() { return "The film is there now" }
-    match a.watch[0].air { .Readying => "Getting the film ready…", .Waiting(_) => "Waiting for the television…", _ => "Choose yours in Apple’s list" }
+    match a.watch[0].air { .Readying => "Getting the film ready…", .Waiting(_) if a.awaits_airplay() => "Waiting for it to begin…", _ => "Choose yours in Apple’s list" }
 }
 
 /// Whether anybody on the network may fetch the film from here: a television that has it, or one that somebody is about to choose.
@@ -156,10 +163,10 @@ pub fn App.take_beam(mut a: App, asking: bool, now: bloodstream.player.There) ->
 }
 
 /// All that the window shows of it.
-priv fn App.shown_there(a: App) -> Option<(Air, bool, str, u64)> {
+priv fn App.shown_there(a: App) -> Option<((Air, bool, bool), str, u64)> {
     if !a.is_watching() { return .None }
     let w = a.watch[0]
-    .Some((w.air, w.stage is .Casting, match w.casting { .Some(c) => c.state.clone(), .None => "" }, w.time.to_u64()))
+    .Some(((w.air, a.awaits_airplay(), w.stage is .Casting), match w.casting { .Some(c) => c.state.clone(), .None => "" }, w.time.to_u64()))
 }
 
 /// Until a television begins, the film goes on here as if nothing were.
@@ -172,7 +179,8 @@ priv fn App.await_choice(mut a: App, asking: bool, now: bloodstream.player.There
         // It went on here while they chose, so it begins there where it is by now.
         .Asking => { a.watch[0].air = .Waiting(a.now); a.watch[0].sent = .Some((a.watch[0].time, a.now)); a.orders.push(.BeamSeek(a.watch[0].time)) }
         .Waiting(_) if now.state is .Loading && a.watch[0].sent is .Some((_, at)) && a.now < at + LOADS => a.watch[0].air = .Waiting(a.now)
-        .Waiting(since) => if a.now >= since + CHOSEN { a.watch[0].air = .No }
+        .Waiting(since) if a.now >= since + TYPED => a.watch[0].air = .No
+        .Waiting(_) if !(now.state is .Loading) && a.watch[0].sent is .Some((_, at)) && a.now >= at + GOES_ON => { a.watch[0].sent = .Some((a.watch[0].time, a.now)); a.orders.push(.BeamSeek(a.watch[0].time)) }
         _ => {}
     }
 }

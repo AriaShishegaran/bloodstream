@@ -57,7 +57,7 @@ test "somebody chooses their television, and the film goes on there from where i
     let _ = a.take_beam(true, bloodstream.player.There {})
     a.follow(.Playing, 1209.0, 6000.0)
     a.orders = []
-    assert a.take_beam(false, bloodstream.player.There {}) && a.orders == [.BeamSeek(1209.0)] && a.airplay_words() == "Waiting for the television…"
+    assert a.take_beam(false, bloodstream.player.There {}) && a.orders == [.BeamSeek(1209.0)] && a.airplay_words() == "Waiting for it to begin…"
     a.now += 7_000_000_000
     let _ = a.take_beam(false, bloodstream.player.There {})
     assert a.watch[0].stage is .Playing && a.opens_door() && a.notice.is_empty()
@@ -72,15 +72,42 @@ test "a list that was closed without a choice leaves all as it was, without a wo
     let _ = a.take_beam(false, bloodstream.player.There {})
     a.now += 12_000_000_000
     a.orders = []
-    assert a.take_beam(false, bloodstream.player.There { state: .Paused })
-    assert a.watch[0].stage is .Playing && !a.watch[0].paused && a.orders.is_empty() && a.notice.is_empty() && a.watch[0].menu == .Cast
-    assert !a.opens_door() && !a.keeps_beam() && !a.awaits_airplay() && a.airplay_words() == "Choose yours in Apple’s list"
+    let nobody = bloodstream.player.There { state: .Waiting }
+    // The row waits no more to look at. That somebody types a code cannot be seen, so the film stays ready for a while.
+    let _ = a.take_beam(false, nobody)
+    assert a.watch[0].stage is .Playing && !a.watch[0].paused && a.notice.is_empty() && a.watch[0].menu == .Cast
+    assert !a.awaits_airplay() && a.airplay_words() == "Choose yours in Apple’s list" && a.keeps_beam()
+    a.now += 110_000_000_000
+    assert a.take_beam(false, nobody)
+    assert a.watch[0].stage is .Playing && !a.watch[0].paused && a.notice.is_empty() && !a.opens_door() && !a.keeps_beam()
     // Whoever closed it by mistake has it again at once, with nothing to get ready.
     let b = list_open("cast")
     let _ = b.take_beam(false, bloodstream.player.There {})
     forget(mut b)
     b.hear(.AirPlay)
     assert asks_again(b) && made_ready(b).is_empty() && b.keeps_beam()
+}
+
+test "whoever types the code that the television shows gets the film there, from where it is by then" {
+    let a = list_open("cast")
+    let _ = a.take_beam(false, bloodstream.player.There { state: .Waiting })
+    for i in 1..=35u64 {
+        a.now += 1_000_000_000
+        a.watch[0].time = 1200.0 + i.to_f64()
+        let _ = a.take_beam(false, bloodstream.player.There { state: .Waiting })
+    }
+    assert a.orders.contains(.BeamSeek(1230.0)) && a.opens_door()
+    let _ = a.take_beam(false, has_it(.Playing, 1231.0))
+    assert a.is_on_airplay() && a.watch[0].stage is .Casting
+}
+
+test "a television that cannot play the film gives it back, and says so" {
+    let a = list_open("cast")
+    let _ = a.take_beam(false, has_it(.Waiting, 1200.0))
+    assert a.is_on_airplay()
+    let _ = a.take_beam(false, has_it(.Failed("the television let go of the film"), 0.0))
+    assert !a.is_on_airplay() && a.watch[0].stage is .Playing && a.watch[0].time == 1200.0 && !a.keeps_beam() && !a.opens_door()
+    assert a.notice.contains("cannot play this source")
 }
 
 test "a film that still loads is waited for a little longer, and not forever" {
@@ -92,7 +119,7 @@ test "a film that still loads is waited for a little longer, and not forever" {
     for _ in 0..8u64 { let _ = b.take_beam(false, bloodstream.player.There { state: .Waiting }); b.now += 1_000_000_000 }
     let _ = b.take_beam(false, has_it(.Waiting, 1200.0))
     assert b.is_on_airplay()
-    for _ in 0..30u64 { let _ = a.take_beam(false, bloodstream.player.There {}); a.now += 1_000_000_000 }
+    for _ in 0..160u64 { let _ = a.take_beam(false, bloodstream.player.There {}); a.now += 1_000_000_000 }
     assert !a.awaits_airplay() && !a.opens_door() && a.watch[0].stage is .Playing && a.notice.is_empty()
 }
 

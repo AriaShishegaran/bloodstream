@@ -29,6 +29,8 @@ struct MacBeam {
     /// Where it was sent, until it is there, and when anything about it was last changed from here.
     priv goal: Option<f64> = .None
     priv changed: u64 = 0
+    /// Since when the television has nothing to play, though it was given the film.
+    priv empty: Option<u64> = .None
     /// Where it was on the television when that was last known, and how long it is.
     priv time: f64
     priv length: f64 = 0.0
@@ -39,6 +41,10 @@ priv const OPENS_NS: u64 = 5_000_000_000
 /// The film is where it was sent when it is this near, and nobody waits longer than this for it to say so.
 priv const NEAR_GOAL: f64 = 2.0
 priv const ARRIVES_NS: u64 = 10_000_000_000
+/// A television that cannot play a film lets go of it within a second, and goes on waiting for another one. It is the same for a moment
+/// when one film takes the place of another.
+priv const REFUSED_NS: u64 = 3_000_000_000
+priv const NOTHING_THERE: str = "AVPlayerWaitingWithNoItemToPlayReason"
 /// So long after a change from here, what the film does is a consequence of that, and not somebody with the remote control.
 priv const SETTLES_NS: u64 = 3_000_000_000
 /// While nobody has chosen, it does not run further than this from where it is to begin.
@@ -203,11 +209,17 @@ fn MacBeam.tend(mut b: MacBeam) needs { Native } {
         .Take => { b.changed = now; if b.wants_play { b.run() } else { Av.pause(b.player) } }
         .Nothing => {}
     }
-    if b.begun { if abroad { b.follow(now) } else { b.hold(now) } }
+    b.empty = if b.begun && abroad && b.has_nothing() { .Some(b.empty ?? now) } else { .None }
+    if b.begun && !abroad { b.hold(now) } else if b.begun && b.empty is .None { b.follow(now) }
     if b.shown && !b.is_asking() {
         if b.picker is .Some(view) { Av.remove(view) }
         b.shown = false
     }
+}
+
+/// Whether macOS waits for something to play. It says so in words, and gives no reason when it plays or rests.
+priv fn MacBeam.has_nothing(b: MacBeam) -> bool needs { Native } {
+    Av.control(b.player) == 1 && mackit.base.text_of(Av.why_waits(b.player)) is .Some(why) && why == NOTHING_THERE
 }
 
 /// It is known what the film is.
@@ -291,6 +303,7 @@ fn MacBeam.there(b: MacBeam) -> There needs { Native } {
 priv fn MacBeam.state(b: MacBeam) -> State needs { Native } {
     let still: State = if b.wants_play && (b.route.has || b.route.is_trying()) { .Waiting } else { .Paused }
     if Av.status(b.item) == 2 { return .Failed(why_failed(b.item)) }
+    if b.empty is .Some(since) && std.perf.now_ns() - since >= REFUSED_NS { return .Failed("the television let go of the film") }
     if b.has_ended() { return .Ended }
     if !b.begun { return .Loading }
     if !b.placed || b.goal is .Some(_) || Av.is_abroad(b.player) == 0 { return still }
@@ -334,6 +347,7 @@ fn MacBeam.change(mut b: MacBeam, url: str, start: f64) -> bool needs { Native }
     b.start = std.num.max(start, 0.0)
     b.time = b.start
     b.length = 0.0
+    b.empty = .None
     b.goal = .None
     b.begun = false
     b.placed = false

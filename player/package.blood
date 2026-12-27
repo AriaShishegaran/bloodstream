@@ -17,7 +17,7 @@ Package {
             "AVPlayerLayer", "AVRoutePickerView", "NSButton", "NSColor", "addObserver:forKeyPath:options:context:", "addSubview:positioned:relativeTo:", "asset", "blood_mac_nswindow"
             "bloodstream_player_*", "bounds", "clearColor", "contentView", "defaultOption", "initWithFrame:", "isExternalPlaybackActive", "isFlipped", "isKindOfClass:", "isMuted"
             "layoutSubtreeIfNeeded", "mediaSelectionGroupForMediaCharacteristic:", "options", "performClick:", "playerLayerWithPlayer:", "removeFromSuperview", "removeObserver:forKeyPath:"
-            "selectMediaOption:inMediaSelectionGroup:", "setAllowsExternalPlayback:", "setDelegate:", "setFrame:", "setPlayer:", "setPreventsDisplaySleepDuringVideoPlayback:", "setRoutePickerButtonBordered:", "setRoutePickerButtonColor:forState:"
+            "reasonForWaitingToPlay", "selectMediaOption:inMediaSelectionGroup:", "setAllowsExternalPlayback:", "setDelegate:", "setFrame:", "setPlayer:", "setPreventsDisplaySleepDuringVideoPlayback:", "setRoutePickerButtonBordered:", "setRoutePickerButtonColor:forState:"
             "subviews"
         ]
         linux: Link { libs: ["mpv"] }

@@ -46,8 +46,9 @@ struct Route {
 @derive(Copy)
 priv struct Quiet { since: u64, calm: u64 }
 
-/// How long after the choice a television has to begin.
-priv const CHOICE_NS: u64 = 10_000_000_000
+/// How long after the list has closed a television may still begin. One that does not know this Mac shows a code first, which somebody has
+/// to find, read and type, and macOS says nothing of that.
+priv const CHOICE_NS: u64 = 120_000_000_000
 /// How long the word may be gone before the television counts as gone too.
 priv const GONE_NS: u64 = 5_000_000_000
 /// A film that is still being fetched is waited for, but no longer than this.

@@ -38,8 +38,14 @@ test "it is tried as soon as the list opens, and the film is there when macOS sa
 test "a list that was closed without a choice ends the trial, and it can be opened again" {
     let r = Route {}
     let _ = pass(mut r, Glance { waits: true }, 0, 5)
-    assert pass(mut r, Glance {}, 5, 60) == [(.GiveUp, 14)] && !r.has && !r.is_trying()
-    assert pass(mut r, Glance { waits: true }, 60, 61) == [(.Try, 60)]
+    assert pass(mut r, Glance {}, 5, 200) == [(.GiveUp, 124)] && !r.has && !r.is_trying()
+    assert pass(mut r, Glance { waits: true }, 200, 201) == [(.Try, 200)]
+}
+
+test "whoever has to type the code that the television shows has the time for it" {
+    let r = Route {}
+    let _ = pass(mut r, Glance { waits: true }, 0, 5)
+    assert pass(mut r, Glance {}, 5, 95).is_empty() && r.is_trying() && pass(mut r, Glance { abroad: true }, 95, 96) == [(.Take, 95)]
 }
 
 test "a film that is still being fetched gets more time, but not for ever" {
@@ -49,7 +55,7 @@ test "a film that is still being fetched gets more time, but not for ever" {
     assert pass(mut r, Glance { abroad: true }, 28, 29) == [(.Take, 28)]
     let never = Route {}
     let _ = pass(mut never, Glance { waits: true }, 0, 1)
-    assert pass(mut never, Glance { fetches: true }, 1, 120) == [(.GiveUp, 50)]
+    assert pass(mut never, Glance { fetches: true }, 1, 200) == [(.GiveUp, 160)]
 }
 
 test "a moment without the word is not the end, and the film goes on after it" {

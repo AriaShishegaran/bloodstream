@@ -57,6 +57,7 @@ pub extern service Av {
     // On a television: see `beam.blood`.
     @objc("setAllowsExternalPlayback:") fn allow_abroad(p: mackit.base.Ref, on: u8)
     @objc("isExternalPlaybackActive") fn is_abroad(p: mackit.base.Ref) -> u8
+    @objc("reasonForWaitingToPlay") fn why_waits(p: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("isMuted") fn is_muted(p: mackit.base.Ref) -> u8
     @objc("setPreventsDisplaySleepDuringVideoPlayback:") fn keep_display(p: mackit.base.Ref, on: u8)
     @objc("asset") fn asset(item: mackit.base.Ref) -> mackit.base.Ref

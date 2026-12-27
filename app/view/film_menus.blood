@@ -2,6 +2,8 @@
 namespace bloodstream
 
 priv const MENU_W: f32 = 250.0
+/// The televisions have short names, and Apple's list opens under theirs, so that menu is no wider than its words need.
+priv const CAST_W: f32 = 212.0
 priv const ROW_H: f32 = 34.0
 /// The menus stand on the bar's line, above the buttons.
 priv const MENU_ABOVE: f32 = 88.0
@@ -31,7 +33,7 @@ priv fn menu_width(a: App, w: Watching) -> f32 {
     let sounds = match w.playable { .Some(p) => p.sounds.len(), .None => 0 }
     let inner = match w.menu {
         .Captions => if sounds > 1 { 2.0 * MENU_W - 24.0 } else { MENU_W }
-        .Cast => MENU_W + 20.0
+        .Cast => CAST_W
         .Sources => std.num.min(400.0, a.width - 2.0 * SIDE - 20.0)
         .Closed => return 0.0
     }
@@ -56,7 +58,7 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
                 menu_heading(mut v, "outside", "From add-ons")
                 for i in 0..w.offered.len() { choice(mut v, 1000 + i, (language_name(w.offered[i].language), w.offered[i].name.clone()), w.captions == .Outside(i), ink, .PickCaptions(.Outside(i))) }
             }
-            if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.") }
+            if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", MENU_W - 4.0) }
         }
     }
     if sounds.len() > 1 {
@@ -78,7 +80,7 @@ priv fn choice_words(c: bloodstream.relay.Choice) -> (str, str) {
 
 priv fn cast_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
     let now = match w.casting { .Some(c) => c.device.clone(), .None => "" }
-    v.col("televisions", ui.Box { w: .Fixed { pt: MENU_W + 20.0 }, gap: 1.0 }) { mut v =>
+    v.col("televisions", ui.Box { w: .Fixed { pt: CAST_W }, gap: 1.0 }) { mut v =>
         menu_heading(mut v, "heading", "Play on a television")
         for i in 0..w.devices.len() { device_row(mut v, i, w.devices[i], now == w.devices[i].name, a.cinema()) }
         if w.looking {
@@ -88,8 +90,8 @@ priv fn cast_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
             }
         } else if w.devices.is_empty() {
             // Those with AirPlay are in Apple's list, whether they are here or not.
-            menu_note(mut v, "none", if a.offers_airplay() { "No Chromecast was found." } else { "No television was found." })
-            menu_note(mut v, "check", "Check that it is on, and on the same Wi-Fi as $HERE. Then open this again.")
+            menu_note(mut v, "none", if a.offers_airplay() { "No Chromecast was found." } else { "No television was found." }, CAST_W - 24.0)
+            menu_note(mut v, "check", "Check that it is on, and on the same Wi-Fi as $HERE. Then open this again.", CAST_W - 24.0)
             // What is lit keeps clear of the words.
             if a.offers_airplay() { v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 }) }
         }
@@ -104,9 +106,9 @@ priv fn device_row(mut v: ui.View<Msg>, ix: u64, d: bloodstream.engine.Device, o
         v.on_click(.CastTo(d.clone()))
         symbol(mut v, "tv", .Screen, if d.busy { CINEMA.faint } else { CINEMA.text })
         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
-            line(mut v, "name", d.name, (NAME, if d.busy { CINEMA.soft } else { CINEMA.text }), MENU_W - 70.0)
+            line(mut v, "name", d.name, (NAME, if d.busy { CINEMA.soft } else { CINEMA.text }), CAST_W - 72.0)
             let about = if d.busy { if d.model.is_empty() { "In use" } else { "In use · ${d.model}" } } else { d.model.clone() }
-            if !about.is_empty() { line(mut v, "about", about, (SMALL, CINEMA.faint), MENU_W - 70.0) }
+            if !about.is_empty() { line(mut v, "about", about, (SMALL, CINEMA.faint), CAST_W - 72.0) }
         }
         if on { symbol(mut v, "on", .Check, CINEMA.text) }
     }
@@ -120,8 +122,8 @@ priv fn airplay_row(a: App, mut v: ui.View<Msg>) {
         v.on_click(.AirPlay)
         symbol(mut v, "tv", .Screen, CINEMA.text)
         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
-            line(mut v, "name", "Apple TV or AirPlay…", (NAME, CINEMA.text), MENU_W - 70.0)
-            line(mut v, "about", a.airplay_words(), (SMALL, CINEMA.faint), MENU_W - 70.0)
+            line(mut v, "name", "Apple TV or AirPlay…", (NAME, CINEMA.text), CAST_W - 72.0)
+            line(mut v, "about", a.airplay_words(), (SMALL, CINEMA.faint), CAST_W - if a.is_on_airplay() || a.awaits_airplay() { 72.0 } else { 46.0 })
         }
         if a.is_on_airplay() { symbol(mut v, "on", .Check, CINEMA.text) } else if a.awaits_airplay() { ui.kit.spinner(mut v, "turning", 13.0, CINEMA.soft) }
     }
@@ -185,8 +187,8 @@ priv fn menu_heading(mut v: ui.View<Msg>, key: str, text: str) {
     }
 }
 
-priv fn menu_note(mut v: ui.View<Msg>, key: str, text: str) {
-    v.col(key, ui.Box { pad: ui.Insets.xy(12.0, 4.0) }) { mut v => paragraph(mut v, "text", text, (NAME, CINEMA.soft), (MENU_W - 4.0, 3)) }
+priv fn menu_note(mut v: ui.View<Msg>, key: str, text: str, wide: f32) {
+    v.col(key, ui.Box { pad: ui.Insets.xy(12.0, 4.0) }) { mut v => paragraph(mut v, "text", text, (NAME, CINEMA.soft), (wide, 4)) }
 }
 
 /// One thing to choose, with a check when it is chosen.
