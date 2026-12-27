@@ -1,9 +1,10 @@
 /// The sound of a part of a film as a television takes it: AAC for two ears at 48 kHz.
 namespace bloodstream.sound
 
-/// A sound of a film that is decoded here: by macOS, or by Blood.
+/// A sound of a film that is decoded here: by macOS, or by Blood. `cookie` is what a decoder has to know before the first frame, as macOS
+/// wants it, and `setup` the same as the film has it.
 @derive(Eq)
-pub struct Source { pub kind: Kind, pub rate: u32, pub channels: u32, pub cookie: Vec<u8> = [] }
+pub struct Source { pub kind: Kind, pub rate: u32, pub channels: u32, pub cookie: Vec<u8> = [], pub setup: Vec<u8> = [] }
 
 /// So many bits a second are enough that nobody hears a difference.
 priv const BITS: u32 = 256_000
@@ -22,7 +23,7 @@ pub fn Source.of(t: bloodstream.media.Track) -> Option<Source> {
         "A_TRUEHD" => .TrueHd
         _ => if t.codec.starts_with("A_AAC") { .Aac } else if t.codec.starts_with("A_DTS") { .Dts } else { return .None }
     }
-    .Some(Source { kind, rate: t.rate.to_u32(), channels: t.channels, cookie: t.decoder_setup() })
+    .Some(Source { kind, rate: t.rate.to_u32(), channels: t.channels, cookie: t.decoder_setup(), setup: t.plain_setup() })
 }
 
 /// Whether a television takes the track `t` as it is.
@@ -36,28 +37,26 @@ pub fn television_track(t: bloodstream.media.Track) -> bloodstream.media.Track {
 /// The frames of AAC for one part, each with when it begins in ns of the film's clock: of what `r` names out of `units`, which lie in
 /// `bytes`, those that it keeps. Fewer than that is a failure, except in the `last` part, where the sound may end before the clock does.
 pub fn for_television(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r: bloodstream.media.Recoding, last: bool) -> Vec<(Vec<u8>, i64)> needs { Codecs } fails { Balk } {
-    // Only a Mac has the encoder, and only from there a film goes to a television so far.
-    if std.os.target() is .MacOs { return made_for_television(s, units, bytes, r, last)? }
-    fail .Missing
-}
-
-priv fn made_for_television(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r: bloodstream.media.Recoding, last: bool) -> Vec<(Vec<u8>, i64)> needs { Codecs } fails { Balk } {
     let mine = units[r.first..r.last]
     let (heard, places, rate) = match s.kind {
         .Flac => unpacked(s, mine, bytes)?
         .Dts => floating(unpack_dts(mine, bytes))?
         .TrueHd => floating(unpack_truehd(mine, bytes))?
-        _ => decoded(s, mine, bytes)?
+        _ => if std.os.target() is .MacOs { decoded(s, mine, bytes)? } else { read_in_blood(s, mine, bytes)? }
     }
     let ready = at_48k(to_stereo(heard, places), 2, rate)
     let from = std.num.min(r.trim * 2, ready.len())
-    let maker = Codec.to_aac(48_000, 2, BITS)?
-    defer Codec.close(move maker)
-    let packets = maker.encode(ready[from..])?
+    let packets = if std.os.target() is .MacOs { aac_by_macos(ready[from..])? } else { aac_of(ready[from..], BITS)? }
     if packets.len() < r.skip + r.keep && !last { fail .Few }
     let out: Vec<(Vec<u8>, i64)> = []
     for i in r.skip..std.num.min(r.skip + r.keep, packets.len()) { out.push((packets[i].clone(), r.frame_ns(i - r.skip))) }
     out
+}
+
+priv fn aac_by_macos(pcm: [f32]) -> Vec<Vec<u8>> needs { Codecs } fails { Balk } {
+    let maker = Codec.to_aac(48_000, 2, BITS)?
+    defer Codec.close(move maker)
+    maker.encode(pcm)?
 }
 
 /// What Blood unpacked, as `decoded` gives it.

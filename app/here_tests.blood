@@ -43,3 +43,7 @@ test "a film floats on Linux only where the desktop keeps it over the others" {
     if std.os.macos() { assert Can.here("").float; return }
     assert Can.here("Hyprland").float && !Can.here("GNOME").float && !Can.here("").float
 }
+
+test "the sentence about a firewall names the port that the door really has" {
+    assert Can.here("").cast && LET_IN.contains("sudo ufw allow ${bloodstream.relay.DOOR}/tcp") == !std.os.macos()
+}
