@@ -1,0 +1,131 @@
+/// Two libraries become one, and a file that is no library changes nothing.
+namespace bloodstream.core
+
+priv const NOW: i64 = 1_798_000_000
+
+priv fn a_film(id: str) -> Title { Title { id: id.clone(), name: "Film $id" } }
+
+priv fn seen_to(position: f64, at: i64) -> Watch { Watch { video: "v", position, length: 6000.0, at } }
+
+/// A library with one film, which was watched as `w` says.
+priv fn with_film(w: Watch) -> Library { Library { entries: [Entry { title: a_film("a"), watches: [w.clone()] }] } }
+
+test "what goes along is the library and what makes sense elsewhere, and nothing that belongs to one computer" {
+    let l = Library { entries: [Entry { title: a_film("a"), saved: true, saved_at: 5 }], speed: 9e6, kept: [Kept { title: a_film("a"), video: "a", hash: "h" }] }
+    let s = Settings { quality: .P2160, volume: 0.3, folder: "/Volumes/Big", small_window: .Some(Place { x: 1.0, y: 2.0, w: 300.0 }), addons: [Addon { base: "https://a.example/KEY", name: "A", on: false }] }
+    let text = std.json.encode(Carried.of(l, s))
+    for word in ["Volumes", "small_window", "volume", "\"hash\""] { assert !text.contains(word) }
+    let c = try Carried.read(text)
+    assert c is .Ok(back) && back.library.entries == l.entries && back.library.kept.is_empty() && back.library.speed == 0.0 && back.settings.quality == .P2160 && back.settings.addons == s.addons
+}
+
+test "for each film the place that was watched last counts, whichever side it is on" {
+    let l = with_film(seen_to(1000.0, 100))
+    assert l.join(with_film(seen_to(2000.0, 200)), NOW) == Joined { known: 1 } && l.resume_at("a", "v") == 2000.0
+    let _ = l.join(with_film(seen_to(500.0, 150)), NOW)
+    assert l.resume_at("a", "v") == 2000.0
+    // Episodes that only one side knows stay on both.
+    let show = Library { entries: [Entry { title: a_film("a"), watches: [Watch { video: "w", finished: true, at: 7 }] }] }
+    let _ = l.join(show, NOW)
+    assert l.entries[0].watches.len() == 2
+}
+
+test "what was seen stays seen, and what was saved stays saved, in both directions" {
+    let done = Watch { finished: true, ..seen_to(0.0, 100) }
+    for (mine, theirs) in [(done.clone(), seen_to(700.0, 200)), (seen_to(700.0, 200), done.clone())] {
+        let l = with_film(mine)
+        let _ = l.join(with_film(theirs), NOW)
+        assert l.watch("a", "v") is .Some(w) && w.finished && w.at == 200
+    }
+    let saved = Library { entries: [Entry { title: a_film("a"), saved: true, saved_at: 50 }, Entry { title: a_film("b"), saved: true, saved_at: 60 }] }
+    let l = Library { entries: [Entry { title: a_film("a"), saved: true, saved_at: 10 }, Entry { title: a_film("c"), saved: true, saved_at: 20 }] }
+    assert l.join(saved.clone(), NOW) == Joined { came: 1, known: 1 }
+    assert [t.id.clone() for t in l.saved()] == ["b", "c", "a"]
+    // The same file once more changes nothing.
+    let before = l.clone()
+    assert l.join(saved, NOW) == Joined { known: 2 } && l == before
+}
+
+/// Some films, each somehow seen.
+priv fn some_library(mut r: std.rand.Rng) -> Library {
+    let l = Library {}
+    for _ in 0..r.below(8) {
+        let e = Entry { title: a_film("t${r.below(6)}"), saved: r.below(2) == 1 }
+        for k in 0..r.below(4) { e.watches.push(Watch { video: "v$k", position: r.below(5000).to_f64(), length: 6000.0, finished: r.below(3) == 0, at: r.below(1000).to_i64() }) }
+        if l.entry(e.title.id) is .None { l.entries.push(e) }
+    }
+    l
+}
+
+test "nothing that is here is lost, whatever comes" {
+    let r = std.rand.seeded(3)
+    for _ in 0..200u64 {
+        let mine = some_library(mut r)
+        let theirs = some_library(mut r)
+        let l = mine.clone()
+        let _ = l.join(theirs.clone(), NOW)
+        for side in [mine, theirs] { for e in side.entries {
+            if !e.saved && e.watches.is_empty() { continue }
+            let .Some(i) = l.entry(e.title.id) else { assert false; return }
+            assert !e.saved || l.entries[i].saved
+            for w in e.watches { assert l.watch(e.title.id, w.video) is .Some(n) && n.at >= w.at && (n.finished || !w.finished) }
+        } }
+    }
+}
+
+test "settings that somebody changed here stay, the others are taken, and add-ons come along as they were" {
+    let s = Settings { quality: .P720 }
+    s.addons[1].on = true
+    let count = s.addons.len()
+    let theirs = Settings { quality: .P2160, look: .Light, subtitles: "swe" }
+    theirs.addons.push(Addon { base: "https://more.example/KEY", name: "More", streams: true, on: false })
+    let c = Carried.of(Library {}, theirs)
+    assert s.join(c.settings) == 1
+    assert s.quality == .P720 && s.look == .Light && s.subtitles == "swe" && s.addons.len() == count + 1 && s.addons[1].on && !s.addons[count].on && s.addons[count].base == "https://more.example/KEY"
+    // What nobody could have typed is no address.
+    let bad = Manner { addons: [Addon { base: "file:///etc/passwd" }, Addon { base: "https://a b" }, Addon { base: "" }, Addon { base: "https://x.example/" }], room: 0, speech: "" }
+    let before = s.clone()
+    assert s.join(bad) == 0 && s == before
+}
+
+test "another file, a newer one and a damaged one are told apart" {
+    let good = std.json.encode(Carried.of(with_film(seen_to(700.0, 9)), Settings {}))
+    let why: fn(str) -> str = { t => match (try Carried.read(t)) { .Ok(_) => "good", .Err(.Strange) => "Strange", .Err(.Newer) => "Newer", .Err(.Damaged) => "Damaged" } }
+    assert why(good) == "good" && why("{}") == "Strange" && why("{\"version\":1,\"entries\":[]}") == "Strange" && why("") == "Damaged" && why("hello") == "Damaged" && why("[1]") == "Damaged"
+    assert why("{\"bloodstream\":2,\"library\":{\"entries\":\"in another way\"}}") == "Newer" && why("{\"bloodstream\":1,\"library\":{\"entries\":\"wrong\"}}") == "Damaged"
+    // What this version does not know yet is passed over.
+    assert why("{\"bloodstream\":1,\"more\":[1,2],\"library\":{\"entries\":[],\"later\":true}}") == "good"
+}
+
+test "a file that is cut or changed anywhere stops nothing" {
+    let bytes = std.bytes.of_str(std.json.encode(Carried.of(with_film(seen_to(700.0, 9)), Settings {})))
+    let r = std.rand.seeded(9)
+    let (whole, refused): (u64, u64) = (0, 0)
+    for _ in 0..400u64 {
+        let bad = bytes.clone()
+        if r.below(2) == 0 { bad.truncate(r.below(bad.len())) } else { for _ in 0..1 + r.below(3) { let at = r.below(bad.len()); bad[at] = r.below(256).to_u8() } }
+        let read: Option<Carried> = try Carried.read(std.text.from_utf8_lossy(bad))
+        let l = Library {}
+        let s = Settings {}
+        match read { .Some(c) => { whole += 1; let _ = l.join(c.library.clone(), NOW); let _ = s.join(c.settings) }, .None => refused += 1 }
+        assert l.entries.len() <= 1 && s.addons.len() < 10
+    }
+    // Some of the changes are in a name, where nobody can tell.
+    assert whole > 0 && refused > 0
+}
+
+test "numbers that no film has are not taken over" {
+    let e = "{\"title\":{\"id\":\"x\",\"rating\":4000000000},\"saved\":true,\"saved_at\":9223372036854775807,\"credits\":1e300,\"watches\":[{\"video\":\"v\",\"position\":-5,\"length\":1e999,\"at\":9223372036854775807,\"shift\":1e9},{\"video\":\"\"}]}"
+    let read = try Carried.read("{\"bloodstream\":1,\"library\":{\"entries\":[$e,{\"title\":{\"id\":\"\"},\"saved\":true},{\"title\":{\"id\":\"nothing\"}}]}}")
+    if read is .Ok(c) {
+        let l = Library {}
+        assert l.join(c.library.clone(), NOW) == Joined { came: 1 }
+        let w = l.entries[0].watches[0].clone()
+        assert l.entries[0].watches.len() == 1 && w.at == NOW && w.position == 0.0 && w.length == 0.0 && w.shift == 0.0 && l.entries[0].saved_at == NOW && l.entries[0].title.rating == 100 && l.entries[0].credits == 0.0
+    } else { assert read is .Err(.Damaged) }
+}
+
+test "what came is said in a sentence" {
+    assert Joined { came: 12, known: 3 }.words() == "12 titles came in, 3 were here already." && Joined { came: 1, known: 1 }.words() == "1 title came in, 1 was here already."
+    assert Joined { came: 2 }.words() == "2 titles came in." && Joined { known: 4 }.words() == "No new title came in: all 4 were here already." && Joined {}.words() == "There was no title in that file."
+}

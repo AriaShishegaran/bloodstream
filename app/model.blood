@@ -293,6 +293,8 @@ pub struct App {
     /// The film that comes in to be kept, and the folder with what lies beside those that are: see `keeping.blood`.
     pub keeping: Keeping = Keeping {}
     pub keeping_at: str = ""
+    /// The folder with the library to take along, where nobody is asked: see `carrying.blood`.
+    pub carry_place: str = ""
     pub sure: Sure = .Nothing
     /// A film is being got ready for a television with AirPlay, and once that has come back, it is wanted anew.
     pub beam_out: bool = false
@@ -333,6 +335,8 @@ pub enum Order {
     BeamPause
     BeamSeek(f64)
     BeamVolume
+    /// Asks where the library to take along goes, or where it is.
+    AskPlace(Carry)
     /// Bring the window with the pages to the front.
     Forward
     Quit

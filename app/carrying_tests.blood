@@ -1,0 +1,115 @@
+/// The library to take along, from one computer to another: what comes, what stays, and what somebody hears.
+namespace bloodstream
+
+priv fn one_film(id: str) -> bloodstream.core.Title { bloodstream.core.Title { id: id.clone(), name: "Film $id" } }
+
+/// Has watched and saved these.
+priv fn owner_of(ids: [str], at: f64) -> App {
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26" }
+    for id in ids { a.library.note(one_film(id), bloodstream.core.Watch { video: id.clone(), position: at, length: 6000.0, at: a.wall - 100 + at.to_i64() % 50 }) }
+    a
+}
+
+/// The worker does what was asked of the disk, and the window hears of it. The place is the folder of a rehearsal, as on Linux.
+priv fn App.settle_disk(mut a: App, p: Places) needs { std.sys.Fs } {
+    for o in move std.mem.take(mut a.orders) { if o is .AskPlace(what) { a.carry_at(what, .Some(std.path.join("/usb", CARRIED_AS))) } }
+    for j in move std.mem.take(mut a.jobs) {
+        match j {
+            .SaveCopy { path, text } => a.land(.CopySaved { path: path.clone(), worked: save_whole(path, text) })
+            .BringCopy { path, now } => a.land(.Copy(bring_copy(p, path, now, 77)))
+            .SaveLibrary(text) => assert save_whole(p.library(), text)
+            _ => {}
+        }
+    }
+}
+
+test "a library goes from one computer to another in a file, joins the one that is there, and that is kept as it was" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/usb")?
+        let (here, there) = (Places.inside("/here"), Places.inside("/there"))
+        here.ensure()?
+        there.ensure()?
+        let a = owner_of(["a", "b", "c"], 1200.0)
+        a.settings.addons.push(bloodstream.core.Addon { base: "https://more.example/KEY", name: "More", streams: true, on: false })
+        a.hear(.Carry(.Save))
+        assert a.orders == [.AskPlace(.Save)]
+        a.settle_disk(here)
+        assert a.notice.contains("“Bloodstream library.json”") && std.sys.Fs.exists("/usb/$CARRIED_AS")?
+        let b = owner_of(["c", "d"], 300.0)
+        let before = std.json.encode(b.library)
+        assert save_whole(there.library(), before)
+        b.hear(.Carry(.Bring))
+        b.settle_disk(there)
+        assert b.notice == "2 titles came in, 1 was here already. So did an add-on."
+        assert b.library.entries.len() == 4 && b.library.resume_at("d", "d") == 300.0 && b.settings.addons.any({ x => x.name == "More" && !x.on })
+        // The new one is written, and the old one lies beside it.
+        b.settle_disk(there)
+        assert std.sys.Fs.read_text("${there.library()}.before-77")? == before
+        let (now, aside) = load_json(there.library(), bloodstream.core.Library {}, 1)
+        assert !aside && now == b.library
+        // Nobody is asked anything for that, and nothing on the page is asked for anew.
+        b.jobs = []
+        // Once more, and the second old one does not take the place of the first.
+        b.hear(.Carry(.Bring))
+        b.settle_disk(there)
+        assert b.notice == "No new title came in: all 3 were here already." && std.sys.Fs.read_text("${there.library()}.before-77")? == before && std.sys.Fs.exists("${there.library()}.before-77-1")?
+        assert !b.jobs.any({ j => j is .Manifest { .. } | .List { .. } }) && b.jobs.any({ j => j is .SaveSettings(_) })
+    }
+}
+
+test "a file that is no copy of a library says so, and changes nothing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/usb")?
+        let p = Places.inside("/here")
+        p.ensure()?
+        let path = "/usb/$CARRIED_AS"
+        let a = owner_of(["a"], 1200.0)
+        let (library, settings) = (a.library.clone(), a.settings.clone())
+        for (what, said) in [("", "could not be read"), ("{\"bloodstream\":1,\"library\":{\"entr", "is damaged"), ("\u{0}\u{1}", "is damaged"), ("{\"version\":1,\"entries\":[]}", "not a copy of a Bloodstream library"), ("{\"bloodstream\":9}", "newer Bloodstream")] {
+            if !what.is_empty() { std.sys.Fs.write(path, std.bytes.of_str(what))? }
+            a.hear(.Carry(.Bring))
+            a.settle_disk(p)
+            assert a.notice.contains(said) && a.library == library && a.settings == settings && a.jobs.is_empty()
+        }
+        assert std.sys.Fs.list("/here/support")?.is_empty()
+        std.sys.Fs.write(path, Vec.filled(MOST_CARRIED + 1, ' '))?
+        assert bring_copy(p, path, "", 1) is .Err(.TooLarge)
+        assert bring_copy(p, "/usb", "", 1) is .Err(_)
+        // Whoever closes the panel changes their mind, and nothing happens.
+        a.notice = ""
+        a.carry_at(.Bring, .None)
+        assert a.jobs.is_empty() && a.notice.is_empty()
+    }
+}
+
+test "without a place for the old library beside it nothing is joined" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/usb")?
+        std.sys.Fs.write("/usb/x", std.bytes.of_str(std.json.encode(bloodstream.core.Carried.of(owner_of(["a"], 90.0).library, bloodstream.core.Settings {}))))?
+        // The folder of the library is a file here, so nothing can be written into it.
+        std.sys.Fs.write("/here", std.bytes.of_str("no folder"))?
+        assert bring_copy(Places.inside("/here"), "/usb/x", "{}", 1) is .Err(.NoCopy)
+    }
+}
+
+test "another player comes along only where there is one" {
+    let c = bloodstream.core.Carried.of(bloodstream.core.Library {}, bloodstream.core.Settings { screen: .Iina })
+    let (mac, linux) = (App { can: Can { iina: true } }, App { can: Can { iina: false } })
+    mac.take_copy(.Ok(c.clone()))
+    linux.take_copy(.Ok(c))
+    assert mac.settings.screen == .Iina && linux.settings.screen == .Here
+}
+
+test "the folder for downloads is the one that the desktop names, and nonsense names none" {
+    assert downloads_of("/home/x", "# made by a program\nXDG_DESKTOP_DIR=\"$$HOME/Skrivbord\"\nXDG_DOWNLOAD_DIR=\"$$HOME/Hämtningar\"\n") == "/home/x/Hämtningar"
+    assert downloads_of("/home/x", "XDG_DOWNLOAD_DIR=\"/data/down\"") == "/data/down"
+    for bad in ["", "XDG_DOWNLOAD_DIR=", "XDG_DOWNLOAD_DIR=\"", "XDG_DOWNLOAD_DIR=\"\"", "XDG_DOWNLOAD_DIR=\"elsewhere\"", "XDG_DOWNLOAD_DIR=\"$$HOME\""] { assert downloads_of("/home/x", bad) == "/home/x/Downloads" }
+}
+
+test "Settings have a button for each way" {
+    let a = sampled("settings")
+    let rows = ui.key("settings").child("page").child("carry").child("rows")
+    press_on(mut a, draw_settings, rows.child("save").child("do"))
+    press_on(mut a, draw_settings, rows.child("bring").child("do"))
+    assert a.orders == [.AskPlace(.Save), .AskPlace(.Bring)]
+}

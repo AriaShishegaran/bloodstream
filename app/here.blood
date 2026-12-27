@@ -4,6 +4,11 @@ namespace bloodstream
 /// "Check that this Mac is online."
 pub const HERE: str = if std.os.macos() { "this Mac" } else { "this computer" }
 
+/// Where the copy of a library lies when nobody is asked, and what Settings say of that. On a Mac a person chooses.
+pub const CARRY_FOLDER: str = "your Downloads folder"
+pub const SAVED_WHERE: str = if std.os.macos() { "" } else { " It goes into your Downloads folder." }
+pub const BROUGHT_WHERE: str = if std.os.macos() { "" } else { " It is looked for in your Downloads folder." }
+
 /// A key pressed together with the one that a computer uses for what apps do: "⌘S" on a Mac, "Ctrl S" elsewhere.
 pub fn with_command(key: str) -> str { if std.os.target() is .MacOs { "⌘$key" } else { "Ctrl $key" } }
 

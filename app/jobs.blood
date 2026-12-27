@@ -40,6 +40,9 @@ pub enum Job {
     SaveSettings(str)
     /// What is known of the shows that are followed.
     SaveAirings(str)
+    /// A library to take along: written, or read and the one that is here, as `now`, kept as it was.
+    SaveCopy { path: str, text: str }
+    BringCopy { path: str, now: str }
 }
 
 /// A film for a television: a file of a torrent, what it is called, from where it begins, its sound by its number in the file, or the one
@@ -85,6 +88,8 @@ pub enum Done {
     /// How the run `number` of a film goes that is kept, and in which language subtitles lie beside one.
     Kept { number: u64, news: KeepNews }
     KeptWords { video: str, hash: str, language: str }
+    CopySaved { path: str, worked: bool }
+    Copy(Result<bloodstream.core.Carried, BringTrouble>)
     Trouble(str)
 }
 
@@ -99,7 +104,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } => .Status
         .CastOrder { .. } => .Remote
-        .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) => .Disk
+        .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) | .SaveCopy { .. } | .BringCopy { .. } => .Disk
         _ => .Web
     }
 }

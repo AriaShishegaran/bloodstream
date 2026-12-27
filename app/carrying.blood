@@ -1,0 +1,125 @@
+/// The library to take along: saved into one file, and brought in from one, which joins it with what is here. `core/carrying.blood` has the
+/// rules. On a Mac a person says where the file is in macOS's own panels, and on Linux it lies in the folder for downloads.
+namespace bloodstream
+
+@derive(Copy, Eq, Show)
+pub enum Carry { Save, Bring }
+
+/// What the file is called, so that somebody finds it again.
+pub const CARRIED_AS: str = "Bloodstream library.json"
+/// A file that is larger is no library.
+priv const MOST_CARRIED: u64 = 64 * 1024 * 1024
+
+@derive(Copy, Eq, Show)
+pub enum BringTrouble {
+    /// There is no such file, or nobody may read it.
+    Missing
+    TooLarge
+    /// The library as it was could not be kept beside the new one, so nothing was joined.
+    NoCopy
+    Unfit(bloodstream.core.CarryTrouble)
+}
+
+/// Somebody wants to save a copy, or to bring one in. Only the main thread can ask where: see `obey`.
+pub fn App.carry(mut a: App, what: Carry) { a.orders.push(.AskPlace(what)) }
+
+/// The file is at `path`, or nobody chose one.
+pub fn App.carry_at(mut a: App, what: Carry, path: Option<str>) {
+    let .Some(at) = path else { return }
+    match what {
+        .Save => a.jobs.push(.SaveCopy { path: at.clone(), text: std.json.encode(bloodstream.core.Carried.of(a.library, a.settings)) })
+        .Bring => a.jobs.push(.BringCopy { path: at.clone(), now: std.json.encode(a.library) })
+    }
+}
+
+/// The copy was written to `path`, or could not be.
+pub fn App.take_saved_copy(mut a: App, path: str, worked: bool) {
+    let name = std.path.file_name(path) ?? CARRIED_AS
+    a.tell(if worked { "Your library is saved as “$name”${if a.carry_place.is_empty() { "" } else { " in $CARRY_FOLDER" }}. It is only for you." } else { "The copy could not be saved there. Maybe the disk is full, or it cannot be written to." })
+}
+
+/// What was in the file joins what is here, or somebody hears why not.
+pub fn App.take_copy(mut a: App, read: Result<bloodstream.core.Carried, BringTrouble>) {
+    match read {
+        .Ok(c) => {
+            let joined = a.library.join(c.library.clone(), a.wall)
+            let added = a.settings.join(c.settings)
+            // Another player that is not made for this computer.
+            if a.settings.screen is .Iina && !a.can.iina { a.settings.screen = .Here }
+            a.save_library()
+            // Only new add-ons have something to be asked for. The answers of the others are here.
+            if added > 0 { a.addons_changed() } else { a.jobs.push(.SaveSettings(std.json.encode(a.settings))) }
+            a.tell("${joined.words()}${if added == 0 { "" } else if added == 1 { " So did an add-on." } else { " So did $added add-ons." }}")
+        }
+        .Err(why) => a.tell(match why {
+            .Missing => if a.carry_place.is_empty() { "That file could not be read. Nothing was changed." } else { "There is no “$CARRIED_AS” in $CARRY_FOLDER. Put it there, and press again." }
+            .TooLarge => "That file is too large to be a copy of a library. Nothing was changed."
+            .NoCopy => "Your library could not be kept as it was before, maybe because the disk is full. So nothing was changed."
+            .Unfit(.Damaged) => "That file is damaged. Nothing was changed."
+            .Unfit(.Strange) => "That is not a copy of a Bloodstream library. Nothing was changed."
+            .Unfit(.Newer) => "A newer Bloodstream made that copy. Update this one, and then bring it in. Nothing was changed."
+        })
+    }
+}
+
+// ---- what a worker does
+
+/// Reads a copy, and lays the library as it is now beside it, as `now`, before anything is joined.
+priv fn bring_copy(places: Places, path: str, now: str, wall: i64) -> Result<bloodstream.core.Carried, BringTrouble> needs { std.sys.Fs } {
+    let about: Option<std.sys.Stat> = (try std.sys.Fs.stat(path)).ok()
+    let .Some(s) = about else { return .Err(.Missing) }
+    if s.len > MOST_CARRIED { return .Err(.TooLarge) }
+    let read: Option<std.bytes.Bytes> = (try std.sys.Fs.read_regular_bounded(path, MOST_CARRIED)).ok()
+    let .Some(bytes) = move read else { return .Err(.Missing) }
+    match (try bloodstream.core.Carried.read(std.text.from_utf8_lossy(bytes.view_of()))) {
+        .Ok(c) => if keep_beside(places.library(), "before", now, wall) { .Ok(c) } else { .Err(.NoCopy) }
+        .Err(why) => .Err(.Unfit(why))
+    }
+}
+
+/// Writes `text` beside the file at `path`, under a name of its own: `library.json.before-WALL`. Whether that worked.
+priv fn keep_beside(path: str, word: str, text: str, wall: i64) -> bool needs { std.sys.Fs } {
+    for n in 0..100u64 {
+        let to = if n == 0 { "$path.$word-$wall" } else { "$path.$word-$wall-$n" }
+        if std.sys.Fs.exists(to) ?? true { continue }
+        return save_whole(to, text)
+    }
+    false
+}
+
+// ---- where the file is, where nobody is asked
+
+/// Where the folder for downloads is on Linux: what `user-dirs.dirs` says, which `said` is, or the folder that most have.
+pub fn downloads_of(home: str, said: str) -> str {
+    for l in said.lines() {
+        let line = l.trim()
+        if !line.starts_with("XDG_DOWNLOAD_DIR=\"") || !line.ends_with("\"") || line.len() < 20 { continue }
+        let path = line[18..line.len() - 1].clone()
+        if path.starts_with("$$HOME/") { return std.path.join(home, path[6..].clone()) }
+        if path.starts_with("/") { return path }
+    }
+    std.path.join(home, "Downloads")
+}
+
+/// The folder in which the file is looked for without asking anybody. On a Mac there is none: macOS's own panels ask.
+priv fn carry_folder() -> str needs { std.sys.Fs, std.sys.Env } {
+    if std.os.target() is .MacOs { return "" }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { return "" }
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    let list = std.path.join(if config.starts_with("/") { config } else { std.path.join(home, ".config") }, "user-dirs.dirs")
+    let read: Option<std.bytes.Bytes> = (try std.sys.Fs.read_regular_bounded(list, 64 * 1024)).ok()
+    downloads_of(home, match read { .Some(b) => std.text.from_utf8_lossy(b.view_of()), .None => "" })
+}
+
+/// Asks where the file is, or goes. In a rehearsal, and on Linux, that is known.
+priv fn ask_place(a: App, what: Carry) -> Option<str> needs { Computer } {
+    if !a.carry_place.is_empty() { return .Some(std.path.join(a.carry_place, CARRIED_AS)) }
+    if std.os.target() is .MacOs {
+        return match what {
+            .Save => bloodstream.window.ask_where_to_save(CARRIED_AS, "The file has the addresses of your add-ons in it, and is only for you.")
+            .Bring => bloodstream.window.ask_which_file("Choose the copy of your library.", "Bring in")
+        }
+    }
+    .None
+}

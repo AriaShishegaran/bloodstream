@@ -127,6 +127,8 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             .Happened("")
         }
         "until" => rehearse_until(a, rest)
+        // The library to take along: saved into the home of the rehearsal, or brought in from there.
+        "carry" => { if first { a.hear(.Carry(if rest == "save" { .Save } else { .Bring })) }; if waited < 500_000_000 { .Waiting } else { .Happened(a.notice.clone()) } }
         // Plays one of the films that are kept, as a press in the library does.
         "kept" => {
             let n = ((try std.num.parse_u64(rest)).ok() ?? 0)
@@ -213,7 +215,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed kept:N twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS point:X,Y down up shot:FILE shot-float:FILE use:ADDON pages:closed|back close.")
     }
 }
 

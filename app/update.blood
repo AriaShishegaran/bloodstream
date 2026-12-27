@@ -41,6 +41,8 @@ pub enum Msg {
     /// Keeps a film or an episode for a trip, or lets go of that video.
     Keep { title: bloodstream.core.Title, video: str }
     Unkeep(str)
+    /// Saves a copy of the library to take along, or brings one in.
+    Carry(Carry)
     Seen { title: bloodstream.core.Title, video: str, label: str, seen: bool }
     // While a film plays
     Moved
@@ -169,6 +171,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Follow(t) => a.let_be(t)
         .Keep { title, video } => a.keep_this(title, video)
         .Unkeep(video) => a.unkeep(video)
+        .Carry(what) => a.carry(what)
         .Seen { title, video, label, seen } => {
             if seen { a.library.tick_seen(title, bloodstream.core.Watch { video: video.clone(), label: label.clone(), at: a.wall }) } else { a.library.mark_unseen(title.id, video) }
             a.save_library()
@@ -512,7 +515,7 @@ pub fn App.remember(mut a: App) {
 
 priv fn App.save_settings(mut a: App) { a.jobs.push(.SaveSettings(std.json.encode(a.settings))) }
 
-priv fn App.addons_changed(mut a: App) {
+pub fn App.addons_changed(mut a: App) {
     a.save_settings()
     a.films = .None
     a.shows = .None
@@ -544,6 +547,8 @@ pub fn App.land(mut a: App, done: Done) {
         .Outside { app, worked } => if worked { a.close_film(); a.tell("It plays in $app.") } else if a.is_watching() { a.watch[0].stage = .Failed("$app is not on $HERE. You can choose another player in Settings.") }
         .Engine { up } => a.take_engine(up)
         .Kept { number, news } => a.take_kept(number, news)
+        .CopySaved { path, worked } => a.take_saved_copy(path, worked)
+        .Copy(read) => a.take_copy(read)
         .KeptWords { video, hash, language } => a.take_kept_words(video, hash, language)
         .Trouble(why) => a.tell(why)
     }

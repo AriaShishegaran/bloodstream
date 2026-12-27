@@ -9,12 +9,13 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "AVPlayerLayer", "CGColor", "NSApplication", "NSColor", "NSCursor", "NSEvent", "NSNotificationCenter", "NSProcessInfo", "NSScreen", "NSView", "activateIgnoringOtherApps:"
+            "AVPlayerLayer", "CGColor", "NSApplication", "NSColor", "NSCursor", "NSEvent", "NSNotificationCenter", "NSOpenPanel", "NSProcessInfo", "NSSavePanel", "NSScreen", "NSView", "activateIgnoringOtherApps:"
             "addSubview:positioned:relativeTo:", "arrowCursor", "beginActivityWithOptions:reason:", "blackColor", "blood_mac_nswindow", "bloodstream_window_*", "bounds", "contentView", "convertRect:toView:"
             "defaultCenter", "deminiaturize:", "endActivity:", "frame", "frameResizeCursorFromPosition:inDirections:", "initWithFrame:", "isKindOfClass:", "isMiniaturized", "isReadyForDisplay", "layer"
             "makeKeyAndOrderFront:", "mouseLocation", "playerLayerWithPlayer:", "processInfo", "removeFromSuperview", "screens", "set", "setAutoresizingMask:", "setBackgroundColor:"
             "setCanHide:", "setCornerRadius:", "setHasShadow:", "setLayer:", "setMasksToBounds:", "setPlayer:", "setWantsLayer:"
             "sharedApplication", "subviews", "visibleFrame"
+            "URL", "instancesRespondToSelector:", "openPanel", "path", "runModal", "savePanel", "setMessage:", "setNameFieldStringValue:", "setPrompt:"
             "isKeyWindow", "name", "postNotificationName:object:", "removeObserver:", "setHiddenUntilMouseMoves:", "standardWindowButton:", "styleMask"
         ]
         macos: Link { frameworks: ["AppKit", "AVFoundation", "QuartzCore"] }

@@ -1,0 +1,11 @@
+/// The part of the settings with which somebody takes their library along.
+namespace bloodstream
+
+priv fn draw_carrying(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    group(mut v, "carry", "Take your library along", ink) { mut v =>
+        action_row(mut v, "save", ("Save a copy", "One file with your library and settings, for another computer.$SAVED_WHERE The addresses of your add-ons are in it, and one can hold a key that is yours, so the file is only for you."), (wide, v.measure_text("Save a copy", NAME) + 32.0), ink) { mut v => button(mut v, "do", .None, "Save a copy", .Plain, ink, .Carry(.Save)) }
+        divider(mut v, "1", ink)
+        action_row(mut v, "bring", ("Bring one in", "Adds what is in such a file to what is here. Nothing that is here is lost.$BROUGHT_WHERE"), (wide, v.measure_text("Bring one in", NAME) + 32.0), ink) { mut v => button(mut v, "do", .None, "Bring one in", .Plain, ink, .Carry(.Bring)) }
+    }
+}

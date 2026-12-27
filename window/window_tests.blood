@@ -63,3 +63,11 @@ test "macOS has a pointer for every edge and corner" {
         assert side_number(.Low, .High) == 3 && side_number(.High, .Low) == 12 && side_number(.Neither, .High) == 1
     }
 }
+
+test "macOS has the panels as they are asked for here, which are not opened" {
+    provide { mackit.base.Native, Panels } {
+        // Only the kinds of panel are asked, since one of its own would be a window.
+        for name in [c"setNameFieldStringValue:", c"setMessage:", c"setPrompt:", c"runModal", c"URL"] { assert Panels.knows(Panels.c_save(), mackit.base.Runtime.selector(name)) != 0 && Panels.knows(Panels.c_open(), mackit.base.Runtime.selector(name)) != 0 }
+        assert Panels.knows(Panels.c_save(), mackit.base.Runtime.selector(c"noSuchThing")) == 0
+    }
+}

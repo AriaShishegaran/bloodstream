@@ -1,0 +1,167 @@
+/// A library to take along: one file with the library and with those settings that make sense on another computer, and how what is in such a
+/// file joins what is here. Nothing that is here is lost. The file can come from anywhere, so nothing in it is believed.
+namespace bloodstream.core
+
+/// What the file is made of.
+@derive(Eq, std.Json)
+pub struct Carried {
+    /// The version of the file. Its name says whose file it is, and 0 is nobody's.
+    pub bloodstream: u32 = 0
+    pub library: Library = Library {}
+    pub settings: Manner = Manner {}
+}
+
+/// The settings that go along. Not the folder for films, the place of the small window, or how loud it is: those belong to a computer.
+@derive(Eq, std.Json)
+pub struct Manner {
+    pub quality: Quality = .P1080
+    pub subtitles: str = "eng"
+    pub speech: str = "eng"
+    pub screen: Screen = .Here
+    pub goes_on: bool = true
+    pub look: Look = .Dark
+    pub density: Density = .Cozy
+    pub room: u32 = 20
+    pub addons: Vec<Addon> = []
+}
+
+pub const CARRIED: u32 = 1
+
+@derive(Copy, Eq, Show)
+pub enum CarryTrouble {
+    /// It cannot be read, or not all of it is there.
+    Damaged
+    /// It is some other file.
+    Strange
+    /// A Bloodstream that is newer than this one made it.
+    Newer
+}
+
+/// Only its version, which has to be known before anything else is read.
+@derive(Copy, std.Json) priv struct Stamp { bloodstream: u32 = 0 }
+
+/// No library has more titles, episodes and add-ons than this together. A file that does is no library.
+priv const MOST: u64 = 200_000
+/// No text in one is longer.
+priv const LONGEST: u64 = 4000
+
+/// What goes into the file. What is kept for a trip stays, since its films do, and so does how fast the line here is.
+pub fn Carried.of(l: Library, s: Settings) -> Carried {
+    let settings = Manner { quality: s.quality, subtitles: s.subtitles.clone(), speech: s.speech.clone(), screen: s.screen, goes_on: s.goes_on, look: s.look, density: s.density, room: s.room, addons: s.addons.clone() }
+    Carried { bloodstream: CARRIED, library: Library { entries: l.entries.clone() }, settings }
+}
+
+/// Reads such a file.
+pub fn Carried.read(text: str) -> Carried fails { CarryTrouble } {
+    let stamp: Option<Stamp> = try std.json.decode<Stamp>(text)
+    let .Some(s) = stamp else { fail .Damaged }
+    if s.bloodstream == 0 { fail .Strange }
+    if s.bloodstream > CARRIED { fail .Newer }
+    let read: Option<Carried> = try std.json.decode<Carried>(text)
+    let .Some(c) = move read else { fail .Damaged }
+    let count = c.library.entries.len() + c.settings.addons.len()
+    for e in c.library.entries { count += e.watches.len() }
+    if count > MOST { fail .Damaged }
+    c
+}
+
+/// How many titles came, and how many of them were here already.
+@derive(Copy, Eq, Show)
+pub struct Joined { pub came: u64 = 0, pub known: u64 = 0 }
+
+/// Adds the library of a file to this one. For each film and episode the place that was watched last counts, what was seen stays seen,
+/// and what was saved stays saved. `now` is the time in seconds: nobody has watched anything after it.
+pub fn Library.join(mut l: Library, move other: Library, now: i64) -> Joined {
+    let out = Joined {}
+    let at: Map<str, u64> = Map.new()
+    for i in 0..l.entries.len() { at.insert(l.entries[i].title.id.clone(), i) }
+    let fresh: Set<str> = Set.new()
+    for e in move other.entries {
+        let .Some(one) = e.checked(now) else { continue }
+        let id = one.title.id.clone()
+        match at.lookup(id) {
+            .Some(i) => {
+                // Twice in the file is still one title.
+                if fresh.insert(id) { out.known += 1 }
+                l.entries[i].join(one)
+            }
+            .None => {
+                at.insert(id.clone(), l.entries.len())
+                let _ = fresh.insert(id)
+                l.entries.push(one)
+                out.came += 1
+            }
+        }
+    }
+    out
+}
+
+priv fn Entry.join(mut e: Entry, move other: Entry) {
+    if e.title.name.is_empty() { e.title = other.title.clone() }
+    if other.saved && !e.saved { e.saved = true; e.saved_at = other.saved_at }
+    if e.credits <= 0.0 { e.credits = other.credits }
+    if e.captions.is_empty() { e.captions = other.captions.clone() }
+    if e.sound.is_empty() { e.sound = other.sound.clone() }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..e.watches.len() { at.insert(e.watches[i].video.clone(), i) }
+    for w in move other.watches {
+        let .Some(i) = at.lookup(w.video) else { at.insert(w.video.clone(), e.watches.len()); e.watches.push(w); continue }
+        let mine = e.watches[i].clone()
+        let (seen, ticked) = (mine.finished || w.finished, mine.ticked && w.ticked)
+        e.watches[i] = Watch { finished: seen, ticked, ..if w.at > mine.at { w } else { mine } }
+    }
+}
+
+/// What can be believed of an entry of a file, or nothing when it names no title. A number that no film has would stop the pages that count
+/// with it.
+priv fn Entry.checked(move e: Entry, now: i64) -> Option<Entry> {
+    if e.title.id.is_empty() || !is_short([e.title.id.clone(), e.title.name.clone(), e.title.year.clone(), e.title.poster.clone(), e.title.from.clone(), e.captions.clone(), e.sound.clone()]) { return .None }
+    e.title.rating = std.num.min(e.title.rating, 100)
+    e.saved_at = std.num.clamp(e.saved_at, 0, now)
+    e.credits = seconds_of(e.credits, 3600.0)
+    let watches: Vec<Watch> = []
+    for w in move std.mem.take(mut e.watches) {
+        if w.video.is_empty() || !is_short([w.video.clone(), w.label.clone(), w.source.clone()]) { continue }
+        watches.push(Watch { position: seconds_of(w.position, 1e6), length: seconds_of(w.length, 1e6), at: std.num.clamp(w.at, 0, now), shift: if w.shift >= -3600.0 && w.shift <= 3600.0 { w.shift } else { 0.0 }, ..w })
+    }
+    e.watches = watches
+    // Of one that was neither saved nor watched nothing is known.
+    if e.saved || !e.watches.is_empty() { .Some(e) } else { .None }
+}
+
+priv fn is_short(all: [str]) -> bool { all.all({ s => s.len() <= LONGEST }) }
+
+/// What is no number of seconds is 0.
+priv fn seconds_of(n: f64, most: f64) -> f64 { if n >= 0.0 && n <= most { n } else { 0.0 } }
+
+/// Adds the settings of a file to these. What somebody changed here stays, and what is still as it was at first is taken from the file.
+/// Add-ons that are not here are added, off if they were off. Says how many those are.
+pub fn Settings.join(mut s: Settings, other: Manner) -> u64 {
+    let first = Settings {}
+    if s.quality == first.quality && other.quality != .Unknown { s.quality = other.quality }
+    if s.subtitles == first.subtitles && other.subtitles.len() <= 12 { s.subtitles = other.subtitles.clone() }
+    if s.speech == first.speech && !other.speech.is_empty() && other.speech.len() <= 12 { s.speech = other.speech.clone() }
+    if s.screen == first.screen { s.screen = other.screen }
+    if s.goes_on == first.goes_on { s.goes_on = other.goes_on }
+    if s.look == first.look { s.look = other.look }
+    if s.density == first.density { s.density = other.density }
+    if s.room == first.room && other.room >= 1 && other.room <= 10_000 { s.room = other.room }
+    let added: u64 = 0
+    for x in other.addons {
+        // An address is one that somebody could have typed here, and nothing else.
+        if added == MOST_ADDONS || !is_short([x.base.clone(), x.name.clone()]) || Addon.base_from(x.base) != .Some(x.base.clone()) || s.addons.any({ y => y.base == x.base }) { continue }
+        s.addons.push(x.clone())
+        added += 1
+    }
+    added
+}
+priv const MOST_ADDONS: u64 = 100
+
+/// "12 titles came in, 3 were here already."
+pub fn Joined.words(j: Joined) -> str {
+    let titles: fn(u64) -> str = { n => if n == 1 { "1 title" } else { "$n titles" } }
+    if j.came == 0 && j.known == 0 { return "There was no title in that file." }
+    if j.came == 0 { return if j.known == 1 { "No new title came in: the one in that file was here already." } else { "No new title came in: all ${j.known} were here already." } }
+    if j.known == 0 { return "${titles(j.came)} came in." }
+    "${titles(j.came)} came in, ${j.known} ${if j.known == 1 { "was" } else { "were" }} here already."
+}
