@@ -1,4 +1,4 @@
-/// The settings, all on one page: how films play, the quick search, how the app looks, the room films take, and the add-ons.
+/// The settings, all on one page: how films play and by which way they come, the quick search, how the app looks, the room films take, and the add-ons.
 namespace bloodstream
 
 /// Languages as add-ons write them: every one that a release can say it is in, the most asked for first. The settings offer
@@ -19,6 +19,7 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
             v.text("name", "Settings", v.style(ui.Style { color: .Some(ink.text), font: HUGE }))
             v.describe_heading()
             draw_watching(a, mut v, wide)
+            draw_tunnel(a, mut v, wide)
             if a.can.quick { draw_quick_settings(a, mut v, wide) }
             draw_look(a, mut v, wide)
             draw_room(a, mut v, wide)
@@ -122,6 +123,23 @@ priv fn languages(which: Setting, now: str, none: bool) -> Vec<Choice> {
     for code in LANGUAGES[..OFFERED] { out.push(Choice { label: language_name(code), on: code == now, msg: .Choose { which, word: code.clone() } }) }
     if !now.is_empty() && !LANGUAGES[..OFFERED].any({ l => l == now }) { out.push(Choice { label: language_name(now), on: true, msg: .Choose { which, word: now.clone() } }) }
     out
+}
+
+/// One row: whether films come through a VPN only, and through which one.
+priv fn draw_tunnel(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    let now = a.settings.tunnel.clone()
+    let all: Vec<Choice> = [Choice { label: "Off", on: now.is_empty(), msg: .Choose { which: .Tunnel, word: "" } }]
+    all.append_move(worded(.Tunnel, a.tunnel_words(), now))
+    group(mut v, "vpn", "VPN", ink) { mut v => long_row(mut v, "tunnel", ("Films through a VPN only", a.tunnel_state()), (.Tunnel, all.clone()), (wide, a.unfolded == .Some(.Tunnel)), ink) }
+}
+
+/// What that does, or how it stands.
+priv fn App.tunnel_state(a: App) -> str {
+    if a.tunnels.off { return "Your VPN is off, so no film comes in from other people. Turn it on, or choose another way here." }
+    if !a.settings.tunnel.is_empty() { return "What comes from other people comes through this VPN only, and not at all while it is off. Add-ons and web addresses go the usual way." }
+    if a.unfolded == .Some(.Tunnel) && a.tunnels.on.is_empty() { return "No VPN is on. Turn yours on, and it shows here in a moment." }
+    "Choose yours while it is on. What comes from other people then comes through that one only, and not at all while it is off."
 }
 
 priv fn draw_look(a: App, mut v: ui.View<Msg>, wide: f32) {

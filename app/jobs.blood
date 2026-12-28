@@ -61,6 +61,8 @@ pub enum Job {
     TogetherOpen { hash: str, on: bool, meet: Vec<str> }
     TogetherSay { hash: str, says: str }
     TogetherHear { hash: str }
+    /// Asks the engine which VPNs are on: see `tunnel.blood`.
+    Tunnels
     Renewal(RenewalJob)
     /// Asks about a film that stopped coming: see `lifeline.blood`.
     Line(LineJob)
@@ -119,6 +121,7 @@ pub enum Done {
     /// All of it that is here by now, and whether there is more to ask for.
     Catalog { finder: bloodstream.core.Finder, rest: Rest }
     Small { url: str, pixels: Option<Pixels> }
+    Tunnels(TunnelNews)
     Renewal(RenewalDone)
     Line(LineNews)
     /// The party can talk, and where this computer can be reached. Nothing when this source cannot be watched together.
@@ -138,7 +141,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Small { .. } => .Small
         .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
         // Not among the posters and lists, which all wait for a network that is away. What the add-on is asked goes there, for the same reason.
-        .Line(.Ask { .. }) | .Status { .. } | .CastStatus | .Outside { .. } | .TogetherOpen { .. } | .TogetherHear { .. } => .Status
+        .Line(.Ask { .. }) | .Status { .. } | .CastStatus | .Outside { .. } | .TogetherOpen { .. } | .TogetherHear { .. } | .Tunnels => .Status
         .TogetherSay { .. } => .Remote
         .CastOrder { .. } => .Remote
         .Listen { .. } => .Listen

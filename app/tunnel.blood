@@ -1,0 +1,116 @@
+/// Films through a VPN only. Somebody chooses one of those that are on, in Settings, and from then on the engine opens no connection for a
+/// film by any other way: see `tunnel.blood` of the engine. While that VPN is off, nothing comes in. No source is to blame for it then. The
+/// page says what it waits for, and what waited goes on by itself. Add-ons, televisions and films from an address go the usual way.
+namespace bloodstream
+
+pub struct Tunnels {
+    /// Those that are on, for Settings, and when the engine was asked for them.
+    pub on: Vec<bloodstream.engine.Tunnel> = []
+    priv asked_at: u64 = 0
+    priv asking: bool = false
+    /// The one that was chosen is off.
+    pub off: bool = false
+    /// The source that plays would have been given up because of that.
+    pub held: bool = false
+}
+
+pub enum TunnelNews {
+    /// Those that are on now.
+    On(Vec<bloodstream.engine.Tunnel>)
+    /// Whether the one that is called `word` is.
+    Open { word: str, open: bool }
+}
+
+/// While somebody looks at the choices, those that come and go are looked for this often.
+priv const LOOK_EVERY: u64 = 2_000_000_000
+
+/// What a person reads when it goes off, and no longer once that is over.
+priv const WENT_OFF: str = "The VPN for films is off. Nothing is fetched until it is on again."
+
+/// What a VPN is remembered by, and called. A Mac gives it another name whenever it comes back, and its address stays.
+fn tunnel_word(t: bloodstream.engine.Tunnel) -> str { if std.os.target() is .MacOs { t.address.clone() } else { t.name.clone() } }
+
+/// Those to choose from: all that are on, and the chosen one also while it is off.
+pub fn App.tunnel_words(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in a.tunnels.on { let word = tunnel_word(t); if !out.contains(word) { out.push(word) } }
+    if !a.settings.tunnel.is_empty() && !out.contains(a.settings.tunnel) { out.push(a.settings.tunnel.clone()) }
+    out
+}
+
+/// Somebody chose the one that is called `word`, or "" for none. The keeper starts the engine anew for that, and what plays goes on after it.
+pub fn App.choose_tunnel(mut a: App, word: str) {
+    a.settings.tunnel = word.clone()
+    a.tunnel_is_back()
+    a.tunnels.held = false
+    if a.is_watching() && a.watch[0].stage is .Opening { a.watch[0].since = a.now }
+}
+
+priv fn App.tunnel_is_back(mut a: App) {
+    a.tunnels.off = false
+    if a.notice == WENT_OFF { a.notice = "" }
+}
+
+/// What plays, or is about to, comes from other people, not all of it is here, and the VPN that it comes through is off.
+pub fn App.waits_for_tunnel(a: App) -> bool {
+    if !a.tunnels.off || !a.is_watching() || a.plays_from_disk() { return false }
+    let w: view Watching = a.watch[0]
+    w.source is .Some(s) && !s.hash.is_empty() && !(w.torrent is .Some(t) && t.finished)
+}
+
+/// What is said in the middle of the film then, once it cannot go on.
+pub fn App.tunnel_words_off(a: App) -> str {
+    if !a.waits_for_tunnel() { return "" }
+    match a.watch[0].stage {
+        .Opening => "Films come through your VPN only, and it is off. This one begins once it is on."
+        .Playing => if a.watch[0].stalled { "The VPN for films is off. The film goes on once it is on." } else { "" }
+        _ => ""
+    }
+}
+
+pub fn App.take_tunnels(mut a: App, news: TunnelNews) {
+    match news {
+        .On(all) => { a.tunnels.asking = false; a.tunnels.on = all.clone() }
+        .Open { word, open } => {
+            // Another one may have been chosen since, and most of the time there is nothing new.
+            if word != a.settings.tunnel || open != a.tunnels.off { return }
+            if !open {
+                a.tunnels.off = true
+                if a.waits_for_tunnel() || !a.keeping.video.is_empty() { a.tell(WENT_OFF.clone()) }
+                return
+            }
+            a.tunnel_is_back()
+            if std.mem.replace(mut a.tunnels.held, false) { a.open_again() } else if a.is_watching() && a.watch[0].stage is .Opening { a.watch[0].since = a.now }
+        }
+    }
+}
+
+/// When the engine is to be asked which ones are on: once when Settings open, and again and again while the choices show.
+priv fn App.looks_for_tunnels(a: App) -> Option<u64> {
+    if a.page != .Section(.Settings) || !a.engine_up || a.tunnels.asking { return .None }
+    if a.tunnels.asked_at == 0 { .Some(a.now) } else if a.unfolded == .Some(.Tunnel) { .Some(a.tunnels.asked_at + LOOK_EVERY) } else { .None }
+}
+
+pub fn App.tend_tunnels(mut a: App) {
+    if a.page != .Section(.Settings) { a.tunnels.asked_at = 0; return }
+    let .Some(at) = a.looks_for_tunnels() else { return }
+    if a.now < at { return }
+    a.tunnels.asked_at = a.now
+    a.tunnels.asking = true
+    a.jobs.push(.Tunnels)
+}
+
+/// When that has its turn although nobody touches the app, for the clock of the window.
+pub fn App.tunnels_wake(a: App) -> Option<u64> { match a.looks_for_tunnels() { .Some(at) if at > a.now => .Some(at), _ => .None } }
+
+// ---- the keeper
+
+/// Says whether the VPN `word` is on, when that is new. `was` is what was said last. The engine calls its people again by itself.
+priv fn watch_tunnel(tools: Tools, out: std.sync.Sink<Done>, word: str, mut was: Option<bool>) needs { bloodstream.engine.Sockets, std.sys.Net } {
+    if word.is_empty() { return }
+    let asked: Option<bool> = (try tools.engine.is_open()).ok()
+    let .Some(open) = asked else { return }
+    if was == .Some(open) { return }
+    was = .Some(open)
+    tell(out, tools.bell, .Tunnels(.Open { word: word.clone(), open }))
+}

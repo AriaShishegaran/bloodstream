@@ -1,0 +1,3 @@
+# GitHub counts only the languages it knows, and it does not know Blood yet. So it saw nothing here but the few scripts, and
+# called Bloodstream "100% Shell". They are left out of that count. Once GitHub knows Blood, it counts it by itself.
+scripts/* -linguist-detectable

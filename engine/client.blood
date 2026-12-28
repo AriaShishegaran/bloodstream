@@ -121,6 +121,25 @@ pub fn Engine.port(e: Engine) -> u64 needs { Sockets, std.sys.Net } fails { Trou
     s.network.listen_port.to_u64()
 }
 
+/// A tunnel on this computer, as a VPN makes one: what the system calls it, and the address that it has.
+@derive(Eq, std.Json)
+pub struct Tunnel { pub name: str = "", pub address: str = "" }
+
+@derive(std.Json) priv struct Interface { name: str = "", address: str = "", tunnel: bool = false }
+@derive(std.Json) priv struct Interfaces { interfaces: Vec<Interface> = [] }
+
+/// The tunnels that are there now.
+pub fn Engine.tunnels(e: Engine) -> Vec<Tunnel> needs { Sockets, std.sys.Net } fails { Trouble } {
+    let all: Interfaces = decoded(e.ask("GET", "/api/v1/interfaces", "")?)?
+    [Tunnel { name: i.name.clone(), address: i.address.clone() } for i in all.interfaces if i.tunnel]
+}
+
+/// Whether films can come in: always, or while the tunnel is there that the engine was started to go through.
+pub fn Engine.is_open(e: Engine) -> bool needs { Sockets, std.sys.Net } fails { Trouble } {
+    let s: Stats = decoded(e.ask("GET", "/api/v1/stats", "")?)?
+    s.network.open
+}
+
 /// The kinds of film that the relay knows how to hand on.
 priv const PLAYABLE: [str; 5] = [".mkv", ".mp4", ".m4v", ".webm", ".mov"]
 
