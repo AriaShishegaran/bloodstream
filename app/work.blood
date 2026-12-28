@@ -168,7 +168,7 @@ priv fn fetch_streams(s: bloodstream.sources.Shelf, addon: (str, str), kind: blo
     bloodstream.sources.read_streams(addon.1, s.fetch(bloodstream.sources.streams_url(addon.0, kind, video), if kind.is_live() { 0 } else { bloodstream.sources.MINUTES })?)?
 }
 
-priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.sources.Caption> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+priv fn fetch_captions(s: bloodstream.sources.Shelf, base: str, kind: bloodstream.core.Kind, video: str) -> Vec<bloodstream.core.Caption> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     bloodstream.sources.read_captions(s.fetch(bloodstream.sources.captions_url(base, kind, video), bloodstream.sources.HOURS)?)?
 }
 

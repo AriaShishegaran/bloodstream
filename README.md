@@ -90,7 +90,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 
 <p align="center">
 <img src="docs/images/intro.png" width="49%" alt="The beginning of an episode, with an offer in the corner to skip the intro">
-<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left with four sizes under them, and the sounds of the film with their kinds on the right">
+<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left, with a second language and four sizes under them, and the sounds of the film with their kinds on the right">
 </p>
 
 - **Jump anywhere.** The picture follows while you hold the bar. A part that is not here yet begins once two seconds of it are.
@@ -98,9 +98,11 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 - **Chapters** show on the bar with their names.
 - **Skip the intro or the recap** of an episode with Return. Where the file does not say where it is, a list that people make together does, for some 3,900 shows. Or have intros, recaps and credits skipped **by themselves:** choose that in **Settings**. Command-Z goes back when it was wrong.
 - **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Those of a Blu-ray or a DVD, which are pictures, show too. Early or late? `[` and `]` move them by a quarter of a second.
+- **Two subtitles at once,** for whoever reads two languages or learns one: choose **Second subtitles** in their menu, or once for all films in **Settings**. The second stand under the first, a little smaller. Shift with `[` and `]` moves them by themselves.
 - **Subtitles as large as you like:** four sizes, in their menu and in **Settings**.
 - **None in your language?** Bloodstream can make them: choose **Make subtitles** or **Make them in English** in the menu. It listens to the film on your computer, a minute or so ahead of you, and keeps what it wrote for the next time. It is quick, but not perfect: words can be wrong, and music can come out as words.
-- **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD.
+- **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD. When only another source has it in your language, that one is in the same list.
+- **The same from every source:** what is inside a file, inside an address, or in files that a source brings along is in one menu, in the small window too.
 - **Full screen, media keys, headphones and Control Center** work as you expect them to.
 
 ### Shows, one after another
@@ -121,10 +123,10 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 ### A small window
 
 <p align="center">
-<img src="docs/images/float.png" width="60%" alt="A film in the small window, with Play, ten seconds each way, the way back and Close on it, and its subtitles">
+<img src="docs/images/float.png" width="60%" alt="A film in the small window, with Play, ten seconds each way, the subtitles, the way back and Close on it, and what they say">
 </p>
 
-Press **P**, and the film floats over all your apps, in every space, while you look for the next one or do something else. Drag it anywhere, and size it by any edge or corner. It has its subtitles and its own controls, and comes back to the same place the next day. You can close the large window, and the film plays on.
+Press **P**, and the film floats over all your apps, in every space, while you look for the next one or do something else. Drag it anywhere, and size it by any edge or corner. It has its subtitles, their menu and its own controls, and comes back to the same place the next day. You can close the large window, and the film plays on.
 
 Or let **the whole window stay on top** of your other apps, as large as it is and with all its controls. Right-click the film on a Mac, and choose **While it plays**, which lets go when you pause, or **While it is open**. **Settings** have the same choice.
 
@@ -209,7 +211,7 @@ This is new, and was tried with two copies on one computer. Please [tell how it 
 | Command-Z | Back to where a far jump began |
 | Up and Down, M | Louder and quieter, mute |
 | C | Subtitles on and off |
-| `[` and `]` | Subtitles sooner or later |
+| `[` and `]` | Subtitles sooner or later, and with Shift the second ones |
 | F, P, T | Full screen, small window, television |
 | N, Shift-N | The next episode, and the one before |
 | Q | The quality, when there is another one |
@@ -224,7 +226,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 |---|---|---|
 | Picture | H.264, H.265 (HEVC), AV1, HDR10 and HLG | VP9, XviD and DivX, Dolby Vision with no picture for other screens |
 | Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3, MP2 | Vorbis |
-| Subtitles | SRT and WebVTT files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
+| Subtitles | SRT, WebVTT and ASS files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
 | Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 

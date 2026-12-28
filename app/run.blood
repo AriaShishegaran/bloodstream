@@ -566,7 +566,10 @@ priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
 priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Computer } {
     if screen.player.is_empty() { return false }
     screen.player[0].tend()
-    if WHOLE { screen.player[0].take(wanted_tracks(a)) }
+    // Of a film from the relay macOS has only the sound that was picked, and the relay says the words.
+    let reads = WHOLE || a.plays_address()
+    if reads { screen.player[0].take(wanted_tracks(a)) }
+    if a.plays_address() && screen.player[0].found() is .Some(found) { a.take_found(found) }
     let changed = false
     if screen.player[0].picture() is .Some(pic) {
         screen.pictures += 1
@@ -595,7 +598,9 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     a.follow(p.state(), p.time(), p.length())
     if a.is_watching() { a.watch[0].ahead = p.ahead() }
     if a.is_watching() {
-        a.watch[0].said = if WHOLE && a.watch[0].captions is .Inside(_) { screen.player[0].said() } else { said_now(a, relay) }
+        let (first, under) = if reads { screen.player[0].said() } else { ("", "") }
+        a.watch[0].said = if reads && a.watch[0].captions is .Inside(_) { first } else { said_now(a, relay, false) }
+        a.watch[0].under_said = if reads && a.watch[0].under is .Inside(_) { under } else { said_now(a, relay, true) }
         if a.watch[0].last_lines.is_empty() && a.watch[0].playable is .Some(p) { a.watch[0].last_lines = relay.last_lines(p.key) }
         // No sound could be made of DTS or TrueHD, part after part: another source is better than a silent film.
         let deaf = match a.watch[0].playable { .Some(p) => relay.gives_up(p.key), .None => false }
@@ -611,17 +616,18 @@ fn wanted_tracks(a: App) -> bloodstream.player.Tracks {
     let w = a.watch[0]
     let .Some(p) = w.playable else { return none }
     let sound: Option<u64> = if p.sounds.find_index({ c => c.number == p.sound }) is .Some(i) { .Some(p.sounds[i].place) } else { .None }
-    let words: Option<u64> = match w.captions { .Inside(n) => if p.captions.find_index({ c => c.number == n }) is .Some(i) { .Some(p.captions[i].place) } else { .None }, _ => .None }
-    bloodstream.player.Tracks { sound, words, later: w.shift, drawn: a.has_pictures_on() }
+    let place: fn(Captions, Vec<bloodstream.relay.Choice>) -> Option<u64> = { which, all => if which is .Inside(n) && all.find_index({ c => c.number == n }) is .Some(i) { .Some(all[i].place) } else { .None } }
+    bloodstream.player.Tracks { sound, words: place(w.captions, p.captions), later: w.shift, drawn: a.has_pictures_on(), under: place(w.under, p.captions), under_later: w.under_shift }
 }
 
-/// What the subtitles say now: from inside the film through the relay, or from a file of an add-on.
-priv fn said_now(a: App, relay: bloodstream.relay.Relay) -> str {
-    let w = a.watch[0]
-    match w.captions {
+/// What the subtitles say now, or those `under` them: from inside the film through the relay, or from a file of their own.
+priv fn said_now(a: App, relay: bloodstream.relay.Relay, under: bool) -> str {
+    let w: view Watching = a.watch[0]
+    let (which, at) = if under { (w.under, w.time - w.under_shift) } else { (w.captions, w.time - w.shift) }
+    match which {
         .Off => ""
-        .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, w.time - w.shift), .None => "" }
-        .Outside(_) | .Made(_) => bloodstream.media.text_at(w.lines, w.time - w.shift)
+        .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, at), .None => "" }
+        .Outside(_) | .Made(_) => if under { bloodstream.media.text_at(w.under_lines, at) } else { bloodstream.media.text_at(w.lines, at) }
     }
 }
 

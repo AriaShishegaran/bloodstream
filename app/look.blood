@@ -44,6 +44,7 @@ pub fn sample(name: str) -> Option<App> {
         }
         "library" => a.page = .Section(.Library)
         "kept" => { a.sample_kept(); a.page = .Section(.Library) }
+        "settings-two" => { a.page = .Section(.Settings); a.settings.under = "per"; a.unfolded = .Some(.Under) }
         "settings-kept" => { a.sample_kept(); a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("room").child("rows").child("forget").child("row").child("ask"); a.settle = false }
         "settings-carry" => { a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("carry").child("rows").child("bring").child("do"); a.settle = false }
         "film-kept" | "film-unkeep" => { a.sample_kept(); a.open_sample(film); if name == "film-unkeep" { a.sure = .Unkeep(0) } }
@@ -84,7 +85,7 @@ pub fn sample(name: str) -> Option<App> {
         }
         "show" => a.open_sample(show)
         "show-waiting" => { a.open_sample(show); a.sample_waiting() }
-        "finding" | "opening" | "playing" | "captions" | "captions-made" | "cast" | "cast-none" | "quality" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
+        "finding" | "opening" | "playing" | "captions" | "captions-made" | "two" | "two-menu" | "two-picks" | "address" | "cast" | "cast-none" | "quality" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
         // After it: a film, and an episode that another one could follow.
         "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }
         "on-top" => a.watch_sample(film, name)
@@ -93,7 +94,7 @@ pub fn sample(name: str) -> Option<App> {
         // An episode in the first seconds of its intro.
         "intro" => { a.watch_sample(show, name); a.watch[0].time = 48.0; a.watch[0].said = "" }
         // An episode, its end with the card of the next one, the film in its small window, with the pointer at its edge, one that failed there, and the pages beside that.
-        "episode" | "ending" | "float" | "float-failed" | "float-edge" | "beside" => {
+        "episode" | "ending" | "float" | "float-failed" | "float-edge" | "float-menu" | "float-two" | "beside" => {
             a.watch_sample(if name == "episode" || name == "ending" { show } else { film }, name)
             if name == "episode" || name == "ending" {
                 a.watch[0].video = "${a.watch[0].title.id}:1:2"
@@ -103,6 +104,8 @@ pub fn sample(name: str) -> Option<App> {
             if !(name == "episode" || name == "ending") {
                 a.float = Floating { on: true, over: name != "beside", shut: name == "float-failed", near: if name == "float-edge" { .Some(.Edge { x: .High, y: .Low }) } else { .None }, at: .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: 236.0 }) }
                 a.page = .Section(.Home)
+                if name == "float-menu" { a.sample_two(); a.watch[0].menu = .Captions }
+                if name == "float-two" { a.sample_two() }
                 if name == "float-failed" { a.watch[0].stage = .Failed("Bloodstream tried 6 sources, and none would play. Pick another one, or try again later.") }
             }
         }
@@ -168,7 +171,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     w.torrent = .Some(bloodstream.engine.Torrent { state: "downloading", progress_pct: 37.5, download_bps: 6_200_000, peers: bloodstream.engine.Peers { live: 24, seeders: 18, seen: 412 } })
     w.captions = .Inside(3)
     w.said = if t.kind is .Series { "How long will I live?\nUntil the break of dawn." } else { "They’re coming to get you, Barbara.\nStop it! You’re ignorant." }
-    w.offered = [bloodstream.sources.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.sources.Caption { language: "swe", url: "https://b" }]
+    w.offered = [bloodstream.core.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.core.Caption { language: "swe", url: "https://b" }]
     w.devices = [bloodstream.engine.Device { name: "Living Room TV", model: "Chromecast" }, bloodstream.engine.Device { name: "Bedroom", model: "Google TV", busy: true }]
     w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" | "airplay" | "surround" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
     if name == "captions" { w.menu = .Captions }
@@ -191,6 +194,26 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     // On a television whose name nobody knows, with the menu open, where one takes another one or gives the film back.
     if name == "airplay" { w.air = .There; w.menu = .Cast; w.casting = .Some(bloodstream.engine.Casting { active: true, state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 1.0 }) }
     a.watch = [w]
+    if name == "two" || name == "two-menu" || name == "two-picks" { a.sample_two(); a.watch[0].menu = if name == "two" { .Closed } else if name == "two-menu" { .Captions } else { .Under } }
+    if name == "address" { a.sample_address() }
+}
+
+/// Two languages at once, one from the file and one from an add-on.
+priv fn App.sample_two(mut a: App) {
+    a.watch[0].offered = [bloodstream.core.Caption { language: "per", url: "https://c", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.core.Caption { language: "swe", url: "https://b" }]
+    a.watch[0].under = .Outside(0)
+    a.watch[0].under_said = "دارند می‌آیند سراغت، باربارا.\nبس کن! تو نمی‌فهمی."
+}
+
+/// From an address with two sounds inside, which brings its subtitles along. One file has two languages, and another source is in French.
+priv fn App.sample_address(mut a: App) {
+    let source = bloodstream.core.Source { name: "Night of the Living Dead 1080p", from: "Public Domain Movies", url: "https://films.example/night.m3u8", facts: bloodstream.core.Facts.from_name("1968 1080p") }
+    a.watch[0].source = .Some(source.clone())
+    a.watch[0].sources = [source.clone(), bloodstream.core.Source { url: "https://films.example/nuit.m3u8", facts: bloodstream.core.Facts.from_name("1968 1080p French"), ..source.clone() }]
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { key: "k", url: source.url.clone(), length: 5760.0, sounds: [bloodstream.relay.Choice { number: 0, language: "", name: "Original" }, bloodstream.relay.Choice { number: 1, language: "fa", name: "Persian dub" }] })
+    a.watch[0].offered = [bloodstream.core.Caption { language: "en", url: "https://1", own: true }, bloodstream.core.Caption { language: "fa", url: "https://2", own: true }, bloodstream.core.Caption { language: "English + Farsi", url: "https://3", own: true }, bloodstream.core.Caption { language: "swe", url: "https://4", name: "Night.1968.srt" }]
+    a.watch[0].captions = .Outside(0)
+    a.watch[0].menu = .Captions
 }
 
 /// A newer Bloodstream: offered, only on its page, on its way, failed, and while a film floats.

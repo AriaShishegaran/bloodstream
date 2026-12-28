@@ -69,6 +69,8 @@ pub struct Settings {
     pub size: Size = .Balanced
     /// The language of subtitles as three letters, "eng", or nothing for none.
     pub subtitles: str = "eng"
+    /// The same for those under them, for whoever reads two languages at once.
+    pub under: str = ""
     pub letters: Letters = .Medium
     /// The language to hear when a release has more than one.
     pub speech: str = "eng"

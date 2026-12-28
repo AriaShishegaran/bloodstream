@@ -87,3 +87,14 @@ test "an add-on can ask for something to be said to an address, and only for wha
     // Those who share a torrent are told nothing.
     assert all[1].headers.is_empty() && all[2].headers.is_empty()
 }
+
+test "a source brings its own subtitles, in the ways that add-ons write them, and only from safe addresses" {
+    let all = read_streams("A", "{\"streams\":[{\"url\":\"https://a/1\",\"subtitles\":[{\"id\":\"1\",\"lang\":\"en\",\"url\":\"https://s/en.vtt\"},{\"language\":\"fas\",\"label\":\"Farsi\",\"url\":\"https://s/fa.srt\"},{\"label\":\"English + Farsi\",\"url\":\"https://s/both.srt\"},{\"lang\":\"en\",\"url\":\"https://s/en.vtt\"},{\"lang\":\"sv\",\"url\":\"file:///etc/passwd\"},{\"url\":\"https://s/what\"},7,null]},{\"url\":\"https://a/2\",\"subtitles\":\"none\"},{\"url\":\"https://a/3\"}]}")?
+    assert all.len() == 3 && all[1].captions.is_empty() && all[2].captions.is_empty()
+    assert [(c.language.clone(), c.url.clone(), c.name.clone()) for c in all[0].captions] == [("en", "https://s/en.vtt", ""), ("fas", "https://s/fa.srt", "Farsi"), ("English + Farsi", "https://s/both.srt", "")]
+    assert !all[0].captions.any({ c => !c.own })
+    // One that has thousands does not fill the list of the sources.
+    let many: str = ""
+    for i in 0..500u64 { if i > 0 { many.push(",") }; many.push("{\"lang\":\"en\",\"url\":\"https://s/$i\"}") }
+    assert read_streams("A", "{\"streams\":[{\"url\":\"https://a/1\",\"subtitles\":[$many]}]}")?[0].captions.len() == 60
+}
