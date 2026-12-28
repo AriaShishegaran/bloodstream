@@ -22,6 +22,8 @@ struct Course {
     left: f64 = 0.0
     /// A picture of that place came, while the bar was still held.
     there: bool = false
+    /// The picture that came last while it was not on its way.
+    shows: Option<f64> = .None
     /// The bar is held, so the film looks for a place, and does not play until it is let go.
     held: bool = false
 }
@@ -32,6 +34,8 @@ priv const HERE_NS: u64 = 150_000_000
 priv const REST_NS: u64 = 120_000_000
 /// A picture this near to where the film was sent is one of that place: the one that shows there may have begun before.
 priv const NEAR: f64 = 1.5
+/// A clock this near to a place is there.
+priv const SAME: f64 = 0.5
 /// A film that is here and has shown nothing for this long goes on without, so that nobody waits in silence for ever. It is long,
 /// since macOS says that a place is here for seconds when it is not.
 priv const LONG_NS: u64 = 10_000_000_000
@@ -60,6 +64,10 @@ priv fn Course.arrive(mut c: Course) -> bool {
     true
 }
 
+/// Whether a film that was just opened, and is to begin at `to`, is there already, and its picture too: `at` is its own clock. Sent to the
+/// same place again it would show nothing new, and wait for that.
+fn Course.begins_there(c: Course, at: f64, to: f64) -> bool { c.shows is .Some(t) && (at - to).abs() < SAME && (t - to).abs() <= NEAR }
+
 /// Whether the film is on its way, so that its own clock and its sound say nothing of where it will be.
 fn Course.is_going(c: Course) -> bool { c.goal is .Some(_) }
 
@@ -80,7 +88,7 @@ fn Course.step(mut c: Course, from: f64, now: u64) -> Option<f64> {
 
 /// A picture of `time` came. True when the film is where the person wants it, and may play.
 fn Course.saw(mut c: Course, time: f64) -> bool {
-    let .Some(to) = c.goal else { return false }
+    let .Some(to) = c.goal else { c.shows = .Some(time); return false }
     let .Some(s) = c.sent else { return false }
     // A picture that began long before and still shows is known by its coming only once the film is here.
     let still_shows = c.here > 0 && time < s && (time - c.left).abs() > NEAR

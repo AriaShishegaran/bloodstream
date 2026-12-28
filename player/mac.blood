@@ -215,7 +215,7 @@ fn MacPlayer.tend(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     if Av.status(p.item) != 1 { return }
     p.started = true
     p.quiet_since = std.perf.now_ns()
-    if p.start > 0.0 { p.seek(p.start) }
+    if p.start > 0.0 && !p.course.begins_there(Av.now(p.player).seconds(), p.start) { p.seek(p.start) }
     if p.wants_play { p.play() }
 }
 

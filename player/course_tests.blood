@@ -116,3 +116,15 @@ test "a place that only seemed to be here is waited for again, and the time befo
     assert c.lacks(true, 3000 * MS) == .Wait && c.lacks(true, 3100 * MS) == .Wait && c.is_going()
     assert c.saw(100.0)
 }
+
+test "a film that already shows the place it begins at is not sent there again, since no picture would come" {
+    // Begun anew at a place, macOS can show its picture before it says that the film is open.
+    let c = Course {}
+    assert !c.saw(35.2)
+    assert c.begins_there(35.23, 35.23)
+    // The picture of another place, a clock that is elsewhere, and none at all: it has to be sent.
+    assert !c.begins_there(35.23, 90.0)
+    assert !c.begins_there(0.0, 1.0)
+    let none = Course {}
+    assert !none.begins_there(35.23, 35.23)
+}
