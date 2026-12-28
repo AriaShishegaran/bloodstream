@@ -89,6 +89,22 @@ pub fn sample(name: str) -> Option<App> {
         "finding" | "opening" | "playing" | "captions" | "captions-made" | "two" | "two-menu" | "two-picks" | "address" | "cast" | "cast-none" | "quality" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
         // The network is gone, for the film and before there is one.
         "away" | "finding-away" => { a.watch_sample(film, name); a.sample_away(name != "away") }
+        // The VPN that films come through is off, and Settings with two that are on, and with a chosen one that is not.
+        "tunnel-off" | "opening-tunnel-off" => {
+            a.watch_sample(film, if name == "tunnel-off" { "away" } else { "opening" })
+            a.watch[0].stalled = true
+            a.watch[0].stalled_at = a.now - 9_000_000_000
+            a.watch[0].since = a.watch[0].stalled_at
+            a.tunnels = Tunnels { off: true }
+        }
+        "settings-tunnel" | "settings-tunnel-off" => {
+            a.page = .Section(.Settings)
+            a.unfolded = .Some(.Tunnel)
+            a.settings.tunnel = if name == "settings-tunnel" { "" } else { "10.2.0.2" }
+            a.tunnels = Tunnels { off: name == "settings-tunnel-off", on: if name == "settings-tunnel" { [bloodstream.engine.Tunnel { name: "utun4", address: "10.2.0.2" }, bloodstream.engine.Tunnel { name: "utun6", address: "100.101.102.103" }] } else { [] } }
+            a.want = page_id().child("settings").child("page").child("vpn").child("rows").child("tunnel").child("row").child("now")
+            a.settle = false
+        }
         // After it: a film, and an episode that another one could follow.
         "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }
         "on-top" => a.watch_sample(film, name)

@@ -204,7 +204,7 @@ priv fn end(move child: std.sys.IoChild, e: bloodstream.engine.Engine) needs { s
 priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.engine.host.Trial>, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let home = std.path.join(folder, "engine")
     let films = std.path.join(home, "films")
-    let started = match trial { .Some(t) => try bloodstream.engine.host.start_trial(program, home, films, t), .None => try bloodstream.engine.host.start(program, home, films) }
+    let started = match trial { .Some(t) => try bloodstream.engine.host.start_trial(program, home, films, t), .None => try bloodstream.engine.host.start(program, home, films, "") }
     let child = io(started)?
     let e = bloodstream.engine.Engine.at(home)
     let out = try { fetch(e, link, log)? }

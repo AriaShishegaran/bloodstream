@@ -76,7 +76,7 @@ priv fn App.drop_kept(mut a: App, video: str) {
 
 /// Whether a film may come in that nobody watches: what plays needs the line first, and so does the episode after it.
 priv fn App.may_keep(a: App) -> bool {
-    if !a.engine_up { return false }
+    if !a.engine_up || a.tunnels.off { return false }
     if !a.is_watching() || a.watch[0].stage is .Failed(_) | .Over { return true }
     a.watch[0].stage is .Playing | .Casting && a.watch[0].torrent is .Some(t) && t.finished && !a.coming.any({ c => c.begun || !c.asking.is_empty() })
 }
@@ -274,6 +274,7 @@ pub fn App.plays_from_disk(a: App) -> bool {
 pub fn App.kept_words(a: App, k: bloodstream.core.Kept) -> str {
     let size = bloodstream.core.size_words(k.size)
     if k.is_whole() { return "All here  ·  $size" }
+    if a.tunnels.off { return if k.size == 0 { "Waits for your VPN" } else { "${(k.share() * 100.0).to_u64()}% of $size  ·  Waits for your VPN" } }
     let now = a.keeping.video == k.video
     if k.hash.is_empty() { return if now { "Looking for a source" } else { "Waits for its turn" } }
     if k.size == 0 { return if now { "Getting ready" } else { "Waits for its turn" } }

@@ -119,6 +119,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Small { url } => .Some(.Small { url: url.clone(), pixels: fetch_small(shelf, url) })
         .Catalog { all, shows, steps } => .Some(catalog_job(tools, hands, all, shows, steps))
         .Marks(show) => .Some(.Marks { show: show.clone(), marks: find_marks(tools.places, show) })
+        .Tunnels => .Some(.Tunnels(.On((try e.tunnels()).ok() ?? [])))
         .Renewal(errand) => do_renewal(errand, tools.places, hands)
         .TogetherOpen { hash, on, meet } => {
             let open = (try e.together(hash, on)) is .Ok(now) && now
