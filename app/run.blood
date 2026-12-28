@@ -96,6 +96,7 @@ pub fn run_bloodstream(places: Places, move rehearsal: Option<Script>) -> u8 nee
     let .Some((relay, listener)) = move opened else { std.sys.Stdio.eprintln("Bloodstream cannot listen on $HERE."); return 1 }
     let .Ok(lanes) = move (try Lanes.open()) else { std.sys.Stdio.eprintln("Bloodstream cannot talk to its workers."); relay.release(); std.sys.Net.close_quiet(move listener); return 1 }
     let hands = Hands.open()
+    hands.tell_tunnel(a.settings.tunnel)
     let tools = Tools { places: places.clone(), engine, shelf: bloodstream.sources.Shelf { folder: places.answers() }, films, bell: lanes.ringer() }
     // A list of at most one, since what is in an `Option` cannot be changed where it is.
     let script: Vec<Script> = []
@@ -245,6 +246,7 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, desktop: i32,
         if a.controls() is .Until(at) { sh.at("controls", host_time(a, at), .Frame) }
     }
     if a.keeping_wakes() is .Some(at) { sh.at("keeping", host_time(a, at), .Second) }
+    if a.tunnels_wake() is .Some(at) { sh.at("tunnels", host_time(a, at), .Woke) }
     if a.renewal_wakes() is .Some(at) { sh.at("renewal", host_time(a, at), .Woke) }
     if !a.notice.is_empty() { sh.at("notice", host_time(a, a.notice_until), .Second) }
     if look_at is .Some(at) { sh.at("rehearsal", host_time(a, at), .Woke) }
@@ -261,6 +263,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     let changed = false
     if follow_pick(mut a, mut r) { changed = true }
     a.tend_renewal()
+    a.tend_tunnels()
     if tend_wishes(mut a, mut screen) { changed = true }
     if tend_float(mut a, r, mut screen) { changed = true }
     a.tend_surround(relay.surround_taken())
@@ -282,6 +285,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     hands.tell_listen(if a.is_watching() && a.watch[0].captions is .Made(_) { a.watch[0].making.round } else { 0 })
     hands.tell_beam(a.wants_beam())
     a.tell_kept(hands)
+    hands.tell_tunnel(a.settings.tunnel)
     hands.tell_coming(if a.is_watching() && a.goes_on() && !a.coming.is_empty() { a.coming[0].try_number } else { 0 })
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
     changed

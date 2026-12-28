@@ -224,10 +224,12 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             if !a.settings.addons[i].on { a.hear(.SwitchAddon(i)) }
             .Happened("")
         }
+        // Films come through the VPN with this name or address only, as chosen in Settings, or through any connection with nothing.
+        "vpn" => { a.hear(.Choose { which: .Tunnel, word: rest.clone() }); .Happened("") }
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON captions:made|english pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|off|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON vpn:NAME captions:made|english pages:closed|back close.")
     }
 }
 
@@ -264,6 +266,8 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
             if !a.is_watching() || !(a.watch[0].stage is .Casting) { return .Failed("it is not on the television. ${a.notice}") }
             if a.watch[0].casting is .Some(c) && c.active && c.state == "PLAYING" { .Happened("${c.device} plays ${if a.watch[0].label.is_empty() { "it" } else { a.watch[0].label.clone() }} at ${c.current_time.to_u64()} s.") } else { .Waiting }
         }
+        // The VPN is off, and the film says that it waits for it.
+        "off" => { let words = a.tunnel_words_off(); if words.is_empty() { .Waiting } else { .Happened("$words ${describe_watch(a)}") } }
         "back" => if a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].stalled && a.watch[0].ahead > 0.0 { .Happened("${a.notice} ${describe_watch(a)}") } else { .Waiting }
         "there" => if a.is_watching() && !a.watch[0].going && !a.watch[0].stalled { .Happened(describe_watch(a)) } else { .Waiting }
         // Made subtitles: until the first of them is written down, and what the lines around the film's place say.
@@ -278,7 +282,7 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
         }
         // Friends who watch together have heard each other.
         "together" => if !a.together.is_empty() && a.together[0].friends > 0 { .Happened("${a.together[0].friends} watching along. ${describe_watch(a)}${if a.watch[0].paused { " Paused." } else { "" }}") } else { .Waiting }
-        _ => .Failed("one can wait until home, playing, there, cast, back, kept, failed, words or together.")
+        _ => .Failed("one can wait until home, playing, there, cast, off, back, kept, failed, words or together.")
     }
 }
 

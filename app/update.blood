@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Size, Subtitles, Letters, Speech, Screen, Next, Skips, OnTop, Look, Density, Room, News }
+pub enum Setting { Quality, Size, Subtitles, Letters, Speech, Screen, Next, Skips, OnTop, Look, Density, Room, Tunnel, News }
 
 pub enum Msg {
     /// A worker has something.
@@ -514,6 +514,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
         .Next => a.settings.goes_on = word != "When I say so"
         .Skips => { a.settings.skips = match word { "By itself" => .ByItself, "Never" => .Never, _ => .Ask } }
         .OnTop => a.choose_on_top(word)
+        .Tunnel => a.choose_tunnel(word)
         .Look => a.settings.look = if word == "Light" { .Light } else { .Dark }
         .Density => a.settings.density = if word == "Compact" { .Compact } else { .Cozy }
         .News => a.settings.looks_for_new = word == "On"
@@ -522,23 +523,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
     a.save_settings()
 }
 
-/// Takes what was left as it was from the settings, when the app opens.
-pub fn App.recall(mut a: App) {
-    a.volume = std.num.clamp(a.settings.volume, 0.0, 1.0)
-    // Its height comes from the film. Whether that place is still on a display, the loop sees: see `tend_float`.
-    a.float.at = match a.settings.small_window { .Some(p) if p.w >= bloodstream.window.NARROWEST => .Some(bloodstream.window.Rect { x: p.x, y: p.y, w: p.w, h: (p.w * 9.0 / 16.0).round() }), _ => .None }
-}
-
-/// Keeps how loud it is and where the film floats, if that is another place than was kept.
-pub fn App.remember(mut a: App) {
-    let place: Option<bloodstream.core.Place> = match a.float.at { .Some(r) if a.float.grip is .None => .Some(bloodstream.core.Place { x: r.x, y: r.y, w: r.w }), _ => a.settings.small_window }
-    if a.settings.volume == a.volume && a.settings.small_window == place { return }
-    a.settings.volume = a.volume
-    a.settings.small_window = place
-    a.save_settings()
-}
-
-priv fn App.save_settings(mut a: App) { a.jobs.push(.SaveSettings(std.json.encode(a.settings))) }
+pub fn App.save_settings(mut a: App) { a.jobs.push(.SaveSettings(std.json.encode(a.settings))) }
 
 pub fn App.addons_changed(mut a: App) {
     a.save_settings()
@@ -581,6 +566,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Copy(read) => a.take_copy(read)
         .KeptWords { video, hash, language } => a.take_kept_words(video, hash, language)
         .Renewal(d) => a.take_renewal(d)
+        .Tunnels(news) => a.take_tunnels(news)
         .Marks { show, marks } => a.take_marks(show, marks)
         .Trouble(why) => a.tell(why)
     }

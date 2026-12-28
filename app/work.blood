@@ -117,6 +117,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // It can be asked for again, so nobody has to hear when it could not be written.
         .SaveAirings(text) => { let _ = save_whole(tools.places.airings(), text); .None }
         .Marks(show) => .Some(.Marks { show: show.clone(), marks: find_marks(tools.places, show) })
+        .Tunnels => .Some(.Tunnels(.On((try e.tunnels()).ok() ?? [])))
         .Renewal(errand) => do_renewal(errand, tools.places, hands)
         .TogetherOpen { hash, on, meet } => {
             let open = (try e.together(hash, on)) is .Ok(now) && now

@@ -1,7 +1,7 @@
 /// What the engine is told, and a torrent made here.
 namespace bloodstream.engine.host
 
-test "a folder with a quote in its name does not end the setting" { assert config_text("/a \"b\"").starts_with("download_dir = \"/a \\\"b\\\"\"\n") }
+test "a folder with a quote in its name does not end the setting" { assert config_text("/a \"b\"", "").starts_with("download_dir = \"/a \\\"b\\\"\"\n") }
 
 test "a torrent of a file names its length, its pieces and their hashes" {
     let bytes: Vec<u8> = [(i % 251).to_u8() for i in 0..40_000u64]
@@ -21,4 +21,10 @@ test "a torrent of a file on disk is the torrent of its bytes" {
         std.sys.Fs.write(path, bytes)?
         assert torrent_of_file(path, 0)?.hash == torrent_of("a.mkv", bytes, 256 * 1024).hash && torrent_of_file(path, 65_536)?.hash == torrent_of("a.mkv", bytes, 65_536).hash
     }
+}
+
+test "only a tunnel that was chosen is named to the engine, and its name can end nothing either" {
+    assert !config_text("/films", "").contains("bind_interface")
+    assert config_text("/films", "10.2.0.2").ends_with("\nbind_interface = \"10.2.0.2\"\n")
+    assert config_text("/films", "a\"\nenable_dht = true").lines().len() == config_text("/films", "wg0").lines().len()
 }

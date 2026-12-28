@@ -4,7 +4,7 @@
 namespace bloodstream.engine
 
 @derive(Copy, std.Json) priv struct Stats { network: Network = Network {} }
-@derive(Copy, std.Json) priv struct Network { listen_port: u32 = 0 }
+@derive(Copy, std.Json) priv struct Network { listen_port: u32 = 0, open: bool = true }
 
 /// The pieces that a description is told in, and the largest there is.
 priv const PART: u64 = 16_384

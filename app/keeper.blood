@@ -8,8 +8,8 @@ namespace bloodstream
 
 /// How the engine is begun. The program provides it, since only it knows how to be the engine.
 pub shareable service Ignition {
-    /// Starts the engine with its things in `home`, fetching into `films`.
-    fn start(home: str, films: str) -> std.sys.IoChild fails { std.sys.IoError };
+    /// Starts the engine with its things in `home`, fetching into `films`, and through the VPN `through` only, or "" for any connection.
+    fn start(home: str, films: str, through: str) -> std.sys.IoChild fails { std.sys.IoError };
 }
 
 /// It is started again after a fall, but not more often than this in a row. An engine that ran this long and then fell did not
@@ -34,7 +34,9 @@ pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs {
     let owned = Owned {}
     let answered_before = false
     while !hands.is_stopping() {
-        let started: Result<std.sys.IoChild, std.sys.IoError> = try Ignition.start(tools.places.engine(), tools.films.folder)
+        // It is started with that, and never told later, so that it has no connection of before.
+        let through = hands.tunnel()
+        let started: Result<std.sys.IoChild, std.sys.IoError> = try Ignition.start(tools.places.engine(), tools.films.folder, through)
         let .Ok(child) = started else {
             tell(out, tools.bell, .Trouble("Bloodstream could not start the part that fetches films. Is the disk full?"))
             return
@@ -42,9 +44,10 @@ pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs {
         let since = std.sys.Clock.now()
         let up = false
         let up_since: u64 = 0
+        let open: Option<bool> = .None
         // Waits for it to answer, or to end, or for the end of everything. Once it answers, it looks once a second, and tends the
         // torrents each time.
-        while !hands.is_stopping() && (try child.wait_within(if up { 1_000_000_000 } else { 100_000_000 })) is .Ok(.None) {
+        while !hands.is_stopping() && hands.tunnel() == through && (try child.wait_within(if up { 1_000_000_000 } else { 100_000_000 })) is .Ok(.None) {
             if !up && e.is_up() {
                 up = true
                 up_since = std.sys.Clock.now()
@@ -53,11 +56,14 @@ pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs {
                 answered_before = true
             }
             if !up && std.sys.Clock.now() - since > ANSWER_NS { break }
-            if up { tend_torrents(tools, hands, out, mut owned) }
+            if up { watch_tunnel(tools, out, through, mut open); tend_torrents(tools, hands, out, mut owned) }
         }
-        if hands.is_stopping() || !up { let _ = stop(e, move child) } else { child.abort() }
+        // Somebody chose another way for films to come in.
+        let moves = hands.tunnel() != through
+        if hands.is_stopping() || !up || moves { let _ = stop(e, move child) } else { child.abort() }
         if hands.is_stopping() { return }
         tell(out, tools.bell, .Engine { up: false })
+        if moves { answered_before = false; continue }
         if up && std.sys.Clock.now() - up_since > STEADY_NS { falls = 0 }
         falls += 1
         if falls > MOST_FALLS {
