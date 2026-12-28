@@ -96,7 +96,7 @@ priv const SOME_ADDONS: u64 = 30 * ONE_SECOND
 /// So long after the line went it is said.
 priv const SAID_AFTER: u64 = 2 * ONE_SECOND
 
-/// It comes from an address, and the player asks there by itself. Anything else comes from the relay.
+/// It comes from an address, whose server can be asked, also when the relay repacks it on its way. Anything else comes from the engine.
 priv fn Watching.is_from_address(w: Watching) -> bool { w.source is .Some(s) && s.hash.is_empty() && !s.may_be_endless() }
 
 /// It has not begun because of its server or the network, and not because of what it is.
@@ -140,7 +140,8 @@ pub fn App.tend_line(mut a: App, broken: bool) -> bool {
 /// The player takes the film anew, from where it is.
 priv fn App.begin_again(mut a: App) {
     let w = a.watch[0]
-    let url = if w.is_from_address() && w.source is .Some(s) { s.url.clone() } else { match w.playable { .Some(p) => p.url.clone(), .None => return } }
+    let .Some(p) = w.playable else { return }
+    let url = p.url.clone()
     // What is live has no length, and begins at its end.
     let start = if w.length > 0.0 || !w.ran { w.time } else { 0.0 }
     let l = w.line
@@ -263,6 +264,8 @@ priv fn App.take_renewed(mut a: App, sources: Option<Vec<bloodstream.core.Source
     a.wants().rank(mut kept)
     a.watch[0].sources = kept
     a.watch[0].source = .Some(new.clone())
+    // What the relay repacks has to be opened there under its new address. The player asks at an address by itself.
+    if a.watch[0].playable.clone() is .Some(p) && p.url != old.url { a.open_with(new, .Some(p.sound)); return }
     if a.watch[0].playable.clone() is .Some(p) { a.watch[0].playable = .Some(bloodstream.relay.Playable { key: new.url.clone(), url: new.url.clone(), headers: new.headers.clone(), ..p }) }
     a.watch[0].line.in_vain = 0
     a.begin_again()
