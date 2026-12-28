@@ -82,6 +82,10 @@ struct MpvPlayer {
     /// The sound and the subtitles that it was told to take, by their places among those of the file, and how much later the words come.
     priv tracks: Option<Tracks> = .None
     priv loaded: bool = false
+    /// The app heard which tracks there are.
+    priv tracks_told: bool = false
+    /// Where it begins, which is where it is until it is there at all.
+    priv start: f64 = 0.0
     priv failed: Option<str> = .None
     priv wants_play: bool = true
     /// The bar is held.
@@ -109,10 +113,29 @@ fn MpvPlayer.open(url: str, start: f64, extra: [(str, str)]) -> Option<MpvPlayer
     let good = Mpv.screen(mut made, mpv, how) >= 0
     Mpv.free(kind)
     if !good { Mpv.end(mpv); return .None }
-    let p = MpvPlayer { mpv, screen: made[0], colors: Mpv.keep_text(c"rgb0") }
+    let p = MpvPlayer { mpv, screen: made[0], colors: Mpv.keep_text(c"rgb0"), start }
+    p.load(url, extra)
+    .Some(p)
+}
+
+priv fn MpvPlayer.load(p: MpvPlayer, url: str, extra: [(str, str)]) needs { Mpv } {
     for (name, value) in extra { p.say(["change-list", "http-header-fields", "append", "$name: $value"]) }
     p.say(["loadfile", url.clone()])
-    .Some(p)
+}
+
+/// The same film anew, over a new connection. It plays or stands still as before.
+fn MpvPlayer.again(mut p: MpvPlayer, url: str, start: f64, extra: [(str, str)]) -> bool needs { Mpv } {
+    p.loaded = false
+    p.failed = .None
+    p.start = start
+    p.told = [0.0; 12]
+    p.course = Course {}
+    // The tracks are chosen for each file.
+    p.tracks = .None
+    p.tell("start", seconds_word(start))
+    p.say(["change-list", "http-header-fields", "clr", ""])
+    p.load(url, extra)
+    true
 }
 
 fn MpvPlayer.close(mut p: MpvPlayer) needs { Mpv } {
@@ -251,6 +274,8 @@ priv fn delay_word(by: f64) -> str { "${if by < 0.0 { "-" } else { "" }}${second
 fn MpvPlayer.found(mut p: MpvPlayer) -> Option<Found> {
     if !p.loaded || p.listed.is_empty() { return .None }
     let list = std.mem.take(mut p.listed)
+    // Begun anew it says them again, and what was picked meanwhile holds.
+    if std.mem.replace(mut p.tracks_told, true) { return .None }
     .Some(read_tracks(list))
 }
 
@@ -292,7 +317,7 @@ fn MpvPlayer.head_for(mut p: MpvPlayer, to: f64, held: bool) needs { Mpv } {
 
 fn MpvPlayer.is_going(p: MpvPlayer) -> bool { p.course.is_going() }
 fn MpvPlayer.time(p: MpvPlayer) -> f64 { p.course.goal ?? p.clock() }
-fn MpvPlayer.clock(p: MpvPlayer) -> f64 { p.told[0] }
+fn MpvPlayer.clock(p: MpvPlayer) -> f64 { if p.loaded { p.told[0] } else { p.start } }
 fn MpvPlayer.length(p: MpvPlayer) -> f64 { p.told[1] }
 fn MpvPlayer.ahead(p: MpvPlayer) -> f64 { p.told[2] }
 fn MpvPlayer.hears(p: MpvPlayer) -> bool { p.loaded && p.told[8] > 0.0 }

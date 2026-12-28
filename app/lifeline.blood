@@ -1,0 +1,345 @@
+/// A film whose bytes stop coming: another network, a tunnel, a server that fell, an address that is no good any more. macOS says nothing of
+/// it, and waits for ever on a connection that is gone. So this watches whether more of the film comes, asks its server when none does, and
+/// has the film go on where it was. The person has nothing to press, and no source is blamed for a network that is away.
+namespace bloodstream
+
+/// What is known of the film's way here.
+pub struct Lifeline {
+    /// How far the film was here when more of it came last, in seconds of film, and when that was.
+    reach: f64 = 0.0
+    came_at: u64 = 0
+    /// A question is out since then, or 0. And nothing is done before `next`.
+    asked_at: u64 = 0
+    next: u64 = 0
+    /// Since when nobody answers, or 0.
+    pub away_since: u64 = 0
+    /// Since when the server has said that it is too busy, or 0.
+    busy_since: u64 = 0
+    /// How often the film began anew before there was enough of it again, and how often since anything of it came.
+    begun: u32 = 0
+    in_vain: u32 = 0
+    /// How often the add-on named the address again after it was no good, how often while nobody answered there, and when that is next.
+    renewed: u32 = 0
+    vouched: u32 = 0
+    renews_at: u64 = 0
+    /// The add-on is being asked since then, or 0. That can take long on a line that is away, and the server is asked meanwhile.
+    renewing: u64 = 0
+    /// Of the add-ons that were asked last who has the film: one has said what it has, and one could not be reached.
+    pub answered: bool = false
+    pub missed: bool = false
+}
+
+/// What the server of a film says when it is asked for the first bytes.
+@derive(Copy, Eq, Show)
+pub enum Reached {
+    Here
+    /// It answers, and not with the film: the address is no good any more.
+    Gone
+    /// It will not just now.
+    Busy
+    /// A server on the way answers that it does not reach the one that has the film. It can be this Mac's own network that is away.
+    Cut
+    /// Nobody answers.
+    Away
+}
+
+@derive(Eq)
+pub enum LineJob {
+    /// Asks at the address of the film that plays, without fetching it.
+    Ask { url: str, headers: Vec<(str, str)>, try_number: u64 }
+    /// Asks the add-on for its sources again, whatever it said before.
+    Renew { base: str, name: str, kind: bloodstream.core.Kind, video: str, try_number: u64 }
+}
+
+pub enum LineNews {
+    Answered { try_number: u64, how: Reached }
+    /// Nothing when the add-on could not be reached.
+    Renewed { try_number: u64, sources: Option<Vec<bloodstream.core.Source>> }
+    /// The add-on at `base` could not be reached when it was asked who has `video`.
+    Nobody { base: str, video: str }
+}
+
+priv const ONE_SECOND: u64 = 1_000_000_000
+/// A film that waits has its server asked after so long without anything new, and one that still plays from what is here a little later.
+priv const SILENT: u64 = 3 * ONE_SECOND
+priv const QUIET_LINE: u64 = 8 * ONE_SECOND
+/// With so many seconds here a film is not looked after, and with so few it begins anew before it stops.
+priv const PLENTY_HERE: f64 = 20.0
+priv const NEARLY_OUT: f64 = 4.0
+/// How long the player has to get something by itself from a server that answers, by how often it began anew. The second time comes soon:
+/// macOS keeps idle connections to a server for half a minute, and can ask over one that is as dead as the first. From then on it has longer
+/// each time, or on a slow line what is on its way would never arrive.
+priv const PATIENT: [u64; 5] = [8 * ONE_SECOND, 5 * ONE_SECOND, 16 * ONE_SECOND, 32 * ONE_SECOND, 64 * ONE_SECOND]
+/// One that has not played yet is still being looked at, and one from the relay waits for people and not for a server.
+priv const PATIENT_FIRST: u64 = 15 * ONE_SECOND
+priv const PATIENT_RELAY: u64 = 20 * ONE_SECOND
+priv const MOST_DOUBLES: u32 = 3
+/// A question that brought no answer by then is lost.
+priv const LOST_QUESTION: u64 = 50 * ONE_SECOND
+/// How long until the next one: soon after the line went, and less often once it is away for long.
+priv const NEXT: u64 = ONE_SECOND
+/// While the server answers, and it is only waited for the player.
+priv const NEXT_HERE: u64 = 4 * ONE_SECOND
+priv const NEXT_LATER: u64 = 3 * ONE_SECOND
+priv const AWAY_LONG: u64 = 60 * ONE_SECOND
+/// Nobody answers for so long: then the add-on is asked. When that answers, it is not the network that is away, but this server.
+priv const ASK_ADDON: u64 = 20 * ONE_SECOND
+priv const MOST_VOUCHED: u32 = 4
+/// A server that is busy is left alone for longer each time, and not waited for without an end. It can also be that it takes one
+/// connection only, and the dead one of the player counts, so the film begins anew once on the way.
+priv const BUSY: u64 = 5 * ONE_SECOND
+priv const BUSY_AGAIN: u64 = 15 * ONE_SECOND
+priv const BUSY_LONG: u64 = 90 * ONE_SECOND
+/// So long somebody who pressed Play waits for add-ons when none can be reached, and when some have answered already.
+priv const NO_ADDONS: u64 = 60 * ONE_SECOND
+priv const SOME_ADDONS: u64 = 30 * ONE_SECOND
+/// So long after the line went it is said.
+priv const SAID_AFTER: u64 = 2 * ONE_SECOND
+
+/// It comes from an address, and the player asks there by itself. Anything else comes from the relay.
+priv fn Watching.is_from_address(w: Watching) -> bool { w.source is .Some(s) && s.hash.is_empty() && !s.may_be_endless() }
+
+/// It has not begun because of its server or the network, and not because of what it is.
+fn Watching.is_held_up(w: Watching) -> bool { w.ran || w.line.away_since > 0 || w.line.busy_since > 0 }
+
+/// After each word of the player. `broken` when it has given the film up. False when nothing can be done about that.
+pub fn App.tend_line(mut a: App, broken: bool) -> bool {
+    let w = a.watch[0]
+    let l = w.line
+    let (now, reach, stalled) = (a.now, w.time + w.ahead, w.stalled || broken)
+    let address = w.is_from_address()
+    if broken && !address { return false }
+    // Whoever paused it, or holds the bar, waits for nothing.
+    if w.paused || w.held { a.watch[0].line.came_at = now; return true }
+    if !broken && ((reach - l.reach).abs() > 0.2 || l.came_at == 0) {
+        // Enough of it is here again, so all is as it was.
+        if w.ahead >= PLENTY_HERE { a.watch[0].line = Lifeline { reach, came_at: now }; return true }
+        // Anything that comes says that the line is there.
+        a.watch[0].line = Lifeline { reach, came_at: now, away_since: 0, busy_since: 0, in_vain: 0, ..l }
+        return true
+    }
+    let quiet = now - l.came_at
+    let all_here = w.length > 0.0 && reach >= w.length - 1.5
+    if !broken && (all_here || w.ahead >= PLENTY_HERE || quiet < if stalled { SILENT } else { QUIET_LINE }) { return true }
+    if now < l.next || l.asked_at > 0 && now - l.asked_at < LOST_QUESTION { return true }
+    // Where the address is no good, there is nothing to ask until there is another one.
+    if l.renewing > 0 && l.away_since == 0 && now - l.renewing < LOST_QUESTION { return true }
+    if !address {
+        // The people who have it come back by themselves. When something comes and the player does not take it, it has given up in silence.
+        // A channel in one piece is listened to by a worker, which does all of that itself: see `endless.blood`.
+        let moves = w.torrent is .Some(t) && (t.finished || t.download_bps > 0)
+        if w.ran && stalled && moves && quiet >= PATIENT_RELAY << std.num.min(l.begun, MOST_DOUBLES).to_u64() { a.begin_again() }
+        return true
+    }
+    let (.Some(s), try_number) = (w.source.clone(), w.try_number) else { return false }
+    a.watch[0].line.asked_at = now
+    a.jobs.push(.Line(.Ask { url: s.url.clone(), headers: s.headers.clone(), try_number }))
+    true
+}
+
+/// The player takes the film anew, from where it is.
+priv fn App.begin_again(mut a: App) {
+    let w = a.watch[0]
+    let url = if w.is_from_address() && w.source is .Some(s) { s.url.clone() } else { match w.playable { .Some(p) => p.url.clone(), .None => return } }
+    // What is live has no length, and begins at its end.
+    let start = if w.length > 0.0 || !w.ran { w.time } else { 0.0 }
+    let l = w.line
+    a.watch[0].line = Lifeline { reach: w.time, came_at: a.now, asked_at: 0, renewing: 0, next: a.now + 2 * ONE_SECOND, away_since: 0, begun: l.begun + 1, in_vain: l.in_vain + 1, ..l }
+    a.watch[0].ahead = 0.0
+    a.orders.push(.Again { url, start })
+}
+
+/// What came of a question.
+pub fn App.take_line(mut a: App, news: LineNews) {
+    match news {
+        .Answered { try_number, how } => if a.waits_on_line(try_number) && a.watch[0].line.asked_at > 0 { a.take_answer(how) }
+        .Renewed { try_number, sources, .. } => if a.waits_on_line(try_number) && a.watch[0].line.renewing > 0 { a.take_renewed(sources) }
+        .Nobody { base, video } => {
+            if a.watch.any({ w => w.video == video && w.stage is .Finding }) {
+                a.watch[0].line.missed = true
+                if a.watch[0].line.away_since == 0 { a.watch[0].line.away_since = a.now }
+            }
+            a.take_sources(base, video, [])
+            a.take_kept_sources(base, video, [])
+        }
+    }
+}
+
+/// An add-on said what it has for `video`, if anything.
+pub fn App.take_streams(mut a: App, base: str, video: str, sources: Vec<bloodstream.core.Source>) {
+    if a.watch.any({ w => w.video == video }) { a.watch[0].line.answered = true }
+    a.take_sources(base, video, sources)
+    a.take_kept_sources(base, video, sources)
+}
+
+/// The answer is for what plays now, and somebody still waits for it.
+priv fn App.waits_on_line(a: App, try_number: u64) -> bool { a.is_watching() && a.watch[0].try_number == try_number && a.watch[0].stage is .Playing }
+
+priv fn App.take_answer(mut a: App, how: Reached) {
+    let l = a.watch[0].line.clone()
+    let (now, quiet, was_away) = (a.now, a.now - l.came_at, l.away_since > 0)
+    let (ran, broke, stalled, ahead) = (a.watch[0].ran, a.watch[0].broke, a.watch[0].stalled, a.watch[0].ahead)
+    a.watch[0].line.asked_at = 0
+    a.watch[0].line.next = now + NEXT
+    if !(how is .Away | .Cut) { a.watch[0].line.away_since = 0 }
+    if how != .Busy { a.watch[0].line.busy_since = 0 }
+    match how {
+        .Here => {
+            // What is here still plays, and the player may yet get more by itself.
+            a.watch[0].line.next = now + NEXT_HERE
+            if !stalled && ahead > NEARLY_OUT { a.watch[0].line.next = now + std.num.min(((ahead - NEARLY_OUT) * 1e9).to_u64(), NEXT_HERE); return }
+            if broke && !ran && !was_away { a.give_up("That one can’t be played on $HERE."); return }
+            let patience = if ran { PATIENT[std.num.min(l.begun.to_u64(), PATIENT.len() - 1)] } else { PATIENT_FIRST }
+            if !broke && !was_away && quiet < patience { a.watch[0].line.next = std.num.min(l.came_at + patience, now + NEXT_HERE); return }
+            if l.in_vain >= 2 { a.ask_again_for_it(); return }
+            // One that has never played begins its time anew when only the network was in the way.
+            if was_away { a.watch[0].since = now }
+            if ran || l.begun == 0 || was_away { a.begin_again() }
+        }
+        .Gone => a.ask_again_for_it()
+        .Busy => {
+            if l.busy_since == 0 { a.watch[0].line.busy_since = now }
+            let since = now - a.watch[0].line.busy_since
+            if since > BUSY_LONG { a.give_up("Its server is too busy."); return }
+            if since > BUSY_AGAIN && l.in_vain == 0 { a.begin_again() }
+            a.watch[0].line.next = now + std.num.clamp(since / 2, BUSY, BUSY_AGAIN)
+        }
+        .Away | .Cut => {
+            a.watch[0].line.in_vain = 0
+            if l.away_since == 0 { a.watch[0].line.away_since = now; a.watch[0].line.renews_at = now + ASK_ADDON }
+            let since = now - a.watch[0].line.away_since
+            if since > AWAY_LONG || how == .Cut { a.watch[0].line.next = now + NEXT_LATER }
+            // An add-on on this computer or in this house, and a list in a file, answer without the network too, and prove nothing about it. So
+            // a film that played is waited for, and one that never did only for a while.
+            let far = a.home_of_source() is .Some(x) && !bloodstream.core.Addon.is_near(x.base)
+            if !far && !ran && since > BUSY_LONG { a.give_up("Its server does not answer."); return }
+            if far && since > 0 && now >= a.watch[0].line.renews_at && a.home_of_source() is .Some(x) { a.watch[0].line.renews_at = now + ASK_ADDON; a.renew_address(x) }
+        }
+    }
+}
+
+/// The add-on that named what plays.
+priv fn App.home_of_source(a: App) -> Option<bloodstream.core.Addon> {
+    let .Some(s) = a.watch[0].source else { return .None }
+    let on = a.addons({ x => x.streams && x.name == s.from })
+    if on.is_empty() { .None } else { .Some(on[0].clone()) }
+}
+
+/// The address does not bring the film any more. The add-on is asked for it once more, and otherwise it is another source's turn.
+priv fn App.ask_again_for_it(mut a: App) {
+    if a.watch[0].line.renewed < 2 && a.home_of_source() is .Some(x) { a.renew_address(x) } else { a.give_up("That one does not come any more.") }
+}
+
+priv fn App.renew_address(mut a: App, x: bloodstream.core.Addon) {
+    let w = a.watch[0]
+    a.jobs.push(.Line(.Renew { base: x.base.clone(), name: x.name.clone(), kind: w.title.kind, video: w.video.clone(), try_number: w.try_number }))
+    a.watch[0].line.renewing = a.now
+}
+
+/// What the add-on names now. The same film from it goes on where it was, under whatever address it has.
+priv fn App.take_renewed(mut a: App, sources: Option<Vec<bloodstream.core.Source>>) {
+    a.watch[0].line.renewing = 0
+    a.watch[0].line.next = a.now + NEXT
+    let .Some(all) = sources.clone() else {
+        if a.watch[0].line.away_since == 0 { a.watch[0].line.away_since = a.now; a.watch[0].line.renews_at = a.now + ASK_ADDON }
+        return
+    }
+    let l = a.watch[0].line
+    let was_away = l.away_since > 0
+    if was_away { a.watch[0].line.vouched += 1 } else { a.watch[0].line.renewed += 1 }
+    // The add-on answers again and again, and this server never: that is away, and not the network.
+    if was_away && l.vouched + 1 >= MOST_VOUCHED { a.give_up("Its server does not answer."); return }
+    let .Some(old) = a.watch[0].source.clone() else { return }
+    let .Some(i) = old.again_in(all) else { a.give_up("That one does not come any more."); return }
+    let new = bloodstream.core.Source { facts: old.facts, ..all[i].clone() }
+    if new.url == old.url {
+        if was_away { return }
+        // The very address that is no good. Only a film that played from it gets one more try there.
+        if !a.watch[0].ran || l.renewed > 0 || l.in_vain > 0 { a.give_up("That one does not come any more."); return }
+    }
+    all[i] = new.clone()
+    let kept: Vec<bloodstream.core.Source> = [s.clone() for s in a.watch[0].sources if s.from != old.from]
+    kept.append_cloned(all)
+    a.wants().rank(mut kept)
+    a.watch[0].sources = kept
+    a.watch[0].source = .Some(new.clone())
+    if a.watch[0].playable.clone() is .Some(p) { a.watch[0].playable = .Some(bloodstream.relay.Playable { key: new.url.clone(), url: new.url.clone(), headers: new.headers.clone(), ..p }) }
+    a.watch[0].line.in_vain = 0
+    a.begin_again()
+}
+
+/// Nobody could be reached who may have a source: it is tried again for a while, since the network may be on its way back.
+pub fn App.waits_for_addons(mut a: App) -> bool {
+    let w = a.watch[0]
+    if !w.sources.is_empty() || !w.line.missed || a.now - w.line.away_since > (if w.line.answered { SOME_ADDONS } else { NO_ADDONS }) { return false }
+    if a.now >= w.line.next {
+        let (title, video) = (w.title.clone(), w.video.clone())
+        a.watch[0].line.next = a.now + NEXT_LATER
+        a.watch[0].line.missed = false
+        a.watch[0].asking = a.ask_streams(title, video)
+    }
+    true
+}
+
+/// The film stands still, or cannot begin, since nobody answers, and has for a moment.
+pub fn App.is_line_away(a: App) -> bool {
+    if !a.is_watching() { return false }
+    let w = a.watch[0]
+    w.line.away_since > 0 && a.now - w.line.away_since >= SAID_AFTER && (w.stage is .Finding || w.stage is .Playing && w.stalled)
+}
+
+/// What is said then. It names what the person can see for themselves, and that there is nothing to do.
+pub fn App.away_words(a: App) -> str {
+    if !a.is_line_away() { return "" }
+    let w = a.watch[0]
+    if w.stage is .Finding { return if w.line.answered { "Not every add-on answers. Trying again." } else { "Your add-ons can’t be reached. Trying again." } }
+    if w.is_live() { "No connection. The channel goes on when it is back." } else { "No connection. The film goes on when it is back." }
+}
+
+// ---- the worker
+
+/// A server that has not begun to answer by then does not count as there.
+priv const ANSWERS_WITHIN: u64 = 6 * ONE_SECOND
+/// And an add-on has so long for all it says, which is no more than so much.
+priv const SAYS_WITHIN: u64 = 20 * ONE_SECOND
+priv const MOST_SAID: u64 = 24 * 1024 * 1024
+
+/// Both ask over a connection of their own: one from before the network changed can be dead without anybody having said so.
+priv fn do_line(job: LineJob, shelf: bloodstream.sources.Shelf, hands: Hands) -> Done needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll } {
+    match job {
+        .Ask { url, headers, try_number } => {
+            let (until, came) = (std.perf.now_ns() + ANSWERS_WITHIN, false)
+            let ended: Result<(), bloodstream.sources.Trouble> = try bloodstream.sources.line.follow(url, headers, { => std.perf.now_ns() < until && hands.wants(try_number) }) { _bytes => came = true; false }
+            .Line(.Answered { try_number, how: match ended { .Ok(_) => if came { .Here } else { .Away }, .Err(why) => reached_with(why) } })
+        }
+        .Renew { base, name, kind, video, try_number } => {
+            let got: Result<Vec<bloodstream.core.Source>, bloodstream.sources.Trouble> = try renewed_sources(shelf, (base.clone(), name.clone()), (kind, video.clone()), { => hands.wants(try_number) })
+            // One that answers with nonsense has been reached, and has nothing.
+            .Line(.Renewed { try_number, sources: match got { .Ok(all) => .Some(all.clone()), .Err(why) => if is_out_of_reach(why) { .None } else { .Some([]) } } })
+        }
+    }
+}
+
+/// It has not been reached, so nobody knows what it has.
+fn is_out_of_reach(why: bloodstream.sources.Trouble) -> bool { reached_with(why) is .Away | .Cut }
+
+/// What a no of the server means.
+pub fn reached_with(why: bloodstream.sources.Trouble) -> Reached {
+    match why {
+        .Offline | .Late => .Away
+        .Refused(502 | 503 | 504) => .Cut
+        .Refused(n) => if n == 408 || n == 425 || n == 429 || n >= 500 { .Busy } else { .Gone }
+        .Strange => .Gone
+    }
+}
+
+priv fn renewed_sources(shelf: bloodstream.sources.Shelf, addon: (str, str), of: (bloodstream.core.Kind, str), keep: () -> bool) -> Vec<bloodstream.core.Source> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll } fails { bloodstream.sources.Trouble } {
+    if bloodstream.core.Addon.is_list(addon.0) { return list_sources(shelf, addon, of.1)? }
+    let url = bloodstream.sources.streams_url(addon.0, of.0, of.1)
+    let (until, said): (u64, Vec<u8>) = (std.perf.now_ns() + SAYS_WITHIN, [])
+    bloodstream.sources.line.follow(url, [], { => std.perf.now_ns() < until && keep() }) { bytes => said.push_bytes(bytes); said.len() <= MOST_SAID }?
+    if std.perf.now_ns() >= until { fail .Late }
+    // What was kept names the address that is no good any more.
+    let _ = shelf.forget(url)
+    bloodstream.sources.read_streams(addon.1, said)?
+}

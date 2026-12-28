@@ -38,7 +38,8 @@ priv const LONGEST: u64 = 4096
 fn MacPlayer.found(mut p: MacPlayer) -> Option<Found> needs { Native } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
-    if !learns(p.item, "availableMediaCharacteristicsWithMediaSelectionOptions", mut p.tracks_known) { return .None }
+    if !learns(p.item, "availableMediaCharacteristicsWithMediaSelectionOptions", mut p.tracks_known) || p.tracks_told { return .None }
+    p.tracks_told = true
     let asset = Av.asset(p.item)
     let (sounds, words) = (Av.choices(asset, mackit.base.pooled(HEARD)), Av.choices(asset, mackit.base.pooled(READ)))
     let sound: u64 = 0

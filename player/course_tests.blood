@@ -116,3 +116,36 @@ test "a place that only seemed to be here is waited for again, and the time befo
     assert c.lacks(true, 3000 * MS) == .Wait && c.lacks(true, 3100 * MS) == .Wait && c.is_going()
     assert c.saw(100.0)
 }
+
+test "a film that already shows the place it begins at is not sent there again, since no picture would come" {
+    // Begun anew at a place, macOS can show its picture before it says that the film is open.
+    let c = Course {}
+    assert !c.saw(35.2)
+    assert c.begins_there(35.23, 35.23)
+    // The picture of another place, a clock that is elsewhere, and none at all: it has to be sent.
+    assert !c.begins_there(35.23, 90.0)
+    assert !c.begins_there(0.0, 1.0)
+    let none = Course {}
+    assert !none.begins_there(35.23, 35.23)
+}
+
+test "a film that went back by itself is sent to where it was, and nobody sees a part of it twice" {
+    let c = Course {}
+    assert c.slipped(47.0) is .None && c.slipped(47.9) is .None
+    // As after a network that was away, when macOS begins at the start of the part it was in.
+    assert c.slipped(42.0) == .Some(47.9)
+    let _ = c.ask(47.9, false, 0)
+    assert c.step(42.0, 0) == .Some(47.9) && c.saw(47.9)
+    // When it cannot stay there it plays from where it can, or it would go to and fro for ever.
+    assert c.slipped(48.0) is .None && c.slipped(42.0) is .None && c.slipped(43.0) is .None
+    // Later it may happen again.
+    assert c.slipped(95.0) is .None && c.slipped(90.0) == .Some(95.0)
+}
+
+test "a jump back that a person wants is not taken for a film that went back by itself" {
+    let c = Course {}
+    assert c.slipped(100.0) is .None
+    let _ = c.ask(20.0, false, 0)
+    assert c.step(100.0, 0) == .Some(20.0) && c.slipped(100.0) is .None && c.saw(20.0)
+    assert c.slipped(20.1) is .None && c.slipped(20.0) is .None
+}

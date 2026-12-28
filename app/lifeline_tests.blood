@@ -1,0 +1,249 @@
+/// A film goes on by itself when its bytes stopped coming: after another network, an outage, or an address that is no good any more.
+namespace bloodstream
+
+priv const TICK_NS: u64 = 250_000_000
+
+priv fn from_web(name: str, url: str) -> bloodstream.core.Source { bloodstream.core.Source { name: name.clone(), from: "Sources", url: url.clone(), facts: bloodstream.core.Facts.from_name(name) } }
+
+/// Plays from an address, at 20 minutes, with 40 seconds of it here.
+priv fn plays_from_web() -> App {
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-28", engine_up: true }
+    a.settings.addons = [bloodstream.core.Addon { base: "https://sources", name: "Sources", streams: true }]
+    a.hear(.Play { title: bloodstream.core.Title { id: "tt1", kind: .Movie, name: "Film" }, video: "tt1" })
+    a.land(.Streams { base: "https://sources", video: "tt1", sources: [from_web("Film 1080p", "https://web/film.m3u8?key=old"), from_web("Film 720p", "https://web/small.m3u8?key=old")] })
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(address_film("https://web/film.m3u8?key=old")) })
+    for i in 0..8 { runs(mut a, 1200.0 + i.to_f64() / 4.0, 40.0) }
+    a.orders = []
+    a.jobs = []
+    a
+}
+
+/// A quarter of a second in which it plays, with so much of it here.
+priv fn runs(mut a: App, time: f64, ahead: f64) { a.now += TICK_NS; a.watch[0].ahead = ahead; a.follow(.Playing, time, 6000.0) }
+
+/// So many seconds without anything new. The server answers `how` to each question, a moment after it. Says how often it was asked, and
+/// where the film began anew, each time.
+priv fn stands(mut a: App, state: bloodstream.player.State, seconds: u64, how: Reached) -> (u64, Vec<(str, f64)>) {
+    let (asked, begun): (u64, Vec<(str, f64)>) = (0, [])
+    // What was here has been seen by now.
+    a.watch[0].time += a.watch[0].ahead
+    for _ in 0..seconds * 4 {
+        a.now += TICK_NS
+        a.watch[0].ahead = 0.0
+        a.follow(state, a.watch[0].time, 6000.0)
+        for o in move std.mem.take(mut a.orders) { if move o is .Again { url, start } { begun.push((url, start)) } }
+        let n = a.watch[0].try_number
+        for j in move std.mem.take(mut a.jobs) { if j is .Line(.Ask { .. }) { asked += 1; a.land(.Line(.Answered { try_number: n, how })) } else { a.jobs.push(j) } }
+    }
+    (asked, begun)
+}
+
+priv fn wants_new_address(a: App) -> bool { a.jobs.any({ j => j is .Line(.Renew { .. }) }) }
+
+test "a film that stands still goes on where it was, and nobody has to press anything" {
+    let a = plays_from_web()
+    let (_, begun) = stands(mut a, .Waiting, 10, .Here)
+    assert begun.len() == 1 && begun[0].0 == "https://web/film.m3u8?key=old" && begun[0].1 == a.watch[0].time && a.watch[0].time > 1200.0
+    // It is the same try at the same source, and none was blamed.
+    assert a.watch[0].failed.is_empty() && a.watch[0].stage is .Playing && a.notice.is_empty()
+}
+
+test "a film is left alone while there is plenty of it, and looked after before it stops" {
+    let a = plays_from_web()
+    let left: f64 = 40.0
+    let (begun, at): (bool, f64) = (false, 0.0)
+    while left > 0.0f64 && !begun {
+        left -= 0.25
+        runs(mut a, 1200.0 + 41.75 - left, left)
+        let n = a.watch[0].try_number
+        for j in move std.mem.take(mut a.jobs) { if j is .Line(.Ask { .. }) { assert left < 20.0; a.land(.Line(.Answered { try_number: n, how: .Here })) } }
+        if a.orders.any({ o => o is .Again { .. } }) { begun = true; at = left }
+    }
+    assert begun && at > 0.0 && at < 6.0
+}
+
+test "without a network a film waits as long as it takes, says so, and goes on at once" {
+    let a = plays_from_web()
+    let (asked, begun) = stands(mut a, .Waiting, 600, .Away)
+    assert begun.is_empty() && a.watch[0].stage is .Playing && a.watch[0].failed.is_empty() && a.is_line_away()
+    // Often enough to notice soon, and seldom enough to do no harm.
+    assert asked > 150 && asked < 300
+    a.jobs = []
+    let (_, again) = stands(mut a, .Waiting, 5, .Here)
+    assert again.len() == 1 && again[0].1 == a.watch[0].time && !a.is_line_away()
+}
+
+test "a server in between that reaches nobody is waited for like a network that is away" {
+    let a = plays_from_web()
+    let (asked, begun) = stands(mut a, .Failed("Service unavailable"), 600, .Cut)
+    assert asked < 220 && begun.is_empty() && a.watch[0].failed.is_empty() && a.is_line_away()
+    let (_, again) = stands(mut a, .Failed("Service unavailable"), 4, .Here)
+    assert again.len() >= 1 && a.watch[0].failed.is_empty()
+}
+
+test "the player gives the film up when the network is away, and the film goes on all the same" {
+    let a = plays_from_web()
+    let _ = stands(mut a, .Failed("The network connection was lost."), 90, .Away)
+    assert a.watch[0].stage is .Playing && a.watch[0].failed.is_empty() && a.is_line_away()
+    let (_, again) = stands(mut a, .Failed("The network connection was lost."), 2, .Here)
+    assert again.len() == 1 && a.watch[0].failed.is_empty()
+}
+
+test "an address that is no good any more is asked for again, and the film goes on from the new one" {
+    let a = plays_from_web()
+    let (_, begun) = stands(mut a, .Waiting, 5, .Gone)
+    assert begun.is_empty() && wants_new_address(a)
+    a.land(.Line(.Renewed { try_number: a.watch[0].try_number, sources: .Some([from_web("Film 720p", "https://web/small.m3u8?key=new"), from_web("Film 1080p", "https://web/film.m3u8?key=new")]) }))
+    assert a.orders.any({ o => o is .Again { url, start } && url == "https://web/film.m3u8?key=new" && start == a.watch[0].time })
+    assert a.watch[0].source is .Some(s) && s.url == "https://web/film.m3u8?key=new" && a.watch[0].sources.len() == 2 && a.watch[0].failed.is_empty()
+}
+
+test "an add-on that does not have the film any more leaves it to another source" {
+    let a = plays_from_web()
+    let _ = stands(mut a, .Waiting, 5, .Gone)
+    a.land(.Line(.Renewed { try_number: a.watch[0].try_number, sources: .Some([]) }))
+    assert a.watch[0].failed.len() == 1 && a.watch[0].source is .Some(s) && s.name == "Film 720p"
+}
+
+test "on a line that is slower than the film it is not begun anew over and over" {
+    let a = plays_from_web()
+    let begun: u64 = 0
+    // Six seconds of film come every twenty, for ten minutes, and nothing in between.
+    for _ in 0..30 {
+        let (_, again) = stands(mut a, .Waiting, 20, .Here)
+        begun += again.len()
+        let time = a.watch[0].time
+        for i in 0..24 { runs(mut a, time + i.to_f64() / 4.0, 6.0 - i.to_f64() / 4.0) }
+    }
+    assert begun <= 3 && a.watch[0].stage is .Playing && a.watch[0].failed.is_empty()
+}
+
+test "a server that takes the film's connection and never sends any of it is given up" {
+    let a = plays_from_web()
+    let (_, begun) = stands(mut a, .Waiting, 120, .Here)
+    assert begun.len() == 2 && wants_new_address(a)
+}
+
+test "a busy server is asked less and less, and not for ever" {
+    let a = plays_from_web()
+    let (asked, begun) = stands(mut a, .Waiting, 60, .Busy)
+    assert asked < 10 && begun.len() == 1 && a.watch[0].failed.is_empty()
+    let _ = stands(mut a, .Waiting, 90, .Busy)
+    assert a.watch[0].failed.len() == 1
+}
+
+test "a server that is away while its add-on answers is given up for another source" {
+    let a = plays_from_web()
+    let answered: u64 = 0
+    for _ in 0..300 {
+        let _ = stands(mut a, .Waiting, 1, .Away)
+        if !a.watch[0].failed.is_empty() { break }
+        if wants_new_address(a) { a.jobs = []; answered += 1; a.land(.Line(.Renewed { try_number: a.watch[0].try_number, sources: .Some([from_web("Film 1080p", "https://web/film.m3u8?key=old")]) })) }
+    }
+    assert answered == 4 && a.watch[0].failed.len() == 1
+}
+
+test "an add-on on this computer answers without a network, and is no reason to blame anybody" {
+    let a = plays_from_web()
+    a.settings.addons[0].base = "https://localhost:17000"
+    let _ = stands(mut a, .Failed("Service unavailable"), 900, .Cut)
+    assert !wants_new_address(a) && a.watch[0].failed.is_empty() && a.is_line_away()
+    // One that never played may well be gone, and is not waited for without an end.
+    let b = plays_from_web()
+    b.settings.addons[0].base = "https://localhost:17000"
+    b.watch[0].ran = false
+    let _ = stands(mut b, .Loading, 120, .Cut)
+    assert b.watch[0].failed.len() == 1
+}
+
+test "an add-on that cannot be reached either blames nobody" {
+    let a = plays_from_web()
+    for _ in 0..300 {
+        let _ = stands(mut a, .Waiting, 1, .Away)
+        if wants_new_address(a) { a.jobs = []; a.land(.Line(.Renewed { try_number: a.watch[0].try_number, sources: .None })) }
+    }
+    assert a.watch[0].failed.is_empty() && a.watch[0].stage is .Playing
+}
+
+test "a film that is paused is left alone, and one that is over needs nothing more" {
+    let a = plays_from_web()
+    a.watch[0].paused = true
+    let (asked, begun) = stands(mut a, .Paused, 600, .Here)
+    assert asked == 0 && begun.is_empty()
+    let b = plays_from_web()
+    for i in 0..60 { runs(mut b, 5985.0 + i.to_f64() / 4.0, 15.0 - i.to_f64() / 4.0) }
+    assert !b.jobs.any({ j => j is .Line(_) }) && !b.orders.any({ o => o is .Again { .. } })
+}
+
+test "an answer that comes after the film was closed, or for another one, does nothing" {
+    let a = plays_from_web()
+    a.land(.Line(.Answered { try_number: a.watch[0].try_number + 1, how: .Gone }))
+    a.land(.Line(.Answered { try_number: a.watch[0].try_number, how: .Gone }))
+    assert !wants_new_address(a) && a.watch[0].stage is .Playing
+    let n = a.watch[0].try_number
+    a.hear(.CloseFilm)
+    a.land(.Line(.Answered { try_number: n, how: .Here }))
+    a.land(.Line(.Renewed { try_number: n, sources: .Some([]) }))
+    assert a.watch.is_empty()
+}
+
+test "a torrent whose people came back goes on, and one that nobody has is waited for" {
+    let a = plays_from_web()
+    a.watch[0].source = .Some(bloodstream.core.Source { name: "Film", hash: "abc" })
+    a.watch[0].torrent = .Some(bloodstream.engine.Torrent { state: "downloading" })
+    let (asked, begun) = stands(mut a, .Waiting, 60, .Here)
+    assert asked == 0 && begun.is_empty() && a.watch[0].stage is .Playing
+    a.watch[0].torrent = .Some(bloodstream.engine.Torrent { state: "downloading", download_bps: 900_000 })
+    let (_, again) = stands(mut a, .Waiting, 5, .Here)
+    assert again.len() == 1 && again[0].1 == a.watch[0].time
+}
+
+test "Play without a network waits for it, and says what is wrong when it does not come" {
+    let play: fn() -> App = { =>
+        let a = App { now: 1_000_000_000_000, engine_up: true }
+        a.settings.addons = [bloodstream.core.Addon { base: "https://sources", name: "Sources", streams: true }]
+        a.hear(.Play { title: bloodstream.core.Title { id: "tt1", kind: .Movie, name: "Film" }, video: "tt1" })
+        a
+    }
+    // Each second the add-on is asked, if it is, and nobody is there.
+    let nobody: fn(mut App, u64) -> u64 = { a, seconds =>
+        let asked: u64 = 0
+        for _ in 0..seconds {
+            a.now += 4 * TICK_NS
+            for j in move std.mem.take(mut a.jobs) { if j is .Streams { base, video, .. } { asked += 1; a.land(.Line(.Nobody { base, video })) } }
+            a.tick_watch()
+        }
+        asked
+    }
+    let a = play()
+    let asked = nobody(mut a, 20)
+    assert asked > 3 && asked < 12 && a.watch[0].stage is .Finding && a.is_line_away()
+    a.land(.Streams { base: "https://sources", video: "tt1", sources: [from_web("Film 1080p", "https://web/film.m3u8")] })
+    a.now += 10_000_000_000
+    a.tick_watch()
+    assert a.watch[0].stage is .Opening
+    let b = play()
+    let _ = nobody(mut b, 90)
+    assert b.watch[0].stage is .Failed(why) && why.contains("could not be reached")
+    // One that has nothing says so, and the other one may still come.
+    let d = play()
+    d.settings.addons.push(bloodstream.core.Addon { base: "https://more", name: "More", streams: true })
+    d.watch[0].asking = ["https://sources", "https://more"]
+    d.land(.Streams { base: "https://more", video: "tt1", sources: [] })
+    d.land(.Line(.Nobody { base: "https://sources", video: "tt1" }))
+    d.tick_watch()
+    assert d.watch[0].stage is .Finding
+    // An add-on that answers and has nothing is believed at once.
+    let c = play()
+    c.land(.Streams { base: "https://sources", video: "tt1", sources: [] })
+    c.tick_watch()
+    assert c.watch[0].stage is .Failed(why) && why.contains("has a source for this")
+}
+
+test "a no of the server is told from a server that is not there" {
+    let refused: fn(u16) -> Reached = { n => reached_with(.Refused(n)) }
+    for n in [401u16, 403, 404, 410] { assert refused(n) == .Gone }
+    for n in [408u16, 429, 500] { assert refused(n) == .Busy }
+    for n in [502u16, 503, 504] { assert refused(n) == .Cut }
+    assert reached_with(.Offline) == .Away && reached_with(.Late) == .Away && reached_with(.Strange) == .Gone
+}
