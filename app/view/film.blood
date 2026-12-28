@@ -8,6 +8,8 @@ pub const FILM_SLOT: u32 = 1
 priv const WAKE_EVERY: u64 = 500_000_000
 /// A film that waits for less than this shows no sign of it, since most jumps take about that long.
 priv const STALL_SIGN: u64 = 500_000_000
+/// How high the line is that says why.
+priv const AWAY_HIGH: f32 = 34.0
 /// After so long, opening a source counts as slow, and another one can be chosen.
 priv const SLOW: u64 = 12_000_000_000
 
@@ -27,7 +29,7 @@ priv fn film_page(a: App, w: Watching, mut v: ui.View<Msg>) {
             .Over => draw_over(a, w, mut v)
             .Playing | .Casting => {
                 if w.stage is .Casting { draw_casting(a, w, mut v) }
-                if is_stalled(a, w) { draw_stalled(mut v) }
+                if is_stalled(a, w) { draw_stalled(a, mut v) }
                 if shown { draw_shade(mut v) }
                 if w.stage is .Playing { draw_said(a, w, mut v) }
                 if shown { draw_controls(a, w, next, mut v) }
@@ -141,7 +143,7 @@ priv fn draw_waiting(a: App, w: Watching, mut v: ui.View<Msg>) {
             ui.kit.spinner(mut v, "turning", 18.0, CINEMA.text)
             v.text("said", if w.stage is .Finding { "Looking for a source" } else { "Getting the first minutes" }, v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
         }
-        line(mut v, "how", waiting_words(w, slow), (BODY, CINEMA.soft), a.width - 80.0)
+        line(mut v, "how", if a.is_line_away() { a.away_words() } else { waiting_words(w, slow) }, (BODY, CINEMA.soft), a.width - 80.0)
         if w.stage is .Opening && w.source is .Some(s) { line(mut v, "source", source_words(s), (SMALL, CINEMA.faint), a.width - 80.0) }
         v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 18.0 })
         v.row("ways", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
@@ -257,11 +259,16 @@ priv fn draw_casting(a: App, w: Watching, mut v: ui.View<Msg>) {
     }
 }
 
-/// A quiet sign that it waits for the next bytes.
-priv fn draw_stalled(mut v: ui.View<Msg>) {
-    v.col("stalled", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+/// A quiet sign that it waits for the next bytes, and what it waits for when nobody answers. The sign stays in the middle either way.
+priv fn draw_stalled(a: App, mut v: ui.View<Msg>) {
+    let away = a.away_words()
+    v.col("stalled", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+        if !away.is_empty() { v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: AWAY_HIGH }) }
         let disc = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.45)), corners: .Circle, fade_enter: true, fade_exit: true })
         v.col("disc", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 64.0 }, align: .Center, justify: .Center, style: disc }) { mut v => ui.kit.spinner(mut v, "turning", 30.0, CINEMA.text) }
+        if away.is_empty() { return }
+        let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: AWAY_HIGH / 2.0, fade_enter: true, fade_exit: true })
+        v.row("away", ui.Box { w: .Hug, h: .Fixed { pt: AWAY_HIGH }, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: shade }) { mut v => line(mut v, "said", away, (BODY, CINEMA.text), a.width - 112.0) }
     }
 }
 

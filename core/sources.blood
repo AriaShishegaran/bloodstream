@@ -50,6 +50,15 @@ pub fn Source.key(s: Source) -> str {
     match s.file { .Some(n) => "${s.hash}/$n", .None => s.hash.clone() }
 }
 
+/// Which of `all`, as its add-on names them now, is the same film under whatever address: one at the same place, or else one of the same name.
+pub fn Source.again_in(s: Source, all: [Source]) -> Option<u64> {
+    let place: fn(str) -> str = { url => url.split("#")[0].split("?")[0].clone() }
+    if !s.hash.is_empty() { return all.find_index({ x => x.key() == s.key() }) }
+    if all.find_index({ x => x.url == s.url }) is .Some(i) { return .Some(i) }
+    if all.find_index({ x => x.hash.is_empty() && x.name == s.name && place(x.url) == place(s.url) }) is .Some(i) { return .Some(i) }
+    all.find_index({ x => x.hash.is_empty() && x.name == s.name && x.bytes == s.bytes })
+}
+
 /// How a source comes here.
 @derive(Copy, Eq)
 priv enum Road { Torrent, Playlist, File }

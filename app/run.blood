@@ -401,8 +401,7 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
     match o {
         .Open { url, start } => {
             while !screen.player.is_empty() { close_player(mut screen, mut r) }
-            let extra: Vec<(str, str)> = if a.is_watching() && a.watch[0].playable is .Some(p) && p.url == url { p.headers.clone() } else { [] }
-            match bloodstream.player.Player.open(url, start, extra) {
+            match bloodstream.player.Player.open(url, start, said_to(a, url)) {
                 .Some(p) => {
                     p.set_volume(a.volume)
                     p.set_muted(a.muted)
@@ -411,9 +410,10 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
                     screen.opened_at = a.now
                     screen.first_picture_at = 0
                 }
-                .None => a.follow(.Failed("That address cannot be opened."), 0.0, 0.0)
+                .None => a.give_up("That address cannot be opened.")
             }
         }
+        .Again { url, start } => if !screen.player.is_empty() && !screen.player[0].again(url, start, said_to(a, url)) { a.give_up("That address cannot be opened.") }
         .Play => if !screen.player.is_empty() { screen.player[0].play() }
         .Pause => if !screen.player.is_empty() { screen.player[0].pause() }
         .Seek(to) => if !screen.player.is_empty() { screen.player[0].seek(to); screen.sent_at = a.now }
@@ -562,6 +562,9 @@ priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
     was != .Some(now) || before != a.float.near
 }
 
+/// What the server at `url` is told besides, when the add-on asked for that.
+priv fn said_to(a: App, url: str) -> Vec<(str, str)> { if a.is_watching() && a.watch[0].playable is .Some(p) && p.url == url { p.headers.clone() } else { [] } }
+
 /// Puts each new picture of the film where the window draws it, and tells the app where the film is, four times a second.
 priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Computer } {
     if screen.player.is_empty() { return false }
@@ -592,8 +595,9 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     screen.followed = a.now
     if screen.player[0].sizes() is .Some(all) { a.take_inside(move all) }
     let p = screen.player[0]
+    // First, since what is here is counted from where it is.
+    a.watch[0].ahead = p.ahead()
     a.follow(p.state(), p.time(), p.length())
-    if a.is_watching() { a.watch[0].ahead = p.ahead() }
     if a.is_watching() {
         a.watch[0].said = if WHOLE && a.watch[0].captions is .Inside(_) { screen.player[0].said() } else { said_now(a, relay) }
         if a.watch[0].last_lines.is_empty() && a.watch[0].playable is .Some(p) { a.watch[0].last_lines = relay.last_lines(p.key) }
