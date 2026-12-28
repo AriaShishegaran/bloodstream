@@ -2,7 +2,7 @@
 namespace bloodstream
 
 /// The workers of one lane. Each takes a job, does it and takes the next, until the lane is closed.
-priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Process, std.tasks.Tasks } {
     // The answers of add-ons and the posters are kept within their room. Once, at the start, by the lane of the disk.
     if lane == .Disk { tools.shelf.trim(ANSWERS_ROOM) }
     std.tasks.parallel_for(lane.workers()) { _ =>
@@ -71,7 +71,7 @@ fn ring_bell(bell: i32) -> bool needs { std.sys.Net } {
     rang
 }
 
-priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
+priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Process } {
     let shelf = tools.shelf
     let e = tools.engine
     match job {
@@ -79,7 +79,11 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .List { spot, list, asked } => .Some(.List { spot, list: list.clone(), asked: asked.clone(), titles: try fetch_titles(shelf, list, asked) })
         .Detail { base, kind, id } => .Some(.Detail { id: id.clone(), detail: try fetch_detail(shelf, base, kind, id) })
         // An add-on that does not answer has nothing, and the others are not waited for because of it.
-        .Streams { base, name, kind, video } => .Some(.Streams { base: base.clone(), video: video.clone(), sources: (try fetch_streams(shelf, (base.clone(), name.clone()), kind, video)).ok() ?? [] })
+        .Streams { base, name, kind, video } => .Some(match (try fetch_streams(shelf, (base.clone(), name.clone()), kind, video)) {
+            .Ok(all) => .Streams { base: base.clone(), video: video.clone(), sources: all.clone() }
+            .Err(why) => if is_out_of_reach(why) { .Line(.Nobody { base: base.clone(), video: video.clone() }) } else { .Streams { base: base.clone(), video: video.clone(), sources: [] } }
+        })
+        .Line(about) => .Some(do_line(about, shelf, hands))
         .Captions { base, kind, video } => .Some(.Captions { video: video.clone(), all: (try fetch_captions(shelf, base, kind, video)).ok() ?? [] })
         .CaptionFile { url, try_number } => .Some(.CaptionFile { url: url.clone(), try_number, lines: bloodstream.media.read_subtitles(words_from(shelf, url)) })
         .Picture { url, width } => .Some(.Picture { url: url.clone(), pixels: fetch_picture(shelf, url, width) })

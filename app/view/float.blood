@@ -22,7 +22,7 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
         }
         v.on_input { move e => if e.kind is .Down { clicks: 2, .. } { .Send(.Float) } else { .Pass } }
         if w.stage is .Failed(why) { draw_float_failed(why, wide, ink, mut v) } else {
-            if !(w.stage is .Playing) || is_stalled(a, w) { draw_float_waits(w, mut v) }
+            if !(w.stage is .Playing) || is_stalled(a, w) { draw_float_waits(a, w, wide, mut v) }
             if a.float.over || w.paused { draw_float_buttons(w, (wide, high), ink, mut v) }
             let foot: f32 = if a.float.over || w.paused { 26.0 } else { 9.0 }
             draw_prints(a, wide, high, Floor { room: Spread { x: 0.0, y: 0.0, w: wide, h: high - foot } }, mut v)
@@ -72,7 +72,15 @@ priv fn mark_edge(mut v: ui.View<Msg>, which: (bloodstream.window.Side, bloodstr
     }
 }
 
-priv fn draw_float_waits(w: Watching, mut v: ui.View<Msg>) {
+priv fn draw_float_waits(a: App, w: Watching, wide: f32, mut v: ui.View<Msg>) {
+    let away = a.away_words()
+    // Between the buttons at the top and those in the middle, so that it covers none of them.
+    if !away.is_empty() {
+        v.col("away", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: BUTTON + 2.0 * NEAR_EDGE, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: 11.0 })
+            v.row("shade", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: shade }) { mut v => line(mut v, "said", away, (SMALL, CINEMA.text), wide - 44.0) }
+        }
+    }
     v.col("waits", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
         ui.kit.spinner(mut v, "turning", 22.0, CINEMA.text)
         if !(w.stage is .Playing) && !w.label.is_empty() { v.text("label", w.label, v.style(ui.Style { color: .Some(CINEMA.soft), font: SMALL })) }

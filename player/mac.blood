@@ -139,6 +139,8 @@ struct MacPlayer {
     /// How often the pictures had stopped while the film went on, and a new output picked them up again.
     priv renewals: u64 = 0
     priv sizes: Sizes = .Unasked
+    /// No larger picture than this one, or 0.
+    priv most: Extent = Extent { w: 0.0, h: 0.0 }
 }
 
 /// A film is read this far ahead. More would have the swarm fetch what may never be watched.
@@ -150,13 +152,18 @@ priv const STAY_AWAKE: u64 = 0xFF_FFFF | (1u64 << 40)
 fn MacPlayer.open(url: str, start: f64, extra: [(str, str)]) -> Option<MacPlayer> needs { Av, mackit.base.Cf } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
-    let at = mackit.base.url(mackit.base.pooled(url))?
-    let item = mackit.base.Cf.retain(if extra.is_empty() { Av.item(Av.c_item(), at) } else { Av.item_of(Av.c_item(), Av.asset_at(Av.c_asset(), at, said_besides(extra))) })
+    let item = film_at(url, extra)?
     let output = Av.init_output(mackit.base.Cf.alloc(Av.c_output()), .Some(picture_settings()))
     Av.add_output(item, output)
     Av.read_ahead(item, AHEAD_SECONDS)
     let player = mackit.base.Cf.retain(Av.player(Av.c_player(), item))
     .Some(MacPlayer { player, item, output, start, quiet_since: std.perf.now_ns(), quiet_at: start })
+}
+
+/// What is at `url`, for a player to take.
+priv fn film_at(url: str, extra: [(str, str)]) -> Option<mackit.base.Ref> needs { Av, mackit.base.Cf } {
+    let at = mackit.base.url(mackit.base.pooled(url))?
+    .Some(mackit.base.Cf.retain(if extra.is_empty() { Av.item(Av.c_item(), at) } else { Av.item_of(Av.c_item(), Av.asset_at(Av.c_asset(), at, said_besides(extra))) }))
 }
 
 /// What macOS says to the server besides, for the list of a channel and for each part of it.
@@ -201,6 +208,8 @@ fn why_failed(item: mackit.base.Ref) -> str needs { Av, mackit.base.Cf } { match
 /// Goes on with what could not be done before it was known what the film is. Call it now and then.
 fn MacPlayer.tend(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     if p.started {
+        // What is live has no length, and its clock may go anywhere.
+        if p.length() > 0.0 && p.course.slipped(p.clock()) is .Some(before) { p.head_for(before, false) }
         p.follow_course()
         p.hurry()
         return
@@ -208,7 +217,7 @@ fn MacPlayer.tend(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     if Av.status(p.item) != 1 { return }
     p.started = true
     p.quiet_since = std.perf.now_ns()
-    if p.start > 0.0 { p.seek(p.start) }
+    if p.start > 0.0 && !p.course.begins_there(Av.now(p.player).seconds(), p.start) { p.seek(p.start) }
     if p.wants_play { p.play() }
 }
 
@@ -314,10 +323,27 @@ fn MacPlayer.limit(mut p: MacPlayer, size: Option<(u64, u64)>) needs { Av, macki
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let (w, h) = size ?? (0, 0)
+    p.most = Extent { w: w.to_f64(), h: h.to_f64() }
     // What is live has no length, and begins at its end.
     let from = if p.started && p.length() <= 0.0 { 0.0 } else { p.time() }
-    let item = mackit.base.Cf.retain(Av.item_of(Av.c_item(), Av.asset(p.item)))
-    Av.set_most(item, Extent { w: w.to_f64(), h: h.to_f64() })
+    p.begin_with(mackit.base.Cf.retain(Av.item_of(Av.c_item(), Av.asset(p.item))), from)
+}
+
+/// Asks at `url` anew for the film that plays, and goes on from `start`. macOS never lets go of a connection that is dead without a word,
+/// whatever its item is told, and it looks for a new one only for a new item. False when that is no address.
+fn MacPlayer.again(mut p: MacPlayer, url: str, start: f64, extra: [(str, str)]) -> bool needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(item) = film_at(url, extra) else { return false }
+    // Whoever was asked for the sizes is gone.
+    if p.sizes == .Asked { p.sizes = .Unasked }
+    p.begin_with(item, start)
+    true
+}
+
+/// `item` takes the place of what plays, from `from` on. It plays or stands still as before, and the last picture stays until its first one.
+priv fn MacPlayer.begin_with(mut p: MacPlayer, item: mackit.base.Ref, from: f64) needs { Av, mackit.base.Cf } {
+    Av.set_most(item, p.most)
     Av.read_ahead(item, AHEAD_SECONDS)
     let output = Av.init_output(mackit.base.Cf.alloc(Av.c_output()), .Some(picture_settings()))
     Av.add_output(item, output)

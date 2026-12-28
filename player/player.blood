@@ -75,6 +75,9 @@ pub fn Player.sizes(mut p: Player) -> Option<Vec<(u64, u64)>> needs { Native } {
 /// Takes no larger picture than `size` from now on, or any.
 pub fn Player.limit(mut p: Player, size: Option<(u64, u64)>) needs { Native } { if std.os.target() is .MacOs { p.mac[0].limit(size) } }
 
+/// Asks at `url` anew for the film that plays, over a new connection, and goes on from `start`. False when that is no address.
+pub fn Player.again(mut p: Player, url: str, start: f64, extra: [(str, str)]) -> bool needs { Native } { if std.os.target() is .MacOs { p.mac[0].again(url, start, extra) } else { p.mpv[0].again(url, start, extra) } }
+
 /// Whether it is on its way to another place, and no picture of that is there yet.
 pub fn Player.is_going(p: Player) -> bool { if std.os.target() is .MacOs { p.mac[0].is_going() } else { p.mpv[0].is_going() } }
 
