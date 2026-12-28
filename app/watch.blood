@@ -253,6 +253,7 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.watch[0].try_number = n
     a.watch[0].stage = .Opening
     a.watch[0].since = a.now
+    a.tunnels.held = false
     a.watch[0].source = .Some(source.clone())
     a.watch[0].playable = .None
     a.watch[0].torrent = .None
@@ -281,6 +282,7 @@ priv fn App.leave_player(mut a: App) {
 /// This source is no good. The next one, unless enough were tried.
 pub fn App.give_up(mut a: App, why: str) {
     if !a.is_watching() || a.waits_for_engine() { return }
+    if a.waits_for_tunnel() { a.tunnels.held = true; return }
     a.leave_player()
     let key: Option<str> = match a.watch[0].source { .Some(s) => .Some(s.key()), .None => .None }
     if key is .Some(k) { a.watch[0].failed.push(k.clone()) }
@@ -313,7 +315,7 @@ pub fn App.take_engine(mut a: App, up: bool) {
 }
 
 /// What was playing, or about to, opens again from the same source, with the same sound and where it was.
-priv fn App.open_again(mut a: App) {
+pub fn App.open_again(mut a: App) {
     if !a.is_watching() || !(a.watch[0].stage is .Playing | .Opening) { return }
     let .Some(s) = a.watch[0].source.clone() else { return }
     if s.hash.is_empty() { return }

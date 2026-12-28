@@ -293,6 +293,8 @@ pub fn App.is_line_away(a: App) -> bool {
 
 /// What is said then. It names what the person can see for themselves, and that there is nothing to do.
 pub fn App.away_words(a: App) -> str {
+    let off = a.tunnel_words_off()
+    if !off.is_empty() { return off }
     if !a.is_line_away() { return "" }
     let w = a.watch[0]
     if w.stage is .Finding { return if w.line.answered { "Not every add-on answers. Trying again." } else { "Your add-ons can’t be reached. Trying again." } }

@@ -2,11 +2,12 @@
 namespace bloodstream.engine.host
 
 /// What the engine is told, in its own words. It listens on no port until a television asks for a film.
-pub fn config_text(films: str) -> str {
+pub fn config_text(films: str, through: str) -> str {
     let c = std.bytes.Bytes.new()
     c.push_str("download_dir = ")
     c.push_str(std.json.encode(films))
     c.push_str("\nstream_readahead_mib = 48\n")
+    if !through.is_empty() { c.push_str("bind_interface = "); c.push_str(std.json.encode(through)); c.push_str("\n") }
     c.to_str() ?? ""
 }
 
@@ -16,23 +17,23 @@ pub fn config_text(films: str) -> str {
 pub struct Trial { pub port: u16 = 0 }
 
 pub fn Trial.config_text(t: Trial, films: str) -> str {
-    let c = config_text(films)
+    let c = config_text(films, "")
     c.push("enable_dht = false\nauto_inject_trackers = false\nextra_trackers = []\nlisten_port = ${t.port}\n")
     c
 }
 
-/// Starts it. `program` is the app's own, and `home` a folder that only the engine uses.
-pub fn start(program: str, home: str, films: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    start_told(program, home, films, .None)?
+/// Starts it. `program` is the app's own, and `home` a folder that only the engine uses. With `through` it goes through that tunnel only,
+/// which is named as the system names it or by its address, and through any connection with "".
+pub fn start(program: str, home: str, films: str, through: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    start_told(program, home, config_text(films, through), films)?
 }
 
 /// Starts one for a trial: see `Trial`.
 pub fn start_trial(program: str, home: str, films: str, trial: Trial) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    start_told(program, home, films, .Some(trial))?
+    start_told(program, home, trial.config_text(films), films)?
 }
 
-priv fn start_told(program: str, home: str, films: str, trial: Option<Trial>) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    let told = match trial { .Some(t) => t.config_text(films), .None => config_text(films) }
+priv fn start_told(program: str, home: str, told: str, films: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(home)?
     std.sys.Fs.make_dir_all(films)?
     let config = std.path.join(home, "config.toml")

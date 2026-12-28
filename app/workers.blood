@@ -35,6 +35,8 @@ priv struct Now {
     forget: Vec<str> = []
     /// The listening that is wanted, or 0: see `hearing.blood`.
     listen: u64 = 0
+    /// The VPN that films come through, or "": see `tunnel.blood`.
+    tunnel: str = ""
 }
 
 /// So many sources are remembered: what plays, what comes next, and some that were closed.
@@ -102,6 +104,11 @@ pub fn Hands.wants_keep(h: Hands, number: u64) -> bool { number > 0 && !h.is_sto
 pub fn Hands.tell_listen(h: Hands, round: u64) { h.now.with_mutex { mut n => n.listen = round } }
 
 pub fn Hands.wants_listen(h: Hands, round: u64) -> bool { round > 0 && !h.is_stopping() && h.now.with_mutex { mut n => n.listen == round } }
+
+/// Says which VPN films come through, or "" for any connection. It has to be said before the keeper starts the engine for the first time.
+pub fn Hands.tell_tunnel(h: Hands, word: str) { h.now.with_mutex { mut n => if n.tunnel != word { n.tunnel = word.clone() } } }
+
+pub fn Hands.tunnel(h: Hands) -> str { h.now.with_mutex { mut n => n.tunnel.clone() } }
 
 /// Asks the owner of the torrents to delete one, and hands over what was asked since the last time.
 pub fn Hands.ask_forget(h: Hands, hash: str) { h.now.with_mutex { mut n => n.forget.push(hash.clone()) } }

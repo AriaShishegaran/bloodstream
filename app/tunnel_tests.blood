@@ -1,0 +1,127 @@
+/// Films through a VPN only: what somebody can choose, what becomes of a film while that VPN is off, and that nobody is blamed for it.
+namespace bloodstream
+
+priv const AT_HOME: str = if std.os.macos() { "10.2.0.2" } else { "wg0" }
+priv const AT_WORK: str = if std.os.macos() { "10.9.0.7" } else { "wg1" }
+
+priv fn two_tunnels() -> Vec<bloodstream.engine.Tunnel> { [bloodstream.engine.Tunnel { name: "wg0", address: "10.2.0.2" }, bloodstream.engine.Tunnel { name: "wg1", address: "10.9.0.7" }] }
+
+/// A film from other people plays, and films come through one VPN only.
+priv fn through_home(name: str) -> App {
+    let a = sample(name) ?? App {}
+    a.settings.tunnel = AT_HOME.clone()
+    a
+}
+
+priv fn App.hear_of(mut a: App, word: str, open: bool) { a.land(.Tunnels(.Open { word: word.clone(), open })) }
+
+/// How often a worker is asked to open a film.
+priv fn times_opened(a: App) -> u64 { let n: u64 = 0; for j in a.jobs { if j is .Open { .. } { n += 1 } }; n }
+
+test "the ones that are on can be chosen, and the chosen one also while it is off" {
+    let a = App { engine_up: true }
+    assert a.tunnel_words().is_empty()
+    a.land(.Tunnels(.On(two_tunnels())))
+    assert a.tunnel_words() == [AT_HOME, AT_WORK]
+    a.hear(.Choose { which: .Tunnel, word: AT_HOME })
+    assert a.settings.tunnel == AT_HOME && a.jobs.any({ j => j is .SaveSettings(text) && text.contains(AT_HOME) })
+    a.land(.Tunnels(.On([])))
+    assert a.tunnel_words() == [AT_HOME]
+    a.hear(.Choose { which: .Tunnel, word: "" })
+    assert a.settings.tunnel.is_empty() && a.tunnel_words().is_empty()
+}
+
+test "the engine is asked which are on once when Settings open, and again only while the choices show" {
+    let a = App { engine_up: true, now: 1_000_000_000_000 }
+    a.tend_tunnels()
+    assert a.jobs.is_empty() && a.tunnels_wake() is .None
+    a.hear(.Go(.Settings))
+    a.jobs = []
+    for _ in 0..3u64 { a.tend_tunnels() }
+    assert a.jobs.len() == 1 && a.jobs[0] is .Tunnels
+    a.land(.Tunnels(.On(two_tunnels())))
+    a.now += 9_000_000_000
+    a.tend_tunnels()
+    assert a.jobs.len() == 1 && a.tunnels_wake() is .None
+    a.hear(.Unfold(.Tunnel))
+    a.tend_tunnels()
+    assert a.jobs.len() == 2
+    a.land(.Tunnels(.On([])))
+    a.tend_tunnels()
+    assert a.jobs.len() == 2 && a.tunnels_wake() is .Some(at) && at > a.now
+}
+
+test "while the VPN is off no source is blamed, the film says what it waits for, and goes on by itself where it was" {
+    let a = through_home("playing")
+    let (from, tries) = (a.watch[0].source.clone(), a.watch[0].try_number)
+    a.hear_of(AT_HOME, false)
+    assert a.away_words().is_empty() && a.notice.contains("VPN")
+    // The player has lost the film after a while, and says so again and again.
+    a.watch[0].stalled = true
+    for _ in 0..3u64 { a.now += 1_000_000_000; a.follow(.Failed("gone"), 2400.0, 5760.0) }
+    assert a.watch[0].failed.is_empty() && a.watch[0].source == from && a.watch[0].stage is .Playing && a.away_words().contains("VPN")
+    a.jobs = []
+    a.hear_of(AT_HOME, true)
+    assert times_opened(a) == 1 && a.watch[0].source == from && a.watch[0].try_number > tries && a.watch[0].start == 2400.0 && a.away_words().is_empty() && a.notice.is_empty()
+}
+
+test "a film that only waits a moment for the VPN is not opened anew" {
+    let a = through_home("playing")
+    a.hear_of(AT_HOME, false)
+    a.jobs = []
+    a.hear_of(AT_HOME, true)
+    assert times_opened(a) == 0 && a.watch[0].stage is .Playing
+}
+
+test "somebody who presses Play while it is off waits for it however long that takes, and then the source has its whole time" {
+    let a = through_home("opening")
+    a.hear_of(AT_HOME, false)
+    assert a.away_words().contains("VPN")
+    let source = a.watch[0].source.clone()
+    for _ in 0..600u64 { a.now += 1_000_000_000; a.tick_watch() }
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Away) })
+    assert a.watch[0].stage is .Opening && a.watch[0].failed.is_empty()
+    a.hear_of(AT_HOME, true)
+    a.tick_watch()
+    assert a.watch[0].stage is .Opening && a.watch[0].source == source && a.watch[0].since + 1 >= a.now
+}
+
+test "a film from an address, and one that is all here, do not wait for it" {
+    let a = through_home("playing")
+    a.hear_of(AT_HOME, false)
+    a.watch[0].stalled = true
+    assert a.waits_for_tunnel()
+    a.watch[0].torrent = .Some(bloodstream.engine.Torrent { finished: true })
+    assert !a.waits_for_tunnel()
+    let b = through_home("playing")
+    b.watch[0].source = .Some(bloodstream.core.Source { name: "Film", hash: "", url: "https://film" })
+    b.hear_of(AT_HOME, false)
+    b.watch[0].stalled = true
+    assert !b.waits_for_tunnel() && b.away_words().is_empty() && b.notice.is_empty()
+}
+
+test "what is said of a VPN that is not the chosen one any more changes nothing" {
+    let a = through_home("playing")
+    a.hear(.Choose { which: .Tunnel, word: AT_WORK })
+    a.hear_of(AT_HOME, false)
+    assert !a.tunnels.off
+    a.hear_of(AT_WORK, false)
+    assert a.tunnels.off
+    a.hear(.Choose { which: .Tunnel, word: "" })
+    a.hear_of(AT_WORK, false)
+    assert !a.tunnels.off
+}
+
+test "the keeper hears the choice before it starts the engine, and what is kept waits for the VPN" {
+    let h = Hands.open()
+    h.tell_tunnel(AT_HOME)
+    assert h.tunnel() == AT_HOME
+    h.release()
+    let a = sample("kept") ?? App {}
+    a.settings.tunnel = AT_HOME.clone()
+    let i = a.library.kept.find_index({ k => !k.is_whole() }) ?? 0
+    assert !a.kept_words(a.library.kept[i]).contains("VPN")
+    a.hear_of(AT_HOME, false)
+    a.tend_keeping()
+    assert a.kept_words(a.library.kept[i]).contains("Waits for your VPN") && a.keeping.video.is_empty()
+}

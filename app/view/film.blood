@@ -134,16 +134,16 @@ priv fn draw_small_poster(a: App, w: Watching, mut v: ui.View<Msg>) {
 
 /// Who has it, and how the first minutes come: what happens now, in words, with a way out.
 priv fn draw_waiting(a: App, w: Watching, mut v: ui.View<Msg>) {
-    let slow = ago(a, w.since) > SLOW
+    let (slow, away) = (ago(a, w.since) > SLOW, a.away_words())
     v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0) }) { mut v =>
         draw_small_poster(a, w, mut v)
         film_name(a, w, mut v)
         v.spacer("space", .Fixed { pt: 1.0 }, .Fixed { pt: 22.0 })
         v.row("state", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
             ui.kit.spinner(mut v, "turning", 18.0, CINEMA.text)
-            v.text("said", if w.stage is .Finding { "Looking for a source" } else { "Getting the first minutes" }, v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
+            v.text("said", if w.stage is .Finding { "Looking for a source" } else if a.waits_for_tunnel() { "Waiting for your VPN" } else { "Getting the first minutes" }, v.style(ui.Style { color: .Some(CINEMA.text), font: HEADING }))
         }
-        line(mut v, "how", if a.is_line_away() { a.away_words() } else { waiting_words(w, slow) }, (BODY, CINEMA.soft), a.width - 80.0)
+        line(mut v, "how", if away.is_empty() { waiting_words(w, slow) } else { away }, (BODY, CINEMA.soft), a.width - 80.0)
         if w.stage is .Opening && w.source is .Some(s) { line(mut v, "source", source_words(s), (SMALL, CINEMA.faint), a.width - 80.0) }
         v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 18.0 })
         v.row("ways", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>

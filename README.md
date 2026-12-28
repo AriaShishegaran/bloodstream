@@ -37,6 +37,7 @@ This page describes the newest code. The download is version 0.1.7, and this cam
 
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 - **A film goes on by itself after the network was away,** where it was, also when you changed to another one.
+- **Films through your VPN only,** if you choose that in Settings. While it is off, nothing is fetched.
 
 ### Linux
 
@@ -157,6 +158,17 @@ This is new. A film has played on one Chromecast so far, and with AirPlay on one
 
 Press **Keep** on a film or an episode, and all of it comes to your computer while Bloodstream is open, also when you watch nothing. It then plays without a network, from where you were, with its subtitles. What you keep is never tidied away, and does not count toward the room for films. **Let it go** deletes it. What you watch always comes first, and 5 GB of your disk stay free.
 
+### Through a VPN only
+
+Turn your VPN on, open **Settings**, and choose it under **VPN**. From then on, what comes from other people comes through that VPN only. When it goes off, fetching stops and never goes on over your usual connection. The film says what it waits for, and goes on by itself once the VPN is back.
+
+- **It shows by its address** on a Mac, such as `10.2.0.2`, since macOS gives it another name each time, and by its name on Linux, such as `wg0`. If yours gets another address each time, choose it again when it does.
+- **It has to lead to the internet.** Tailscale does that only with an exit node.
+- **Only what comes from other people goes that way.** Add-ons, films from a web address, and your television use your usual connection. So does the question where a server is that knows who has a film, but not what is asked there.
+- **Nobody can call you through it,** so films can begin slower, and to watch together, your friend has to be the one who can be reached.
+
+This is new. It was tried on Linux with a tunnel that was taken away in the middle of a film, and on a Mac only with its usual connections. Please [tell how it goes](https://github.com/erik-kroon/bloodstream/issues/new?template=tried.yml) with your VPN.
+
 ### Live channels
 
 Do you have a channel list, a file that ends with `.m3u` or `.m3u8`? Paste its address into **Settings**, under Add-ons, or where the file is on your computer. In Finder, Option-Command-C copies that. Its channels then show under **Live**, by group, and in the search. Press one, and it plays.
@@ -257,7 +269,7 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
 
 - **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
-- **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
+- **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that, and choose it in **Settings**, so that nothing is fetched while it is off.
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.

@@ -62,8 +62,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
 
 /// The engine is this program, started with other words. It is told where the temporary folder is, and nothing else of ours.
 priv layer Ignition.Itself(move program: str, move tmp: str): Ignition needs { std.sys.Fs, std.sys.Process } {
-    fn start(home: str, films: str) -> std.sys.IoChild fails { std.sys.IoError } {
+    fn start(home: str, films: str, through: str) -> std.sys.IoChild fails { std.sys.IoError } {
         let env = std.sys.EnvMap.from([("TMPDIR", tmp.clone())]) ?? std.sys.EnvMap.empty()
-        provide { std.sys.Env.Fixed(env) } { bloodstream.engine.host.start(program, home, films)? }
+        provide { std.sys.Env.Fixed(env) } { bloodstream.engine.host.start(program, home, films, through)? }
     }
 }
