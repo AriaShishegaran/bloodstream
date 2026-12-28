@@ -123,6 +123,19 @@ priv const LIST: str = "m3u:"
 /// Whether it is a channel list, which answers from a file what a server of an add-on would.
 pub fn Addon.is_list(base: str) -> bool { base.starts_with(LIST) }
 
+/// Whether what is at `base` can answer while the network outside is away: a list, this computer, or one in the same house.
+pub fn Addon.is_near(base: str) -> bool {
+    if Addon.is_list(base) { return true }
+    let rest = match (try base.find("://")) { .Ok(i) => base[i + 3..].clone(), .Err(_) => base.clone() }
+    let door = rest.split("/")[0].clone()
+    let host = std.text.lower(if door.starts_with("[") { door.split("]")[0][1..].clone() } else { door.split(":")[0].clone() })
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host == "::1" { return true }
+    let parts = host.split(".")
+    if parts.len() != 4 || parts.any({ p => p.is_empty() || !std.bytes.of_str(p).all({ b => b >= '0' && b <= '9' }) }) { return false }
+    let second = (try std.num.parse_u64(parts[1])).ok() ?? 0
+    parts[0] == "127" || parts[0] == "10" || parts[0] == "192" && second == 168 || parts[0] == "169" && second == 254 || parts[0] == "172" && second >= 16 && second < 32
+}
+
 /// The base of the list at `place`, and the other way round.
 pub fn Addon.list_base(place: str) -> str { "$LIST$place" }
 pub fn Addon.list_place(base: str) -> str { if base.starts_with(LIST) { base[LIST.len()..].clone() } else { base.clone() } }

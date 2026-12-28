@@ -293,3 +293,20 @@ test "a source that is picked is kept for what was watched, and for nothing else
     l.keep_source("nothing", "e1", "two")
     assert l.entries.len() == 1 && l.entries[0].watches.len() == 1
 }
+
+test "an add-on at home is told from one out there, which only answers over the network" {
+    for near in ["https://localhost:8443/x", "https://127.0.0.1", "https://[::1]:80/a", "http://nas.local/add", "https://192.168.1.4:7000", "https://10.0.0.2/a", "https://172.20.1.1", "m3u:/Users/me/tv.m3u", "m3u:https://tv.example/a.m3u"] { assert Addon.is_near(near) }
+    for far in ["https://titles.example", "https://localhost.example.com", "https://172.15.0.1", "https://192.169.1.1", "https://10.example.com", "https://8.8.8.8/10.0.0.1", ""] { assert !Addon.is_near(far) }
+}
+
+test "the same film is found under a new address of its add-on, and another film is not taken for it" {
+    let at: fn(str, str) -> Source = { name, url => Source { name: name.clone(), url: url.clone() } }
+    let old = at("Film 1080p", "https://web/a/film.m3u8?key=1")
+    let small = at("Film 720p", "https://web/a/small.m3u8?key=2")
+    assert old.again_in([small.clone(), at("Film 1080p", "https://web/b/film.m3u8?key=2"), at("Film 1080p", "https://web/a/film.m3u8?key=2")]) == .Some(2)
+    // Where the whole address is another one each time, the name tells.
+    assert old.again_in([small.clone(), at("Film 1080p", "https://other/xyz.m3u8")]) == .Some(1)
+    assert old.again_in([small]) is .None && old.again_in([]) is .None
+    // Two of one name and another size are two films.
+    assert Source { bytes: 5, ..old.clone() }.again_in([Source { bytes: 6, ..at("Film 1080p", "https://other/xyz") }]) is .None
+}

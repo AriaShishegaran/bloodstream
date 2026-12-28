@@ -37,6 +37,7 @@ This page describes the newest code. The download is version 0.1.7, and this cam
 
 - **A quick search from any app,** on a Mac.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
+- **A film goes on by itself after the network was away,** where it was, also when you changed to another one.
 
 ### Linux
 
@@ -186,7 +187,7 @@ This is new. It was tried with test channels from Apple and Mux, with a server t
 - **Nothing moves by itself,** and keys take effect at once.
 - **Dark or light,** with more or fewer posters on each row.
 - **Films tidy up after themselves.** They stay within the room you give them, 20 GB to begin with, and the oldest go first.
-- **No network?** What the add-ons said before is still there.
+- **No network?** What the add-ons said before is still there. A film that stands still says why, and goes on where it was a moment after the network is back, also when it is another one. You press nothing.
 - **Updates with one press.** When a new version is out, Home says so. Nothing changes until you press **Update**, and never during a film. **Look now** in **Settings** asks at once. On Linux, the button leads to the page of the new version.
 - **Watch in IINA, VLC or mpv** instead, if you like one of them better.
 - **Live channels and events,** from an add-on that has them, or from a channel list of your own. Bloodstream brings none.

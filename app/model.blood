@@ -129,6 +129,9 @@ pub struct Watching {
     /// It wants to play and has nothing to show, since `stalled_at`.
     pub stalled: bool = false
     pub stalled_at: u64 = 0
+    /// The player has given up what it plays from, and how the way of the film here is: see `lifeline.blood`.
+    pub broke: bool = false
+    pub line: Lifeline = Lifeline {}
     /// It has played from this source, and not only been opened.
     pub ran: bool = false
     /// Somebody picked this source by hand, and gets it whatever it is.
@@ -360,6 +363,8 @@ pub struct App {
 @derive(Eq)
 pub enum Order {
     Open { url: str, start: f64 }
+    /// The same film anew in the player that has it, with its last picture there until the next one comes.
+    Again { url: str, start: f64 }
     Play
     Pause
     Seek(f64)

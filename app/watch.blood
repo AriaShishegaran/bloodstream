@@ -228,7 +228,7 @@ pub fn App.choose(mut a: App) {
     if !a.watch[0].asking.is_empty() && !known && !(waited && source is .Some(_)) { return }
     match source {
         .Some(s) => { a.watch[0].by_hand = false; a.open_source(s) }
-        .None => a.watch[0].stage = .Failed(a.why_none())
+        .None => if !a.waits_for_addons() { a.watch[0].stage = .Failed(a.why_none()) }
     }
 }
 
@@ -237,6 +237,7 @@ pub fn App.has_idle_sources(a: App) -> bool { a.settings.addons.any({ x => x.str
 
 priv fn App.why_none(a: App) -> str {
     if a.addons({ x => x.streams }).is_empty() { return "No add-on with sources is turned on. You can add one in Settings." }
+    if a.watch[0].sources.is_empty() && a.watch[0].line.missed { return if a.watch[0].line.answered { "Not every add-on could be reached, and the others have no source for this. You can try again." } else { "Your add-ons could not be reached. Check that $HERE is online, and try again." } }
     if a.watch[0].sources.is_empty() { return if a.has_idle_sources() { "None of the add-ons that are on has a source for this. In Settings there is another one that you can turn on." } else { "None of your add-ons has a source for this. You can add more in Settings." } }
     if a.watch[0].failed.is_empty() { return "There are sources, but none that Bloodstream can play. Another player may, and you can choose one in Settings." }
     if a.watch[0].is_live() && a.watch[0].sources.len() == 1 { return "This channel did not play. It may be off the air just now, or of a kind that Bloodstream can’t play on $HERE yet." }
@@ -261,6 +262,8 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.watch[0].picture = .None
     a.watch[0].inside = []
     a.watch[0].stalled = false
+    a.watch[0].broke = false
+    a.watch[0].line = Lifeline {}
     a.watch[0].ran = false
     a.watch[0].menu = .Closed
     a.watch[0].words_due = .None
@@ -447,8 +450,14 @@ pub fn App.go_there(mut a: App) {
 /// What the player says of itself, a few times each second.
 pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length: f64) {
     if !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
-    if state is .Failed(_) { a.give_up("That one can’t be played on $HERE."); return }
-    if state is .Loading && a.now - a.watch[0].since > GIVE_UP { a.give_up("That one never began."); return }
+    // It can be the network, so its server is asked before anybody blames the source.
+    a.watch[0].broke = state is .Failed(_)
+    if a.watch[0].broke {
+        if !a.watch[0].stalled { a.watch[0].stalled = true; a.watch[0].stalled_at = a.now }
+        if !a.tend_line(true) { a.give_up("That one can’t be played on $HERE.") }
+        return
+    }
+    if state is .Loading && a.now - a.watch[0].since > GIVE_UP && !a.watch[0].is_held_up() { a.give_up("That one never began."); return }
     // While the bar is held the film only looks around, and this is where it goes back to.
     let held = a.watch[0].held
     if !held { a.watch[0].time = time }
@@ -460,6 +469,7 @@ pub fn App.follow(mut a: App, state: bloodstream.player.State, time: f64, length
     // What the person wants counts. macOS pauses a film by itself too, as when headphones are taken off.
     if a.now >= a.watch[0].paused_at + FOLLOWS { match state { .Paused => a.watch[0].paused = true, .Playing | .Waiting => a.watch[0].paused = false, _ => {} } }
     a.keep_place()
+    let _ = a.tend_line(false)
     if state is .Ended { a.finish() } else { a.tend_coming(); a.tend_skips() }
 }
 

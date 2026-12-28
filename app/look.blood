@@ -86,6 +86,8 @@ pub fn sample(name: str) -> Option<App> {
         "show" => a.open_sample(show)
         "show-waiting" => { a.open_sample(show); a.sample_waiting() }
         "finding" | "opening" | "playing" | "captions" | "captions-made" | "cast" | "cast-none" | "quality" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
+        // The network is gone, for the film and before there is one.
+        "away" | "finding-away" => { a.watch_sample(film, name); a.sample_away(name != "away") }
         // After it: a film, and an episode that another one could follow.
         "over" | "over-show" => { a.watch_sample(if name == "over" { film } else { show }, name); if name == "over-show" { a.watch[0].video = "${show.id}:1:2"; a.watch[0].label = "S1 E2" }; a.watch[0].stage = .Over; a.watch[0].said = "" }
         "on-top" => a.watch_sample(film, name)
@@ -94,7 +96,7 @@ pub fn sample(name: str) -> Option<App> {
         // An episode in the first seconds of its intro.
         "intro" => { a.watch_sample(show, name); a.watch[0].time = 48.0; a.watch[0].said = "" }
         // An episode, its end with the card of the next one, the film in its small window, with the pointer at its edge, one that failed there, and the pages beside that.
-        "episode" | "ending" | "float" | "float-failed" | "float-edge" | "beside" => {
+        "episode" | "ending" | "float" | "float-failed" | "float-away" | "float-edge" | "beside" => {
             a.watch_sample(if name == "episode" || name == "ending" { show } else { film }, name)
             if name == "episode" || name == "ending" {
                 a.watch[0].video = "${a.watch[0].title.id}:1:2"
@@ -104,6 +106,7 @@ pub fn sample(name: str) -> Option<App> {
             if !(name == "episode" || name == "ending") {
                 a.float = Floating { on: true, over: name != "beside", shut: name == "float-failed", near: if name == "float-edge" { .Some(.Edge { x: .High, y: .Low }) } else { .None }, at: .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: 236.0 }) }
                 a.page = .Section(.Home)
+                if name == "float-away" { a.sample_away(false) }
                 if name == "float-failed" { a.watch[0].stage = .Failed("Bloodstream tried 6 sources, and none would play. Pick another one, or try again later.") }
             }
         }
@@ -111,6 +114,15 @@ pub fn sample(name: str) -> Option<App> {
         _ => return .None
     }
     .Some(a)
+}
+
+/// Nobody answers, and has not for a while. `finding`: not even whoever may have a source.
+priv fn App.sample_away(mut a: App, finding: bool) {
+    a.watch[0].stalled = true
+    a.watch[0].stalled_at = a.now - 9_000_000_000
+    a.watch[0].since = a.now - 9_000_000_000
+    a.watch[0].line = Lifeline { away_since: a.now - 9_000_000_000 }
+    if finding { a.watch[0].stage = .Finding; a.watch[0].sources = [] }
 }
 
 /// Films that belong to everybody, so that nobody's poster is in the pictures.

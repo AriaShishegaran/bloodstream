@@ -239,6 +239,19 @@ test "the stalled sign waits half a second, so that a jump does not blink" {
     assert w.rect_of(film_node(["stalled"])) is .Some(_)
 }
 
+test "without a network the film says why it stands still, under a sign that does not move for it" {
+    let a = film_at("playing")
+    a.watch[0].stalled = true
+    a.watch[0].stalled_at = a.now
+    let w = film_scene(a)
+    later(mut w, mut a, 600_000_000)
+    let before = w.rect_of(film_node(["stalled", "disc"]))
+    assert before is .Some(_) && w.rect_of(film_node(["stalled", "away"])) is .None
+    a.watch[0].line.away_since = a.now
+    later(mut w, mut a, 3_000_000_000)
+    assert w.rect_of(film_node(["stalled", "away"])) is .Some(_) && w.rect_of(film_node(["stalled", "disc"])) == before
+}
+
 test "a menu over the film takes presses, and a press on the film closes it" {
     let a = film_at("captions")
     let w = film_scene(a)

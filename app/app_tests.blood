@@ -524,7 +524,8 @@ test "an engine that does not come back is not waited for without an end, and a 
     b.watch[0].source = .Some(bloodstream.core.Source { name: "Film", hash: "", url: "https://film" })
     b.land(.Engine { up: false })
     b.follow(.Failed("gone"), 1200.0, 6000.0)
-    assert b.watch[0].failed.len() == 1
+    // Its own server is asked, and not waited for the engine.
+    assert b.jobs.any({ j => j is .Line(.Ask { url, .. }) && url == "https://film" })
 }
 
 test "how fast films come is measured while the player waits for more, and not while it has enough" {
