@@ -69,6 +69,13 @@ test "what the player finds in a film from a torrent is not taken for its tracks
     let a = film_with([text(3, "eng")], [])
     a.take_found(bloodstream.player.Found { sounds: [voice(0, "fa", "")] })
     assert a.watch[0].playable is .Some(p) && p.captions.len() == 1 && p.sounds.is_empty()
+    // Neither is what the relay repacks from an address: macOS gets only the sound that was picked, and the relay knows them all.
+    let b = address_with([], [], "eng")
+    b.watch[0].playable = .Some(bloodstream.relay.Playable { key: "web1", url: "http://127.0.0.1:9/web1/film.m3u8", sound: 1, sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, bloodstream.relay.Choice { number: 2, language: "per" }] })
+    b.take_found(bloodstream.player.Found { sounds: [voice(0, "", "")] })
+    assert b.watch[0].playable is .Some(p) && p.sounds.len() == 2 && p.sound == 1
+    b.hear(.PickSound(2))
+    assert b.jobs.any({ j => j is .Open { sound: .Some(2), .. } })
 }
 
 test "a dub that only another source has is offered, opens there, and is kept for the title" {

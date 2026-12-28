@@ -10,8 +10,9 @@ const BY_LISTENING: str = "By listening"
 /// So many languages of other sources are enough. The list of the sources has them all.
 priv const MOST_ELSEWHERE: u64 = 5
 
-/// Whether what plays comes from an address. The player reads its tracks by itself then, and can change them while it plays.
-pub fn App.plays_address(a: App) -> bool { a.is_watching() && a.watch[0].source is .Some(s) && s.hash.is_empty() }
+/// Whether the player is at the address of a source itself. It reads the tracks there then, and can change them while it plays. Of what the
+/// relay repacks it gets one sound, wherever that comes from.
+pub fn App.plays_address(a: App) -> bool { a.is_watching() && a.watch[0].source is .Some(s) && s.hash.is_empty() && (match a.watch[0].playable { .Some(p) => p.url == s.url, .None => true }) }
 
 /// The player knows which sounds and subtitles are inside the address.
 pub fn App.take_found(mut a: App, found: bloodstream.player.Found) {
