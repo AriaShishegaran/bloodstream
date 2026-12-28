@@ -208,6 +208,8 @@ fn why_failed(item: mackit.base.Ref) -> str needs { Av, mackit.base.Cf } { match
 /// Goes on with what could not be done before it was known what the film is. Call it now and then.
 fn MacPlayer.tend(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
     if p.started {
+        // What is live has no length, and its clock may go anywhere.
+        if p.length() > 0.0 && p.course.slipped(p.clock()) is .Some(before) { p.head_for(before, false) }
         p.follow_course()
         p.hurry()
         return

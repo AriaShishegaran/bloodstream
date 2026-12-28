@@ -22,6 +22,9 @@ struct Course {
     left: f64 = 0.0
     /// A picture of that place came, while the bar was still held.
     there: bool = false
+    /// How far it played since it was sent anywhere, and the place it was last brought back to.
+    played: Option<f64> = .None
+    brought: Option<f64> = .None
     /// The picture that came last while it was not on its way.
     shows: Option<f64> = .None
     /// The bar is held, so the film looks for a place, and does not play until it is let go.
@@ -36,6 +39,8 @@ priv const REST_NS: u64 = 120_000_000
 priv const NEAR: f64 = 1.5
 /// A clock this near to a place is there.
 priv const SAME: f64 = 0.5
+/// A clock that is this much earlier than before went back.
+priv const SLIP: f64 = 1.0
 /// A film that is here and has shown nothing for this long goes on without, so that nobody waits in silence for ever. It is long,
 /// since macOS says that a place is here for seconds when it is not.
 priv const LONG_NS: u64 = 10_000_000_000
@@ -47,6 +52,7 @@ priv const MOST_DOUBLINGS: u32 = 4
 /// already, and may play.
 fn Course.ask(mut c: Course, to: f64, held: bool, now: u64) -> bool {
     if c.goal != .Some(to) { c.asked = now }
+    c.played = .None
     c.goal = .Some(to)
     let let_go = c.held && !held
     c.held = held
@@ -67,6 +73,18 @@ priv fn Course.arrive(mut c: Course) -> bool {
 /// Whether a film that was just opened, and is to begin at `to`, is there already, and its picture too: `at` is its own clock. Sent to the
 /// same place again it would show nothing new, and wait for that.
 fn Course.begins_there(c: Course, at: f64, to: f64) -> bool { c.shows is .Some(t) && (at - to).abs() < SAME && (t - to).abs() <= NEAR }
+
+/// Asked now and then with the clock of the film: where it was before it went back by itself, if it did. After a network that was away macOS
+/// can begin at the start of the part it was in. Once for each place, so that a film that cannot stay there plays on from where it can.
+fn Course.slipped(mut c: Course, at: f64) -> Option<f64> {
+    if c.is_going() { return .None }
+    let before = c.played ?? at
+    if at > before - SLIP { c.played = .Some(std.num.max(at, before)); return .None }
+    c.played = .Some(at)
+    if c.brought is .Some(b) && (before - b).abs() <= NEAR { return .None }
+    c.brought = .Some(before)
+    .Some(before)
+}
 
 /// Whether the film is on its way, so that its own clock and its sound say nothing of where it will be.
 fn Course.is_going(c: Course) -> bool { c.goal is .Some(_) }
