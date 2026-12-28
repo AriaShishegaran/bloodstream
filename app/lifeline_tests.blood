@@ -98,6 +98,22 @@ test "an address that is no good any more is asked for again, and the film goes 
     assert a.watch[0].source is .Some(s) && s.url == "https://web/film.m3u8?key=new" && a.watch[0].sources.len() == 2 && a.watch[0].failed.is_empty()
 }
 
+test "a film that is repacked on its way goes on through the relay, since the player cannot take it as it is" {
+    let a = plays_from_web()
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { key: "web1", url: "http://127.0.0.1:9/web1/film.m3u8", length: 6000.0, sound: 2 })
+    let (asked, begun) = stands(mut a, .Waiting, 20, .Here)
+    // Its own server says whether the network is back, and the relay has the film.
+    assert asked > 0 && !begun.is_empty() && begun.all({ b => b.0 == "http://127.0.0.1:9/web1/film.m3u8" })
+    // With another address the relay has to open it anew, at the same place and with the same sound.
+    let b = plays_from_web()
+    b.watch[0].playable = a.watch[0].playable.clone()
+    let _ = stands(mut b, .Waiting, 10, .Gone)
+    let at = b.watch[0].time
+    b.land(.Line(.Renewed { try_number: b.watch[0].try_number, sources: .Some([from_web("Film 1080p", "https://web/film.m3u8?key=new")]) }))
+    assert b.jobs.any({ j => j is .Open { source: s, sound: .Some(2), .. } && s.url == "https://web/film.m3u8?key=new" })
+    assert b.watch[0].start == at && b.watch[0].failed.is_empty()
+}
+
 test "an add-on that does not have the film any more leaves it to another source" {
     let a = plays_from_web()
     let _ = stands(mut a, .Waiting, 5, .Gone)
